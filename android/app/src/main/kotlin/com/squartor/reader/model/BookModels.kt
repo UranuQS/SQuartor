@@ -284,3 +284,104 @@ fun formatIso8601(millis: Long): String {
         .toLocalDateTime()
         .format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
 }
+
+/**
+ * Computes per-chapter weights favoring real character/word counts so zero-text front matter
+ * (such as cover/illustration/TOC pages) does not inflate early progress to 10%+.
+ */
+fun buildChapterProgressWeights(chapters: List<ReaderChapter>): DoubleArray {
+    if (chapters.isEmpty()) return DoubleArray(0)
+    val hasWordCounts = chapters.any { (it.wordCount ?: 0) > 0 }
+    if (hasWordCounts) {
+        return DoubleArray(chapters.size) { idx ->
+            (chapters[idx].wordCount ?: 0).coerceAtLeast(0).toDouble()
+        }
+    }
+    val hasPageCounts = chapters.any { (it.cachedPageCount ?: 0) > 0 }
+    if (hasPageCounts) {
+        return DoubleArray(chapters.size) { idx ->
+            (chapters[idx].cachedPageCount ?: 1).coerceAtLeast(1).toDouble()
+        }
+    }
+    return DoubleArray(chapters.size) { 1.0 }
+}
+
+/**
+ * Computes normalized overall reading progress in [0.0, 1.0] weighted by chapter word/page length
+ * when available, falling back cleanly to chapter count otherwise.
+ */
+fun computeWeightedReadingProgress(
+    chapters: List<ReaderChapter>,
+    chapterCountFallback: Int,
+    chapterIndex: Int,
+    page: Int,
+    pageCount: Int,
+    isScrollAtBookEnd: Boolean = false,
+): Double {
+    val count = if (chapters.isNotEmpty()) chapters.size else chapterCountFallback
+    if (count <= 0) return 0.0
+    if (isScrollAtBookEnd) return 1.0
+    val safeChapter = chapterIndex.coerceIn(0, count - 1)
+    val safePageCount = pageCount.coerceAtLeast(1)
+    val safePage = page.coerceIn(0, safePageCount - 1)
+    val isLastChapter = safeChapter >= count - 1
+    if (isLastChapter && safePage >= safePageCount - 1) return 1.0
+    if (count == 1) {
+        return if (safePageCount <= 1) 1.0 else (safePage.toDouble() / (safePageCount - 1).toDouble()).coerceIn(0.0, 1.0)
+    }
+    val chapterFrac = if (safePageCount <= 1) 0.0 else safePage.toDouble() / (safePageCount - 1).toDouble()
+    if (chapters.isEmpty()) {
+        return ((safeChapter.toDouble() + chapterFrac) / count.toDouble()).coerceIn(0.0, 1.0)
+    }
+    val weights = buildChapterProgressWeights(chapters)
+    val totalWeight = weights.sum()
+    if (totalWeight <= 0.0) {
+        return ((safeChapter.toDouble() + chapterFrac) / count.toDouble()).coerceIn(0.0, 1.0)
+    }
+    var prefixWeight = 0.0
+    for (i in 0 until safeChapter) {
+        prefixWeight += weights[i]
+    }
+    val curWeight = weights[safeChapter]
+    return ((prefixWeight + curWeight * chapterFrac) / totalWeight).coerceIn(0.0, 1.0)
+}
+
+/**
+ * Maps a normalized progress scrub fraction in [0f, 1f] back to (chapterIndex, inChapterFraction)
+ * using the same weights as [computeWeightedReadingProgress].
+ */
+fun resolveWeightedProgressPosition(
+    fraction: Float,
+    chapters: List<ReaderChapter>,
+    chapterCountFallback: Int,
+): Pair<Int, Float> {
+    val p = fraction.coerceIn(0f, 1f)
+    val count = if (chapters.isNotEmpty()) chapters.size else chapterCountFallback
+    if (count <= 1) return 0 to p
+    if (p >= 0.996f) return (count - 1) to 1f
+    if (chapters.isEmpty()) {
+        val scaled = (p * count).coerceIn(0f, count - 0.0001f)
+        val chIdx = scaled.toInt().coerceIn(0, count - 1)
+        return chIdx to (scaled - chIdx).coerceIn(0f, 1f)
+    }
+    val weights = buildChapterProgressWeights(chapters)
+    val totalWeight = weights.sum()
+    if (totalWeight <= 0.0) {
+        val scaled = (p * count).coerceIn(0f, count - 0.0001f)
+        val chIdx = scaled.toInt().coerceIn(0, count - 1)
+        return chIdx to (scaled - chIdx).coerceIn(0f, 1f)
+    }
+    if (p <= 0.0001f) return 0 to 0f
+    val targetWeight = p.toDouble() * totalWeight
+    var acc = 0.0
+    for (i in 0 until count) {
+        val w = weights[i]
+        if (w <= 0.0) continue
+        if (acc + w >= targetWeight) {
+            val inChFrac = ((targetWeight - acc) / w).toFloat().coerceIn(0f, 1f)
+            return i to inChFrac
+        }
+        acc += w
+    }
+    return (count - 1) to 1f
+}

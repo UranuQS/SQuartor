@@ -217,8 +217,9 @@ object EpubStreamEngine {
         }
 
         ZipFile(targetEpub).use { zip ->
+            val zipIndex = getOrBuildZipIndex(targetEpub, zip)
             val entries = zip.entries().asSequence().filter { !it.isDirectory }.toList()
-            val containerEntry = findZipEntry(entries, "META-INF/container.xml")
+            val containerEntry = resolveZipEntryFromIndex(zip, zipIndex, "META-INF/container.xml")
                 ?: throw IllegalArgumentException("Invalid EPUB: missing META-INF/container.xml")
             val containerXml = Jsoup.parse(readEntryString(zip, containerEntry), "", Parser.xmlParser())
             val rootFilePath = containerXml.select("rootfile")
@@ -226,7 +227,7 @@ object EpubStreamEngine {
                 .firstOrNull()
                 ?: throw IllegalArgumentException("Invalid EPUB: missing rootfile full-path")
 
-            val opfEntry = findZipEntry(entries, rootFilePath)
+            val opfEntry = resolveZipEntryFromIndex(zip, zipIndex, rootFilePath)
                 ?: throw IllegalArgumentException("Invalid EPUB: OPF file not found: $rootFilePath")
             val opfXml = Jsoup.parse(readEntryString(zip, opfEntry), "", Parser.xmlParser())
             val opfDir = posixDirname(rootFilePath)
@@ -277,7 +278,7 @@ object EpubStreamEngine {
             var coverPath: String? = null
             val coverEntryHref = findCoverEntryHref(opfXml, manifest)
             if (coverEntryHref != null) {
-                val coverEntry = findZipEntry(entries, coverEntryHref)
+                val coverEntry = resolveZipEntryFromIndex(zip, zipIndex, coverEntryHref)
                 if (coverEntry != null) {
                     try {
                         val coverFile = File(bookDir, "cover.jpg")
@@ -296,10 +297,10 @@ object EpubStreamEngine {
 
             val readableItems = spine
                 .mapNotNull { manifest[it.idref] }
-                .filter { findZipEntry(entries, it.fullHref) != null }
+                .filter { resolveZipEntryFromIndex(zip, zipIndex, it.fullHref) != null }
                 .ifEmpty {
                     manifest.values.filter {
-                        isReadableDocument(it.mediaType) && findZipEntry(entries, it.fullHref) != null
+                        isReadableDocument(it.mediaType) && resolveZipEntryFromIndex(zip, zipIndex, it.fullHref) != null
                     }
                 }
 
@@ -395,7 +396,7 @@ object EpubStreamEngine {
 
                 if (boundaries.isNotEmpty() && boundaries.first().spineIndex > 0) {
                     val firstItem = readableItems.first()
-                    val firstEntry = findZipEntry(entries, firstItem.fullHref)
+                    val firstEntry = resolveZipEntryFromIndex(zip, zipIndex, firstItem.fullHref)
                     val raw = if (firstEntry != null) readEntryString(zip, firstEntry) else ""
                     val doc = Jsoup.parse(raw)
                     val heading = doc.selectFirst("h1, h2, h3, h4, h5, h6")?.text()?.trim()
@@ -426,7 +427,7 @@ object EpubStreamEngine {
                     if (normalizedGuideTocHref != null && item.fullHref == normalizedGuideTocHref) {
                         continue
                     }
-                    val entry = findZipEntry(entries, item.fullHref)
+                    val entry = resolveZipEntryFromIndex(zip, zipIndex, item.fullHref)
                     val raw = if (entry != null) readEntryString(zip, entry) else ""
                     val doc = Jsoup.parse(raw)
                     val heading = doc.selectFirst("h1, h2, h3, h4, h5, h6")?.text()?.trim()
@@ -451,11 +452,10 @@ object EpubStreamEngine {
             val wordCountByHref = HashMap<String, Int>(readableItems.size)
             var totalEstimatedWords = 0
             for (item in readableItems) {
-                val entry = findZipEntry(entries, item.fullHref)
+                val entry = resolveZipEntryFromIndex(zip, zipIndex, item.fullHref)
                 if (entry != null) {
                     val raw = readEntryString(zip, entry)
-                    val plainText = Jsoup.parse(raw).body().text().ifEmpty { raw }
-                    val count = estimateWordCount(plainText)
+                    val count = estimateHtmlWordCount(raw)
                     wordCountByHref[item.fullHref] = count
                     totalEstimatedWords += count
                 }
@@ -788,7 +788,92 @@ object EpubStreamEngine {
 
     fun estimateWordCount(text: String): Int {
         if (text.isEmpty()) return 0
-        return wordCountRegex.findAll(text).count()
+        var count = 0
+        var inAsciiWord = false
+        for (i in 0 until text.length) {
+            val ch = text[i]
+            val code = ch.code
+            if (code in 0x3400..0x9FFF || code in 0xF900..0xFAFF) {
+                count++
+                inAsciiWord = false
+            } else if ((ch in 'A'..'Z') || (ch in 'a'..'z') || (ch in '0'..'9')) {
+                if (!inAsciiWord) {
+                    count++
+                    inAsciiWord = true
+                }
+            } else {
+                inAsciiWord = false
+            }
+        }
+        return count
+    }
+
+    /**
+     * 零 DOM 分配的极速 HTML 正文字数统计：跳过 `<head>`、`<script>`、`<style>` 与所有标签，
+     * 避免在导入 EPUB 时为几十至上百个章节逐一构建 Jsoup DOM 树造成明显卡顿。
+     */
+    private fun estimateHtmlWordCount(html: String): Int {
+        val len = html.length
+        if (len == 0) return 0
+        var count = 0
+        var inAsciiWord = false
+        var i = 0
+        var skipUntilCloseTag: String? = null
+        while (i < len) {
+            val ch = html[i]
+            if (ch == '<') {
+                val tagClose = html.indexOf('>', i + 1)
+                if (tagClose < 0) break
+                if (skipUntilCloseTag != null) {
+                    if (html.regionMatches(i + 1, skipUntilCloseTag, 0, skipUntilCloseTag.length, ignoreCase = true)) {
+                        skipUntilCloseTag = null
+                    }
+                } else {
+                    if (html.regionMatches(i + 1, "head", 0, 4, ignoreCase = true) &&
+                        (i + 5 < len && (html[i + 5] == '>' || html[i + 5].isWhitespace()))
+                    ) {
+                        skipUntilCloseTag = "/head"
+                    } else if (html.regionMatches(i + 1, "script", 0, 6, ignoreCase = true) &&
+                        (i + 7 < len && (html[i + 7] == '>' || html[i + 7].isWhitespace()))
+                    ) {
+                        skipUntilCloseTag = "/script"
+                    } else if (html.regionMatches(i + 1, "style", 0, 5, ignoreCase = true) &&
+                        (i + 6 < len && (html[i + 6] == '>' || html[i + 6].isWhitespace()))
+                    ) {
+                        skipUntilCloseTag = "/style"
+                    }
+                }
+                inAsciiWord = false
+                i = tagClose + 1
+                continue
+            }
+            if (skipUntilCloseTag != null) {
+                i++
+                continue
+            }
+            if (ch == '&') {
+                val semi = html.indexOf(';', i + 1)
+                if (semi in (i + 2)..(i + 10)) {
+                    inAsciiWord = false
+                    i = semi + 1
+                    continue
+                }
+            }
+            val code = ch.code
+            if (code in 0x3400..0x9FFF || code in 0xF900..0xFAFF) {
+                count++
+                inAsciiWord = false
+            } else if ((ch in 'A'..'Z') || (ch in 'a'..'z') || (ch in '0'..'9')) {
+                if (!inAsciiWord) {
+                    count++
+                    inAsciiWord = true
+                }
+            } else {
+                inAsciiWord = false
+            }
+            i++
+        }
+        return count
     }
 
     private fun parseChapterFilePath(

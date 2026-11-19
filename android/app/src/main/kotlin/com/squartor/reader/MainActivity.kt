@@ -7,24 +7,22 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.database.Cursor
-import android.graphics.Bitmap as AndroidBitmap
-import android.graphics.Matrix as AndroidMatrix
-import android.graphics.Paint as AndroidPaint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.RadialGradient as AndroidRadialGradient
+import android.graphics.Bitmap
 import android.graphics.Rect as AndroidRect
-import android.graphics.RectF as AndroidRectF
-import android.graphics.Shader as AndroidShader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.view.PixelCopy
+import android.view.View
+import android.view.ViewTreeObserver
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -33,6 +31,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.Animatable as ColorAnimatable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -43,6 +42,7 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
@@ -89,7 +89,9 @@ import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -118,6 +120,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -130,6 +133,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
@@ -139,9 +143,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.nativeCanvas
@@ -183,6 +190,7 @@ import com.squartor.reader.model.ReaderBackgroundId
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StorageStats
 import com.squartor.reader.model.readerPalettes
+import com.squartor.reader.model.resolveThemeReaderPalette
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.DockContextualAction
 import com.squartor.reader.ui.glass.FlClashNavigationDock
@@ -194,12 +202,15 @@ import com.squartor.reader.ui.glass.IsolatedAmbientGlassContainer
 import com.squartor.reader.ui.glass.LocalAmbientFlowSeconds
 import com.squartor.reader.ui.glass.LocalAmbientGlowColors
 import com.squartor.reader.ui.glass.LocalAmbientGlowColorsState
+import com.squartor.reader.ui.glass.LocalAppBrightnessMode
 import com.squartor.reader.ui.glass.LocalBookLaunchTracker
+import com.squartor.reader.ui.glass.LocalDockCenterIconCenterXPxState
 import com.squartor.reader.ui.glass.LocalDockOffscreenHiddenState
 import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
 import com.squartor.reader.ui.glass.LocalPagerTransitioning
 import com.squartor.reader.ui.glass.LocalPagerTransitioningState
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalReadingNowRecentCoverBoundsPxState
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalRootHandlesBottomAmbient
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
@@ -209,6 +220,15 @@ import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.VitroPopoverOverlayHost
 import com.squartor.reader.ui.glass.drawGeminiCornerAmbientGlow
 import com.squartor.reader.ui.glass.drawGeminiCornerAmbientGlowTextures
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberAmbientFlowSeconds
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
@@ -230,15 +250,19 @@ import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
 import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import java.io.File
 import java.time.LocalDate
 import kotlin.math.abs
@@ -266,6 +290,7 @@ class MainActivity : ComponentActivity() {
     ) { result ->
         if (result.resultCode != Activity.RESULT_OK || result.data == null) return@registerForActivityResult
         val data = result.data!!
+        viewModel.notifyPreparingImport("正在读取所选书籍…")
         Thread {
             val uris = mutableListOf<Uri>()
             data.data?.let { uris.add(it) }
@@ -275,8 +300,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val picked = resolvePickedUrisToFiles(uris)
-            if (picked.isNotEmpty()) {
-                runOnUiThread { viewModel.importFiles(picked) }
+            runOnUiThread {
+                if (picked.isNotEmpty()) {
+                    viewModel.importFiles(picked)
+                } else {
+                    viewModel.cancelPreparingImport()
+                }
             }
         }.start()
     }
@@ -293,6 +322,7 @@ class MainActivity : ComponentActivity() {
             )
         } catch (_: Throwable) {
         }
+        viewModel.notifyPreparingImport("正在扫描文件夹…")
         Thread {
             val picked = mutableListOf<String>()
             val directDir = resolveRealDirectoryFromTreeUri(treeUri)
@@ -309,8 +339,12 @@ class MainActivity : ComponentActivity() {
                     scanDocumentFileTree(rootDoc, targetRoot, picked, 0)
                 }
             }
-            if (picked.isNotEmpty()) {
-                runOnUiThread { viewModel.importFiles(picked) }
+            runOnUiThread {
+                if (picked.isNotEmpty()) {
+                    viewModel.importFiles(picked)
+                } else {
+                    viewModel.cancelPreparingImport()
+                }
             }
         }.start()
     }
@@ -337,6 +371,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val createUptimeMs = SystemClock.uptimeMillis()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
@@ -348,6 +383,8 @@ class MainActivity : ComponentActivity() {
             ),
         )
         super.onCreate(savedInstanceState)
+        // Eagerly trigger ViewModel + SharedPreferences async load before Compose setup begins.
+        viewModel.books.value
         WindowCompat.setDecorFitsSystemWindows(window, false)
         requestHighestRefreshRate()
         handleIncomingBookIntent(intent)
@@ -360,6 +397,24 @@ class MainActivity : ComponentActivity() {
                 onPickBookFolder = ::launchBookFolderPicker,
                 onPickFontFile = ::launchFontFilePicker,
                 onSaveImageToGallery = ::saveImageBytesToGallery,
+            )
+        }
+
+        val contentView = findViewById<View>(android.R.id.content)
+        val isRobolectric = "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)
+        if (contentView != null && !isRobolectric) {
+            contentView.viewTreeObserver.addOnPreDrawListener(
+                object : ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        val timedOut = SystemClock.uptimeMillis() - createUptimeMs >= 1050L
+                        val ready = !viewModel.loading.value && viewModel.startupPrewarmReady.value
+                        if (ready || timedOut) {
+                            contentView.viewTreeObserver.removeOnPreDrawListener(this)
+                            return true
+                        }
+                        return false
+                    }
+                },
             )
         }
     }
@@ -759,6 +814,7 @@ private fun SQuartorRootApp(
     val importJustCompleted by viewModel.importJustCompleted.collectAsState()
     val isSyncing by viewModel.isSyncing.collectAsState()
     val syncFeedbackMessage by viewModel.syncFeedbackMessage.collectAsState()
+    val isBooksLoading by viewModel.loading.collectAsState()
 
     val isSystemDark = isSystemInDarkTheme()
     val isLight = style.isEffectiveLight(isSystemDark)
@@ -812,7 +868,7 @@ private fun SQuartorRootApp(
             }
         }
     }
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val selectedTabState = rememberSaveable { mutableIntStateOf(0) }
     var showStatsDetail by rememberSaveable { mutableStateOf(false) }
     var showImportPage by rememberSaveable { mutableStateOf(false) }
     var shelfSelectionMode by remember { mutableStateOf(false) }
@@ -830,14 +886,14 @@ private fun SQuartorRootApp(
     // 直至 Hero 封面与系列弹窗双双落地并卸载后再恢复刷新，彻底消除“按最近阅读”重排引发的错位与掉帧。
     val shouldFreezeBackgroundTabs by remember {
         derivedStateOf {
-            retainedReaderBookId != null || (selectedTab == 1 && shelfSeriesSheetRendered)
+            retainedReaderBookId != null || (selectedTabState.intValue == 1 && shelfSeriesSheetRendered)
         }
     }
     val isAnyOverlayActive by remember {
         derivedStateOf {
             activeReaderBookId != null ||
                 retainedReaderBookId != null ||
-                (selectedTab == 1 && (shelfSeriesSheetOpen || shelfSeriesSheetRendered))
+                (selectedTabState.intValue == 1 && (shelfSeriesSheetOpen || shelfSeriesSheetRendered))
         }
     }
     var postOverlayBlurSuspend by remember { mutableStateOf(isAnyOverlayActive) }
@@ -845,8 +901,8 @@ private fun SQuartorRootApp(
         if (isAnyOverlayActive) {
             postOverlayBlurSuspend = true
         } else if (postOverlayBlurSuspend) {
-            // Keep Chrome + Dock Vitro blurs and ambient palette extraction suspended (~520ms) across Shelf animateItem re-sort and Dock slide-in settle.
-            delay(520L)
+            // Brief settle pause after overlay exit before refreshing root chrome/palette seed.
+            delay(180L)
             postOverlayBlurSuspend = false
         }
     }
@@ -869,7 +925,7 @@ private fun SQuartorRootApp(
                 a.seriesOrder != b.seriesOrder ||
                 a.shelfName != b.shelfName
         }
-    if (!shouldFreezeBackgroundTabs || structuralOrMetaChanged) {
+    if (!shouldFreezeBackgroundTabs || (snapBooks.isEmpty() && books.isNotEmpty()) || structuralOrMetaChanged) {
         frozenTabHolder.booksSnapshot = books
         frozenTabHolder.statsSnapshot = readingStats
         frozenTabHolder.dailySnapshot = dailyTotals
@@ -885,6 +941,26 @@ private fun SQuartorRootApp(
         shelfSeriesSheetOpen ||
         shelfSeriesSheetRendered ||
         postOverlayBlurSuspend
+    // Extract the opened book's cover palette immediately on click so Reader uses its true theme color
+    // on entry rather than waiting until exit.
+    LaunchedEffect(
+        activeReaderBookId,
+        style.appTheme,
+        style.ambientGlowSource,
+        style.customThemeColorValue,
+    ) {
+        val bookId = activeReaderBookId ?: return@LaunchedEffect
+        if (style.customThemeColorValue != null ||
+            style.appTheme != AppThemeId.wallpaper ||
+            style.ambientGlowSource != AmbientGlowSource.bookCover
+        ) {
+            return@LaunchedEffect
+        }
+        val opened = books.firstOrNull { it.id == bookId } ?: return@LaunchedEffect
+        if (!opened.coverPath.isNullOrBlank() && CoverAssetCache.getExtractedCoverColor(opened) == null) {
+            CoverAssetCache.ensureLoaded(opened)
+        }
+    }
     LaunchedEffect(
         seedHeroBook?.id,
         seedHeroBook?.coverPath,
@@ -900,7 +976,7 @@ private fun SQuartorRootApp(
             return@LaunchedEffect
         }
         val target = seedHeroBook ?: return@LaunchedEffect
-        delay(450L)
+        delay(220L)
         CoverAssetCache.ensureLoaded(target)
     }
     val liveHeroCoverColor = if (
@@ -927,7 +1003,7 @@ private fun SQuartorRootApp(
     LaunchedEffect(usesWallpaperDynamicSeed, targetDynamicSeed, isSeedTransitionBusy) {
         if (!usesWallpaperDynamicSeed || isSeedTransitionBusy) return@LaunchedEffect
         if (settledDynamicSeed != targetDynamicSeed) {
-            delay(220L)
+            delay(80L)
             settledDynamicSeed = targetDynamicSeed
         }
     }
@@ -1024,7 +1100,7 @@ private fun SQuartorRootApp(
             val closingId = retainedReaderBookId
             val liveClosingRect = if (
                 closingId != null &&
-                selectedTab == 1 &&
+                selectedTabState.intValue == 1 &&
                 !showStatsDetail &&
                 !showImportPage
             ) {
@@ -1038,12 +1114,12 @@ private fun SQuartorRootApp(
             val validClosingRect = (liveClosingRect ?: launchSourceRect)?.takeIf { it.width >= 8f && it.height >= 8f }
             val hasHeroCover = validClosingRect != null && closingId != null && CoverAssetCache.getThumb(closingId) != null
             if (readerExpand.value > 0.002f) {
-                val acceleratedSeriesClose = launchedFromSeriesSheet && selectedTab == 1 && !shelfSeriesSheetOpen
+                val acceleratedSeriesClose = launchedFromSeriesSheet && selectedTabState.intValue == 1 && !shelfSeriesSheetOpen
                 if (hasHeroCover) {
                     // 退场：正文在前 85ms 干脆收起进入封面，随后同步非线性平滑落回原位；
                     // 若连按返回同步关闭系列弹窗，保留当前速度无跳变切换为高速弹簧收拢进叠牌
                     val fastModeFlow = snapshotFlow {
-                        launchedFromSeriesSheet && selectedTab == 1 && !shelfSeriesSheetOpen
+                        launchedFromSeriesSheet && selectedTabState.intValue == 1 && !shelfSeriesSheetOpen
                     }.distinctUntilChanged()
                     suspend fun runTrackedCloseSpring(anim: Animatable<Float, *>) {
                         val done = CompletableDeferred<Unit>()
@@ -1109,7 +1185,7 @@ private fun SQuartorRootApp(
         retainedReaderBookId = book.id
         activeReaderBookId = book.id
         launchSourceRect = sourceRect
-        launchedFromSeriesSheet = selectedTab == 1 && shelfSeriesSheetOpen
+        launchedFromSeriesSheet = selectedTabState.intValue == 1 && shelfSeriesSheetOpen
         lastTrackedBookId = book.id
         lastTrackedTimeMs = SystemClock.uptimeMillis()
         showStatsDetail = false
@@ -1128,7 +1204,7 @@ private fun SQuartorRootApp(
         }
         retainedReaderBookId = book.id
         activeReaderBookId = book.id
-        launchedFromSeriesSheet = selectedTab == 1 && shelfSeriesSheetOpen
+        launchedFromSeriesSheet = selectedTabState.intValue == 1 && shelfSeriesSheetOpen
         showStatsDetail = false
         showImportPage = false
         showAddBookMenu = false
@@ -1144,12 +1220,14 @@ private fun SQuartorRootApp(
         retainedReaderBookId?.let { id -> books.firstOrNull { it.id == id } }
     }
 
-    // 预热首页与书架全量高频书籍封面至全局 CoverAssetCache，仅在封面列表变更时并发预解码一次
+    // 预热首页与书架全量高频书籍封面至全局 CoverAssetCache，按最近阅读优先顺序并发解码，首屏可见封面率先落位
+    var homeCoverBurstGen by remember { mutableIntStateOf(0) }
+    var shelfCoverBurstGen by remember { mutableIntStateOf(0) }
     val displayBooksCoverKey = remember(displayTabBooks) {
         displayTabBooks
             .asSequence()
             .filter { !it.coverPath.isNullOrBlank() }
-            .sortedBy { it.id }
+            .sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
             .take(160)
             .map { "${it.id}:${it.coverPath}" }
             .toList()
@@ -1158,15 +1236,37 @@ private fun SQuartorRootApp(
         val prewarmList = displayTabBooks
             .asSequence()
             .filter { !it.coverPath.isNullOrBlank() }
+            .sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
             .take(160)
             .toList()
+        val urgentTargets = prewarmList.take(8)
         val extendedTargets = prewarmList.take(24)
         val thumbOnlyTargets = prewarmList.drop(24)
-        if (extendedTargets.isNotEmpty()) {
-            CoverAssetCache.preloadBooks(extendedTargets, includeExtendedAssets = true)
+        if (urgentTargets.isNotEmpty()) {
+            CoverAssetCache.preloadBooks(urgentTargets, includeExtendedAssets = false, isHomeRelevant = true)
+            CoverAssetCache.preloadBooks(urgentTargets, includeExtendedAssets = true, isHomeRelevant = true)
+            homeCoverBurstGen++
+        }
+        val remainingExtended = extendedTargets.drop(urgentTargets.size)
+        if (remainingExtended.isNotEmpty()) {
+            CoverAssetCache.preloadBooks(
+                remainingExtended,
+                includeExtendedAssets = true,
+                coalesceBatchUpdates = true,
+                isHomeRelevant = true,
+            )
+            homeCoverBurstGen++
         }
         if (thumbOnlyTargets.isNotEmpty()) {
-            CoverAssetCache.preloadBooks(thumbOnlyTargets, includeExtendedAssets = false)
+            CoverAssetCache.preloadBooks(
+                thumbOnlyTargets,
+                includeExtendedAssets = false,
+                coalesceBatchUpdates = true,
+                isHomeRelevant = false,
+            )
+            shelfCoverBurstGen++
+        } else if (prewarmList.isNotEmpty() && remainingExtended.isEmpty()) {
+            homeCoverBurstGen++
         }
     }
 
@@ -1226,39 +1326,70 @@ private fun SQuartorRootApp(
 
     val baseDensity = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
     val oldSnapshotLayer = rememberGraphicsLayer()
-    val revealSrcRect = remember { AndroidRect() }
-    val revealDstRectF = remember { AndroidRectF() }
-    val revealShaderMatrix = remember { AndroidMatrix() }
-    // 零细线、宽羽化 PorterDuff.Mode.DST_OUT 径向蒙版（无 Stroke、无高对比环带）
-    val revealEraserShader = remember {
-        AndroidRadialGradient(
-            0f,
-            0f,
-            1f,
-            intArrayOf(
-                0xFF000000.toInt(),
-                0xFF000000.toInt(),
-                0x80000000.toInt(),
-                0x00000000,
-            ),
-            floatArrayOf(0f, 0.65f, 0.84f, 1.0f),
-            AndroidShader.TileMode.CLAMP,
-        )
-    }
-    val revealEraserPaint = remember(revealEraserShader) {
-        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
-            shader = revealEraserShader
-        }
-    }
+    val revealClipPath = remember { Path() }
+    var reusableRevealBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pendingCaptureSignal by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
-    var frozenOldSnapshotBitmap by remember { mutableStateOf<AndroidBitmap?>(null) }
+    var frozenOldSnapshotBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var frozenOldRevealAndroidBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isThemeRevealing by remember { mutableStateOf(false) }
     var revealOrigin by remember { mutableStateOf(Offset.Zero) }
     var revealFraction by remember { mutableFloatStateOf(1f) }
     var revealJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val revealTokenRef = remember { intArrayOf(0) }
+    var runRevealShaderPrewarm by remember { mutableStateOf(false) }
+    var revealShaderPrewarmed by remember { mutableStateOf(false) }
+    val revealRuntimeShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            android.graphics.RuntimeShader(
+                """
+                uniform shader image;
+                uniform float2 center;
+                uniform float radius;
+                uniform float feather;
+                half4 main(float2 coord) {
+                    float d = distance(coord, center);
+                    float alpha = smoothstep(radius - feather, radius + feather, d);
+                    return image.eval(coord) * alpha;
+                }
+                """.trimIndent(),
+            )
+        } else {
+            null
+        }
+    }
+    val revealShaderBrush = remember(revealRuntimeShader) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && revealRuntimeShader != null) {
+            object : androidx.compose.ui.graphics.ShaderBrush() {
+                override fun createShader(size: Size): android.graphics.Shader = revealRuntimeShader
+            }
+        } else {
+            null
+        }
+    }
+    val prewarmTransparentBitmap = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        } else {
+            null
+        }
+    }
+    val revealShaderMatrix = remember { android.graphics.Matrix() }
+    LaunchedEffect(isRobolectric, isPowerSave) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !isRobolectric &&
+            !isPowerSave &&
+            !revealShaderPrewarmed
+        ) {
+            delay(900L)
+            if (!revealShaderPrewarmed) {
+                runRevealShaderPrewarm = true
+                withFrameNanos { }
+                runRevealShaderPrewarm = false
+            }
+        }
+    }
 
     fun triggerCircularThemeToggle(originInRoot: Offset) {
         val currentStyleSnapshot = viewModel.style.value
@@ -1271,6 +1402,7 @@ private fun SQuartorRootApp(
         pendingCaptureSignal = null
         isThemeRevealing = false
         frozenOldSnapshotBitmap = null
+        frozenOldRevealAndroidBitmap = null
         revealFraction = 1f
 
         // Transitions that keep effective light/dark unchanged (e.g. light -> system on light device)
@@ -1291,19 +1423,74 @@ private fun SQuartorRootApp(
         revealFraction = 0f
 
         revealJob = scope.launch {
-            val captureSignal = CompletableDeferred<Unit>()
-            pendingCaptureSignal = captureSignal
-            // 仅触发 1 次 DrawScope 录制旧主题 DisplayList，不使用 PixelCopy.request(window)
-            withTimeoutOrNull(80L) {
-                captureSignal.await()
+            var capturedBitmap: ImageBitmap? = null
+            var capturedAndroidBitmap: Bitmap? = null
+            val window = (view.context as? Activity)?.window
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !isRobolectric &&
+                window != null &&
+                view.isAttachedToWindow &&
+                w > 1 &&
+                h > 1
+            ) {
+                capturedBitmap = withTimeoutOrNull(120L) {
+                    suspendCancellableCoroutine { cont ->
+                        val bmp = reusableRevealBitmap?.takeIf {
+                            !it.isRecycled && it.width == w && it.height == h
+                        } ?: runCatching {
+                            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        }.getOrNull()?.also { created ->
+                            if (w.toLong() * h.toLong() * 4L <= 32L * 1024L * 1024L) {
+                                reusableRevealBitmap = created
+                            }
+                        }
+                        if (bmp == null) {
+                            if (cont.isActive) cont.resume(null)
+                            return@suspendCancellableCoroutine
+                        }
+                        val loc = IntArray(2)
+                        view.getLocationInWindow(loc)
+                        val srcRect = AndroidRect(loc[0], loc[1], loc[0] + w, loc[1] + h)
+                        try {
+                            PixelCopy.request(
+                                window,
+                                srcRect,
+                                bmp,
+                                { copyResult ->
+                                    if (!cont.isActive) return@request
+                                    if (copyResult == PixelCopy.SUCCESS) {
+                                        bmp.prepareToDraw()
+                                        capturedAndroidBitmap = bmp
+                                        cont.resume(bmp.asImageBitmap())
+                                    } else {
+                                        cont.resume(null)
+                                    }
+                                },
+                                Handler(Looper.getMainLooper()),
+                            )
+                        } catch (_: Throwable) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                }
+                if (revealTokenRef[0] != myToken) return@launch
             }
-            if (revealTokenRef[0] != myToken) return@launch
-            pendingCaptureSignal = null
-            // 在切换主题前冻结为独立 GPU 位图，避免 Vitro RenderNode 原地修改导致旧画面串色
-            val capturedBitmap = runCatching { oldSnapshotLayer.toImageBitmap().asAndroidBitmap() }.getOrNull()
-            if (revealTokenRef[0] != myToken) return@launch
+
+            if (capturedBitmap == null) {
+                val captureSignal = CompletableDeferred<Unit>()
+                pendingCaptureSignal = captureSignal
+                // Fallback when PixelCopy is unavailable (e.g. headless/Robolectric tests)
+                withTimeoutOrNull(80L) {
+                    captureSignal.await()
+                }
+                if (revealTokenRef[0] != myToken) return@launch
+                pendingCaptureSignal = null
+                capturedBitmap = runCatching { oldSnapshotLayer.toImageBitmap() }.getOrNull()
+                if (revealTokenRef[0] != myToken) return@launch
+            }
 
             frozenOldSnapshotBitmap = capturedBitmap
+            frozenOldRevealAndroidBitmap = capturedAndroidBitmap
             isThemeRevealing = capturedBitmap != null
             viewModel.toggleDayNight(isSystemDark)
 
@@ -1322,6 +1509,7 @@ private fun SQuartorRootApp(
                 if (revealTokenRef[0] == myToken) {
                     isThemeRevealing = false
                     frozenOldSnapshotBitmap = null
+                    frozenOldRevealAndroidBitmap = null
                     revealFraction = 1f
                 }
             }
@@ -1348,25 +1536,36 @@ private fun SQuartorRootApp(
                 ?: ambientHeroBook
         }
     }
-    val readerActive = activeReaderBookId != null || retainedReaderBookId != null
-    val overlayCoveringRoot = readerActive ||
-        showStatsDetail ||
-        showImportPage ||
-        (selectedTab == 1 && (shelfSeriesSheetOpen || shelfSeriesSheetRendered))
-    val hideAmbientColorTransition = overlayCoveringRoot || (selectedTab == 3 && settingsSubPageOpen)
+    val readerActiveState = remember {
+        derivedStateOf { activeReaderBookId != null || retainedReaderBookId != null }
+    }
+    val overlayCoveringRootState = remember {
+        derivedStateOf {
+            readerActiveState.value ||
+                showStatsDetail ||
+                showImportPage ||
+                (selectedTabState.intValue == 1 && (shelfSeriesSheetOpen || shelfSeriesSheetRendered))
+        }
+    }
+    val hideAmbientColorTransitionState = remember {
+        derivedStateOf {
+            overlayCoveringRootState.value || (selectedTabState.intValue == 3 && settingsSubPageOpen)
+        }
+    }
     LaunchedEffect(
         ambientHeroBook?.id,
         ambientHeroBook?.coverPath,
         ambientSecondaryBook?.id,
         ambientSecondaryBook?.coverPath,
         isSeedTransitionBusy,
-        overlayCoveringRoot,
     ) {
-        if (isSeedTransitionBusy || overlayCoveringRoot) return@LaunchedEffect
-        delay(if (selectedTab == 0) 80L else 300L)
-        ambientHeroBook?.let { CoverAssetCache.ensureLoaded(it) }
-        if (ambientSecondaryBook != null && ambientSecondaryBook.id != ambientHeroBook?.id) {
-            CoverAssetCache.ensureLoaded(ambientSecondaryBook)
+        snapshotFlow { overlayCoveringRootState.value }.collectLatest { covering ->
+            if (isSeedTransitionBusy || covering) return@collectLatest
+            delay(if (selectedTabState.intValue == 0) 80L else 300L)
+            ambientHeroBook?.let { CoverAssetCache.ensureLoaded(it) }
+            if (ambientSecondaryBook != null && ambientSecondaryBook.id != ambientHeroBook?.id) {
+                CoverAssetCache.ensureLoaded(ambientSecondaryBook)
+            }
         }
     }
     val currentAmbientHero by rememberUpdatedState(ambientHeroBook)
@@ -1392,35 +1591,77 @@ private fun SQuartorRootApp(
             }
         }
     }
-    var committedGlowTargets by remember { mutableStateOf(palette.primary to palette.primarySoft) }
-    LaunchedEffect(hideAmbientColorTransition, selectedTab) {
-        if (hideAmbientColorTransition) return@LaunchedEffect
-        snapshotFlow { targetGlowColorsState.value }.collectLatest { nextTargets ->
-            if (nextTargets == committedGlowTargets) return@collectLatest
-            if (selectedTab != 0) {
-                delay(260L)
+    val initialGlowTargets = targetGlowColorsState.value
+    val primaryGlowAnim = remember(isLight) { ColorAnimatable(initialGlowTargets.first) }
+    val secondaryGlowAnim = remember(isLight) { ColorAnimatable(initialGlowTargets.second) }
+    LaunchedEffect(isLight) {
+        snapshotFlow {
+            hideAmbientColorTransitionState.value to targetGlowColorsState.value
+        }.collectLatest { (hiddenNow, nextTargets) ->
+            if (hiddenNow) return@collectLatest
+            if (primaryGlowAnim.value != nextTargets.first) {
+                launch {
+                    primaryGlowAnim.animateTo(
+                        targetValue = nextTargets.first,
+                        animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing),
+                    )
+                }
             }
-            committedGlowTargets = nextTargets
+            if (secondaryGlowAnim.value != nextTargets.second) {
+                launch {
+                    secondaryGlowAnim.animateTo(
+                        targetValue = nextTargets.second,
+                        animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing),
+                    )
+                }
+            }
         }
     }
-    val glowTweenDurationMs = if (selectedTab == 0) 480 else 220
-    val animatedPrimaryGlowState = animateColorAsState(
-        targetValue = committedGlowTargets.first,
-        animationSpec = tween(durationMillis = glowTweenDurationMs, easing = FastOutSlowInEasing),
-        label = "ambientPrimaryGlow",
-    )
-    val animatedSecondaryGlowState = animateColorAsState(
-        targetValue = committedGlowTargets.second,
-        animationSpec = tween(durationMillis = glowTweenDurationMs, easing = FastOutSlowInEasing),
-        label = "ambientSecondaryGlow",
-    )
-    val ambientGlowColorsState = remember {
-        derivedStateOf { animatedPrimaryGlowState.value to animatedSecondaryGlowState.value }
+    val ambientGlowColorsState = remember(primaryGlowAnim, secondaryGlowAnim) {
+        derivedStateOf { primaryGlowAnim.value to secondaryGlowAnim.value }
+    }
+    // Drive native-VSync flow time ONLY while Home waterfall is actively on screen and settled
+    // so Tabs 1..3 rest at 0 FPS idle and overlays/Hero/Popover/Theme toggle/Tab slides freeze cleanly.
+    val tabTransitionCoordinator = remember { TabTransitionCoordinator(selectedTabState.intValue) }
+    val isTabPagerTransitioningState = tabTransitionCoordinator.isTransitioningState
+    val isRecentRowInteractingState = remember { mutableStateOf(false) }
+    val isHomeSettledForWaterfallState = remember { mutableStateOf(selectedTabState.intValue == 0) }
+    LaunchedEffect(selectedTabState, tabTransitionCoordinator) {
+        snapshotFlow {
+            selectedTabState.intValue == 0 && !isTabPagerTransitioningState.value
+        }.collectLatest { homeSettled ->
+            if (!homeSettled) {
+                isHomeSettledForWaterfallState.value = false
+            } else {
+                // Allow Dock's landing tail (~240ms) to finish before resuming continuous waterfall flow
+                // so 1 -> 0 never stacks GPU waterfall frames on top of Dock blur updates.
+                delay(240L)
+                isHomeSettledForWaterfallState.value = true
+            }
+        }
+    }
+    val ambientFlowActiveState = remember {
+        derivedStateOf {
+            !overlayCoveringRootState.value &&
+                !isPowerSave &&
+                selectedTabState.intValue == 0 &&
+                !showStatsDetail &&
+                !showImportPage &&
+                retainedReaderBookId == null &&
+                !isThemeRevealing &&
+                !showAddBookMenu &&
+                !addPopoverPresenting &&
+                !showCreateShelfFromDock &&
+                !isTabPagerTransitioningState.value &&
+                isHomeSettledForWaterfallState.value
+        }
     }
     val sharedFlowSecondsState = rememberAmbientFlowSeconds(
-        isActive = !overlayCoveringRoot &&
-            !isPowerSave,
+        isActiveState = ambientFlowActiveState,
+        minFrameIntervalNanos = 0L,
     )
+    val dockCenterIconCenterXPxState = remember { mutableFloatStateOf(-1f) }
+    val readingNowRecentCoverBoundsPxState = remember { mutableStateOf(Offset.Unspecified) }
 
     val heroSlotAlphaProvider = remember {
         { bookId: String ->
@@ -1448,22 +1689,42 @@ private fun SQuartorRootApp(
         { origin: Offset -> currentToggleBrightness(origin) }
     }
 
+    val glassReadingStyle = remember(style) {
+        if (style.brightnessMode == AppBrightnessMode.system) {
+            style
+        } else {
+            style.copy(brightnessMode = AppBrightnessMode.system)
+        }
+    }
     CompositionLocalProvider(
         LocalDensity provides Density(density = baseDensity.density, fontScale = 1.0f),
         LocalVitroBackdrop provides rootBackdrop,
         LocalVitroPopoverHost provides popoverHostState,
-        LocalReadingStyle provides style,
+        LocalReadingStyle provides glassReadingStyle,
+        LocalAppBrightnessMode provides style.brightnessMode,
         LocalAmbientGlowColorsState provides ambientGlowColorsState,
         LocalAmbientFlowSeconds provides sharedFlowSecondsState,
+        LocalDockCenterIconCenterXPxState provides dockCenterIconCenterXPxState,
+        LocalReadingNowRecentCoverBoundsPxState provides readingNowRecentCoverBoundsPxState,
         LocalGlassDarkTheme provides !isLight,
         LocalBookLaunchTracker provides stableOpenBookFromTracker,
         LocalHeroBookSlotAlpha provides heroSlotAlphaProvider,
         LocalPowerSaveMode provides isPowerSave,
     ) {
     MaterialTheme(colorScheme = colorScheme) {
+        Box(modifier = Modifier.fillMaxSize()) {
+        val themeRevealCacheLayer = rememberGraphicsLayer()
+        val themeRevealCacheState = remember {
+            object {
+                var recorded = false
+                var recordedLight: Boolean? = null
+                var recordedSize = IntSize.Zero
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer()
                 .drawWithContent {
                     val captureSignal = pendingCaptureSignal
                     if (captureSignal != null) {
@@ -1476,36 +1737,6 @@ private fun SQuartorRootApp(
                         }
                     } else {
                         drawContent()
-                        val snapshot = frozenOldSnapshotBitmap
-                        val p = revealFraction.coerceIn(0f, 1f)
-                        if (isThemeRevealing && snapshot != null && p < 0.999f) {
-                            drawIntoCanvas { composeCanvas ->
-                                val nc = composeCanvas.nativeCanvas
-                                if (snapshot.config != AndroidBitmap.Config.HARDWARE || nc.isHardwareAccelerated) {
-                                    val w = size.width
-                                    val h = size.height
-                                    val saveCount = nc.saveLayer(0f, 0f, w, h, null)
-                                    try {
-                                        revealSrcRect.set(0, 0, snapshot.width, snapshot.height)
-                                        revealDstRectF.set(0f, 0f, w, h)
-                                        nc.drawBitmap(snapshot, revealSrcRect, revealDstRectF, null)
-
-                                        val startRadius = 12.dp.toPx()
-                                        val maxDx = max(revealOrigin.x, w - revealOrigin.x)
-                                        val maxDy = max(revealOrigin.y, h - revealOrigin.y)
-                                        val endRadius = (hypot(maxDx, maxDy) / 0.65f).coerceAtLeast(startRadius + 1f)
-                                        val currentRadius = startRadius + (endRadius - startRadius) * p
-
-                                        revealShaderMatrix.setScale(currentRadius, currentRadius)
-                                        revealShaderMatrix.postTranslate(revealOrigin.x, revealOrigin.y)
-                                        revealEraserShader.setLocalMatrix(revealShaderMatrix)
-                                        nc.drawRect(0f, 0f, w, h, revealEraserPaint)
-                                    } finally {
-                                        nc.restoreToCount(saveCount)
-                                    }
-                                }
-                            }
-                        }
                     }
                 },
         ) {
@@ -1531,6 +1762,36 @@ private fun SQuartorRootApp(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .drawWithContent {
+                        if (isThemeRevealing) {
+                            val wPx = size.width.roundToInt()
+                            val hPx = size.height.roundToInt()
+                            if (wPx > 0 && hPx > 0) {
+                                val sizeInt = IntSize(wPx, hPx)
+                                val canReuse = themeRevealCacheState.recorded &&
+                                    themeRevealCacheState.recordedLight == isLight &&
+                                    themeRevealCacheState.recordedSize == sizeInt
+                                if (!canReuse) {
+                                    themeRevealCacheLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                    themeRevealCacheLayer.record(size = sizeInt) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    themeRevealCacheState.recorded = true
+                                    themeRevealCacheState.recordedLight = isLight
+                                    themeRevealCacheState.recordedSize = sizeInt
+                                }
+                                drawLayer(themeRevealCacheLayer)
+                            } else {
+                                drawContent()
+                            }
+                        } else {
+                            if (themeRevealCacheState.recorded) {
+                                themeRevealCacheState.recorded = false
+                                themeRevealCacheLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                            }
+                            drawContent()
+                        }
+                    }
                     .onSizeChanged { newSize ->
                         if (newSize.width > 0 && newSize.height > 0 && newSize != measuredRootSizeState.value) {
                             measuredRootSizeState.value = newSize
@@ -1545,13 +1806,27 @@ private fun SQuartorRootApp(
                 LaunchedEffect(activeReaderBookId) {
                     val targetId = activeReaderBookId ?: return@LaunchedEffect
                     val targetBook = books.firstOrNull { it.id == targetId } ?: return@LaunchedEffect
+                    val usesCoverTheme = style.customThemeColorValue == null &&
+                        style.appTheme == AppThemeId.wallpaper &&
+                        style.ambientGlowSource == AmbientGlowSource.bookCover
+                    if (usesCoverTheme && !targetBook.coverPath.isNullOrBlank() && CoverAssetCache.getExtractedCoverColor(targetBook) == null) {
+                        CoverAssetCache.ensureLoaded(targetBook)
+                    }
+                    val effectiveReaderPalette = if (usesCoverTheme) {
+                        val bookSeed = CoverAssetCache.getExtractedCoverColor(targetBook)
+                            ?: dynamicSeed
+                            ?: AppThemeId.wallpaper.seedColor
+                        style.resolvePalette(isLight = isLight, dynamicSeedColor = bookSeed)
+                    } else {
+                        palette
+                    }
                     val (screenW, screenH) = resolveRootSizePx()
                     val chCount = targetBook.chapters.size.coerceAtLeast(1)
                     val chIdx = targetBook.currentChapterIndex.coerceIn(0, chCount - 1)
                     val metrics = computeReaderPaginationMetrics(
                         bookId = targetBook.id,
                         style = style,
-                        palette = palette,
+                        palette = effectiveReaderPalette,
                         screenWidthPx = screenW.roundToInt(),
                         screenHeightPx = screenH.roundToInt(),
                         density = rootDensity.density,
@@ -1585,22 +1860,93 @@ private fun SQuartorRootApp(
                     }
                     ReaderPreloadCache.putPages(targetBook.id, chIdx, "${metrics.signature}#0", pages)
                 }
-                val pagerState = rememberPagerState(initialPage = selectedTab) { 4 }
-                LaunchedEffect(selectedTab) {
-                    val cur = pagerState.currentPage
-                    if (cur != selectedTab || pagerState.targetPage != selectedTab) {
-                        if (kotlin.math.abs(selectedTab - cur) > 1) {
-                            val bridgePage = if (selectedTab > cur) selectedTab - 1 else selectedTab + 1
-                            pagerState.scrollToPage(bridgePage)
-                        }
-                        pagerState.animateScrollToPage(
-                            page = selectedTab,
-                            animationSpec = spring(
-                                dampingRatio = 0.94f,
-                                stiffness = 520f,
-                            ),
-                        )
+                val pageLayer0 = rememberGraphicsLayer()
+                val pageLayer1 = rememberGraphicsLayer()
+                val pageLayer2 = rememberGraphicsLayer()
+                val pageLayer3 = rememberGraphicsLayer()
+                val pageLayers = remember(pageLayer0, pageLayer1, pageLayer2, pageLayer3) {
+                    listOf(pageLayer0, pageLayer1, pageLayer2, pageLayer3)
+                }
+                val tabLayerCaches = remember { Array(4) { TabPageLayerCache() } }
+                val activeTransitionFromTabState = tabTransitionCoordinator.fromTabState
+                val activeTransitionToTabState = tabTransitionCoordinator.toTabState
+                val activeTransitionPreparingState = tabTransitionCoordinator.preparingState
+                val activeTransitionProgress = tabTransitionCoordinator.progress
+                val settledDisplayTabState = tabTransitionCoordinator.settledTabState
+                val prewarmTabTargetState = remember { mutableIntStateOf(-1) }
+                val prewarmPassState = remember { mutableIntStateOf(0) }
+                val captureSnapshotTabTargetState = remember { mutableIntStateOf(-1) }
+                val stageVisualInteractionTickState = remember { mutableIntStateOf(0) }
+                val shelfVisualVersionState = remember { mutableIntStateOf(0) }
+                val settingsVisualVersionState = remember { mutableIntStateOf(0) }
+                val shelfTransitionRunningState = remember { mutableStateOf(false) }
+                val settingsTransitionRunningState = remember { mutableStateOf(false) }
+                val lastTab0CaptureFlowSecRef = remember { floatArrayOf(-1f) }
+                fun isTabInternalTransitionRunning(tab: Int): Boolean = when (tab) {
+                    1 -> shelfTransitionRunningState.value
+                    3 -> settingsTransitionRunningState.value
+                    else -> false
+                }
+                val tabEpochProviderRef = remember { arrayOf<(Int) -> Int>({ 0 }) }
+                val activeTransitionSlidingState = tabTransitionCoordinator.isSlidingState
+                DisposableEffect(tabTransitionCoordinator) {
+                    onDispose {
+                        tabTransitionCoordinator.disposeTransitionFlags()
                     }
+                }
+                LaunchedEffect(selectedTabState, tabTransitionCoordinator) {
+                    tabTransitionCoordinator.driveTabSelection(
+                        selectedTabState = selectedTabState,
+                        onBeforeStartTransition = { fromTab, toTab ->
+                            if (fromTab in 0..3 && (fromTab == 0 || isTabInternalTransitionRunning(fromTab))) {
+                                tabLayerCaches[fromTab].dirtyRevision++
+                                tabLayerCaches[fromTab].bitmap = null
+                            }
+                            if (toTab in 0..3 && isTabInternalTransitionRunning(toTab)) {
+                                tabLayerCaches[toTab].dirtyRevision++
+                                tabLayerCaches[toTab].bitmap = null
+                            }
+                        },
+                        needsPrepareProvider = { fromTab, targetTab ->
+                            val fromEpoch = tabEpochProviderRef[0](fromTab)
+                            val toEpoch = tabEpochProviderRef[0](targetTab)
+                            val fromCache = tabLayerCaches[fromTab]
+                            val toCache = tabLayerCaches[targetTab]
+                            val hasValidFromBitmap = fromCache.bitmap != null &&
+                                fromCache.bitmapEpoch == fromEpoch &&
+                                fromCache.bitmapRevision == fromCache.dirtyRevision
+                            val needRecordFrom = !hasValidFromBitmap && (
+                                !fromCache.hasRecorded ||
+                                    fromCache.recordedEpoch != fromEpoch ||
+                                    fromCache.recordedRevision != fromCache.dirtyRevision
+                                )
+                            val hasValidToBitmap = toCache.bitmap != null &&
+                                toCache.bitmapEpoch == toEpoch &&
+                                toCache.bitmapRevision == toCache.dirtyRevision
+                            val needRecordTo = !hasValidToBitmap && (
+                                !toCache.hasRecorded ||
+                                    toCache.recordedEpoch != toEpoch ||
+                                    toCache.recordedRevision != toCache.dirtyRevision
+                                )
+                            val needAny = needRecordFrom || needRecordTo
+                            needAny
+                        },
+                        isPrepareStillPending = { fromTab, targetTab ->
+                            val fromEpoch = tabEpochProviderRef[0](fromTab)
+                            val toEpoch = tabEpochProviderRef[0](targetTab)
+                            val fromCache = tabLayerCaches[fromTab]
+                            val toCache = tabLayerCaches[targetTab]
+                            val fromValidBitmap = fromCache.bitmap != null &&
+                                fromCache.bitmapEpoch == fromEpoch &&
+                                fromCache.bitmapRevision == fromCache.dirtyRevision
+                            val toValidBitmap = toCache.bitmap != null &&
+                                toCache.bitmapEpoch == toEpoch &&
+                                toCache.bitmapRevision == toCache.dirtyRevision
+                            (!fromValidBitmap && (!fromCache.hasRecorded || fromCache.recordedEpoch != fromEpoch || fromCache.recordedRevision != fromCache.dirtyRevision)) ||
+                                (!toValidBitmap && (!toCache.hasRecorded || toCache.recordedEpoch != toEpoch || toCache.recordedRevision != toCache.dirtyRevision))
+                        },
+                        onTransitionCompleted = { _, _ -> },
+                    )
                 }
                 val readerFullyOpaqueState = remember {
                     derivedStateOf {
@@ -1623,19 +1969,24 @@ private fun SQuartorRootApp(
                 val readerFullyOpaque by readerFullyOpaqueState
                 val isHomeWaterfallActive by remember {
                     derivedStateOf {
-                        selectedTab == 0 &&
+                        selectedTabState.intValue == 0 &&
                             !showStatsDetail &&
                             !showImportPage &&
                             !readerFullyOpaque &&
                             retainedReaderBookId == null
                     }
                 }
-                val hideDock = showStatsDetail ||
-                    showImportPage ||
-                    activeReaderBookId != null ||
-                    retainedReaderBookId != null ||
-                    (selectedTab == 1 && (shelfSeriesSheetOpen || shelfSeriesSheetRendered)) ||
-                    (selectedTab == 3 && settingsSubPageOpen)
+                val hideDockState = remember {
+                    derivedStateOf {
+                        showStatsDetail ||
+                            showImportPage ||
+                            activeReaderBookId != null ||
+                            retainedReaderBookId != null ||
+                            (selectedTabState.intValue == 1 && (shelfSeriesSheetOpen || shelfSeriesSheetRendered)) ||
+                            (selectedTabState.intValue == 3 && settingsSubPageOpen)
+                    }
+                }
+                val hideDock by hideDockState
                 var dockOffscreenSettled by remember { mutableStateOf(hideDock) }
                 val wantImmersiveStatusBars by remember {
                     derivedStateOf {
@@ -1644,10 +1995,14 @@ private fun SQuartorRootApp(
                             readerContentReveal.value >= 0.99f
                     }
                 }
-                val isUiSettledForStatusBarRestore = activeReaderBookId == null &&
-                    retainedReaderBookId == null &&
-                    !(selectedTab == 1 && (shelfSeriesSheetOpen || shelfSeriesSheetRendered)) &&
-                    !hideDock
+                val isUiSettledForStatusBarRestore by remember {
+                    derivedStateOf {
+                        activeReaderBookId == null &&
+                            retainedReaderBookId == null &&
+                            !(selectedTabState.intValue == 1 && (shelfSeriesSheetOpen || shelfSeriesSheetRendered)) &&
+                            !hideDockState.value
+                    }
+                }
                 var didHideStatusBars by remember(view) { mutableStateOf(false) }
                 LaunchedEffect(view, wantImmersiveStatusBars, isUiSettledForStatusBarRestore) {
                     val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
@@ -1674,67 +2029,324 @@ private fun SQuartorRootApp(
                         }
                     }
                 }
-                val isTabPagerScrolling by remember(pagerState) {
-                    derivedStateOf {
-                        pagerState.isScrollInProgress ||
-                            pagerState.currentPage != pagerState.targetPage ||
-                            kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.001f
+                // Refresh Home/Tab0 waterfall flow continuously while settled at idle, pausing automatically during transitions.
+                LaunchedEffect(homeCoverBurstGen) {
+                    if (homeCoverBurstGen <= 0) return@LaunchedEffect
+                    if (isTabPagerTransitioningState.value) return@LaunchedEffect
+                    for (t in listOf(0, 1, 2)) {
+                        val cache = tabLayerCaches[t]
+                        if (cache.bitmap != null || cache.hasRecorded) {
+                            cache.dirtyRevision++
+                            cache.bitmap = null
+                        }
+                    }
+                    stageVisualInteractionTickState.intValue++
+                }
+                LaunchedEffect(shelfCoverBurstGen) {
+                    if (shelfCoverBurstGen <= 0) return@LaunchedEffect
+                    if (isTabPagerTransitioningState.value) return@LaunchedEffect
+                    val shelfCache = tabLayerCaches[1]
+                    if (shelfCache.bitmap != null || shelfCache.hasRecorded) {
+                        shelfCache.dirtyRevision++
+                        shelfCache.bitmap = null
+                    }
+                    if (settledDisplayTabState.intValue == 1) {
+                        stageVisualInteractionTickState.intValue++
                     }
                 }
-                // Tab 切换或 HorizontalPager 滑动期间必须切换到全屏 rootBackdrop：
-                // 单页 Tab Backdrop 仅覆盖自身滑动区域，滑出区域外在图层中为 (0,0,0,0)，
-                // Vitro AGSL 仅采样 .rgb，会导致 Dock 玻璃在切页瞬间/滑动过程中扫过黑色阴影。
-                val isTabPagerTransitioning = pagerState.currentPage != selectedTab ||
-                    pagerState.targetPage != selectedTab ||
-                    isTabPagerScrolling
-                var prewarmOffscreenTabs by remember { mutableStateOf(false) }
-                val prewarmOffscreenTabsState = rememberUpdatedState(prewarmOffscreenTabs)
                 val hasLoadedBooks = displayTabBooks.isNotEmpty()
-                var didPrewarmWithBooks by remember { mutableStateOf(false) }
-                LaunchedEffect(hasLoadedBooks) {
-                    if (didPrewarmWithBooks) return@LaunchedEffect
-                    // Wait for Tab 0 first frames to commit cleanly, then silently pre-warm offscreen
-                    // tabs (Shelf/Stats/Settings) once books are ready so the very first tab switch
-                    // after cold start hits warm book grids, stats charts, RenderNodes, and JIT code.
-                    withFrameNanos { }
-                    withFrameNanos { }
-                    delay(if (hasLoadedBooks) 160L else 420L)
-                    if (activeReaderBookId == null && !showStatsDetail && !showImportPage) {
-                        prewarmOffscreenTabs = true
-                        withFrameNanos { }
-                        withFrameNanos { }
-                        prewarmOffscreenTabs = false
+                val hasCoverPaths = remember(displayTabBooks) { displayTabBooks.any { !it.coverPath.isNullOrBlank() } }
+                val readyForInitialPrewarm = !isBooksLoading && (!hasCoverPaths || homeCoverBurstGen > 0)
+                LaunchedEffect(readyForInitialPrewarm, ambientHeroBook?.id, glassReadingStyle, palette) {
+                    if (isRobolectric || !readyForInitialPrewarm || activeReaderBookId != null) return@LaunchedEffect
+                    val hero = ambientHeroBook ?: return@LaunchedEffect
+                    delay(1100L)
+                    if (isThemeRevealing || isTabPagerTransitioningState.value || activeReaderBookId != null) return@LaunchedEffect
+                    val chCount = hero.chapters.size.coerceAtLeast(1)
+                    val chIdx = hero.currentChapterIndex.coerceIn(0, chCount - 1)
+                    val usesCoverTheme = style.customThemeColorValue == null &&
+                        style.appTheme == AppThemeId.wallpaper &&
+                        style.ambientGlowSource == AmbientGlowSource.bookCover
+                    if (usesCoverTheme && !hero.coverPath.isNullOrBlank() && CoverAssetCache.getExtractedCoverColor(hero) == null) {
+                        CoverAssetCache.ensureLoaded(hero)
                     }
-                    if (hasLoadedBooks) {
-                        didPrewarmWithBooks = true
+                    val effectiveReaderPalette = if (usesCoverTheme) {
+                        val bookSeed = CoverAssetCache.getExtractedCoverColor(hero)
+                            ?: dynamicSeed
+                            ?: AppThemeId.wallpaper.seedColor
+                        style.resolvePalette(isLight = isLight, dynamicSeedColor = bookSeed)
+                    } else {
+                        palette
+                    }
+                    val (screenW, screenH) = resolveRootSizePx()
+                    val metrics = computeReaderPaginationMetrics(
+                        bookId = hero.id,
+                        style = style,
+                        palette = effectiveReaderPalette,
+                        screenWidthPx = screenW.roundToInt(),
+                        screenHeightPx = screenH.roundToInt(),
+                        density = rootDensity.density,
+                        safeTopDp = preloadSafeTopDp,
+                        safeBottomDp = preloadSafeBottomDp,
+                    )
+                    if (ReaderPreloadCache.getPages(hero.id, chIdx, "${metrics.signature}#0") != null) return@LaunchedEffect
+                    val blocks = ReaderPreloadCache.getBlocks(hero.id, chIdx)
+                        ?: withContext(Dispatchers.IO) {
+                            readBookChapterBlocksSync(hero, chIdx)
+                        }.also {
+                            ReaderPreloadCache.putBlocks(hero.id, chIdx, it)
+                        }
+                    if (activeReaderBookId != null || isThemeRevealing || isTabPagerTransitioningState.value) return@LaunchedEffect
+                    val chTitle = hero.chapters.getOrNull(chIdx)?.title ?: hero.title
+                    val pages = withContext(Dispatchers.Default) {
+                        NativeStaticLayoutPager.paginateChapter(
+                            context = context,
+                            chapterIndex = chIdx,
+                            chapterTitle = chTitle,
+                            blocks = blocks,
+                            style = style,
+                            contentWidthPx = metrics.contentWidthPx,
+                            contentHeightPx = metrics.contentHeightPx,
+                            density = rootDensity.density,
+                            textColorArgb = metrics.textArgb,
+                        )
+                    }
+                    ReaderPreloadCache.putPages(hero.id, chIdx, "${metrics.signature}#0", pages)
+                }
+                var lastPrewarmedIsLight by remember { mutableStateOf(isLight) }
+                LaunchedEffect(isLight) {
+                    for (t in 0..3) {
+                        pageLayers[t].compositingStrategy = LayerCompositingStrategy.Auto
+                        tabLayerCaches[t].dirtyRevision++
+                        tabLayerCaches[t].bitmap = null
                     }
                 }
-                val dockOffscreenHidden = hideDock && dockOffscreenSettled
-                val dockOffscreenHiddenState = rememberUpdatedState(dockOffscreenHidden)
-                // Keep ONE persistent rootBackdrop & Dock backdrop across all 4 tabs and transitions
-                // so Dock glass never detaches/rebuilds drawBackdrops or triggers root layer churn.
-                val needRootBackdrop = !isPowerSave && !readerFullyOpaque
+                LaunchedEffect(readyForInitialPrewarm, hasLoadedBooks, homeCoverBurstGen, shelfCoverBurstGen, isLight) {
+                    if (!readyForInitialPrewarm) return@LaunchedEffect
+                    // Prewarm background tab GPU RenderNodes (pageLayers) asynchronously without blocking
+                    // UI thread with multi-tab toImageBitmap() GPU->CPU pixel readbacks.
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    if (lastPrewarmedIsLight != isLight) {
+                        snapshotFlow { !isThemeRevealing && !isTabPagerTransitioningState.value }.first { it }
+                        delay(950L)
+                        lastPrewarmedIsLight = isLight
+                    } else {
+                        delay(if (homeCoverBurstGen <= 1) 60L else 120L)
+                        if (isThemeRevealing) {
+                            snapshotFlow { !isThemeRevealing }.first { it }
+                            delay(240L)
+                        }
+                    }
+                    if (activeReaderBookId == null && !showStatsDetail && !showImportPage && !isTabPagerTransitioningState.value && !isThemeRevealing) {
+                        for (t in listOf(1, 2, 3)) {
+                            if (isTabPagerTransitioningState.value || overlayCoveringRootState.value || isThemeRevealing) break
+                            if (selectedTabState.intValue == t) continue
+                            val cache = tabLayerCaches[t]
+                            val epoch = tabEpochProviderRef[0](t)
+                            if (cache.hasRecorded &&
+                                cache.recordedEpoch == epoch &&
+                                cache.recordedRevision == cache.dirtyRevision
+                            ) {
+                                continue
+                            }
+                            prewarmTabTargetState.intValue = t
+                            prewarmPassState.intValue = 0
+                            withFrameNanos { }
+                            prewarmPassState.intValue = 1
+                            withFrameNanos { }
+                            prewarmTabTargetState.intValue = -1
+                            delay(24L)
+                        }
+                    }
+                }
+                LaunchedEffect(selectedTabState) {
+                    snapshotFlow {
+                        val tab = settledDisplayTabState.intValue
+                        Triple(
+                            tab,
+                            stageVisualInteractionTickState.intValue,
+                            isTabPagerTransitioningState.value ||
+                                overlayCoveringRootState.value ||
+                                isThemeRevealing ||
+                                showAddBookMenu ||
+                                addPopoverPresenting ||
+                                isTabInternalTransitionRunning(tab) ||
+                                (tab == 0 && isRecentRowInteractingState.value),
+                        )
+                    }.collectLatest { (tab, _, blocked) ->
+                        if (blocked || tab !in 1..3) return@collectLatest
+                        val cache = tabLayerCaches[tab]
+                        if (cache.hasRecorded &&
+                            cache.recordedRevision == cache.dirtyRevision &&
+                            cache.recordedEpoch == tabEpochProviderRef[0](tab)
+                        ) return@collectLatest
+                        delay(450L)
+                        if (isTabPagerTransitioningState.value ||
+                            overlayCoveringRootState.value ||
+                            isThemeRevealing ||
+                            showAddBookMenu ||
+                            addPopoverPresenting ||
+                            isTabInternalTransitionRunning(tab) ||
+                            (tab == 0 && isRecentRowInteractingState.value)
+                        ) return@collectLatest
+                        if (settledDisplayTabState.intValue != tab) return@collectLatest
+                        val curEpoch = tabEpochProviderRef[0](tab)
+                        if (!cache.hasRecorded ||
+                            cache.recordedRevision != cache.dirtyRevision ||
+                            cache.recordedEpoch != curEpoch
+                        ) {
+                            captureSnapshotTabTargetState.intValue = tab
+                            withFrameNanos { }
+                            captureSnapshotTabTargetState.intValue = -1
+                        }
+                    }
+                }
+                LaunchedEffect(selectedTabState, tabTransitionCoordinator) {
+                    snapshotFlow {
+                        Triple(
+                            settledDisplayTabState.intValue,
+                            isTabPagerTransitioningState.value,
+                            isThemeRevealing,
+                        )
+                    }.collectLatest { (settled, transitioning, revealing) ->
+                        if (settled == 0 || transitioning || revealing) return@collectLatest
+                        val cache = tabLayerCaches[0]
+                        val curEpoch = tabEpochProviderRef[0](0)
+                        if (!cache.hasRecorded ||
+                            cache.recordedSize == IntSize.Zero ||
+                            cache.recordedEpoch != curEpoch ||
+                            cache.recordedRevision != cache.dirtyRevision
+                        ) return@collectLatest
+                        val validBitmap = cache.bitmap != null &&
+                            cache.bitmapSize == cache.recordedSize &&
+                            cache.bitmapEpoch == curEpoch &&
+                            cache.bitmapRevision == cache.dirtyRevision
+                        if (validBitmap) return@collectLatest
+                        val targetRev = cache.dirtyRevision
+                        val targetSize = cache.recordedSize
+                        // Wait past Dock's ~240ms landing tail so GPU readback never competes with Tab 1..3 settling.
+                        delay(260L)
+                        if (isTabPagerTransitioningState.value ||
+                            isThemeRevealing ||
+                            settledDisplayTabState.intValue == 0 ||
+                            tabLayerCaches[0].dirtyRevision != targetRev ||
+                            tabEpochProviderRef[0](0) != curEpoch
+                        ) return@collectLatest
+                        val captured = runCatching { pageLayers[0].toImageBitmap() }.getOrNull() ?: return@collectLatest
+                        if (captured.width <= 0 || captured.height <= 0) return@collectLatest
+                        captured.asAndroidBitmap().prepareToDraw()
+                        if (!isThemeRevealing &&
+                            tabLayerCaches[0].dirtyRevision == targetRev &&
+                            tabEpochProviderRef[0](0) == curEpoch
+                        ) {
+                            cache.bitmap = captured
+                            cache.bitmapSize = targetSize
+                            cache.bitmapEpoch = curEpoch
+                            cache.bitmapRevision = targetRev
+                        }
+                        if (settledDisplayTabState.intValue != 0 &&
+                            !isTabPagerTransitioningState.value &&
+                            pageLayers[0].compositingStrategy != LayerCompositingStrategy.Auto
+                        ) {
+                            pageLayers[0].compositingStrategy = LayerCompositingStrategy.Auto
+                        }
+                    }
+                }
+                // Keep bottom corner ambient glow visible continuously even when Dock slides off for
+                // Series list or modals; only skip rendering when full-screen opaque Reader covers root.
+                val dockOffscreenHiddenState = remember { mutableStateOf(false) }
+                // Keep ONE persistent rootBackdrop & Dock backdrop across all 4 tabs and Reader transitions
+                // so Dock glass never detaches/rebuilds drawBackdrops or triggers shader churn on Hero close.
+                val needRootBackdrop = !isPowerSave
                 val requireTabDockBackdrop = false
-                val activeDockBackdrop = if (isPowerSave || readerFullyOpaque) null else rootBackdrop
+                val activeDockBackdrop = if (isPowerSave) null else rootBackdrop
                 // Suspend Shelf top Chrome glass blur ONLY while opaque Reader completely covers the screen;
-                // Dock never suspends glass blur so it stays permanent translucent Liquid Glass at all times.
+                // Dock keeps glassEffect bound and switches cheaply via suspendGlassBlur.
                 val tab1SuspendChromeBlurState = readerFullyOpaqueState
                 CompositionLocalProvider(
                     LocalDockOffscreenHiddenState provides dockOffscreenHiddenState,
                     LocalRootHandlesBottomAmbient provides true,
                 ) {
+                val heroBgFreezeLayer = rememberGraphicsLayer()
+                val heroBgFreezeState = remember {
+                    object {
+                        var recorded = false
+                        var bookId: String? = null
+                        var isClosing: Boolean = false
+                        var booksIdentity: Int = 0
+                        var isLight: Boolean = false
+                        var stageTick: Int = 0
+                        var shelfTick: Int = 0
+                        var tab: Int = 0
+                        var size: IntSize = IntSize.Zero
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer()
                         .drawWithContent {
-                            if (!readerFullyOpaque) {
-                                drawContent()
+                            if (readerFullyOpaque) {
+                                if (heroBgFreezeState.recorded) {
+                                    heroBgFreezeState.recorded = false
+                                    heroBgFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                                }
+                                return@drawWithContent
                             }
+                            val currentBookId = retainedReaderBookId
+                            val shouldFreezeForHero = currentBookId != null &&
+                                !isThemeRevealing &&
+                                !(launchedFromSeriesSheet && selectedTabState.intValue == 1)
+                            if (shouldFreezeForHero) {
+                                val wPx = size.width.roundToInt()
+                                val hPx = size.height.roundToInt()
+                                if (wPx > 0 && hPx > 0) {
+                                    val sizeInt = IntSize(wPx, hPx)
+                                    val isClosingNow = activeReaderBookId == null
+                                    val booksId = System.identityHashCode(displayTabBooks)
+                                    val curTab = settledDisplayTabState.intValue
+                                    val stageTick = stageVisualInteractionTickState.intValue
+                                    val shelfTick = shelfVisualVersionState.intValue
+                                    val canReuse = heroBgFreezeState.recorded &&
+                                        heroBgFreezeState.bookId == currentBookId &&
+                                        heroBgFreezeState.isClosing == isClosingNow &&
+                                        heroBgFreezeState.booksIdentity == booksId &&
+                                        heroBgFreezeState.isLight == isLight &&
+                                        heroBgFreezeState.stageTick == stageTick &&
+                                        heroBgFreezeState.shelfTick == shelfTick &&
+                                        heroBgFreezeState.tab == curTab &&
+                                        heroBgFreezeState.size == sizeInt
+                                    if (!canReuse) {
+                                        heroBgFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                        heroBgFreezeLayer.record(size = sizeInt) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                        heroBgFreezeState.recorded = true
+                                        heroBgFreezeState.bookId = currentBookId
+                                        heroBgFreezeState.isClosing = isClosingNow
+                                        heroBgFreezeState.booksIdentity = booksId
+                                        heroBgFreezeState.isLight = isLight
+                                        heroBgFreezeState.stageTick = stageTick
+                                        heroBgFreezeState.shelfTick = shelfTick
+                                        heroBgFreezeState.tab = curTab
+                                        heroBgFreezeState.size = sizeInt
+                                    }
+                                    drawLayer(heroBgFreezeLayer)
+                                    return@drawWithContent
+                                }
+                            }
+                            if (heroBgFreezeState.recorded) {
+                                heroBgFreezeState.recorded = false
+                                heroBgFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                            }
+                            drawContent()
                         },
                 ) {
                     IsolatedAmbientGlassContainer(
                         backdrop = if (needRootBackdrop) rootBackdrop else null,
                         paletteBackgroundColor = palette.background,
+                        isolateBottomGlow = false,
                         skipCornerGlowAndIsolation = false,
                         transparentBottomOnPagerTransition = false,
                         renderAmbientBackground = !readerFullyOpaque,
@@ -1748,24 +2360,15 @@ private fun SQuartorRootApp(
                                     palette = palette,
                                     primaryColorProvider = { ambientGlowColorsState.value.first },
                                     flowTimeProvider = { sharedFlowSecondsState.floatValue },
-                                    topLimitFraction = 0.58f,
+                                    topLimitFraction = if (palette.isLight) 0.78f else 0.58f,
                                 )
                             }
                         },
                     ) {
 
-                    // 4-Tab 常驻预热：各 Tab 空闲态均已按需解绑 .glassBackdrop 并冻结离屏页数据快照，防止后台页随最近阅读变化重组/动画
-                val visibleTabMin by remember {
-                    derivedStateOf {
-                        kotlin.math.floor((pagerState.currentPage + pagerState.currentPageOffsetFraction).toDouble()).toInt()
-                    }
-                }
-                val visibleTabMax by remember {
-                    derivedStateOf {
-                        kotlin.math.ceil((pagerState.currentPage + pagerState.currentPageOffsetFraction).toDouble()).toInt()
-                    }
-                }
+                    // 4-Tab 常驻预热：4-Tab 常驻静止坐标系 (0,0)，切页使用双 Tab 硬件位图 / 离线层平滑平移，零 onGloballyPositioned 与零重组
                 val latestBooks by rememberUpdatedState(displayTabBooks)
+                val latestIsBooksLoading by rememberUpdatedState(isBooksLoading)
                 val latestShelves by rememberUpdatedState(shelves)
                 val latestTodaySeconds by rememberUpdatedState(todaySeconds)
                 val latestWeekSeconds by rememberUpdatedState(weekSeconds)
@@ -1785,7 +2388,6 @@ private fun SQuartorRootApp(
                 val latestShowImportPage by rememberUpdatedState(showImportPage)
                 val latestIsHomeWaterfallActive by rememberUpdatedState(isHomeWaterfallActive)
                 val latestRequireTabDockBackdrop by rememberUpdatedState(requireTabDockBackdrop)
-                val latestSelectedTab by rememberUpdatedState(selectedTab)
                 val latestButtonFadeProgress by rememberUpdatedState(buttonFadeProgress)
                 val latestLaunchedFromSeriesSheet by rememberUpdatedState(launchedFromSeriesSheet)
                 val latestRetainedReaderBookId by rememberUpdatedState(retainedReaderBookId)
@@ -1798,111 +2400,191 @@ private fun SQuartorRootApp(
                 val tab0LastData = remember { arrayOfNulls<HomeTabSnapshot>(1) }
                 val tab0RenderState = remember {
                     derivedStateOf {
-                        val active = 0 in visibleTabMin..visibleTabMax ||
-                            latestSelectedTab == 0 ||
-                            pagerState.targetPage == 0
+                        val active = selectedTabState.intValue == 0 ||
+                            activeTransitionToTabState.intValue == 0 ||
+                            prewarmTabTargetState.intValue == 0
                         val prev = tab0LastData[0]
-                        if (!active && prev != null && !prev.isVisible && !prev.isActive) {
+                        val initialBooksArrived = prev != null && prev.books.isEmpty() && latestBooks.isNotEmpty()
+                        if (prev != null && !active && !initialBooksArrived && prev.isBooksLoading == latestIsBooksLoading) {
+                            prev
+                        } else if (
+                            prev != null &&
+                            prev.books === latestBooks &&
+                            prev.isBooksLoading == latestIsBooksLoading &&
+                            prev.todaySeconds == latestTodaySeconds &&
+                            prev.weekSeconds == latestWeekSeconds &&
+                            prev.monthSeconds == latestMonthSeconds &&
+                            prev.weekDailySeconds == latestWeekDailySeconds &&
+                            prev.bookStats === latestStats &&
+                            prev.palette == latestPalette &&
+                            prev.themeRevealButtonProgress == latestButtonFadeProgress
+                        ) {
                             prev
                         } else {
                             HomeTabSnapshot(
-                                books = if (!active && prev != null) prev.books else latestBooks,
-                                todaySeconds = if (!active && prev != null) prev.todaySeconds else latestTodaySeconds,
-                                weekSeconds = if (!active && prev != null) prev.weekSeconds else latestWeekSeconds,
-                                monthSeconds = if (!active && prev != null) prev.monthSeconds else latestMonthSeconds,
-                                weekDailySeconds = if (!active && prev != null) prev.weekDailySeconds else latestWeekDailySeconds,
-                                palette = if (!active && prev != null) prev.palette else latestPalette,
-                                themeRevealButtonProgress = if (!active && prev != null) prev.themeRevealButtonProgress else latestButtonFadeProgress,
-                                isActive = active && latestIsHomeWaterfallActive,
-                                isVisible = active &&
-                                    !latestReaderFullyOpaque &&
-                                    !latestShowStatsDetail &&
-                                    !latestShowImportPage,
+                                books = latestBooks,
+                                isBooksLoading = latestIsBooksLoading,
+                                todaySeconds = latestTodaySeconds,
+                                weekSeconds = latestWeekSeconds,
+                                monthSeconds = latestMonthSeconds,
+                                weekDailySeconds = latestWeekDailySeconds,
+                                bookStats = latestStats,
+                                palette = latestPalette,
+                                themeRevealButtonProgress = latestButtonFadeProgress,
                             ).also { tab0LastData[0] = it }
                         }
+                    }
+                }
+                val tab0IsActiveState = remember {
+                    derivedStateOf {
+                        (selectedTabState.intValue == 0 ||
+                            activeTransitionToTabState.intValue == 0 ||
+                            activeTransitionFromTabState.intValue == 0) &&
+                            latestIsHomeWaterfallActive &&
+                            !isTabPagerTransitioningState.value &&
+                            !isThemeRevealing &&
+                            !showAddBookMenu &&
+                            !addPopoverPresenting &&
+                            !showCreateShelfFromDock
+                    }
+                }
+                val tab0IsVisibleState = remember {
+                    derivedStateOf {
+                        (selectedTabState.intValue == 0 ||
+                            activeTransitionToTabState.intValue == 0 ||
+                            activeTransitionFromTabState.intValue == 0) &&
+                            !latestReaderFullyOpaque &&
+                            !latestShowStatsDetail &&
+                            !latestShowImportPage
                     }
                 }
                 val tab2LastData = remember { arrayOfNulls<StatsTabSnapshot>(1) }
                 val tab2RenderState = remember {
                     derivedStateOf {
-                        val active = 2 in visibleTabMin..visibleTabMax ||
-                            latestSelectedTab == 2 ||
-                            pagerState.targetPage == 2
+                        val active = selectedTabState.intValue == 2 ||
+                            activeTransitionToTabState.intValue == 2 ||
+                            prewarmTabTargetState.intValue == 2
                         val prev = tab2LastData[0]
-                        if (!active && prev != null && !prev.isVisible && !prev.requireDockBackdrop) {
+                        val initialBooksArrived = prev != null && prev.books.isEmpty() && latestBooks.isNotEmpty()
+                        if (prev != null && !active && !initialBooksArrived) {
+                            prev
+                        } else if (
+                            prev != null &&
+                            prev.books === latestBooks &&
+                            prev.dailyTotals === latestDailyTotals &&
+                            prev.bookStats === latestStats &&
+                            prev.palette == latestPalette
+                        ) {
                             prev
                         } else {
                             StatsTabSnapshot(
-                                books = if (!active && prev != null) prev.books else latestBooks,
-                                dailyTotals = if (!active && prev != null) prev.dailyTotals else latestDailyTotals,
-                                bookStats = if (!active && prev != null) prev.bookStats else latestStats,
-                                palette = if (!active && prev != null) prev.palette else latestPalette,
+                                books = latestBooks,
+                                dailyTotals = latestDailyTotals,
+                                bookStats = latestStats,
+                                palette = latestPalette,
                                 requireDockBackdrop = false,
-                                isVisible = active &&
-                                    !latestReaderFullyOpaque &&
-                                    !latestShowStatsDetail &&
-                                    !latestShowImportPage,
                             ).also { tab2LastData[0] = it }
                         }
+                    }
+                }
+                val tab2IsVisibleState = remember {
+                    derivedStateOf {
+                        (selectedTabState.intValue == 2 ||
+                            activeTransitionToTabState.intValue == 2 ||
+                            activeTransitionFromTabState.intValue == 2) &&
+                            !latestReaderFullyOpaque &&
+                            !latestShowStatsDetail &&
+                            !latestShowImportPage
                     }
                 }
                 val tab3LastData = remember { arrayOfNulls<SettingsTabSnapshot>(1) }
                 val tab3RenderState = remember {
                     derivedStateOf {
-                        val active = 3 in visibleTabMin..visibleTabMax ||
-                            latestSelectedTab == 3 ||
-                            pagerState.targetPage == 3
+                        val active = selectedTabState.intValue == 3 ||
+                            activeTransitionToTabState.intValue == 3 ||
+                            prewarmTabTargetState.intValue == 3
                         val prev = tab3LastData[0]
-                        if (!active && prev != null && !prev.isVisible && !prev.requireDockBackdrop) {
+                        if (prev != null && !active) {
+                            prev
+                        } else if (
+                            prev != null &&
+                            prev.style == latestStyle &&
+                            prev.fonts === latestFonts &&
+                            prev.cloudSync == latestCloudSync &&
+                            prev.storageStats == latestStorageStats &&
+                            prev.palette == latestPalette &&
+                            prev.isSyncing == latestIsSyncing &&
+                            prev.syncFeedbackMessage == latestSyncFeedbackMessage &&
+                            prev.themeRevealButtonProgress == latestButtonFadeProgress
+                        ) {
                             prev
                         } else {
                             SettingsTabSnapshot(
-                                style = if (!active && prev != null) prev.style else latestStyle,
-                                fonts = if (!active && prev != null) prev.fonts else latestFonts,
-                                cloudSync = if (!active && prev != null) prev.cloudSync else latestCloudSync,
-                                storageStats = if (!active && prev != null) prev.storageStats else latestStorageStats,
-                                palette = if (!active && prev != null) prev.palette else latestPalette,
-                                isSyncing = if (!active && prev != null) prev.isSyncing else latestIsSyncing,
-                                syncFeedbackMessage = if (!active && prev != null) prev.syncFeedbackMessage else latestSyncFeedbackMessage,
-                                themeRevealButtonProgress = if (!active && prev != null) prev.themeRevealButtonProgress else latestButtonFadeProgress,
+                                style = latestStyle,
+                                fonts = latestFonts,
+                                cloudSync = latestCloudSync,
+                                storageStats = latestStorageStats,
+                                palette = latestPalette,
+                                isSyncing = latestIsSyncing,
+                                syncFeedbackMessage = latestSyncFeedbackMessage,
+                                themeRevealButtonProgress = latestButtonFadeProgress,
                                 requireDockBackdrop = false,
-                                isVisible = active &&
-                                    !latestReaderFullyOpaque &&
-                                    !latestShowStatsDetail &&
-                                    !latestShowImportPage,
                             ).also { tab3LastData[0] = it }
                         }
+                    }
+                }
+                val tab3IsVisibleState = remember {
+                    derivedStateOf {
+                        (selectedTabState.intValue == 3 ||
+                            activeTransitionToTabState.intValue == 3 ||
+                            activeTransitionFromTabState.intValue == 3) &&
+                            !latestReaderFullyOpaque &&
+                            !latestShowStatsDetail &&
+                            !latestShowImportPage
                     }
                 }
                 val tab1LastData = remember { arrayOfNulls<ShelfTabSnapshot>(1) }
                 val tab1RenderState = remember {
                     derivedStateOf {
-                        val active = 1 in visibleTabMin..visibleTabMax ||
-                            latestSelectedTab == 1 ||
-                            pagerState.targetPage == 1
+                        val active = selectedTabState.intValue == 1 ||
+                            activeTransitionToTabState.intValue == 1 ||
+                            prewarmTabTargetState.intValue == 1
                         val prev = tab1LastData[0]
-                        if (!active && prev != null && !prev.isActive) {
+                        val initialBooksArrived = prev != null && prev.books.isEmpty() && latestBooks.isNotEmpty()
+                        if (prev != null && !active && !initialBooksArrived && prev.isBooksLoading == latestIsBooksLoading) {
+                            prev
+                        } else if (
+                            prev != null &&
+                            prev.books === latestBooks &&
+                            prev.isBooksLoading == latestIsBooksLoading &&
+                            prev.shelves === latestShelves &&
+                            prev.palette == latestPalette &&
+                            prev.externalEnterBatchToken == latestShelfEnterBatchToken
+                        ) {
                             prev
                         } else {
                             ShelfTabSnapshot(
-                                books = if (!active && prev != null) prev.books else latestBooks,
-                                shelves = if (!active && prev != null) prev.shelves else latestShelves,
-                                palette = if (!active && prev != null) prev.palette else latestPalette,
-                                externalEnterBatchToken = if (!active && prev != null) prev.externalEnterBatchToken else latestShelfEnterBatchToken,
-                                isActive = active &&
-                                    latestSelectedTab == 1 &&
-                                    !latestShowStatsDetail &&
-                                    !latestShowImportPage,
+                                books = latestBooks,
+                                isBooksLoading = latestIsBooksLoading,
+                                shelves = latestShelves,
+                                palette = latestPalette,
+                                externalEnterBatchToken = latestShelfEnterBatchToken,
                             ).also { tab1LastData[0] = it }
                         }
                     }
                 }
+                val tab1IsActiveState = remember {
+                    derivedStateOf {
+                        selectedTabState.intValue == 1 &&
+                            !latestShowStatsDetail &&
+                            !latestShowImportPage
+                    }
+                }
                 val tab1AccelerateSeriesCloseState = remember {
                     derivedStateOf {
-                        val active = 1 in visibleTabMin..visibleTabMax ||
-                            latestSelectedTab == 1 ||
-                            pagerState.targetPage == 1
-                        active &&
+                        (selectedTabState.intValue == 1 ||
+                            activeTransitionToTabState.intValue == 1 ||
+                            activeTransitionFromTabState.intValue == 1) &&
                             launchedFromSeriesSheet &&
                             retainedReaderBookId != null &&
                             activeReaderBookId == null
@@ -1910,51 +2592,43 @@ private fun SQuartorRootApp(
                 }
                 val tab1IsReaderOverlayActiveState = remember {
                     derivedStateOf {
-                        val active = 1 in visibleTabMin..visibleTabMax ||
-                            latestSelectedTab == 1 ||
-                            pagerState.targetPage == 1
-                        active && retainedReaderBookId != null
+                        (selectedTabState.intValue == 1 ||
+                            activeTransitionToTabState.intValue == 1 ||
+                            activeTransitionFromTabState.intValue == 1) &&
+                            retainedReaderBookId != null
                     }
                 }
                 val tab1IsVisibleState = remember {
                     derivedStateOf {
-                        val active = 1 in visibleTabMin..visibleTabMax ||
-                            latestSelectedTab == 1 ||
-                            pagerState.targetPage == 1
-                        active &&
+                        (selectedTabState.intValue == 1 ||
+                            activeTransitionToTabState.intValue == 1 ||
+                            activeTransitionFromTabState.intValue == 1) &&
                             !latestShowStatsDetail &&
                             !latestShowImportPage
                     }
                 }
                 val tab1RequireDockBackdropState = remember {
                     derivedStateOf {
-                        val active = 1 in visibleTabMin..visibleTabMax ||
-                            latestSelectedTab == 1 ||
-                            pagerState.targetPage == 1
-                        val transitioningNow = pagerState.currentPage != selectedTab ||
-                            pagerState.targetPage != selectedTab ||
-                            isTabPagerScrolling
-                        val needOverlayRootNow = createShelfDockRendered ||
-                            transitioningNow
-                        val needRootNow = !isPowerSave &&
-                            needOverlayRootNow
-                        val requireTabDockNow = !isPowerSave &&
-                            !needRootNow
-                        active && requireTabDockNow && selectedTab == 1
+                        false
                     }
                 }
 
-                var isRecentRowInteracting by remember { mutableStateOf(false) }
-                val isRecentRowInteractingState = rememberUpdatedState(isRecentRowInteracting)
-                val isTabPagerTransitioningState = rememberUpdatedState(isTabPagerTransitioning)
                 val homeTabCallbacks = remember(stableOpenBook, stableToggleBrightness) {
                     HomeTabCallbacks(
                         onOpenBook = stableOpenBook,
-                        onOpenShelf = { selectedTab = 1 },
+                        onOpenShelf = { selectedTabState.intValue = 1 },
                         onOpenStats = {},
                         onToggleBrightness = stableToggleBrightness,
                         onScrolledOverDockChanged = {},
-                        onRecentRowDragLockChanged = { isRecentRowInteracting = it },
+                        onRecentRowDragLockChanged = { isRecentRowInteractingState.value = it },
+                        onVisualStateChanged = {
+                            val cache = tabLayerCaches[0]
+                            cache.dirtyRevision++
+                            cache.bitmap = null
+                            if (settledDisplayTabState.intValue == 0) {
+                                stageVisualInteractionTickState.intValue++
+                            }
+                        },
                     )
                 }
                 val statsTabCallbacks = remember(stableOpenBook) {
@@ -1975,6 +2649,21 @@ private fun SQuartorRootApp(
                         onSyncDownload = viewModel::syncFromCloud,
                         onClearCache = viewModel::clearCache,
                         onSubPageActiveChanged = { settingsSubPageOpen = it },
+                        onVisualStateChanged = {
+                            val cache = tabLayerCaches[3]
+                            cache.dirtyRevision++
+                            cache.bitmap = null
+                            settingsVisualVersionState.intValue++
+                            if (settledDisplayTabState.intValue == 3) {
+                                stageVisualInteractionTickState.intValue++
+                            }
+                        },
+                        onTransitionRunningChanged = { running ->
+                            settingsTransitionRunningState.value = running
+                            if (!running && settledDisplayTabState.intValue == 3) {
+                                stageVisualInteractionTickState.intValue++
+                            }
+                        },
                     )
                 }
                 val shelfTabCallbacks = remember(viewModel, stableOpenBook) {
@@ -1985,6 +2674,7 @@ private fun SQuartorRootApp(
                         onDeleteBooks = viewModel::deleteBooks,
                         onMoveBooksToShelf = viewModel::moveBooksToShelf,
                         onGroupSeries = viewModel::groupBooksAsSeries,
+                        onReorderSeriesBooks = viewModel::reorderSeriesBooks,
                         onRemoveFromSeries = viewModel::removeBookFromSeries,
                         onUpdateBookMeta = { id, title, author ->
                             viewModel.updateBookMeta(id, title, author, null)
@@ -2004,33 +2694,94 @@ private fun SQuartorRootApp(
                         onRegisterBoundsResolver = { resolver -> shelfBookBoundsResolver = resolver },
                         onRegisterClosingAlphaResolver = { resolver -> shelfClosingAlphaResolver = resolver },
                         onRegisterClipBoundsResolver = { resolver -> shelfClipBoundsResolver = resolver },
+                        onVisualStateChanged = {
+                            val cache = tabLayerCaches[1]
+                            cache.dirtyRevision++
+                            cache.bitmap = null
+                            shelfVisualVersionState.intValue++
+                            if (settledDisplayTabState.intValue == 1) {
+                                stageVisualInteractionTickState.intValue++
+                            }
+                        },
+                        onTransitionRunningChanged = { running ->
+                            shelfTransitionRunningState.value = running
+                            if (!running && settledDisplayTabState.intValue == 1) {
+                                stageVisualInteractionTickState.intValue++
+                            }
+                        },
                     )
                 }
+                val latestSelectedTabState = selectedTabState
+                val activeTransitionProgressState = activeTransitionProgress.asState()
                 val shouldDrawTabProvider = remember {
                     { tab: Int ->
                         !readerFullyOpaqueState.value && (
-                            prewarmOffscreenTabsState.value ||
-                                tab == selectedTab ||
-                                tab == pagerState.currentPage ||
-                                tab == pagerState.targetPage ||
-                                tab in visibleTabMin..visibleTabMax
+                            prewarmTabTargetState.intValue == tab ||
+                                captureSnapshotTabTargetState.intValue == tab ||
+                                tab == settledDisplayTabState.intValue ||
+                                tab == activeTransitionFromTabState.intValue ||
+                                tab == activeTransitionToTabState.intValue
                             )
                     }
                 }
+                val tabEpochProvider = remember {
+                    { tab: Int ->
+                        val snapHash = when (tab) {
+                            0 -> System.identityHashCode(tab0RenderState.value)
+                            1 -> System.identityHashCode(tab1RenderState.value)
+                            2 -> System.identityHashCode(tab2RenderState.value)
+                            else -> System.identityHashCode(tab3RenderState.value)
+                        }
+                        when (tab) {
+                            0 -> snapHash * 31 + CoverAssetCache.homeVersionTick
+                            1 -> (snapHash * 31 + CoverAssetCache.versionTick) * 31 + shelfVisualVersionState.intValue
+                            3 -> snapHash * 31 + settingsVisualVersionState.intValue
+                            else -> snapHash * 31 + CoverAssetCache.versionTick
+                        }
+                    }
+                }
+                tabEpochProviderRef[0] = tabEpochProvider
+                val onStageUserInteraction = remember {
+                    { tab: Int ->
+                        if (tab in 0..3 && !isTabPagerTransitioningState.value) {
+                            tabLayerCaches[tab].dirtyRevision++
+                            tabLayerCaches[tab].bitmap = null
+                            stageVisualInteractionTickState.intValue++
+                        }
+                    }
+                }
                 MainTabsPagerHost(
-                    pagerState = pagerState,
-                    isRecentRowInteractingState = isRecentRowInteractingState,
+                    pageLayers = pageLayers,
+                    tabLayerCaches = tabLayerCaches,
+                    latestSelectedTabState = latestSelectedTabState,
+                    settledDisplayTabState = settledDisplayTabState,
+                    prewarmTabTargetState = prewarmTabTargetState,
+                    prewarmPassState = prewarmPassState,
+                    captureSnapshotTabTargetState = captureSnapshotTabTargetState,
                     isTabPagerTransitioningState = isTabPagerTransitioningState,
+                    activeTransitionPreparingState = activeTransitionPreparingState,
+                    activeTransitionSlidingState = activeTransitionSlidingState,
+                    activeTransitionFromTabState = activeTransitionFromTabState,
+                    activeTransitionToTabState = activeTransitionToTabState,
+                    activeTransitionProgressState = activeTransitionProgressState,
                     shouldDrawTabProvider = shouldDrawTabProvider,
+                    tabEpochProvider = tabEpochProvider,
+                    onStageUserInteraction = onStageUserInteraction,
+                    isThemeRevealingState = rememberUpdatedState(isThemeRevealing),
                     tab0RenderState = tab0RenderState,
+                    tab0IsActiveState = tab0IsActiveState,
+                    tab0IsVisibleState = tab0IsVisibleState,
                     tab1RenderState = tab1RenderState,
+                    tab1IsActiveState = tab1IsActiveState,
                     tab1AccelerateSeriesCloseState = tab1AccelerateSeriesCloseState,
                     tab1IsReaderOverlayActiveState = tab1IsReaderOverlayActiveState,
                     tab1IsVisibleState = tab1IsVisibleState,
                     tab1RequireDockBackdropState = tab1RequireDockBackdropState,
                     tab1SuspendChromeBlurState = tab1SuspendChromeBlurState,
                     tab2RenderState = tab2RenderState,
+                    tab2IsVisibleState = tab2IsVisibleState,
                     tab3RenderState = tab3RenderState,
+                    tab3IsVisibleState = tab3IsVisibleState,
                     homeTabCallbacks = homeTabCallbacks,
                     shelfTabCallbacks = shelfTabCallbacks,
                     statsTabCallbacks = statsTabCallbacks,
@@ -2039,6 +2790,32 @@ private fun SQuartorRootApp(
                     shelfTabBackdrop = shelfTabBackdrop,
                     statsTabBackdrop = statsTabBackdrop,
                     settingsTabBackdrop = settingsTabBackdrop,
+                    onTabRecorded = { recordedTab ->
+                        if (recordedTab == 0) {
+                            lastTab0CaptureFlowSecRef[0] = sharedFlowSecondsState.floatValue
+                        }
+                    },
+                )
+
+                // Keep sliding tab transition inside rootBackdrop so Dock continuously refracts
+                // moving cards/covers + GeminiCornerAmbientCanvas without opaque-to-transparent popping.
+                TabTransitionOverlay(
+                    pageLayers = pageLayers,
+                    tabLayerCaches = tabLayerCaches,
+                    isTabPagerTransitioningState = isTabPagerTransitioningState,
+                    activeTransitionPreparingState = activeTransitionPreparingState,
+                    activeTransitionSlidingState = activeTransitionSlidingState,
+                    activeTransitionFromTabState = activeTransitionFromTabState,
+                    activeTransitionToTabState = activeTransitionToTabState,
+                    activeTransitionProgressState = remember(activeTransitionProgress) {
+                        activeTransitionProgress.asState()
+                    },
+                    tabEpochProvider = remember(tabEpochProviderRef) {
+                        { tab -> tabEpochProviderRef[0](tab) }
+                    },
+                    isThemeRevealingState = rememberUpdatedState(isThemeRevealing),
+                    isLightTheme = palette.isLight,
+                    backgroundColor = palette.background,
                 )
                 }
                 }
@@ -2095,7 +2872,7 @@ private fun SQuartorRootApp(
                         onAddShelf = viewModel::addShelf,
                         onGoToShelf = {
                             showImportPage = false
-                            selectedTab = 1
+                            selectedTabState.intValue = 1
                         },
                         onBack = { showImportPage = false },
                     )
@@ -2104,31 +2881,33 @@ private fun SQuartorRootApp(
             // 底部 Vitro 0.1.0 液态玻璃 Dock + 全页面统一的「添加书籍」悬浮弹出菜单
             val navBarBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
             val dockBottom = (navBarBottom.value * 0.65f + 16f).coerceIn(24f, 32f).dp
-            val isShelfBatchDockActive = selectedTab == 1 &&
-                shelfSelectionMode &&
-                !showStatsDetail &&
-                !showImportPage &&
-                activeReaderBookId == null
+            val isShelfBatchDockActive by remember {
+                derivedStateOf {
+                    selectedTabState.intValue == 1 &&
+                        shelfSelectionMode &&
+                        !showStatsDetail &&
+                        !showImportPage &&
+                        activeReaderBookId == null
+                }
+            }
             LaunchedEffect(hideDock, isShelfBatchDockActive) {
                 if (hideDock || isShelfBatchDockActive) {
                     showAddBookMenu = false
                 }
             }
-            val dockContextualAction = remember(addPopoverPresenting) {
+            val dockContextualAction = remember {
                 DockContextualAction(
                     icon = Icons.Rounded.Add,
                     contentDescription = "添加书籍",
                     onClick = { showAddBookMenu = !showAddBookMenu },
                     onAnchorBoundsChanged = { rect -> addDockOrbBounds = rect },
-                    hideOrb = addPopoverPresenting,
+                    hideOrb = false,
+                    hideOrbProvider = { addPopoverPresenting },
                     orbVisibilityProvider = { addOrbVisibility },
                 )
             }
-            FlClashNavigationDock(
-                selectedIndex = selectedTab,
-                palette = palette,
-                hidden = hideDock,
-                onSelected = { next ->
+            val onDockTabSelected = remember(viewModel) {
+                { next: Int ->
                     showStatsDetail = false
                     showImportPage = false
                     showAddBookMenu = false
@@ -2136,11 +2915,58 @@ private fun SQuartorRootApp(
                     shelfSeriesSheetOpen = false
                     shelfSeriesSheetRendered = false
                     settingsSubPageOpen = false
-                    selectedTab = next
+                    selectedTabState.intValue = next
                     if (next == 3) {
                         viewModel.refreshStorageStats()
                     }
-                },
+                }
+            }
+            val latestDockPickBookFiles by rememberUpdatedState(onPickBookFiles)
+            val latestDockPickBookFolder by rememberUpdatedState(onPickBookFolder)
+            val addMenuPopoverItems = remember {
+                listOf(
+                    VitroGlassPopoverItem(
+                        label = "批量选择",
+                        icon = Icons.Rounded.SelectAll,
+                        onClick = {
+                            showStatsDetail = false
+                            showImportPage = false
+                            settingsSubPageOpen = false
+                            shelfSeriesSheetOpen = false
+                            shelfSeriesSheetRendered = false
+                            selectedTabState.intValue = 1
+                            shelfEnterBatchToken++
+                        },
+                    ),
+                    VitroGlassPopoverItem(
+                        label = "选择书籍导入",
+                        icon = Icons.Rounded.LibraryAdd,
+                        subItems = listOf(
+                            VitroGlassPopoverItem(
+                                label = "多选电子书文件",
+                                icon = Icons.Rounded.UploadFile,
+                                onClick = { latestDockPickBookFiles() },
+                            ),
+                            VitroGlassPopoverItem(
+                                label = "扫描导入文件夹",
+                                icon = Icons.Rounded.CreateNewFolder,
+                                onClick = { latestDockPickBookFolder() },
+                            ),
+                        ),
+                    ),
+                    VitroGlassPopoverItem(
+                        label = "新建书架分组",
+                        icon = Icons.Rounded.BookmarkAdd,
+                        onClick = { showCreateShelfFromDock = true },
+                    ),
+                )
+            }
+            FlClashNavigationDock(
+                selectedIndex = 0,
+                selectedIndexState = selectedTabState,
+                palette = palette,
+                hidden = hideDock,
+                onSelected = onDockTabSelected,
                 contextualAction = dockContextualAction,
                 onOffscreenSettledChanged = { dockOffscreenSettled = it },
                 backdrop = activeDockBackdrop,
@@ -2156,10 +2982,17 @@ private fun SQuartorRootApp(
                 importProgress = importProgress,
                 importJustCompleted = importJustCompleted,
                 unmountWhenOffscreen = false,
-                suspendGlassBlur = false,
+                suspendGlassBlur = readerFullyOpaque || (hideDock && dockOffscreenSettled),
+                suspendBackgroundBlur = false,
+                onCenterDestinationCenterXChanged = { cx ->
+                    if (abs(dockCenterIconCenterXPxState.floatValue - cx) > 0.25f) {
+                        dockCenterIconCenterXPxState.floatValue = cx
+                    }
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(start = 6.dp, end = 6.dp, bottom = dockBottom),
+                    .padding(start = 20.dp, end = 20.dp, bottom = dockBottom)
+                    .graphicsLayer(),
             )
 
             // 根级 Vitro Popover 叠加宿主：位于 .glassBackdrop(rootBackdrop) 容器之外，杜绝自引用模糊与文字被 pane 遮盖
@@ -2181,31 +3014,7 @@ private fun SQuartorRootApp(
                 backdrop = activeDockBackdrop,
                 onPresentingChanged = { addPopoverPresenting = it },
                 onOrbVisibilityChanged = { addOrbVisibility = it },
-                items = listOf(
-                    VitroGlassPopoverItem(
-                        label = "批量选择",
-                        icon = Icons.Rounded.SelectAll,
-                        onClick = {
-                            showStatsDetail = false
-                            showImportPage = false
-                            settingsSubPageOpen = false
-                            shelfSeriesSheetOpen = false
-                            shelfSeriesSheetRendered = false
-                            selectedTab = 1
-                            shelfEnterBatchToken++
-                        },
-                    ),
-                    VitroGlassPopoverItem(
-                        label = "扫描导入文件夹",
-                        icon = Icons.Rounded.CreateNewFolder,
-                        onClick = onPickBookFolder,
-                    ),
-                    VitroGlassPopoverItem(
-                        label = "新建书架分组",
-                        icon = Icons.Rounded.BookmarkAdd,
-                        onClick = { showCreateShelfFromDock = true },
-                    ),
-                ),
+                items = addMenuPopoverItems,
             )
 
             if (createShelfDockRendered) {
@@ -2365,7 +3174,7 @@ private fun SQuartorRootApp(
                                                 val trimmed = dockShelfNameInput.trim()
                                                 if (trimmed.isNotEmpty()) {
                                                     viewModel.addShelf(trimmed)
-                                                    selectedTab = 1
+                                                    selectedTabState.intValue = 1
                                                 }
                                                 showCreateShelfFromDock = false
                                             }
@@ -2451,10 +3260,15 @@ private fun SQuartorRootApp(
                     if (currentActiveId != null) {
                         viewModel.closeActiveBook(currentActiveId)
                         activeReaderBookId = null
-                    } else if (launchedFromSeriesSheet && selectedTab == 1 && shelfSeriesSheetOpen) {
+                    } else if (launchedFromSeriesSheet && selectedTabState.intValue == 1 && shelfSeriesSheetOpen) {
                         shelfDismissSeriesRef[0]?.invoke()
                     }
                 }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(),
+                ) {
                 val srcRect = launchSourceRect?.takeIf { it.width >= 8f && it.height >= 8f }?.let { r ->
                     Rect(
                         left = r.left.coerceIn(-screenW * 0.2f, screenW * 0.95f),
@@ -2469,7 +3283,7 @@ private fun SQuartorRootApp(
                     right = screenW * 0.87f,
                     bottom = screenH * 0.87f,
                 )
-                val heroFromShelfTile = selectedTab == 1 && !showStatsDetail && !showImportPage
+                val heroFromShelfTile = selectedTabState.intValue == 1 && !showStatsDetail && !showImportPage
                 val startCornerPx = with(rootDensity) {
                     if (srcRect != null) {
                         if (heroFromShelfTile) {
@@ -2503,15 +3317,52 @@ private fun SQuartorRootApp(
                 val navBarBottomPx = with(rootDensity) {
                     WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding().toPx()
                 }
-                val coverAmbient = remember(readerBook.id, palette) {
-                    CoverAssetCache.getAmbientColor(readerBook, 0, palette)
+                val readerUsesBookCoverTheme = style.customThemeColorValue == null &&
+                    style.appTheme == AppThemeId.wallpaper &&
+                    style.ambientGlowSource == AmbientGlowSource.bookCover
+                val readerCoverVersionTick = if (readerUsesBookCoverTheme) CoverAssetCache.versionTick else 0
+                val readerBookThemeSeed = remember(
+                    readerBook.id,
+                    readerBook.coverPath,
+                    readerCoverVersionTick,
+                    readerUsesBookCoverTheme,
+                    dynamicSeed,
+                ) {
+                    if (!readerUsesBookCoverTheme) {
+                        null
+                    } else {
+                        CoverAssetCache.getExtractedCoverColor(readerBook)
+                            ?: dynamicSeed
+                            ?: AppThemeId.wallpaper.seedColor
+                    }
                 }
-                val readerPaperBg = remember(style.readerBackground, style.autoNightPaper, palette) {
+                val targetReaderThemePalette = remember(
+                    style,
+                    isLight,
+                    readerUsesBookCoverTheme,
+                    readerBookThemeSeed,
+                    palette,
+                ) {
+                    if (!readerUsesBookCoverTheme || readerBookThemeSeed == null) {
+                        palette
+                    } else {
+                        style.resolvePalette(isLight = isLight, dynamicSeedColor = readerBookThemeSeed)
+                    }
+                }
+                val rawCoverAmbient = remember(readerBook.id, readerCoverVersionTick, targetReaderThemePalette) {
+                    CoverAssetCache.getAmbientColor(readerBook, 0, targetReaderThemePalette)
+                }
+                val coverAmbientState = animateColorAsState(
+                    targetValue = rawCoverAmbient,
+                    animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+                    label = "readerCoverAmbientMorph",
+                )
+                val targetReaderPaperBg = remember(style.readerBackground, style.autoNightPaper, targetReaderThemePalette) {
                     if (style.readerBackground == ReaderBackgroundId.theme) {
-                        palette.background
+                        resolveThemeReaderPalette(targetReaderThemePalette).background
                     } else {
                         val base = style.readerPalette
-                        if (style.autoNightPaper && !palette.isLight &&
+                        if (style.autoNightPaper && !targetReaderThemePalette.isLight &&
                             (base.id == ReaderBackgroundId.paper || base.id == ReaderBackgroundId.green)
                         ) {
                             readerPalettes[ReaderBackgroundId.warm]?.background ?: base.background
@@ -2520,6 +3371,11 @@ private fun SQuartorRootApp(
                         }
                     }
                 }
+                val readerPaperBgState = animateColorAsState(
+                    targetValue = targetReaderPaperBg,
+                    animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+                    label = "readerPaperBgMorph",
+                )
 
                 val hasHeroCoverOverlay = srcRect != null && coverThumb != null
                 if (hasHeroCoverOverlay) {
@@ -2541,27 +3397,19 @@ private fun SQuartorRootApp(
                     val fitLeft = (screenW - fitW) * 0.5f
                     val fitTop = topPadPx + (availH - fitH) * 0.5f
                     val showcaseEndCornerPx = with(rootDensity) { 6.dp.toPx() }
-                    val showcaseBaseColor = if (isLight) {
-                        lerpColor(Color(0xFFF2F3F6), coverAmbient, 0.08f)
-                    } else {
-                        Color(0xFF0E1015)
-                    }
                     val glowAlpha = if (isLight) 0.16f else 0.24f
-                    val showcaseGlowBrush = remember(screenW, fitTop, fitW, fitH, coverAmbient, glowAlpha) {
-                        Brush.radialGradient(
-                            0.0f to coverAmbient.copy(alpha = glowAlpha),
-                            0.58f to coverAmbient.copy(alpha = glowAlpha * 0.32f),
-                            1.0f to Color.Transparent,
-                            center = Offset(screenW * 0.5f, fitTop + fitH * 0.5f),
-                            radius = maxOf(fitW, fitH) * 0.95f,
-                        )
+                    val glowCache = remember(screenW, fitTop, fitW, fitH, glowAlpha) {
+                        object {
+                            var lastColor: Color = Color.Unspecified
+                            var brush: Brush? = null
+                        }
                     }
                     val resolveLiveStartRect: () -> Rect = {
                         val closingId = retainedReaderBookId
                         if (
                             activeReaderBookId == null &&
                             closingId != null &&
-                            selectedTab == 1 &&
+                            selectedTabState.intValue == 1 &&
                             !showStatsDetail &&
                             !showImportPage
                         ) {
@@ -2641,8 +3489,28 @@ private fun SQuartorRootApp(
                                     0f
                                 }
                                 if (drawAlpha > 0.002f) {
-                                    drawRect(color = showcaseBaseColor, alpha = drawAlpha)
-                                    drawRect(brush = showcaseGlowBrush, alpha = drawAlpha)
+                                    val ambientNow = coverAmbientState.value
+                                    val baseColor = if (isLight) {
+                                        lerpColor(Color(0xFFF2F3F6), ambientNow, 0.08f)
+                                    } else {
+                                        Color(0xFF0E1015)
+                                    }
+                                    val glowBrush = if (glowCache.brush != null && glowCache.lastColor == ambientNow) {
+                                        glowCache.brush!!
+                                    } else {
+                                        Brush.radialGradient(
+                                            0.0f to ambientNow.copy(alpha = glowAlpha),
+                                            0.58f to ambientNow.copy(alpha = glowAlpha * 0.32f),
+                                            1.0f to Color.Transparent,
+                                            center = Offset(screenW * 0.5f, fitTop + fitH * 0.5f),
+                                            radius = maxOf(fitW, fitH) * 0.95f,
+                                        ).also {
+                                            glowCache.lastColor = ambientNow
+                                            glowCache.brush = it
+                                        }
+                                    }
+                                    drawRect(color = baseColor, alpha = drawAlpha)
+                                    drawRect(brush = glowBrush, alpha = drawAlpha)
                                 }
                             },
                     )
@@ -2659,7 +3527,7 @@ private fun SQuartorRootApp(
                                     0f
                                 }
                                 if (drawAlpha > 0.002f) {
-                                    drawRect(color = readerPaperBg, alpha = drawAlpha)
+                                    drawRect(color = readerPaperBgState.value, alpha = drawAlpha)
                                 }
                             },
                     )
@@ -2724,6 +3592,14 @@ private fun SQuartorRootApp(
                             }
                         }
 
+                        val readerCloseFreezeLayer = rememberGraphicsLayer()
+                        val readerCloseFreezeState = remember {
+                            object {
+                                var recorded = false
+                                var bookId: String? = null
+                                var size: IntSize = IntSize.Zero
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -2733,6 +3609,9 @@ private fun SQuartorRootApp(
                                         readerContentReveal.value > if (hasHeroCoverOverlay) 0.01f else 0.002f
                                     ) {
                                         drawContent()
+                                    } else if (readerCloseFreezeState.recorded) {
+                                        readerCloseFreezeState.recorded = false
+                                        readerCloseFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
                                     }
                                 }
                                 .graphicsLayer {
@@ -2772,12 +3651,43 @@ private fun SQuartorRootApp(
                                         clip = t < 0.998f && hasVisibleReaderContent
                                         alpha = if (hasHeroCoverOverlay) 1f else smoothstep01(revealT)
                                     }
+                                }
+                                .drawWithContent {
+                                    val freezeClose = activeReaderBookId == null &&
+                                        hasHeroCoverOverlay &&
+                                        readerContentReveal.value > 0.01f
+                                    if (freezeClose) {
+                                        val wPx = size.width.roundToInt()
+                                        val hPx = size.height.roundToInt()
+                                        if (wPx > 0 && hPx > 0) {
+                                            val sizeInt = IntSize(wPx, hPx)
+                                            val canReuse = readerCloseFreezeState.recorded &&
+                                                readerCloseFreezeState.bookId == readerBook.id &&
+                                                readerCloseFreezeState.size == sizeInt
+                                            if (!canReuse) {
+                                                readerCloseFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                                readerCloseFreezeLayer.record(size = sizeInt) {
+                                                    this@drawWithContent.drawContent()
+                                                }
+                                                readerCloseFreezeState.recorded = true
+                                                readerCloseFreezeState.bookId = readerBook.id
+                                                readerCloseFreezeState.size = sizeInt
+                                            }
+                                            drawLayer(readerCloseFreezeLayer)
+                                            return@drawWithContent
+                                        }
+                                    }
+                                    if (readerCloseFreezeState.recorded) {
+                                        readerCloseFreezeState.recorded = false
+                                        readerCloseFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                                    }
+                                    drawContent()
                                 },
                         ) {
                             ReaderScreen(
                             book = readerBook,
                             style = style,
-                            palette = palette,
+                            palette = targetReaderThemePalette,
                             loadChapterBlocks = readerLoadChapterBlocks,
                             loadImageBytes = readerLoadImageBytes,
                             onProgressChanged = readerOnProgressChanged,
@@ -2803,7 +3713,7 @@ private fun SQuartorRootApp(
                             } else {
                                 1f
                             }
-                            val stackFadeOut = if (launchedFromSeriesSheet && closingId != null && selectedTab == 1 && !shelfSeriesSheetOpen) {
+                            val stackFadeOut = if (launchedFromSeriesSheet && closingId != null && selectedTabState.intValue == 1 && !shelfSeriesSheetOpen) {
                                 shelfClosingAlphaResolver?.invoke(closingId)?.coerceIn(0f, 1f) ?: 1f
                             } else {
                                 1f
@@ -2820,7 +3730,7 @@ private fun SQuartorRootApp(
                             launchedFromSeriesSheet &&
                             shelfSeriesSheetOpen &&
                             bookIdForClip != null &&
-                            selectedTab == 1 &&
+                            selectedTabState.intValue == 1 &&
                             !showStatsDetail &&
                             !showImportPage &&
                             readerExpand.value < 0.35f
@@ -2960,7 +3870,7 @@ private fun SQuartorRootApp(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(readerPaperBg),
+                                .drawWithContent { drawRect(color = readerPaperBgState.value) },
                         )
                         Box(
                             modifier = Modifier
@@ -3057,9 +3967,113 @@ private fun SQuartorRootApp(
                         }
                     }
                 }
+                }
             }
         }
-    }
+        }
+        // Sibling Circular Reveal Overlay: isolates 260ms revealFraction redraws from rootBackdrop/Vitro tree
+        val cachedRevealBitmapShader = remember(frozenOldRevealAndroidBitmap, isThemeRevealing) {
+            val bmp = frozenOldRevealAndroidBitmap
+            if (isThemeRevealing && bmp != null && !bmp.isRecycled) {
+                android.graphics.BitmapShader(
+                    bmp,
+                    android.graphics.Shader.TileMode.CLAMP,
+                    android.graphics.Shader.TileMode.CLAMP,
+                )
+            } else {
+                null
+            }
+        }
+        val cachedPrewarmShader = remember(prewarmTransparentBitmap) {
+            val bmp = prewarmTransparentBitmap
+            if (bmp != null && !bmp.isRecycled) {
+                android.graphics.BitmapShader(
+                    bmp,
+                    android.graphics.Shader.TileMode.CLAMP,
+                    android.graphics.Shader.TileMode.CLAMP,
+                )
+            } else {
+                null
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(999f)
+                .graphicsLayer()
+                .drawWithContent {
+                    if (runRevealShaderPrewarm &&
+                        !revealShaderPrewarmed &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        revealRuntimeShader != null &&
+                        revealShaderBrush != null &&
+                        cachedPrewarmShader != null
+                    ) {
+                        revealRuntimeShader.setInputShader("image", cachedPrewarmShader)
+                        revealRuntimeShader.setFloatUniform("center", 1f, 1f)
+                        revealRuntimeShader.setFloatUniform("radius", 10f)
+                        revealRuntimeShader.setFloatUniform("feather", 2f)
+                        drawRect(brush = revealShaderBrush, size = Size(2f, 2f))
+                        revealShaderPrewarmed = true
+                    }
+                    val snapshot = frozenOldSnapshotBitmap
+                    val p = revealFraction.coerceIn(0f, 1f)
+                    if (isThemeRevealing && snapshot != null && p < 0.999f) {
+                        val w = size.width
+                        val h = size.height
+                        if (w > 1f && h > 1f) {
+                            val startRadius = 12.dp.toPx()
+                            val maxDx = max(revealOrigin.x, w - revealOrigin.x)
+                            val maxDy = max(revealOrigin.y, h - revealOrigin.y)
+                            val endRadius = (hypot(maxDx, maxDy) / 0.85f).coerceAtLeast(startRadius + 1f)
+                            val currentRadius = startRadius + (endRadius - startRadius) * p
+                            val bmp = frozenOldRevealAndroidBitmap
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                revealRuntimeShader != null &&
+                                revealShaderBrush != null &&
+                                cachedRevealBitmapShader != null &&
+                                bmp != null &&
+                                !bmp.isRecycled
+                            ) {
+                                val bw = bmp.width.coerceAtLeast(1).toFloat()
+                                val bh = bmp.height.coerceAtLeast(1).toFloat()
+                                if (kotlin.math.abs(bw - w) > 0.5f || kotlin.math.abs(bh - h) > 0.5f) {
+                                    revealShaderMatrix.setScale(w / bw, h / bh)
+                                    cachedRevealBitmapShader.setLocalMatrix(revealShaderMatrix)
+                                } else {
+                                    revealShaderMatrix.reset()
+                                    cachedRevealBitmapShader.setLocalMatrix(revealShaderMatrix)
+                                }
+                                revealRuntimeShader.setInputShader("image", cachedRevealBitmapShader)
+                                revealRuntimeShader.setFloatUniform("center", revealOrigin.x, revealOrigin.y)
+                                revealRuntimeShader.setFloatUniform("radius", currentRadius)
+                                revealRuntimeShader.setFloatUniform("feather", (1.5f * density).coerceIn(1.5f, 4f))
+                                drawRect(brush = revealShaderBrush, size = size)
+                            } else {
+                                revealClipPath.reset()
+                                revealClipPath.addOval(
+                                    Rect(
+                                        left = revealOrigin.x - currentRadius,
+                                        top = revealOrigin.y - currentRadius,
+                                        right = revealOrigin.x + currentRadius,
+                                        bottom = revealOrigin.y + currentRadius,
+                                    ),
+                                )
+                                clipPath(revealClipPath, clipOp = ClipOp.Difference) {
+                                    drawImage(
+                                        image = snapshot,
+                                        dstSize = IntSize(
+                                            w.roundToInt().coerceAtLeast(1),
+                                            h.roundToInt().coerceAtLeast(1),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+        )
+        }
     }
     }
 }
@@ -3238,7 +4252,7 @@ private class TabTopFadeBrushCache(val bg: Color) {
         return Brush.verticalGradient(
             0.00f to bg,
             0.84f to bg,
-            1.00f to Color.Transparent,
+            1.00f to bg.copy(alpha = 0f),
             startY = 0f,
             endY = fadeEndY,
         ).also { brush = it }
@@ -3255,6 +4269,7 @@ internal fun AmbientSubpageBackground(
     palette: AppPalette,
     topOnlyWhenPagerTransitioning: Boolean = false,
     isAnimating: Boolean = true,
+    isAnimatingState: State<Boolean>? = null,
     topLimitFraction: Float = 0.58f,
 ) {
     val isLight = palette.isLight
@@ -3265,14 +4280,25 @@ internal fun AmbientSubpageBackground(
     val topFadeCache = remember(palette.background) { TabTopFadeBrushCache(palette.background) }
     val pagerTransitioningState = LocalPagerTransitioningState.current
     val staticPagerTransitioning = LocalPagerTransitioning.current
-    val flowSecondsState = rememberAmbientFlowSeconds(isActive = isAnimating)
+    val rootHandlesBottomAmbient = LocalRootHandlesBottomAmbient.current
+    val delegateTopToRoot = topOnlyWhenPagerTransitioning && rootHandlesBottomAmbient
+    val latestIsAnimating = rememberUpdatedState(isAnimating)
+    val resolvedAnimatingState = remember(isAnimatingState, delegateTopToRoot) {
+        derivedStateOf {
+            !delegateTopToRoot && (isAnimatingState?.value ?: latestIsAnimating.value)
+        }
+    }
+    val flowSecondsState = rememberAmbientFlowSeconds(
+        isActiveState = resolvedAnimatingState,
+        minFrameIntervalNanos = 0L,
+    )
 
     androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
         val isPagerTransitioning = topOnlyWhenPagerTransitioning &&
-            (pagerTransitioningState?.value ?: staticPagerTransitioning)
+            (delegateTopToRoot || (pagerTransitioningState?.value ?: staticPagerTransitioning))
         if (isPagerTransitioning) {
             // Keep top half opaque behind floating headers/chips while letting stationary root glow show seamlessly below
             drawRect(
@@ -3301,23 +4327,23 @@ internal fun AmbientSubpageBackground(
 @Immutable
 private data class HomeTabSnapshot(
     val books: List<BookEntry>,
+    val isBooksLoading: Boolean,
     val todaySeconds: Int,
     val weekSeconds: Int,
     val monthSeconds: Int,
     val weekDailySeconds: List<Int>,
+    val bookStats: Map<String, Map<String, Int>> = emptyMap(),
     val palette: AppPalette,
     val themeRevealButtonProgress: Float,
-    val isActive: Boolean,
-    val isVisible: Boolean,
 )
 
 @Immutable
 private data class ShelfTabSnapshot(
     val books: List<BookEntry>,
+    val isBooksLoading: Boolean,
     val shelves: List<String>,
     val palette: AppPalette,
     val externalEnterBatchToken: Int,
-    val isActive: Boolean,
 )
 
 @Immutable
@@ -3327,7 +4353,6 @@ private data class StatsTabSnapshot(
     val bookStats: Map<String, Map<String, Int>>,
     val palette: AppPalette,
     val requireDockBackdrop: Boolean,
-    val isVisible: Boolean,
 )
 
 @Immutable
@@ -3341,7 +4366,6 @@ private data class SettingsTabSnapshot(
     val syncFeedbackMessage: String?,
     val themeRevealButtonProgress: Float,
     val requireDockBackdrop: Boolean,
-    val isVisible: Boolean,
 )
 
 @Stable
@@ -3352,6 +4376,7 @@ private class HomeTabCallbacks(
     val onToggleBrightness: (Offset) -> Unit,
     val onScrolledOverDockChanged: (Boolean) -> Unit,
     val onRecentRowDragLockChanged: (Boolean) -> Unit,
+    val onVisualStateChanged: () -> Unit,
 )
 
 @Stable
@@ -3372,6 +4397,8 @@ private class SettingsTabCallbacks(
     val onSyncDownload: () -> Unit,
     val onClearCache: () -> Unit,
     val onSubPageActiveChanged: (Boolean) -> Unit,
+    val onVisualStateChanged: () -> Unit,
+    val onTransitionRunningChanged: (Boolean) -> Unit,
 )
 
 @Stable
@@ -3382,6 +4409,7 @@ private class ShelfTabCallbacks(
     val onDeleteBooks: (Set<String>) -> Unit,
     val onMoveBooksToShelf: (Set<String>, String?) -> Unit,
     val onGroupSeries: (Set<String>, String) -> Unit,
+    val onReorderSeriesBooks: (List<String>) -> Unit,
     val onRemoveFromSeries: (String) -> Unit,
     val onUpdateBookMeta: (String, String, String) -> Unit,
     val onAddShelf: (String) -> Unit,
@@ -3395,23 +4423,55 @@ private class ShelfTabCallbacks(
     val onRegisterBoundsResolver: (((String) -> Rect?) -> Unit),
     val onRegisterClosingAlphaResolver: (((String) -> Float) -> Unit),
     val onRegisterClipBoundsResolver: (((String) -> Rect?) -> Unit),
+    val onVisualStateChanged: () -> Unit,
+    val onTransitionRunningChanged: (Boolean) -> Unit,
 )
+
+private class TabPageLayerCache {
+    var hasRecorded: Boolean = false
+    var recordedSize: IntSize = IntSize.Zero
+    var recordedEpoch: Int = -1
+    var bitmap: ImageBitmap? = null
+    var bitmapSize: IntSize = IntSize.Zero
+    var bitmapEpoch: Int = -1
+    var dirtyRevision: Int = 0
+    var recordedRevision: Int = -1
+    var bitmapRevision: Int = -1
+}
 
 @Composable
 private fun MainTabsPagerHost(
-    pagerState: PagerState,
-    isRecentRowInteractingState: State<Boolean>,
+    pageLayers: List<androidx.compose.ui.graphics.layer.GraphicsLayer>,
+    tabLayerCaches: Array<TabPageLayerCache>,
+    latestSelectedTabState: State<Int>,
+    settledDisplayTabState: State<Int>,
+    prewarmTabTargetState: State<Int>,
+    prewarmPassState: State<Int>,
+    captureSnapshotTabTargetState: State<Int>,
     isTabPagerTransitioningState: State<Boolean>,
+    activeTransitionPreparingState: State<Boolean>,
+    activeTransitionSlidingState: State<Boolean>,
+    activeTransitionFromTabState: State<Int>,
+    activeTransitionToTabState: State<Int>,
+    activeTransitionProgressState: State<Float>,
     shouldDrawTabProvider: (Int) -> Boolean,
+    tabEpochProvider: (Int) -> Int,
+    onStageUserInteraction: (Int) -> Unit,
+    isThemeRevealingState: State<Boolean>,
     tab0RenderState: State<HomeTabSnapshot>,
+    tab0IsActiveState: State<Boolean>,
+    tab0IsVisibleState: State<Boolean>,
     tab1RenderState: State<ShelfTabSnapshot>,
+    tab1IsActiveState: State<Boolean>,
     tab1AccelerateSeriesCloseState: State<Boolean>,
     tab1IsReaderOverlayActiveState: State<Boolean>,
     tab1IsVisibleState: State<Boolean>,
     tab1RequireDockBackdropState: State<Boolean>,
     tab1SuspendChromeBlurState: State<Boolean>,
     tab2RenderState: State<StatsTabSnapshot>,
+    tab2IsVisibleState: State<Boolean>,
     tab3RenderState: State<SettingsTabSnapshot>,
+    tab3IsVisibleState: State<Boolean>,
     homeTabCallbacks: HomeTabCallbacks,
     shelfTabCallbacks: ShelfTabCallbacks,
     statsTabCallbacks: StatsTabCallbacks,
@@ -3420,69 +4480,172 @@ private fun MainTabsPagerHost(
     shelfTabBackdrop: GlassBackdrop,
     statsTabBackdrop: GlassBackdrop,
     settingsTabBackdrop: GlassBackdrop,
+    onTabRecorded: (Int) -> Unit = {},
 ) {
-    val allowTabPagerSwipe = false
     val defaultOverscrollFactory = LocalOverscrollFactory.current
-    val lockedPagerNestedScroll = remember { object : NestedScrollConnection {} }
-    val pagerModifier = remember {
+    val stageContainerModifier = remember {
         Modifier
             .fillMaxSize()
             .clipToBounds()
+    }
+    val stageScrollObserver = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (consumed != Offset.Zero) {
+                    onStageUserInteraction(settledDisplayTabState.value)
+                }
+                return Offset.Zero
+            }
+        }
     }
     val pageHostModifier = remember {
         Modifier
             .fillMaxSize()
             .clipToBounds()
-            .graphicsLayer()
     }
-    val userScrollEnabled = allowTabPagerSwipe && !isRecentRowInteractingState.value
     CompositionLocalProvider(
         LocalOverscrollFactory provides null,
         LocalPagerTransitioningState provides isTabPagerTransitioningState,
     ) {
-        HorizontalPager(
-            state = pagerState,
-            beyondViewportPageCount = 3,
-            userScrollEnabled = userScrollEnabled,
-            pageNestedScrollConnection = lockedPagerNestedScroll,
-            key = { it },
-            modifier = pagerModifier,
-        ) { tab ->
-            CompositionLocalProvider(LocalOverscrollFactory provides defaultOverscrollFactory) {
-                Box(
-                    modifier = pageHostModifier
-                        .drawWithContent {
-                            if (shouldDrawTabProvider(tab)) {
-                                drawContent()
+        Box(modifier = stageContainerModifier.nestedScroll(stageScrollObserver)) {
+            for (tab in 0..3) {
+                val pageLayer = pageLayers[tab]
+                val layerCache = tabLayerCaches[tab]
+                CompositionLocalProvider(LocalOverscrollFactory provides defaultOverscrollFactory) {
+                    Box(
+                        modifier = pageHostModifier
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                layout(placeable.width, placeable.height) {
+                                    val activeTab = settledDisplayTabState.value
+                                    placeable.place(0, 0, zIndex = if (tab == activeTab) 1f else 0f)
+                                }
                             }
-                        },
-                ) {
-                    when (tab) {
-                        0 -> Tab0HomeHost(
-                            snapshotState = tab0RenderState,
-                            callbacks = homeTabCallbacks,
-                            sharedBackdrop = homeTabBackdrop,
-                        )
-                        1 -> Tab1ShelfHost(
-                            snapshotState = tab1RenderState,
-                            accelerateSeriesCloseState = tab1AccelerateSeriesCloseState,
-                            isReaderOverlayActiveState = tab1IsReaderOverlayActiveState,
-                            isVisibleState = tab1IsVisibleState,
-                            requireDockBackdropState = tab1RequireDockBackdropState,
-                            suspendChromeBlurState = tab1SuspendChromeBlurState,
-                            callbacks = shelfTabCallbacks,
-                            sharedBackdrop = shelfTabBackdrop,
-                        )
-                        2 -> Tab2StatsHost(
-                            snapshotState = tab2RenderState,
-                            callbacks = statsTabCallbacks,
-                            sharedBackdrop = statsTabBackdrop,
-                        )
-                        3 -> Tab3SettingsHost(
-                            snapshotState = tab3RenderState,
-                            callbacks = settingsTabCallbacks,
-                            sharedBackdrop = settingsTabBackdrop,
-                        )
+                            .semantics {
+                                if (settledDisplayTabState.value != tab) {
+                                    hideFromAccessibility()
+                                }
+                            }
+                            .drawWithContent {
+                                val wPx = size.width.roundToInt()
+                                val hPx = size.height.roundToInt()
+                                if (wPx <= 0 || hPx <= 0) return@drawWithContent
+                                val sizeInt = IntSize(wPx, hPx)
+                                val epoch = tabEpochProvider(tab)
+                                val isThemeReveal = isThemeRevealingState.value
+                                val isTransitioning = isTabPagerTransitioningState.value && !isThemeReveal
+                                val isPrewarming = !isTransitioning &&
+                                    prewarmTabTargetState.value == tab &&
+                                    tab != settledDisplayTabState.value &&
+                                    prewarmPassState.value >= 0
+                                val isCapturingSnapshot = !isTransitioning &&
+                                    captureSnapshotTabTargetState.value == tab &&
+                                    tab == settledDisplayTabState.value
+                                val isSettledActive = !isTransitioning && tab == settledDisplayTabState.value
+
+                                val transitionLayerStrategy = if (tab == 0) {
+                                    LayerCompositingStrategy.Offscreen
+                                } else {
+                                    LayerCompositingStrategy.Auto
+                                }
+                                if (isSettledActive) {
+                                    if (layerCache.recordedEpoch != epoch) {
+                                        layerCache.dirtyRevision++
+                                        layerCache.bitmap = null
+                                    }
+                                    val shouldCaptureLayer = tab != 0 && !isThemeReveal && (
+                                        isCapturingSnapshot ||
+                                            !layerCache.hasRecorded ||
+                                            layerCache.recordedSize != sizeInt
+                                        )
+                                    if (shouldCaptureLayer) {
+                                        pageLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                                        pageLayer.record(size = sizeInt) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                        layerCache.hasRecorded = true
+                                        layerCache.recordedSize = sizeInt
+                                        layerCache.recordedEpoch = epoch
+                                        layerCache.recordedRevision = layerCache.dirtyRevision
+                                        onTabRecorded(tab)
+                                        drawLayer(pageLayer)
+                                    } else {
+                                        if (tab == 0 && pageLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
+                                            pageLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                                        }
+                                        this@drawWithContent.drawContent()
+                                    }
+                                } else if (isPrewarming) {
+                                    pageLayer.compositingStrategy = transitionLayerStrategy
+                                    pageLayer.record(size = sizeInt) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    layerCache.hasRecorded = true
+                                    layerCache.recordedSize = sizeInt
+                                    layerCache.recordedEpoch = epoch
+                                    layerCache.recordedRevision = layerCache.dirtyRevision
+                                    onTabRecorded(tab)
+                                } else if (
+                                    isTransitioning &&
+                                    activeTransitionPreparingState.value &&
+                                    (tab == activeTransitionFromTabState.value || tab == activeTransitionToTabState.value) &&
+                                    shouldDrawTabProvider(tab)
+                                ) {
+                                    val canReuseExisting = layerCache.hasRecorded &&
+                                        layerCache.recordedSize == sizeInt &&
+                                        layerCache.recordedEpoch == epoch &&
+                                        layerCache.recordedRevision == layerCache.dirtyRevision
+                                    if (!canReuseExisting) {
+                                        pageLayer.compositingStrategy = transitionLayerStrategy
+                                        pageLayer.record(size = sizeInt) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                        layerCache.hasRecorded = true
+                                        layerCache.recordedSize = sizeInt
+                                        layerCache.recordedEpoch = epoch
+                                        layerCache.recordedRevision = layerCache.dirtyRevision
+                                        onTabRecorded(tab)
+                                    }
+                                    // TransitionOverlayBox draws the preparing frame cleanly on top.
+                                }
+                            },
+                    ) {
+                        when (tab) {
+                            0 -> Tab0HomeHost(
+                                snapshotState = tab0RenderState,
+                                isActiveState = tab0IsActiveState,
+                                isVisibleState = tab0IsVisibleState,
+                                callbacks = homeTabCallbacks,
+                                sharedBackdrop = homeTabBackdrop,
+                            )
+                            1 -> Tab1ShelfHost(
+                                snapshotState = tab1RenderState,
+                                isActiveState = tab1IsActiveState,
+                                accelerateSeriesCloseState = tab1AccelerateSeriesCloseState,
+                                isReaderOverlayActiveState = tab1IsReaderOverlayActiveState,
+                                isVisibleState = tab1IsVisibleState,
+                                requireDockBackdropState = tab1RequireDockBackdropState,
+                                suspendChromeBlurState = tab1SuspendChromeBlurState,
+                                callbacks = shelfTabCallbacks,
+                                sharedBackdrop = shelfTabBackdrop,
+                            )
+                            2 -> Tab2StatsHost(
+                                snapshotState = tab2RenderState,
+                                isVisibleState = tab2IsVisibleState,
+                                callbacks = statsTabCallbacks,
+                                sharedBackdrop = statsTabBackdrop,
+                            )
+                            3 -> Tab3SettingsHost(
+                                snapshotState = tab3RenderState,
+                                isVisibleState = tab3IsVisibleState,
+                                callbacks = settingsTabCallbacks,
+                                sharedBackdrop = settingsTabBackdrop,
+                            )
+                        }
                     }
                 }
             }
@@ -3491,8 +4654,145 @@ private fun MainTabsPagerHost(
 }
 
 @Composable
+private fun TabTransitionOverlay(
+    pageLayers: List<androidx.compose.ui.graphics.layer.GraphicsLayer>,
+    tabLayerCaches: Array<TabPageLayerCache>,
+    isTabPagerTransitioningState: State<Boolean>,
+    activeTransitionPreparingState: State<Boolean>,
+    activeTransitionSlidingState: State<Boolean>,
+    activeTransitionFromTabState: State<Int>,
+    activeTransitionToTabState: State<Int>,
+    activeTransitionProgressState: State<Float>,
+    tabEpochProvider: (Int) -> Int,
+    isThemeRevealingState: State<Boolean>,
+    isLightTheme: Boolean,
+    backgroundColor: Color,
+) {
+    val cachedBrushHeightRef = remember { floatArrayOf(-1f) }
+    val cachedTabFadeBrush = remember(backgroundColor, isLightTheme) { arrayOfNulls<Brush>(1) }
+
+    fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFrozenTab(tab: Int) {
+        if (tab !in 0..3) return
+        val wPx = size.width.roundToInt()
+        val hPx = size.height.roundToInt()
+        if (wPx <= 0 || hPx <= 0) return
+        val sizeInt = IntSize(wPx, hPx)
+        if (kotlin.math.abs(size.height - cachedBrushHeightRef[0]) > 0.5f || cachedTabFadeBrush[0] == null) {
+            cachedTabFadeBrush[0] = Brush.verticalGradient(
+                0.00f to backgroundColor,
+                0.47f to backgroundColor,
+                0.56f to backgroundColor.copy(alpha = 0f),
+                startY = 0f,
+                endY = size.height,
+            )
+            cachedBrushHeightRef[0] = size.height
+        }
+        if (tab in 1..3) {
+            cachedTabFadeBrush[0]?.let { fadeBrush ->
+                drawRect(brush = fadeBrush, size = Size(size.width, size.height * 0.56f))
+            }
+        }
+        val cache = tabLayerCaches[tab]
+        val epoch = tabEpochProvider(tab)
+        val bmp = cache.bitmap
+        val useBitmap = bmp != null &&
+            cache.bitmapSize == sizeInt &&
+            cache.bitmapEpoch == epoch &&
+            cache.bitmapRevision == cache.dirtyRevision
+        if (useBitmap) {
+            drawImage(bmp)
+        } else if (cache.hasRecorded && cache.recordedSize == sizeInt) {
+            val layer = pageLayers[tab]
+            layer.compositingStrategy = if (tab == 0) {
+                LayerCompositingStrategy.Offscreen
+            } else {
+                LayerCompositingStrategy.Auto
+            }
+            drawLayer(layer)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Isolate `from` and `to` tab snapshots in independent RenderNodes whose translationX updates
+        // purely inside graphicsLayer without re-recording drawWithContent on intermediate frames.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (isThemeRevealingState.value || !isTabPagerTransitioningState.value) {
+                        alpha = 0f
+                        translationX = 0f
+                        return@graphicsLayer
+                    }
+                    val fromTab = activeTransitionFromTabState.value
+                    val toTab = activeTransitionToTabState.value
+                    if (fromTab !in 0..3 || toTab !in 0..3 || fromTab == toTab) {
+                        alpha = 0f
+                        translationX = 0f
+                        return@graphicsLayer
+                    }
+                    if (activeTransitionPreparingState.value) {
+                        alpha = 1f
+                        translationX = 0f
+                    } else if (activeTransitionSlidingState.value) {
+                        val p = activeTransitionProgressState.value.coerceIn(0f, 1f)
+                        val dir = if (toTab > fromTab) 1f else -1f
+                        alpha = if (p < 0.999f) 1f else 0f
+                        translationX = -dir * size.width * p
+                    } else {
+                        alpha = 0f
+                        translationX = 0f
+                    }
+                }
+                .drawWithContent {
+                    if (isThemeRevealingState.value || !isTabPagerTransitioningState.value) return@drawWithContent
+                    val fromTab = activeTransitionFromTabState.value
+                    val toTab = activeTransitionToTabState.value
+                    if (fromTab !in 0..3 || toTab !in 0..3 || fromTab == toTab) return@drawWithContent
+                    if (activeTransitionPreparingState.value || activeTransitionSlidingState.value) {
+                        drawFrozenTab(fromTab)
+                    }
+                },
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (isThemeRevealingState.value || !isTabPagerTransitioningState.value) {
+                        alpha = 0f
+                        translationX = 0f
+                        return@graphicsLayer
+                    }
+                    val fromTab = activeTransitionFromTabState.value
+                    val toTab = activeTransitionToTabState.value
+                    if (fromTab !in 0..3 || toTab !in 0..3 || fromTab == toTab || !activeTransitionSlidingState.value) {
+                        alpha = 0f
+                        translationX = 0f
+                        return@graphicsLayer
+                    }
+                    val p = activeTransitionProgressState.value.coerceIn(0f, 1f)
+                    val dir = if (toTab > fromTab) 1f else -1f
+                    alpha = 1f
+                    translationX = dir * size.width * (1f - p)
+                }
+                .drawWithContent {
+                    if (isThemeRevealingState.value || !isTabPagerTransitioningState.value) return@drawWithContent
+                    val fromTab = activeTransitionFromTabState.value
+                    val toTab = activeTransitionToTabState.value
+                    if (fromTab !in 0..3 || toTab !in 0..3 || fromTab == toTab) return@drawWithContent
+                    if (activeTransitionSlidingState.value) {
+                        drawFrozenTab(toTab)
+                    }
+                },
+        )
+    }
+}
+
+@Composable
 private fun Tab0HomeHost(
     snapshotState: State<HomeTabSnapshot>,
+    isActiveState: State<Boolean>,
+    isVisibleState: State<Boolean>,
     callbacks: HomeTabCallbacks,
     sharedBackdrop: GlassBackdrop,
 ) {
@@ -3509,17 +4809,21 @@ private fun Tab0HomeHost(
         onOpenStats = callbacks.onOpenStats,
         onToggleBrightness = callbacks.onToggleBrightness,
         themeRevealButtonProgress = snapshot.themeRevealButtonProgress,
-        isActive = snapshot.isActive,
-        isVisible = snapshot.isVisible,
+        isActiveState = isActiveState,
+        isVisibleState = isVisibleState,
         sharedBackdrop = sharedBackdrop,
         onScrolledOverDockChanged = callbacks.onScrolledOverDockChanged,
         onRecentRowDragLockChanged = callbacks.onRecentRowDragLockChanged,
+        onVisualStateChanged = callbacks.onVisualStateChanged,
+        isBooksLoading = snapshot.isBooksLoading,
+        bookStats = snapshot.bookStats,
     )
 }
 
 @Composable
 private fun Tab1ShelfHost(
     snapshotState: State<ShelfTabSnapshot>,
+    isActiveState: State<Boolean>,
     accelerateSeriesCloseState: State<Boolean>,
     isReaderOverlayActiveState: State<Boolean>,
     isVisibleState: State<Boolean>,
@@ -3539,6 +4843,7 @@ private fun Tab1ShelfHost(
         onDeleteBooks = callbacks.onDeleteBooks,
         onMoveBooksToShelf = callbacks.onMoveBooksToShelf,
         onGroupSeries = callbacks.onGroupSeries,
+        onReorderSeriesBooks = callbacks.onReorderSeriesBooks,
         onRemoveFromSeries = callbacks.onRemoveFromSeries,
         onUpdateBookMeta = callbacks.onUpdateBookMeta,
         onAddShelf = callbacks.onAddShelf,
@@ -3553,19 +4858,23 @@ private fun Tab1ShelfHost(
         suspendChromeBlurState = suspendChromeBlurState,
         onRegisterSeriesDismiss = callbacks.onRegisterSeriesDismiss,
         externalEnterBatchToken = snapshot.externalEnterBatchToken,
-        isActive = snapshot.isActive,
+        isActiveState = isActiveState,
         isVisibleState = isVisibleState,
         sharedBackdrop = sharedBackdrop,
         requireDockBackdropState = requireDockBackdropState,
         onRegisterBoundsResolver = callbacks.onRegisterBoundsResolver,
         onRegisterClosingAlphaResolver = callbacks.onRegisterClosingAlphaResolver,
         onRegisterClipBoundsResolver = callbacks.onRegisterClipBoundsResolver,
+        isBooksLoading = snapshot.isBooksLoading,
+        onVisualStateChanged = callbacks.onVisualStateChanged,
+        onTransitionRunningChanged = callbacks.onTransitionRunningChanged,
     )
 }
 
 @Composable
 private fun Tab2StatsHost(
     snapshotState: State<StatsTabSnapshot>,
+    isVisibleState: State<Boolean>,
     callbacks: StatsTabCallbacks,
     sharedBackdrop: GlassBackdrop,
 ) {
@@ -3579,13 +4888,14 @@ private fun Tab2StatsHost(
         onOpenDetail = callbacks.onOpenDetail,
         sharedBackdrop = sharedBackdrop,
         requireDockBackdrop = snapshot.requireDockBackdrop,
-        isVisible = snapshot.isVisible,
+        isVisibleState = isVisibleState,
     )
 }
 
 @Composable
 private fun Tab3SettingsHost(
     snapshotState: State<SettingsTabSnapshot>,
+    isVisibleState: State<Boolean>,
     callbacks: SettingsTabCallbacks,
     sharedBackdrop: GlassBackdrop,
 ) {
@@ -3609,8 +4919,157 @@ private fun Tab3SettingsHost(
         onSyncDownload = callbacks.onSyncDownload,
         onClearCache = callbacks.onClearCache,
         onSubPageActiveChanged = callbacks.onSubPageActiveChanged,
+        onVisualStateChanged = callbacks.onVisualStateChanged,
+        onTransitionRunningChanged = callbacks.onTransitionRunningChanged,
         sharedBackdrop = sharedBackdrop,
         requireDockBackdrop = snapshot.requireDockBackdrop,
-        isVisible = snapshot.isVisible,
+        isVisibleState = isVisibleState,
     )
+}
+
+/**
+ * Atomic coordinator for root tab transitions (`0..3`).
+ * Keeps `TransitionOverlayBox` active through `progress == 1f` until a single
+ * `Snapshot.withMutableSnapshot` transfers ownership to `settledTabState`,
+ * preventing any 1-frame flash of the previous tab on landing or mid-flight interrupts.
+ */
+@Stable
+internal class TabTransitionCoordinator(initialTab: Int) {
+    val fromTabState = mutableIntStateOf(-1)
+    val toTabState = mutableIntStateOf(-1)
+    val preparingState = mutableStateOf(false)
+    val progress = Animatable(1f)
+    val settledTabState = mutableIntStateOf(initialTab)
+
+    val isSlidingState: State<Boolean> = derivedStateOf {
+        !preparingState.value &&
+            fromTabState.intValue in 0..3 &&
+            toTabState.intValue in 0..3 &&
+            fromTabState.intValue != toTabState.intValue
+    }
+
+    val isTransitioningState: State<Boolean> = derivedStateOf {
+        preparingState.value ||
+            (
+                fromTabState.intValue in 0..3 &&
+                    toTabState.intValue in 0..3 &&
+                    fromTabState.intValue != toTabState.intValue
+                )
+    }
+
+    fun disposeTransitionFlags() {
+        Snapshot.withMutableSnapshot {
+            preparingState.value = false
+            fromTabState.intValue = -1
+            toTabState.intValue = -1
+        }
+    }
+
+    suspend fun driveTabSelection(
+        selectedTabState: State<Int>,
+        onBeforeStartTransition: (fromTab: Int, toTab: Int) -> Unit = { _, _ -> },
+        needsPrepareProvider: (fromTab: Int, toTab: Int) -> Boolean = { _, _ -> false },
+        isPrepareStillPending: (fromTab: Int, toTab: Int) -> Boolean = { _, _ -> false },
+        onTransitionCompleted: suspend (fromTab: Int, toTab: Int) -> Unit = { _, _ -> },
+    ) {
+        val slideSpring = spring(
+            dampingRatio = 0.94f,
+            stiffness = 520f,
+            visibilityThreshold = 0.005f,
+        )
+        suspend fun runSlideToCompletion(from: Int, to: Int) {
+            var completed = false
+            try {
+                progress.animateTo(targetValue = 1f, animationSpec = slideSpring)
+                completed = true
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                if (completed) {
+                    Snapshot.withMutableSnapshot {
+                        settledTabState.intValue = to
+                        preparingState.value = false
+                        fromTabState.intValue = -1
+                        toTabState.intValue = -1
+                    }
+                }
+            }
+            if (completed) {
+                onTransitionCompleted(from, to)
+            }
+        }
+
+        snapshotFlow { selectedTabState.value }.collectLatest { targetTab ->
+            val curFrom = fromTabState.intValue
+            val curTo = toTabState.intValue
+            val curProgress = progress.value
+            val isInFlight = curFrom in 0..3 && curTo in 0..3 && curFrom != curTo
+            if (isInFlight) {
+                if (targetTab == curFrom) {
+                    if (preparingState.value) {
+                        Snapshot.withMutableSnapshot {
+                            settledTabState.intValue = curFrom
+                            preparingState.value = false
+                            fromTabState.intValue = -1
+                            toTabState.intValue = -1
+                        }
+                        if (progress.value < 1f) {
+                            progress.snapTo(1f)
+                        }
+                        return@collectLatest
+                    }
+                    // Smooth pixel-continuous interruption: reverse back to curFrom from exact current slide offset
+                    val reversedProgress = (1f - curProgress).coerceIn(0f, 1f)
+                    Snapshot.withMutableSnapshot {
+                        settledTabState.intValue = curTo
+                        fromTabState.intValue = curTo
+                        toTabState.intValue = curFrom
+                        preparingState.value = false
+                    }
+                    progress.snapTo(reversedProgress)
+                    runSlideToCompletion(from = curTo, to = curFrom)
+                    return@collectLatest
+                }
+                if (targetTab == curTo && !preparingState.value) {
+                    runSlideToCompletion(from = curFrom, to = curTo)
+                    return@collectLatest
+                }
+            }
+
+            val fromTab = if (isInFlight) {
+                if (preparingState.value || curProgress < 0.5f) curFrom else curTo
+            } else {
+                settledTabState.intValue
+            }
+            if (fromTab == targetTab) {
+                Snapshot.withMutableSnapshot {
+                    settledTabState.intValue = targetTab
+                    preparingState.value = false
+                    fromTabState.intValue = -1
+                    toTabState.intValue = -1
+                }
+                if (progress.value < 1f) {
+                    progress.snapTo(1f)
+                }
+                return@collectLatest
+            }
+            onBeforeStartTransition(fromTab, targetTab)
+            val needPrepare = needsPrepareProvider(fromTab, targetTab)
+            progress.snapTo(0f)
+            Snapshot.withMutableSnapshot {
+                settledTabState.intValue = fromTab
+                fromTabState.intValue = fromTab
+                toTabState.intValue = targetTab
+                preparingState.value = needPrepare
+            }
+            if (needPrepare) {
+                withFrameNanos { }
+                if (isPrepareStillPending(fromTab, targetTab)) {
+                    withFrameNanos { }
+                }
+                preparingState.value = false
+            }
+            runSlideToCompletion(from = fromTab, to = targetTab)
+        }
+    }
 }

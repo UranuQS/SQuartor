@@ -59,6 +59,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -113,7 +114,6 @@ import androidx.compose.ui.unit.sp
 import com.squartor.reader.AmbientSubpageBackground
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
-import com.squartor.reader.model.GlassClarityMode
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.Ios27GlassVariant
@@ -234,11 +234,11 @@ internal fun ios27GroupedSurfaceColor(
     style: ReadingStyle = LocalReadingStyle.current,
     elevated: Boolean = false,
 ): Color {
-    val opacity = style.glassOpacityLevel.coerceIn(0f, 1f)
-    val baseAlpha = when (style.glassClarityMode) {
-        GlassClarityMode.clear -> if (palette.isLight) 0.44f + opacity * 0.22f else 0.38f + opacity * 0.22f
-        GlassClarityMode.regular -> if (palette.isLight) 0.62f + opacity * 0.22f else 0.54f + opacity * 0.22f
-        GlassClarityMode.tinted -> if (palette.isLight) 0.78f + opacity * 0.16f else 0.72f + opacity * 0.18f
+    val blur = style.glassBlurLevel.coerceIn(0f, 1f)
+    val baseAlpha = if (palette.isLight) {
+        0.44f + blur * 0.42f
+    } else {
+        0.38f + blur * 0.44f
     }
     val resolvedAlpha = (if (elevated) baseAlpha + 0.10f else baseAlpha).coerceIn(0.36f, 0.94f)
     return if (palette.isLight) {
@@ -253,11 +253,11 @@ internal fun ios27SubtleChipColor(
     palette: AppPalette,
     style: ReadingStyle = LocalReadingStyle.current,
 ): Color {
-    val opacity = style.glassOpacityLevel.coerceIn(0f, 1f)
-    val alpha = when (style.glassClarityMode) {
-        GlassClarityMode.clear -> if (palette.isLight) 0.48f + opacity * 0.20f else 0.44f + opacity * 0.20f
-        GlassClarityMode.regular -> if (palette.isLight) 0.64f + opacity * 0.20f else 0.58f + opacity * 0.20f
-        GlassClarityMode.tinted -> if (palette.isLight) 0.80f + opacity * 0.14f else 0.72f + opacity * 0.16f
+    val blur = style.glassBlurLevel.coerceIn(0f, 1f)
+    val alpha = if (palette.isLight) {
+        0.48f + blur * 0.38f
+    } else {
+        0.44f + blur * 0.38f
     }.coerceIn(0.40f, 0.94f)
     return if (palette.isLight) {
         Color.White.copy(alpha = alpha)
@@ -272,11 +272,7 @@ internal fun ios27GroupedEdgeBrush(
     style: ReadingStyle = LocalReadingStyle.current,
 ): Brush {
     val isLight = palette.isLight
-    val clarityBoost = when (style.glassClarityMode) {
-        GlassClarityMode.clear -> 0.04f
-        GlassClarityMode.regular -> 0.02f
-        GlassClarityMode.tinted -> 0f
-    }
+    val clarityBoost = (1f - style.glassBlurLevel.coerceIn(0f, 1f)) * 0.04f
     return remember(isLight, clarityBoost, palette.line) {
         if (isLight) {
             Brush.verticalGradient(
@@ -642,7 +638,12 @@ fun StatsScreen(
     sharedBackdrop: GlassBackdrop? = null,
     @Suppress("UNUSED_PARAMETER") requireDockBackdrop: Boolean = false,
     isVisible: Boolean = true,
+    isVisibleState: State<Boolean>? = null,
 ) {
+    val latestIsVisibleParam = rememberUpdatedState(isVisible)
+    val resolvedIsVisibleState = remember(isVisibleState) {
+        isVisibleState ?: latestIsVisibleParam
+    }
     val isDark = !palette.isLight
     val colors = rememberStatsThemeColors(palette = palette, isDark = isDark)
     val today = remember { LocalDate.now() }
@@ -666,13 +667,12 @@ fun StatsScreen(
             var unreadCount: Int = 0
         }
     }
-    if (isVisible || statsCache.snapshot == null) {
-        if (statsCache.snapshot == null ||
-            statsCache.lastTimeframe != timeframe ||
-            statsCache.lastBooks !== books ||
-            statsCache.lastDailyTotals !== dailyTotals ||
-            statsCache.lastBookStats !== bookStats
-        ) {
+    if (statsCache.snapshot == null ||
+        statsCache.lastTimeframe != timeframe ||
+        statsCache.lastBooks !== books ||
+        statsCache.lastDailyTotals !== dailyTotals ||
+        statsCache.lastBookStats !== bookStats
+    ) {
             val nextSnapshot = buildStatsPeriodSnapshot(
                 timeframe = timeframe,
                 today = today,
@@ -706,7 +706,6 @@ fun StatsScreen(
             statsCache.inProgressCount = nextInProgress
             statsCache.unreadCount = nextUnread
         }
-    }
     val snapshot = statsCache.snapshot!!
     val currentStreakDays = statsCache.currentStreakDays
     val todaySeconds = statsCache.todaySeconds
@@ -753,7 +752,7 @@ fun StatsScreen(
                     AmbientSubpageBackground(
                         palette = palette,
                         topOnlyWhenPagerTransitioning = true,
-                        isAnimating = isVisible,
+                        isAnimatingState = resolvedIsVisibleState,
                     )
                 },
             ) {

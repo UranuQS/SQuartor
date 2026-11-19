@@ -4,6 +4,8 @@ import com.squartor.reader.data.InlineStyleKind
 import com.squartor.reader.data.InlineStyleSpan
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
+import com.squartor.reader.model.ReaderChapter
+import com.squartor.reader.model.resolveWeightedProgressPosition
 import com.squartor.reader.ui.glass.SimpleSpring
 import com.squartor.reader.ui.reader.ComposedPage
 import com.squartor.reader.ui.reader.NativeStaticLayoutPager
@@ -307,5 +309,108 @@ class ReaderTypographyAndShelfTest {
             ),
             0.0001,
         )
+    }
+
+    @Test
+    fun buildShelfBookBlocks_respectsManualSeriesOrderUpdates() {
+        fun vol(id: String, title: String, seriesOrder: Int? = null) = BookEntry(
+            id = id,
+            title = title,
+            author = "白石定規",
+            format = BookFormat.epub,
+            bookDir = "/tmp/$id",
+            sourcePath = "/tmp/$id.epub",
+            importedAtMillis = 1000L,
+            chapters = emptyList(),
+            seriesOrder = seriesOrder,
+        )
+
+        val defaultOrdered = listOf(
+            vol("v2", "魔女之旅 第二卷"),
+            vol("v3", "魔女之旅 第三卷"),
+            vol("v1", "魔女之旅 第一卷"),
+        )
+        val initialBlocks = buildShelfBookBlocks(defaultOrdered)
+        assertEquals(1, initialBlocks.size)
+        assertEquals(listOf("v1", "v2", "v3"), initialBlocks.first().books.map { it.id })
+
+        // Simulates AppViewModel.reorderSeriesBooks(listOf("v3", "v1", "v2")) setting seriesOrder = 0..2
+        val reordered = defaultOrdered.map { entry ->
+            val rank = when (entry.id) {
+                "v3" -> 0
+                "v1" -> 1
+                else -> 2
+            }
+            entry.copy(seriesOrder = rank)
+        }
+        assertEquals(null, refreshShelfBlocksIfStructureUnchanged(defaultOrdered, reordered, initialBlocks))
+
+        val reorderedBlocks = buildShelfBookBlocks(reordered)
+        assertEquals(listOf("v3", "v1", "v2"), reorderedBlocks.first().books.map { it.id })
+    }
+
+    @Test
+    fun readerProgress_weightsByWordCountSoFrontMatterDoesNotInflateFirstChapter() {
+        fun ch(title: String, words: Int?) = ReaderChapter(
+            title = title,
+            href = "$title.xhtml",
+            filePath = "/tmp/$title",
+            wordCount = words,
+        )
+        // Simulates 9-chapter light novel: Cover(0 words), Chapter 1(14000 words), ..., Afterword(2000 words)
+        val chapters = listOf(
+            ch("封面", null),
+            ch("第一章 魔法师之国", 14_000),
+            ch("第二章", 16_000),
+            ch("第三章", 15_000),
+            ch("第四章", 15_000),
+            ch("第五章", 14_000),
+            ch("第六章", 14_000),
+            ch("第七章", 10_000),
+            ch("后记", 2_000),
+        ) // total = 100,000 words
+
+        // Previously turning from Cover (ch 0) onto Chapter 1 page 0 gave 1/9 = 11%!
+        // Weighted by wordCount, ch 1 page 0 is 0% (0.0), not 11%.
+        val atChapter1Start = computeOverallReaderProgress(
+            displayChapterIndex = 1,
+            currentPageIndex = 0,
+            pageCount = 40,
+            chapterCount = chapters.size,
+            chapters = chapters,
+        )
+        assertEquals(0.0, atChapter1Start, 0.0001)
+
+        // Halfway through Chapter 1 (~7,000 / 100,000 = 7%)
+        val atChapter1Mid = computeOverallReaderProgress(
+            displayChapterIndex = 1,
+            currentPageIndex = 20,
+            pageCount = 41,
+            chapterCount = chapters.size,
+            chapters = chapters,
+        )
+        assertEquals(0.07, atChapter1Mid, 0.0001)
+
+        // Last page of last chapter still yields exact 100%
+        assertEquals(
+            1.0,
+            computeOverallReaderProgress(
+                displayChapterIndex = 8,
+                currentPageIndex = 4,
+                pageCount = 5,
+                chapterCount = chapters.size,
+                chapters = chapters,
+            ),
+            0.0001,
+        )
+
+        // Scrub target resolves inversely to Chapter 1 halfway (0.07 -> ch 1, frac 0.5)
+        val (scrubCh, scrubFrac) = resolveWeightedProgressPosition(
+            fraction = 0.07f,
+            chapters = chapters,
+            chapterCountFallback = chapters.size,
+        )
+        assertEquals(1, scrubCh)
+        assertEquals(0.5f, scrubFrac, 0.001f)
     }
 }

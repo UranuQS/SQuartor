@@ -74,17 +74,6 @@ enum class ReadingFlowMode(val label: String) {
     }
 }
 
-enum class GlassClarityMode(val label: String) {
-    clear("通透 Clear"),
-    regular("标准 Regular"),
-    tinted("高对比 Tinted");
-
-    companion object {
-        fun fromName(name: String?): GlassClarityMode =
-            entries.firstOrNull { it.name == name } ?: regular
-    }
-}
-
 enum class AmbientGlowSource(val label: String) {
     bookCover("在读封面取色"),
     appTheme("应用主题色");
@@ -381,8 +370,8 @@ data class ReadingStyle(
     val fontPath: String? = null,
     val appFontName: String? = null,
     val appFontPath: String? = null,
-    val glassClarityMode: GlassClarityMode = GlassClarityMode.regular,
-    val glassOpacityLevel: Float = 0.5f,
+    val glassBlurLevel: Float = 0.5f,
+    val glassDistortionLevel: Float = 0.5f,
     val ambientGlowSource: AmbientGlowSource = AmbientGlowSource.bookCover,
 ) {
     val fontWeight: FontWeight
@@ -456,8 +445,8 @@ data class ReadingStyle(
         put("fontPath", fontPath ?: JSONObject.NULL)
         put("appFontName", appFontName ?: JSONObject.NULL)
         put("appFontPath", appFontPath ?: JSONObject.NULL)
-        put("glassClarityMode", glassClarityMode.name)
-        put("glassOpacityLevel", glassOpacityLevel.toDouble())
+        put("glassBlurLevel", glassBlurLevel.toDouble())
+        put("glassDistortionLevel", glassDistortionLevel.toDouble())
         put("ambientGlowSource", ambientGlowSource.name)
     }
 
@@ -489,12 +478,32 @@ data class ReadingStyle(
             fontPath = obj.optString("fontPath").takeIf { it.isNotEmpty() && !obj.isNull("fontPath") },
             appFontName = obj.optString("appFontName").takeIf { it.isNotEmpty() && !obj.isNull("appFontName") },
             appFontPath = obj.optString("appFontPath").takeIf { it.isNotEmpty() && !obj.isNull("appFontPath") },
-            glassClarityMode = GlassClarityMode.fromName(obj.optString("glassClarityMode")),
-            glassOpacityLevel = obj.optDouble("glassOpacityLevel", 0.5).let {
+            glassBlurLevel = resolveGlassBlurFromJson(obj),
+            glassDistortionLevel = obj.optDouble("glassDistortionLevel", 0.5).let {
                 if (it.isNaN()) 0.5f else it.toFloat().coerceIn(0f, 1f)
             },
             ambientGlowSource = AmbientGlowSource.fromName(obj.optString("ambientGlowSource")),
         )
+
+        private fun resolveGlassBlurFromJson(obj: JSONObject): Float {
+            if (obj.has("glassBlurLevel") && !obj.isNull("glassBlurLevel")) {
+                val raw = obj.optDouble("glassBlurLevel", 0.5)
+                return if (raw.isNaN()) 0.5f else raw.toFloat().coerceIn(0f, 1f)
+            }
+            val hasLegacyMode = obj.has("glassClarityMode") && !obj.isNull("glassClarityMode")
+            val hasLegacyOpacity = obj.has("glassOpacityLevel") && !obj.isNull("glassOpacityLevel")
+            if (!hasLegacyMode && !hasLegacyOpacity) return 0.5f
+            val legacyMode = obj.optString("glassClarityMode")
+            val modeBase = when (legacyMode) {
+                "clear" -> 0.25f
+                "tinted" -> 0.78f
+                else -> 0.50f
+            }
+            val legacyOpacity = obj.optDouble("glassOpacityLevel", 0.5).let {
+                if (it.isNaN()) 0.5f else it.toFloat().coerceIn(0f, 1f)
+            }
+            return (modeBase * 0.6f + legacyOpacity * 0.4f).coerceIn(0f, 1f)
+        }
     }
 }
 

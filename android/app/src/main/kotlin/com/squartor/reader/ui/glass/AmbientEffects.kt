@@ -30,12 +30,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +75,7 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -91,6 +95,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive as coroutineIsActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -99,12 +104,110 @@ import kotlinx.coroutines.yield
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cbrt
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+internal data class OklabColor(val l: Double, val a: Double, val b: Double)
+
+internal object OklabSpace {
+    private const val DEG_TO_RAD = Math.PI / 180.0
+    private const val RAD_TO_DEG = 180.0 / Math.PI
+
+    fun srgbToLinear(c: Double): Double =
+        if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+
+    fun linearToSrgbInt(c: Double): Int {
+        val v = if (c <= 0.0031308) 12.92 * c else 1.055 * max(0.0, c).pow(1.0 / 2.4) - 0.055
+        return (v * 255.0).roundToInt().coerceIn(0, 255)
+    }
+
+    fun rgbToOklab(r8: Int, g8: Int, b8: Int): OklabColor {
+        val r = srgbToLinear(r8 / 255.0)
+        val g = srgbToLinear(g8 / 255.0)
+        val b = srgbToLinear(b8 / 255.0)
+        val l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+        val m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
+        val s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+        val lRoot = cbrt(l)
+        val mRoot = cbrt(m)
+        val sRoot = cbrt(s)
+        return OklabColor(
+            l = 0.2104542553 * lRoot + 0.7936177850 * mRoot - 0.0040720468 * sRoot,
+            a = 1.9779984951 * lRoot - 2.4285922050 * mRoot + 0.4505937099 * sRoot,
+            b = 0.0259040371 * lRoot + 0.7827717662 * mRoot - 0.8086757660 * sRoot,
+        )
+    }
+
+    fun colorToOklch(color: Color): Triple<Double, Double, Double> {
+        val r8 = (color.red * 255f).roundToInt().coerceIn(0, 255)
+        val g8 = (color.green * 255f).roundToInt().coerceIn(0, 255)
+        val b8 = (color.blue * 255f).roundToInt().coerceIn(0, 255)
+        val lab = rgbToOklab(r8, g8, b8)
+        val chroma = hypot(lab.a, lab.b)
+        val hueDeg = ((atan2(lab.b, lab.a) * RAD_TO_DEG) + 360.0) % 360.0
+        return Triple(lab.l, chroma, hueDeg)
+    }
+
+    private fun oklabToLinearRgb(l: Double, a: Double, b: Double): Triple<Double, Double, Double> {
+        val lRoot = l + 0.3963377774 * a + 0.2158037573 * b
+        val mRoot = l - 0.1055613458 * a - 0.0638541728 * b
+        val sRoot = l - 0.0894841775 * a - 1.2914855480 * b
+        val lLin = lRoot * lRoot * lRoot
+        val mLin = mRoot * mRoot * mRoot
+        val sLin = sRoot * sRoot * sRoot
+        return Triple(
+            +4.0767416621 * lLin - 3.3077115913 * mLin + 0.2309699292 * sLin,
+            -1.2684380046 * lLin + 2.6097574011 * mLin - 0.3413193965 * sLin,
+            -0.0041960863 * lLin - 0.7034186147 * mLin + 1.7076147010 * sLin,
+        )
+    }
+
+    fun oklabToColor(l: Double, a: Double, b: Double): Color {
+        val (r, g, bl) = oklabToLinearRgb(l, a, b)
+        return Color(
+            red = linearToSrgbInt(r),
+            green = linearToSrgbInt(g),
+            blue = linearToSrgbInt(bl),
+        )
+    }
+
+    fun oklchToColor(l: Double, c: Double, hueDeg: Double): Color {
+        val rad = hueDeg * DEG_TO_RAD
+        val cosH = cos(rad)
+        val sinH = sin(rad)
+        var lo = 0.0
+        var hi = c.coerceAtLeast(0.0)
+        for (i in 0 until 14) {
+            val mid = (lo + hi) * 0.5
+            val (r, g, bl) = oklabToLinearRgb(l, mid * cosH, mid * sinH)
+            if (r in -0.0005..1.0005 && g in -0.0005..1.0005 && bl in -0.0005..1.0005) {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        return oklabToColor(l, lo * cosH, lo * sinH)
+    }
+
+    /**
+     * 双重条件肤色判别（YCbCr 肤色包络 + OKLCH 暖桃/小麦肤色区间），
+     * 避免误伤高饱和度暖橙/绯红封面主色，同时涵盖冷白皮至小麦肤色。
+     */
+    fun isSkinTone(r8: Int, g8: Int, b8: Int, l: Double, chroma: Double, hueDeg: Double): Boolean {
+        val cb = 128.0 - 0.168736 * r8 - 0.331264 * g8 + 0.5 * b8
+        val cr = 128.0 + 0.5 * r8 - 0.418688 * g8 - 0.081312 * b8
+        val inYCbCrSkin = cb in 77.0..127.0 && cr in 133.0..173.0
+        val inOklchSkin = l in 0.48..0.94 && chroma <= 0.135 && hueDeg in 20.0..68.0
+        return inYCbCrSkin && inOklchSkin
+    }
+}
 
 /**
  * 内存级封面位图、柔焦位图与真实主色调缓存中枢：
@@ -112,7 +215,11 @@ import kotlin.math.sin
  * - 零逐帧 CPU 像素模糊，通过 GPU 原生 Canvas 与多级双线性硬件降采样实现 120Hz/144Hz 零掉帧封面瀑布流渲染。
  */
 object CoverAssetCache {
-    private val thumbCache = LruCache<String, ImageBitmap>(280)
+    private val thumbCache = object : LruCache<String, ImageBitmap>(112 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            maxOf(1, (value.width * value.height * 4) / 1024)
+    }
+    private val thumbIsExtendedByBookId = ConcurrentHashMap<String, Boolean>()
     private val rawCoverBitmapCache = LruCache<String, Bitmap>(60)
     private val waterfallSharpTileCache = LruCache<String, Bitmap>(60)
     private val blurredCache = LruCache<String, ImageBitmap>(60)
@@ -166,14 +273,24 @@ object CoverAssetCache {
     var versionTick by mutableIntStateOf(0)
         private set
 
+    var homeVersionTick by mutableIntStateOf(0)
+        private set
+
     fun getThumb(bookId: String): ImageBitmap? = thumbCache.get(bookId)
+
+    fun hasStartupAssetsReady(book: BookEntry): Boolean {
+        if (book.coverPath.isNullOrBlank()) return true
+        return thumbCache.get(book.id) != null && waterfallSharpTileCache.get(book.id) != null
+    }
 
     fun putThumbIfAbsent(bookId: String, coverPath: String?, imageBitmap: ImageBitmap) {
         if (!coverPath.isNullOrBlank()) {
             cachedCoverPathByBookId.putIfAbsent(bookId, coverPath)
         }
-        if (thumbCache.get(bookId) == null) {
+        val existing = thumbCache.get(bookId)
+        if (existing == null || imageBitmap.width > existing.width) {
             thumbCache.put(bookId, imageBitmap)
+            thumbIsExtendedByBookId[bookId] = imageBitmap.width >= 380
         }
     }
 
@@ -661,7 +778,8 @@ object CoverAssetCache {
         return pair
     }
 
-    private fun colorCacheKey(book: BookEntry): String = "${book.id}|${book.coverPath.orEmpty()}"
+    private const val COLOR_ALGO_VERSION = "v4_oklab_saliency"
+    private fun colorCacheKey(book: BookEntry): String = "${book.id}|${book.coverPath.orEmpty()}|$COLOR_ALGO_VERSION"
 
     fun trimMemory(level: Int) {
         if (level < 15) return
@@ -688,12 +806,13 @@ object CoverAssetCache {
         val prevPath = cachedCoverPathByBookId.put(book.id, path)
         if (prevPath != null && prevPath != path) {
             thumbCache.remove(book.id)
+            thumbIsExtendedByBookId.remove(book.id)
             rawCoverBitmapCache.remove(book.id)
             waterfallSharpTileCache.remove(book.id)
             blurredCache.remove(book.id)
             rawSharpBitmapCache.remove(book.id)
             rawHazeBitmapCache.remove(book.id)
-            val prevKey = "${book.id}|$prevPath"
+            val prevKey = "${book.id}|$prevPath|$COLOR_ALGO_VERSION"
             colorCache.remove(prevKey)
             secondaryColorCache.remove(prevKey)
             triColorCache.remove(prevKey)
@@ -705,28 +824,12 @@ object CoverAssetCache {
         primary: Color?,
         secondary: Color?,
         triad: Triple<Color, Color, Color>?,
+        bumpTick: Boolean = true,
+        includeHomeTick: Boolean = true,
+        forceTick: Boolean = false,
     ) {
-        try {
-            withContext(NonCancellable + Dispatchers.Main.immediate) {
-                var changed = false
-                if (primary != null && reactiveColorCache[colorKey] != primary) {
-                    reactiveColorCache[colorKey] = primary
-                    changed = true
-                }
-                if (secondary != null && reactiveSecondaryColorCache[colorKey] != secondary) {
-                    reactiveSecondaryColorCache[colorKey] = secondary
-                    changed = true
-                }
-                if (triad != null && reactiveTriColorCache[colorKey] != triad) {
-                    reactiveTriColorCache[colorKey] = triad
-                    changed = true
-                }
-                if (changed) {
-                    versionTick++
-                }
-            }
-        } catch (_: Throwable) {
-            var changed = false
+        fun apply(): Boolean {
+            var changed = forceTick
             if (primary != null && reactiveColorCache[colorKey] != primary) {
                 reactiveColorCache[colorKey] = primary
                 changed = true
@@ -739,8 +842,39 @@ object CoverAssetCache {
                 reactiveTriColorCache[colorKey] = triad
                 changed = true
             }
-            if (changed) {
+            return changed
+        }
+        try {
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                if (apply() && bumpTick) {
+                    versionTick++
+                    if (includeHomeTick) {
+                        homeVersionTick++
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            if (apply() && bumpTick) {
                 versionTick++
+                if (includeHomeTick) {
+                    homeVersionTick++
+                }
+            }
+        }
+    }
+
+    private suspend fun bumpVersionTickMain(includeHomeTick: Boolean = true) {
+        try {
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                versionTick++
+                if (includeHomeTick) {
+                    homeVersionTick++
+                }
+            }
+        } catch (_: Throwable) {
+            versionTick++
+            if (includeHomeTick) {
+                homeVersionTick++
             }
         }
     }
@@ -797,11 +931,17 @@ object CoverAssetCache {
         return Triple(palette.primary, palette.primarySoft, palette.accentText)
     }
 
+    private fun isThumbSharp(bookId: String, thumb: ImageBitmap?): Boolean {
+        if (thumb == null) return false
+        return thumbIsExtendedByBookId[bookId] == true || thumb.width >= 380
+    }
+
     private fun isBookCached(book: BookEntry, includeExtendedAssets: Boolean): Boolean {
         val path = book.coverPath ?: return true
         if (cachedCoverPathByBookId[book.id] != path) return false
-        if (thumbCache.get(book.id) == null) return false
+        val existingThumb = thumbCache.get(book.id) ?: return false
         if (!includeExtendedAssets) return true
+        if (!isThumbSharp(book.id, existingThumb)) return false
         val cKey = colorCacheKey(book)
         return waterfallSharpTileCache.get(book.id) != null &&
             colorCache.containsKey(cKey) &&
@@ -811,43 +951,228 @@ object CoverAssetCache {
     }
 
     suspend fun ensureLoaded(book: BookEntry) {
-        loadInternal(book, includeExtendedAssets = true)
+        loadInternal(book, includeExtendedAssets = true, bumpTick = true)
     }
 
     suspend fun preloadBooks(
         books: List<BookEntry>,
         includeExtendedAssets: Boolean = true,
+        coalesceBatchUpdates: Boolean = false,
+        isHomeRelevant: Boolean = true,
     ) {
         if (books.isEmpty()) return
         val uncached = books.filter { !isBookCached(it, includeExtendedAssets) }
         if (uncached.isEmpty()) return
-        val gate = Semaphore(1)
+        val gate = Semaphore(3)
+        val completedCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val pendingTick = java.util.concurrent.atomic.AtomicBoolean(false)
         coroutineScope {
             uncached.map { book ->
                 async(Dispatchers.IO) {
                     currentCoroutineContext().ensureActive()
                     gate.withPermit {
                         currentCoroutineContext().ensureActive()
-                        loadInternal(book, includeExtendedAssets = includeExtendedAssets)
+                        val changed = loadInternal(
+                            book = book,
+                            includeExtendedAssets = includeExtendedAssets,
+                            bumpTick = !coalesceBatchUpdates,
+                            isHomeRelevant = isHomeRelevant,
+                        )
+                        if (coalesceBatchUpdates && changed) {
+                            pendingTick.set(true)
+                            if (completedCount.incrementAndGet() % 6 == 0 && pendingTick.getAndSet(false)) {
+                                bumpVersionTickMain(includeHomeTick = isHomeRelevant)
+                            }
+                        }
                         yield()
                     }
                 }
             }.awaitAll()
         }
+        if (coalesceBatchUpdates && pendingTick.getAndSet(false)) {
+            bumpVersionTickMain(includeHomeTick = isHomeRelevant)
+        }
+    }
+
+    /**
+     * Cold-start Stage 1 fast prewarm:
+     * 1) Hero book gets full extended assets (sharp thumb + waterfall tile + ambient colors)
+     * 2) Visible Recent cards get fast sharp thumbnails (skipping color clustering & tile bakes)
+     * 3) Top waterfall slots get lightweight 224x320 rounded tiles directly into `waterfallSharpTileCache`
+     * so frame 1 displays zero placeholders and zero loading pop-in.
+     */
+    suspend fun preloadStartupStage1(
+        heroBook: BookEntry?,
+        visibleRecentBooks: List<BookEntry>,
+        waterfallBooks: List<BookEntry>,
+    ) {
+        val gate = Semaphore(4)
+        var anyLoaded = false
+        val recentSet = visibleRecentBooks.asSequence().map { it.id }.toSet()
+        val waterfallOnly = waterfallBooks.filter {
+            !it.coverPath.isNullOrBlank() &&
+                it.id != heroBook?.id &&
+                it.id !in recentSet &&
+                waterfallSharpTileCache.get(it.id) == null
+        }
+        coroutineScope {
+            val tasks = buildList {
+                if (heroBook != null && !heroBook.coverPath.isNullOrBlank()) {
+                    add(
+                        async(Dispatchers.IO) {
+                            gate.withPermit {
+                                loadInternal(
+                                    book = heroBook,
+                                    includeExtendedAssets = true,
+                                    bumpTick = false,
+                                    isHomeRelevant = true,
+                                )
+                            }
+                        },
+                    )
+                }
+                visibleRecentBooks.forEach { book ->
+                    if (!book.coverPath.isNullOrBlank() && book.id != heroBook?.id) {
+                        add(
+                            async(Dispatchers.IO) {
+                                gate.withPermit {
+                                    val thumbChanged = loadInternal(
+                                        book = book,
+                                        includeExtendedAssets = false,
+                                        bumpTick = false,
+                                        isHomeRelevant = true,
+                                    )
+                                    val tileChanged = if (waterfallSharpTileCache.get(book.id) == null) {
+                                        loadWaterfallTileOnly(book)
+                                    } else {
+                                        false
+                                    }
+                                    thumbChanged || tileChanged
+                                }
+                            },
+                        )
+                    }
+                }
+                waterfallOnly.forEach { book ->
+                    add(
+                        async(Dispatchers.IO) {
+                            gate.withPermit {
+                                loadWaterfallTileOnly(book)
+                            }
+                        },
+                    )
+                }
+            }
+            if (tasks.isNotEmpty()) {
+                anyLoaded = tasks.awaitAll().any { it }
+            }
+        }
+        if (anyLoaded) {
+            bumpVersionTickMain(includeHomeTick = true)
+        }
+    }
+
+    private suspend fun loadWaterfallTileOnly(book: BookEntry): Boolean {
+        val path = book.coverPath ?: return false
+        invalidateBookCachesIfPathChanged(book)
+        if (cachedCoverPathByBookId[book.id] == path && waterfallSharpTileCache.get(book.id) != null) {
+            return false
+        }
+        val inflightKey = "${colorCacheKey(book)}|wftile"
+        val newDeferred = CompletableDeferred<Boolean>()
+        val existing = inFlightLoads.putIfAbsent(inflightKey, newDeferred)
+        if (existing != null) {
+            return existing.await()
+        }
+        val loaded = withContext(NonCancellable + Dispatchers.IO) {
+            try {
+                if (waterfallSharpTileCache.get(book.id) != null) return@withContext false
+                val file = File(path)
+                if (!file.exists()) return@withContext false
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+                if (opts.outWidth <= 0 || opts.outHeight <= 0) return@withContext false
+                var sampleSize = 1
+                while ((opts.outWidth / (sampleSize * 2)) >= 224 &&
+                    (opts.outHeight / (sampleSize * 2)) >= 320
+                ) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                val bmp = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return@withContext false
+                try {
+                    cachedCoverPathByBookId[book.id] = path
+                    bakeWaterfallSharpTile(book.id, bmp)
+                    true
+                } finally {
+                    if (!bmp.isRecycled) {
+                        bmp.recycle()
+                    }
+                }
+            } catch (_: Throwable) {
+                false
+            } finally {
+                inFlightLoads.remove(inflightKey, newDeferred)
+            }
+        }
+        newDeferred.complete(loaded)
+        return loaded
+    }
+
+    private fun bakeWaterfallSharpTile(bookId: String, bmp: Bitmap) {
+        if (waterfallSharpTileCache.get(bookId) != null) return
+        val tileW = 224
+        val tileH = 320
+        val tileRadius = 20f
+        val sharpTile = Bitmap.createBitmap(tileW, tileH, Bitmap.Config.ARGB_8888)
+        val tc = AndroidCanvas(sharpTile)
+        val maskPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
+        val tileRectF = android.graphics.RectF(0f, 0f, tileW.toFloat(), tileH.toFloat())
+        tc.drawRoundRect(tileRectF, tileRadius, tileRadius, maskPaint)
+        maskPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+        val srcAspect = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
+        val dstAspect = tileW.toFloat() / tileH.toFloat()
+        val srcRect = if (srcAspect > dstAspect) {
+            val cw = (bmp.height * dstAspect).roundToInt()
+            val l = (bmp.width - cw) / 2
+            AndroidRect(l, 0, l + cw, bmp.height)
+        } else {
+            val ch = (bmp.width / dstAspect).roundToInt()
+            val t = (bmp.height - ch) / 2
+            AndroidRect(0, t, bmp.width, t + ch)
+        }
+        tc.drawBitmap(bmp, srcRect, tileRectF, maskPaint)
+        maskPaint.xfermode = null
+        maskPaint.style = AndroidPaint.Style.STROKE
+        maskPaint.strokeWidth = 1.6f
+        maskPaint.color = 0x1A000000
+        tc.drawRoundRect(android.graphics.RectF(0.8f, 0.8f, tileW - 0.8f, tileH - 0.8f), tileRadius - 0.5f, tileRadius - 0.5f, maskPaint)
+        maskPaint.strokeWidth = 1.2f
+        maskPaint.color = 0x26FFFFFF
+        tc.drawRoundRect(android.graphics.RectF(1.8f, 1.8f, tileW - 1.8f, tileH - 1.8f), tileRadius - 1.2f, tileRadius - 1.2f, maskPaint)
+        sharpTile.setHasMipMap(true)
+        waterfallSharpTileCache.put(bookId, sharpTile)
     }
 
     private suspend fun loadInternal(
         book: BookEntry,
         includeExtendedAssets: Boolean = true,
+        bumpTick: Boolean = true,
+        isHomeRelevant: Boolean = true,
     ): Boolean {
         val path = book.coverPath ?: return false
         invalidateBookCachesIfPathChanged(book)
         val cKey = colorCacheKey(book)
-        val hasThumb = cachedCoverPathByBookId[book.id] == path && thumbCache.get(book.id) != null
+        val existingThumb = thumbCache.get(book.id)
+        val hasThumb = cachedCoverPathByBookId[book.id] == path && existingThumb != null
         if (!includeExtendedAssets && hasThumb) {
             return false
         }
-        if (hasThumb &&
+        val hasSharpThumb = hasThumb && isThumbSharp(book.id, existingThumb)
+        if (hasSharpThumb &&
             waterfallSharpTileCache.get(book.id) != null &&
             colorCache.containsKey(cKey) &&
             triColorCache.containsKey(cKey)
@@ -868,7 +1193,8 @@ object CoverAssetCache {
         val loaded = withContext(NonCancellable + Dispatchers.IO) {
             try {
                 val bmp = rawCoverBitmapCache.get(book.id)?.takeIf {
-                    cachedCoverPathByBookId[book.id] == path && !it.isRecycled
+                    cachedCoverPathByBookId[book.id] == path && !it.isRecycled &&
+                        (!includeExtendedAssets || it.width >= 380)
                 } ?: run {
                     val file = File(path)
                     if (!file.exists()) return@withContext false
@@ -876,89 +1202,61 @@ object CoverAssetCache {
                     BitmapFactory.decodeFile(file.absolutePath, opts)
                     if (opts.outWidth <= 0 || opts.outHeight <= 0) return@withContext false
 
-                    val maxW = if (includeExtendedAssets) 540 else 300
-                    val maxH = if (includeExtendedAssets) 800 else 440
+                    val targetW = if (includeExtendedAssets) 520 else 380
+                    val targetH = if (includeExtendedAssets) 760 else 560
                     var sampleSize = 1
-                    while (opts.outWidth / sampleSize > maxW || opts.outHeight / sampleSize > maxH) {
+                    while ((opts.outWidth / (sampleSize * 2)) >= targetW &&
+                        (opts.outHeight / (sampleSize * 2)) >= targetH
+                    ) {
                         sampleSize *= 2
                     }
                     val decodeOpts = BitmapFactory.Options().apply {
                         inSampleSize = sampleSize
-                        inPreferredConfig = if (includeExtendedAssets) {
-                            Bitmap.Config.ARGB_8888
-                        } else {
-                            Bitmap.Config.RGB_565
-                        }
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
                     }
                     BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return@withContext false
                 }
                 cachedCoverPathByBookId[book.id] = path
-                if (thumbCache.get(book.id) == null) {
-                    val thumbBmp = if (bmp.width > 320 || bmp.height > 460 || bmp.config == Bitmap.Config.ARGB_8888) {
+                var storedNewThumb = false
+                val curThumb = thumbCache.get(book.id)
+                val needsUpgradeThumb = curThumb == null || (includeExtendedAssets && !isThumbSharp(book.id, curThumb))
+                if (needsUpgradeThumb) {
+                    val maxThumbW = if (includeExtendedAssets) 440 else 380
+                    val maxThumbH = if (includeExtendedAssets) 640 else 560
+                    val thumbBmp = if (bmp.width > maxThumbW || bmp.height > maxThumbH) {
                         val scale = minOf(
-                            300f / bmp.width.coerceAtLeast(1),
-                            440f / bmp.height.coerceAtLeast(1),
+                            maxThumbW.toFloat() / bmp.width.coerceAtLeast(1),
+                            maxThumbH.toFloat() / bmp.height.coerceAtLeast(1),
                             1f,
                         )
                         val tw = (bmp.width * scale).roundToInt().coerceAtLeast(1)
                         val th = (bmp.height * scale).roundToInt().coerceAtLeast(1)
-                        val scaled = if (tw < bmp.width || th < bmp.height) {
+                        if (tw < bmp.width || th < bmp.height) {
                             Bitmap.createScaledBitmap(bmp, tw, th, true)
                         } else {
                             bmp
                         }
-                        if (scaled.config != Bitmap.Config.RGB_565 && !scaled.hasAlpha()) {
-                            scaled.copy(Bitmap.Config.RGB_565, false)?.also {
-                                if (scaled !== bmp) scaled.recycle()
-                            } ?: scaled
-                        } else {
-                            scaled
-                        }
                     } else {
                         bmp
                     }
-                    thumbCache.put(book.id, thumbBmp.asImageBitmap())
+                    val img = thumbBmp.asImageBitmap()
+                    thumbCache.put(book.id, img)
+                    thumbIsExtendedByBookId[book.id] = includeExtendedAssets || img.width >= 380
+                    storedNewThumb = true
                 }
 
                 if (!includeExtendedAssets) {
-                    return@withContext true
+                    if (storedNewThumb && bumpTick) {
+                        bumpVersionTickMain(includeHomeTick = isHomeRelevant)
+                    }
+                    return@withContext storedNewThumb
                 }
                 rawCoverBitmapCache.put(book.id, bmp)
 
                 // 生成半屏斜向瀑布专用的轻量圆角封面砖块 (224x320) 并预烘焙双层微边框，降低纹理带宽并省去逐帧描边
-                if (waterfallSharpTileCache.get(book.id) == null) {
-                    val tileW = 224
-                    val tileH = 320
-                    val tileRadius = 20f
-                    val sharpTile = Bitmap.createBitmap(tileW, tileH, Bitmap.Config.ARGB_8888)
-                    val tc = AndroidCanvas(sharpTile)
-                    val maskPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
-                    val tileRectF = android.graphics.RectF(0f, 0f, tileW.toFloat(), tileH.toFloat())
-                    tc.drawRoundRect(tileRectF, tileRadius, tileRadius, maskPaint)
-                    maskPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-                    val srcAspect = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
-                    val dstAspect = tileW.toFloat() / tileH.toFloat()
-                    val srcRect = if (srcAspect > dstAspect) {
-                        val cw = (bmp.height * dstAspect).roundToInt()
-                        val l = (bmp.width - cw) / 2
-                        AndroidRect(l, 0, l + cw, bmp.height)
-                    } else {
-                        val ch = (bmp.width / dstAspect).roundToInt()
-                        val t = (bmp.height - ch) / 2
-                        AndroidRect(0, t, bmp.width, t + ch)
-                    }
-                    tc.drawBitmap(bmp, srcRect, tileRectF, maskPaint)
-                    maskPaint.xfermode = null
-                    maskPaint.style = AndroidPaint.Style.STROKE
-                    maskPaint.strokeWidth = 1.6f
-                    maskPaint.color = 0x1A000000
-                    tc.drawRoundRect(android.graphics.RectF(0.8f, 0.8f, tileW - 0.8f, tileH - 0.8f), tileRadius - 0.5f, tileRadius - 0.5f, maskPaint)
-                    maskPaint.strokeWidth = 1.2f
-                    maskPaint.color = 0x26FFFFFF
-                    tc.drawRoundRect(android.graphics.RectF(1.8f, 1.8f, tileW - 1.8f, tileH - 1.8f), tileRadius - 1.2f, tileRadius - 1.2f, maskPaint)
-                    sharpTile.setHasMipMap(true)
-                    waterfallSharpTileCache.put(book.id, sharpTile)
-                }
+                val hadTileBefore = waterfallSharpTileCache.get(book.id) != null
+                bakeWaterfallSharpTile(book.id, bmp)
+                val storedNewTile = !hadTileBefore && waterfallSharpTileCache.get(book.id) != null
 
                 // 使用 24 色相桶聚类提取封面真实鲜明的主色调与次色调（过滤冷灰阴影与极暗杂色，避免发蓝发灰）
                 val extractedPair = if (colorCache.containsKey(cKey) && secondaryColorCache.containsKey(cKey)) {
@@ -981,6 +1279,9 @@ object CoverAssetCache {
                     primary = extractedPair?.first,
                     secondary = extractedPair?.second,
                     triad = extractedTriad,
+                    bumpTick = bumpTick,
+                    includeHomeTick = isHomeRelevant,
+                    forceTick = storedNewThumb || storedNewTile,
                 )
                 true
             } catch (_: Throwable) {
@@ -995,8 +1296,8 @@ object CoverAssetCache {
 
     internal fun extractVibrantColorPair(bitmap: Bitmap): Pair<Color, Color>? {
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
-        val sampleW = min(bitmap.width, 36).coerceAtLeast(1)
-        val sampleH = min(bitmap.height, 52).coerceAtLeast(1)
+        val sampleW = min(bitmap.width, 48).coerceAtLeast(1)
+        val sampleH = min(bitmap.height, 68).coerceAtLeast(1)
         val sampledBmp = if (bitmap.width != sampleW || bitmap.height != sampleH) {
             Bitmap.createScaledBitmap(bitmap, sampleW, sampleH, true)
         } else {
@@ -1011,16 +1312,18 @@ object CoverAssetCache {
             }
         }
 
-        val bucketCount = 24
-        val vWeights = DoubleArray(bucketCount)
-        val vR = DoubleArray(bucketCount)
-        val vG = DoubleArray(bucketCount)
-        val vB = DoubleArray(bucketCount)
-        val mWeights = DoubleArray(bucketCount)
-        val mR = DoubleArray(bucketCount)
-        val mG = DoubleArray(bucketCount)
-        val mB = DoubleArray(bucketCount)
-        val hsv = FloatArray(3)
+        val totalPixels = pixels.size
+        val vL = DoubleArray(totalPixels)
+        val vA = DoubleArray(totalPixels)
+        val vB = DoubleArray(totalPixels)
+        val vW = DoubleArray(totalPixels)
+        var vCount = 0
+
+        val mL = DoubleArray(totalPixels)
+        val mA = DoubleArray(totalPixels)
+        val mB = DoubleArray(totalPixels)
+        val mW = DoubleArray(totalPixels)
+        var mCount = 0
 
         for (pixel in pixels) {
             val alpha = (pixel ushr 24) and 0xFF
@@ -1028,98 +1331,172 @@ object CoverAssetCache {
             val rInt = (pixel ushr 16) and 0xFF
             val gInt = (pixel ushr 8) and 0xFF
             val bInt = pixel and 0xFF
-            val r = rInt / 255.0
-            val g = gInt / 255.0
-            val b = bInt / 255.0
-            val maxC = max(r, max(g, b))
-            val minC = min(r, min(g, b))
-            val chroma = maxC - minC
-            val luma = 0.299 * r + 0.587 * g + 0.114 * b
 
-            android.graphics.Color.RGBToHSV(rInt, gInt, bInt, hsv)
-            val sat = hsv[1]
-            val value = hsv[2]
-            val bucket = ((hsv[0] / 15f).toInt()).coerceIn(0, bucketCount - 1)
+            val lab = OklabSpace.rgbToOklab(rInt, gInt, bInt)
+            val chroma = hypot(lab.a, lab.b)
+            val hueDeg = ((atan2(lab.b, lab.a) * (180.0 / Math.PI)) + 360.0) % 360.0
+            val isSkin = OklabSpace.isSkinTone(rInt, gInt, bInt, lab.l, chroma, hueDeg)
+            val skinWeight = if (isSkin) 0.18 else 1.0
+            val darkShadow = when {
+                lab.l < 0.46 && chroma < 0.055 -> 0.32
+                lab.l < 0.36 && chroma < 0.08 -> 0.35
+                else -> 1.0
+            }
+            val palePaperPenalty = if (lab.l > 0.90 && chroma < 0.065) 0.55 else 1.0
 
-            if (sat >= 0.16f && chroma >= 0.11 && value >= 0.14f && luma > 0.07 && luma < 0.955) {
-                val valFocus = (1.0 - abs(luma - 0.55) * 1.15).coerceIn(0.30, 1.0)
-                val weight = chroma.pow(1.05) * (0.50 + 0.50 * sat) * (0.45 + 0.55 * valFocus)
-                vWeights[bucket] += weight
-                vR[bucket] += r * weight
-                vG[bucket] += g * weight
-                vB[bucket] += b * weight
-            } else if (sat >= 0.06f && chroma >= 0.04 && value >= 0.10f && luma > 0.06 && luma < 0.965) {
-                val valFocus = (1.0 - abs(luma - 0.55) * 1.10).coerceIn(0.25, 1.0)
-                val weight = (0.15 + chroma * 1.2) * (0.30 + 0.70 * sat) * (0.45 + 0.55 * valFocus)
-                mWeights[bucket] += weight
-                mR[bucket] += r * weight
-                mG[bucket] += g * weight
-                mB[bucket] += b * weight
+            if (chroma >= 0.025 && lab.l in 0.18..0.965) {
+                vL[vCount] = lab.l
+                vA[vCount] = lab.a
+                vB[vCount] = lab.b
+                vW[vCount] = chroma.pow(0.85) * skinWeight * darkShadow * palePaperPenalty
+                vCount++
+            } else if (chroma >= 0.012 && lab.l in 0.12..0.97) {
+                mL[mCount] = lab.l
+                mA[mCount] = lab.a
+                mB[mCount] = lab.b
+                mW[mCount] = (0.04 + chroma * 1.4) * skinWeight * darkShadow
+                mCount++
             }
         }
 
-        val useVibrant = vWeights.any { it > 0.0 }
-        val weights = if (useVibrant) vWeights else mWeights
-        val bR = if (useVibrant) vR else mR
-        val bG = if (useVibrant) vG else mG
-        val bB = if (useVibrant) vB else mB
-
-        if (!weights.any { it > 0.0 }) {
+        val useVibrant = vCount > 0
+        val count = if (useVibrant) vCount else mCount
+        if (count <= 0) {
             return Color(0xFF64748B) to Color(0xFF94A3B8)
         }
+        val pL = if (useVibrant) vL else mL
+        val pA = if (useVibrant) vA else mA
+        val pB = if (useVibrant) vB else mB
+        val pW = if (useVibrant) vW else mW
 
-        val neighborhood = DoubleArray(bucketCount) { b ->
-            val prev = (b - 1 + bucketCount) % bucketCount
-            val next = (b + 1) % bucketCount
-            weights[b] + 0.42 * (weights[prev] + weights[next])
+        // OKLab 6-Means 确定性显著性聚类：加重色度距离权重，防止同一色系亮暗部被硬切分桶拆散
+        val clusterCount = 6
+        val cL = DoubleArray(clusterCount)
+        val cA = DoubleArray(clusterCount)
+        val cB = DoubleArray(clusterCount)
+        var firstIdx = 0
+        for (i in 1 until count) {
+            if (pW[i] > pW[firstIdx]) firstIdx = i
         }
-        val primaryBucket = (0 until bucketCount)
-            .filter { weights[it] > 0.0 }
-            .maxByOrNull { neighborhood[it] }
-            ?: return Color(0xFF64748B) to Color(0xFF94A3B8)
+        cL[0] = pL[firstIdx]
+        cA[0] = pA[firstIdx]
+        cB[0] = pB[firstIdx]
 
-        fun bucketDist(a: Int, b: Int): Int {
-            val d = abs(a - b)
-            return min(d, bucketCount - d)
+        var activeK = 1
+        val minDist = DoubleArray(count) { Double.MAX_VALUE }
+        for (k in 1 until clusterCount) {
+            val prevL = cL[k - 1]
+            val prevA = cA[k - 1]
+            val prevB = cB[k - 1]
+            var bestIdx = -1
+            var bestScore = 0.0
+            for (i in 0 until count) {
+                val dl = pL[i] - prevL
+                val da = pA[i] - prevA
+                val db = pB[i] - prevB
+                val dist = dl * dl * 0.22 + da * da + db * db
+                if (dist < minDist[i]) minDist[i] = dist
+                val score = minDist[i] * pW[i]
+                if (score > bestScore) {
+                    bestScore = score
+                    bestIdx = i
+                }
+            }
+            if (bestIdx < 0 || bestScore <= 1e-12) break
+            cL[k] = pL[bestIdx]
+            cA[k] = pA[bestIdx]
+            cB[k] = pB[bestIdx]
+            activeK++
         }
 
-        val primaryWeight = weights[primaryBucket]
-        val secondaryBucket = (0 until bucketCount)
-            .filter { bucketDist(it, primaryBucket) >= 2 && weights[it] > primaryWeight * 0.25 }
-            .maxByOrNull { weights[it] }
-            ?: (0 until bucketCount)
-                .filter { it != primaryBucket && weights[it] > primaryWeight * 0.35 }
-                .maxByOrNull { weights[it] }
+        val assign = IntArray(count)
+        val sumL = DoubleArray(activeK)
+        val sumA = DoubleArray(activeK)
+        val sumB = DoubleArray(activeK)
+        val sumW = DoubleArray(activeK)
+        for (iter in 0 until 10) {
+            sumL.fill(0.0)
+            sumA.fill(0.0)
+            sumB.fill(0.0)
+            sumW.fill(0.0)
+            for (i in 0 until count) {
+                var bestK = 0
+                var bestD = Double.MAX_VALUE
+                for (k in 0 until activeK) {
+                    val dl = pL[i] - cL[k]
+                    val da = pA[i] - cA[k]
+                    val db = pB[i] - cB[k]
+                    val d = dl * dl * 0.22 + da * da + db * db
+                    if (d < bestD) {
+                        bestD = d
+                        bestK = k
+                    }
+                }
+                assign[i] = bestK
+                val w = pW[i]
+                sumL[bestK] += pL[i] * w
+                sumA[bestK] += pA[i] * w
+                sumB[bestK] += pB[i] * w
+                sumW[bestK] += w
+            }
+            for (k in 0 until activeK) {
+                if (sumW[k] > 1e-6) {
+                    cL[k] = sumL[k] / sumW[k]
+                    cA[k] = sumA[k] / sumW[k]
+                    cB[k] = sumB[k] / sumW[k]
+                }
+            }
+        }
 
-        fun bucketToVibrantColor(bIdx: Int): Color {
-            val wSum = weights[bIdx].coerceAtLeast(1e-6)
-            val avgR = ((bR[bIdx] / wSum) * 255.0).roundToInt().coerceIn(0, 255)
-            val avgG = ((bG[bIdx] / wSum) * 255.0).roundToInt().coerceIn(0, 255)
-            val avgB = ((bB[bIdx] / wSum) * 255.0).roundToInt().coerceIn(0, 255)
+        val clW = DoubleArray(activeK)
+        val clRawCnt = IntArray(activeK)
+        for (i in 0 until count) {
+            val k = assign[i]
+            clW[k] += pW[i]
+            clRawCnt[k]++
+        }
+
+        val minPixels = max(6, (totalPixels * 0.015).toInt()).coerceAtMost(count)
+        val clScore = DoubleArray(activeK)
+        for (k in 0 until activeK) {
+            if (clRawCnt[k] < minPixels) continue
+            val c = hypot(cA[k], cB[k])
+            val lightFocus = 1.0 - min(0.45, abs(cL[k] - 0.65) * 0.85)
+            clScore[k] = clW[k].pow(0.62) * (0.32 + 2.4 * c) * lightFocus
+        }
+
+        val primaryIdx = (0 until activeK).maxByOrNull { clScore[it] } ?: 0
+        val primaryScore = clScore[primaryIdx]
+        val secondaryIdx = (0 until activeK)
+            .filter { k ->
+                if (k == primaryIdx || clScore[k] <= primaryScore * 0.28) return@filter false
+                val dist = hypot(cA[k] - cA[primaryIdx], cB[k] - cB[primaryIdx])
+                dist >= 0.075
+            }
+            .maxByOrNull { clScore[it] }
+
+        fun clusterToCleanColor(idx: Int): Color {
+            val raw = OklabSpace.oklabToColor(cL[idx], cA[idx], cB[idx])
             val outHsv = FloatArray(3)
-            android.graphics.Color.RGBToHSV(avgR, avgG, avgB, outHsv)
-            outHsv[1] = (outHsv[1] * 0.72f).coerceIn(if (useVibrant) 0.24f else 0.16f, 0.50f)
-            outHsv[2] = outHsv[2].coerceIn(0.60f, 0.86f)
+            android.graphics.Color.colorToHSV(raw.toArgb(), outHsv)
+            // 仅温和抑制过爆霓虹纯度，完整保留浅樱粉等低饱和粉彩的细腻色调
+            val maxSat = if (useVibrant) 0.52f else 0.36f
+            if (outHsv[1] > maxSat) outHsv[1] = maxSat
+            outHsv[2] = outHsv[2].coerceIn(0.45f, 0.92f)
             return Color(android.graphics.Color.HSVToColor(outHsv))
         }
 
-        val primaryColor = bucketToVibrantColor(primaryBucket)
-        val secondaryColor = if (secondaryBucket != null) {
-            bucketToVibrantColor(secondaryBucket)
+        val primaryColor = clusterToCleanColor(primaryIdx)
+        val secondaryColor = if (secondaryIdx != null) {
+            clusterToCleanColor(secondaryIdx)
         } else {
-            val companionHsv = FloatArray(3)
-            android.graphics.Color.RGBToHSV(
-                (primaryColor.red * 255).roundToInt(),
-                (primaryColor.green * 255).roundToInt(),
-                (primaryColor.blue * 255).roundToInt(),
-                companionHsv,
+            val (l0, c0, h0) = OklabSpace.colorToOklch(primaryColor)
+            OklabSpace.oklchToColor(
+                l = (l0 * 0.96).coerceIn(0.45, 0.88),
+                c = (c0 * 0.85).coerceIn(0.03, 0.12),
+                hueDeg = (h0 + 24.0) % 360.0,
             )
-            companionHsv[0] = (companionHsv[0] + 24f) % 360f
-            companionHsv[1] = (companionHsv[1] * 0.82f).coerceIn(0.20f, 0.44f)
-            companionHsv[2] = (companionHsv[2] * 0.92f).coerceIn(0.58f, 0.90f)
-            Color(android.graphics.Color.HSVToColor(companionHsv))
         }
-
         return primaryColor to secondaryColor
     }
 
@@ -1176,14 +1553,23 @@ object CoverAssetCache {
             val bucket = ((hsv[0] / 15f).toInt()).coerceIn(0, bucketCount - 1)
             val midToneFactor = (1.0 - abs(luma - 0.54) * 0.65).coerceIn(0.45, 1.0)
 
+            val lab = OklabSpace.rgbToOklab(rInt, gInt, bInt)
+            val okChroma = hypot(lab.a, lab.b)
+            val okHueDeg = ((atan2(lab.b, lab.a) * (180.0 / Math.PI)) + 360.0) % 360.0
+            val semanticSkinPenalty = if (OklabSpace.isSkinTone(rInt, gInt, bInt, lab.l, okChroma, okHueDeg)) {
+                0.18
+            } else {
+                1.0
+            }
+
             if (sat >= 0.09f && chroma >= 0.055 && value >= 0.11f) {
-                val weight = (0.42 + 0.58 * sat.toDouble().coerceIn(0.0, 1.0)) * midToneFactor
+                val weight = (0.42 + 0.58 * sat.toDouble().coerceIn(0.0, 1.0)) * midToneFactor * semanticSkinPenalty
                 cWeights[bucket] += weight
                 cR[bucket] += r * weight
                 cG[bucket] += g * weight
                 cB[bucket] += b * weight
             } else {
-                val weight = (0.35 + 0.65 * chroma.coerceIn(0.0, 1.0)) * midToneFactor
+                val weight = (0.35 + 0.65 * chroma.coerceIn(0.0, 1.0)) * midToneFactor * semanticSkinPenalty
                 nWeights[bucket] += weight
                 nR[bucket] += r * weight
                 nG[bucket] += g * weight
@@ -1563,6 +1949,7 @@ fun BookCoverView(
                 bitmap = thumb,
                 contentDescription = book.title,
                 contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -1626,34 +2013,85 @@ internal fun LayoutCoordinates.unclippedBoundsInRoot(): Rect {
 }
 
 @Composable
-internal fun rememberAmbientFlowSeconds(isActive: Boolean): FloatState {
+internal fun rememberAmbientFlowSeconds(
+    isActive: Boolean = true,
+    isActiveState: State<Boolean>? = null,
+    minFrameIntervalNanos: Long = 0L,
+): FloatState {
     val shared = LocalAmbientFlowSeconds.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val powerSave = LocalPowerSaveMode.current
     val isInspectionMode = LocalInspectionMode.current
+    val view = LocalView.current
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
     val localState = remember { mutableFloatStateOf(0f) }
-    val shouldDrive = isActive && shared == null && !powerSave && !isInspectionMode && !isRobolectric
-    LaunchedEffect(lifecycleOwner, shouldDrive) {
-        if (!shouldDrive) return@LaunchedEffect
+    val latestIsActiveParam = rememberUpdatedState(isActive)
+    val resolvedIsActiveState = remember(isActiveState) {
+        isActiveState ?: latestIsActiveParam
+    }
+    val strideState = remember(powerSave) {
+        object {
+            var stride = 1
+            var refreshHz = 0f
+        }
+    }
+    LaunchedEffect(lifecycleOwner, resolvedIsActiveState, shared, powerSave, isInspectionMode, minFrameIntervalNanos) {
         val isTestClock = coroutineContext[MonotonicFrameClock]?.let { clock ->
             clock::class.java.name.contains("Test", ignoreCase = true)
         } == true
         if (isTestClock) return@LaunchedEffect
-        val cycleSec = 8000.0
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var lastNanos = 0L
-            var accSeconds = localState.floatValue.toDouble()
-            while (coroutineIsActive) {
-                withFrameNanos { frameNanos ->
-                    if (lastNanos != 0L) {
-                        val dtSec = ((frameNanos - lastNanos).coerceIn(0L, 100_000_000L)) / 1_000_000_000.0
-                        accSeconds = (accSeconds + dtSec) % cycleSec
-                        // Advance every native VSync frame (no artificial FPS cap) so waterfall
-                        // and ambient shaders match the full display refresh rate.
-                        localState.floatValue = accSeconds.toFloat()
+        snapshotFlow {
+            resolvedIsActiveState.value && shared == null && !powerSave && !isInspectionMode && !isRobolectric
+        }.collectLatest { shouldDrive ->
+            if (!shouldDrive) return@collectLatest
+            val cycleSec = 8000.0
+            val refreshHz = (view.display?.refreshRate ?: 60f).coerceIn(30f, 240f)
+            if (abs(refreshHz - strideState.refreshHz) > 2f) {
+                strideState.refreshHz = refreshHz
+                strideState.stride = 1
+            }
+            val displayPeriodNanos = (1_000_000_000.0 / refreshHz).toLong()
+            val overrunThresholdNanos = (displayPeriodNanos * 1.40).toLong()
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var lastNanos = 0L
+                var lastPublishNanos = 0L
+                var frameIndex = 0
+                var sampleCount = 0
+                var overrunCount = 0
+                var accSeconds = localState.floatValue.toDouble()
+                while (coroutineIsActive) {
+                    withFrameNanos { frameNanos ->
+                        if (lastNanos != 0L) {
+                            val stepNanos = frameNanos - lastNanos
+                            val dtSec = (stepNanos.coerceIn(0L, 100_000_000L)) / 1_000_000_000.0
+                            accSeconds = (accSeconds + dtSec) % cycleSec
+                            if (minFrameIntervalNanos > 0L) {
+                                if (frameNanos - lastPublishNanos >= minFrameIntervalNanos) {
+                                    localState.floatValue = accSeconds.toFloat()
+                                    lastPublishNanos = frameNanos
+                                }
+                            } else {
+                                if (strideState.stride == 1 && sampleCount < 10) {
+                                    sampleCount++
+                                    if (stepNanos > overrunThresholdNanos) {
+                                        overrunCount++
+                                    }
+                                    if (sampleCount >= 10 && overrunCount >= 4) {
+                                        strideState.stride = 2
+                                    }
+                                }
+                                frameIndex++
+                                val activeStride = strideState.stride
+                                if (activeStride <= 1 || (frameIndex % activeStride) == 0) {
+                                    localState.floatValue = accSeconds.toFloat()
+                                    lastPublishNanos = frameNanos
+                                }
+                            }
+                        } else {
+                            lastPublishNanos = frameNanos
+                        }
+                        lastNanos = frameNanos
                     }
-                    lastNanos = frameNanos
                 }
             }
         }
@@ -1830,10 +2268,26 @@ internal fun IsolatedAmbientGlassContainer(
     val dockHiddenState = LocalDockOffscreenHiddenState.current
     val isDockHidden = dockHiddenState?.value == true
     val captureToLayer = backdrop != null && isolateBottomGlow && !skipCornerGlowAndIsolation
-    val contentLayer = rememberGraphicsLayer()
+    val contentLayer = if (captureToLayer) rememberGraphicsLayer() else null
     val topFadeHeightCache = remember { floatArrayOf(-1f) }
     val topFadeBrushCache = remember(paletteBackgroundColor) { arrayOfNulls<Brush>(1) }
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .then(
+                if (backdrop != null && !isolateBottomGlow) {
+                    Modifier
+                        .glassBackdrop(backdrop)
+                        .drawBehind {
+                            if (!renderAmbientBackground) {
+                                drawRect(color = paletteBackgroundColor)
+                            }
+                        }
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
         // 0. When NOT isolating into `backdrop` (`backdrop == null` or `!isolateBottomGlow`), draw ambient
         //    directly beneath `content()` so visual output matches identically with zero extra GraphicsLayer.
         if (renderAmbientBackground && !captureToLayer && !skipCornerGlowAndIsolation) {
@@ -1845,7 +2299,7 @@ internal fun IsolatedAmbientGlassContainer(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (backdrop != null && (!isolateBottomGlow || skipCornerGlowAndIsolation)) {
+                    if (backdrop != null && isolateBottomGlow && skipCornerGlowAndIsolation) {
                         Modifier.glassBackdrop(backdrop)
                     } else {
                         Modifier
@@ -1863,7 +2317,7 @@ internal fun IsolatedAmbientGlassContainer(
                                     Brush.verticalGradient(
                                         0.00f to paletteBackgroundColor,
                                         0.84f to paletteBackgroundColor,
-                                        1.00f to Color.Transparent,
+                                        1.00f to paletteBackgroundColor.copy(alpha = 0f),
                                         startY = 0f,
                                         endY = fadeEndY,
                                     ).also {
@@ -1882,7 +2336,7 @@ internal fun IsolatedAmbientGlassContainer(
                     },
                 )
                 .drawWithContent {
-                    if (captureToLayer) {
+                    if (captureToLayer && contentLayer != null) {
                         contentLayer.record {
                             this@drawWithContent.drawContent()
                         }
@@ -1894,7 +2348,7 @@ internal fun IsolatedAmbientGlassContainer(
             content()
         }
         // 2. Capture clean [neutral background + foreground content] into Vitro `backdrop`.
-        if (captureToLayer) {
+        if (captureToLayer && contentLayer != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1913,7 +2367,7 @@ internal fun IsolatedAmbientGlassContainer(
         }
         // 3. Lower ambient glow + foreground re-composite (skipped at draw-time during pager
         //    transitions without removing/re-adding slots, avoiding recomposition spikes).
-        if (captureToLayer && renderAmbientBackground && !isDockHidden) {
+        if (captureToLayer && contentLayer != null && renderAmbientBackground && !isDockHidden) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1953,12 +2407,15 @@ internal fun GeminiCornerAmbientCanvas(
     primaryColorProvider: (() -> Color)? = null,
     flowTimeProvider: () -> Float,
     topLimitFraction: Float,
+    alphaProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier,
 ) {
     val isLight = palette.isLight
     val toneState = remember(isLight) { GeminiCornerToneState(isLight = isLight) }
     Canvas(modifier = modifier.fillMaxSize()) {
         if (size.width <= 1f || size.height <= 1f) return@Canvas
+        val resolvedAlpha = alphaProvider?.invoke()?.coerceIn(0f, 1f) ?: 1f
+        if (resolvedAlpha <= 0.002f) return@Canvas
         val resolvedColor = primaryColorProvider?.invoke() ?: primaryColor
         val (cornerFilter, bridgeFilter) = toneState.ensureFilters(resolvedColor)
         drawGeminiCornerAmbientGlowTextures(
@@ -1967,6 +2424,7 @@ internal fun GeminiCornerAmbientCanvas(
             bottomBridgeColorFilter = bridgeFilter,
             flowSeconds = flowTimeProvider(),
             topLimitFraction = topLimitFraction,
+            alphaMultiplier = resolvedAlpha,
         )
     }
 }
@@ -1979,6 +2437,7 @@ internal fun DrawScope.drawGeminiCornerAmbientGlow(
     brushCache: GeminiCornerGlowBrushCache,
     flowSeconds: Float,
     topLimitFraction: Float,
+    alphaMultiplier: Float = 1f,
 ) {
     drawGeminiCornerAmbientGlowTextures(
         isLight = brushCache.isLight,
@@ -1986,6 +2445,7 @@ internal fun DrawScope.drawGeminiCornerAmbientGlow(
         bottomBridgeColorFilter = brushCache.bottomBridgeColorFilter,
         flowSeconds = flowSeconds,
         topLimitFraction = topLimitFraction,
+        alphaMultiplier = alphaMultiplier,
     )
 }
 
@@ -1995,17 +2455,20 @@ internal fun DrawScope.drawGeminiCornerAmbientGlowTextures(
     bottomBridgeColorFilter: ColorFilter,
     flowSeconds: Float,
     topLimitFraction: Float,
+    alphaMultiplier: Float = 1f,
 ) {
     val w = size.width
     val h = size.height
     if (w <= 1f || h <= 1f) return
+    val clampedAlpha = alphaMultiplier.coerceIn(0f, 1f)
+    if (clampedAlpha <= 0.002f) return
 
     val maskBitmap = GEMINI_GAUSSIAN_MASK_BITMAP
     val invMaskSize = 1f / GEMINI_GAUSSIAN_MASK_PX.toFloat()
 
-    val leftPeakAlpha = if (isLight) 0.36f else 0.52f
-    val rightPeakAlpha = if (isLight) 0.31f else 0.44f
-    val bridgePeakAlpha = if (isLight) 0.19f else 0.30f
+    val leftPeakAlpha = (if (isLight) 0.36f else 0.52f) * clampedAlpha
+    val rightPeakAlpha = (if (isLight) 0.31f else 0.44f) * clampedAlpha
+    val bridgePeakAlpha = (if (isLight) 0.19f else 0.30f) * clampedAlpha
 
     val safeTopY = h * topLimitFraction.coerceIn(0.50f, 0.74f)
     val p1 = flowSeconds * 0.42f

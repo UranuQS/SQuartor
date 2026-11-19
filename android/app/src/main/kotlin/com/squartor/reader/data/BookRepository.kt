@@ -53,8 +53,12 @@ class BookRepository(private val context: Context) {
     val fontsRootDir: File
         get() = File(rootDir, "fonts").apply { mkdirs() }
 
-    fun loadBooks(): List<BookEntry> {
-        val arr = decodeJsonArrayFromPref(KEY_BOOKS, FALLBACK_KEY_BOOKS) ?: return emptyList()
+    fun prefsSnapshot(): Map<String, *> = prefs.all
+
+    fun loadBooks(): List<BookEntry> = repairBookPathsIfNeeded(loadBooksFast())
+
+    fun loadBooksFast(snapshot: Map<String, *>? = null): List<BookEntry> {
+        val arr = decodeJsonArrayFromPref(KEY_BOOKS, FALLBACK_KEY_BOOKS, snapshot) ?: return emptyList()
         val rawBooks = mutableListOf<BookEntry>()
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: when (val str = arr.optString(i)) {
@@ -72,7 +76,7 @@ class BookRepository(private val context: Context) {
                 }
             }
         }
-        return repairBookPathsIfNeeded(rawBooks)
+        return rawBooks
     }
 
     fun saveBooks(books: List<BookEntry>) {
@@ -83,8 +87,8 @@ class BookRepository(private val context: Context) {
         prefs.edit().putString(KEY_BOOKS, arr.toString()).apply()
     }
 
-    fun loadStyle(): ReadingStyle {
-        val obj = decodeJsonObjectFromPref(KEY_STYLE, FALLBACK_KEY_STYLE) ?: return ReadingStyle()
+    fun loadStyle(snapshot: Map<String, *>? = null): ReadingStyle {
+        val obj = decodeJsonObjectFromPref(KEY_STYLE, FALLBACK_KEY_STYLE, snapshot) ?: return ReadingStyle()
         return ReadingStyle.fromJson(obj)
     }
 
@@ -92,8 +96,8 @@ class BookRepository(private val context: Context) {
         prefs.edit().putString(KEY_STYLE, style.toJson().toString()).apply()
     }
 
-    fun loadFonts(): List<ImportedFont> {
-        val arr = decodeJsonArrayFromPref(KEY_FONTS, FALLBACK_KEY_FONTS) ?: return emptyList()
+    fun loadFonts(snapshot: Map<String, *>? = null): List<ImportedFont> {
+        val arr = decodeJsonArrayFromPref(KEY_FONTS, FALLBACK_KEY_FONTS, snapshot) ?: return emptyList()
         val fonts = mutableListOf<ImportedFont>()
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: when (val str = arr.optString(i)) {
@@ -122,8 +126,8 @@ class BookRepository(private val context: Context) {
         prefs.edit().putString(KEY_FONTS, arr.toString()).apply()
     }
 
-    fun loadReadingStats(): Map<String, Map<String, Int>> {
-        val obj = decodeJsonObjectFromPref(KEY_READING_STATS, FALLBACK_KEY_READING_STATS)
+    fun loadReadingStats(snapshot: Map<String, *>? = null): Map<String, Map<String, Int>> {
+        val obj = decodeJsonObjectFromPref(KEY_READING_STATS, FALLBACK_KEY_READING_STATS, snapshot)
             ?: return emptyMap()
         return parseReadingStatsObject(obj)
     }
@@ -140,8 +144,8 @@ class BookRepository(private val context: Context) {
         prefs.edit().putString(KEY_READING_STATS, outer.toString()).apply()
     }
 
-    fun loadShelves(): List<String> {
-        val arr = decodeJsonArrayFromPref(KEY_SHELVES, FALLBACK_KEY_SHELVES) ?: return emptyList()
+    fun loadShelves(snapshot: Map<String, *>? = null): List<String> {
+        val arr = decodeJsonArrayFromPref(KEY_SHELVES, FALLBACK_KEY_SHELVES, snapshot) ?: return emptyList()
         val shelves = mutableListOf<String>()
         for (i in 0 until arr.length()) {
             val name = arr.optString(i, "").trim()
@@ -163,8 +167,8 @@ class BookRepository(private val context: Context) {
         prefs.edit().putString(KEY_SHELVES, arr.toString()).apply()
     }
 
-    fun loadCloudSyncSettings(): CloudSyncSettings {
-        val obj = decodeJsonObjectFromPref(KEY_CLOUD_SYNC, FALLBACK_KEY_CLOUD_SYNC)
+    fun loadCloudSyncSettings(snapshot: Map<String, *>? = null): CloudSyncSettings {
+        val obj = decodeJsonObjectFromPref(KEY_CLOUD_SYNC, FALLBACK_KEY_CLOUD_SYNC, snapshot)
             ?: return CloudSyncSettings()
         return CloudSyncSettings.fromJson(obj)
     }
@@ -874,7 +878,7 @@ class BookRepository(private val context: Context) {
         return if (text.length <= 90) text else "${text.substring(0, 90)}..."
     }
 
-    private fun repairBookPathsIfNeeded(books: List<BookEntry>): List<BookEntry> {
+    fun repairBookPathsIfNeeded(books: List<BookEntry>): List<BookEntry> {
         var changed = false
         val result = books.map { book ->
             var current = book
@@ -977,13 +981,21 @@ class BookRepository(private val context: Context) {
         return map
     }
 
-    private fun readPrefRaw(primaryKey: String, fallbackKey: String): Any? {
-        val all = prefs.all
+    private fun readPrefRaw(
+        primaryKey: String,
+        fallbackKey: String,
+        snapshot: Map<String, *>? = null,
+    ): Any? {
+        val all = snapshot ?: prefs.all
         return all[primaryKey] ?: all[fallbackKey]
     }
 
-    private fun decodeJsonArrayFromPref(primaryKey: String, fallbackKey: String): JSONArray? {
-        val raw = readPrefRaw(primaryKey, fallbackKey) ?: return null
+    private fun decodeJsonArrayFromPref(
+        primaryKey: String,
+        fallbackKey: String,
+        snapshot: Map<String, *>? = null,
+    ): JSONArray? {
+        val raw = readPrefRaw(primaryKey, fallbackKey, snapshot) ?: return null
         when (raw) {
             is String -> {
                 val trimmed = raw.trim()
@@ -1020,8 +1032,12 @@ class BookRepository(private val context: Context) {
         }
     }
 
-    private fun decodeJsonObjectFromPref(primaryKey: String, fallbackKey: String): JSONObject? {
-        val raw = readPrefRaw(primaryKey, fallbackKey) as? String ?: return null
+    private fun decodeJsonObjectFromPref(
+        primaryKey: String,
+        fallbackKey: String,
+        snapshot: Map<String, *>? = null,
+    ): JSONObject? {
+        val raw = readPrefRaw(primaryKey, fallbackKey, snapshot) as? String ?: return null
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || !trimmed.startsWith("{")) return null
         return try {

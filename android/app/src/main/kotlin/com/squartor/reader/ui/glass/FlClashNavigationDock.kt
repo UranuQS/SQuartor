@@ -8,8 +8,11 @@ import android.os.Build
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -65,6 +68,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -74,6 +78,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -111,17 +116,18 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
-import com.squartor.reader.model.GlassClarityMode
 import io.github.itshedimisawi.vitro.Glass
 import io.github.itshedimisawi.vitro.GlassAppearance
 import io.github.itshedimisawi.vitro.GlassBackdrop
+import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.glassEffect
 import io.github.itshedimisawi.vitro.glassEffectContainer
+import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlinx.coroutines.launch
 import org.intellij.lang.annotations.Language
 import kotlin.math.PI
@@ -137,8 +143,9 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
-// 仅作用于凸透镜内部选中图标/文字层（uTexture 为 Compose 离屏内容纹理）：
-// 中心 100% 锐利，边缘 11.2dp 随透镜升降做纯净球面折光弯曲与微磨砂（无红青色散杂边）。
+// 仅在滑动/按压抬升态作用于凸透镜内部选中图标/文字层（uTexture 为 Compose 离屏内容纹理）：
+// 静止（uLift <= 0.005）100% 原样直通；抬升与拖动时以滑块中心为光学光轴做流畅 2D 凸面透镜放大与柔和边缘折射，
+// 无 R/G/B 彩虹撕裂杂边，确保滑动经过汉字与图标时始终锐利通透。
 @Language("AGSL")
 private const val AGSL_FLCLASH_LENS_CONTENT_SHADER = """
 uniform shader uTexture;
@@ -168,45 +175,133 @@ float2 roundedBoxNormal(float2 p, float2 halfSize, float radius) {
     return n * float2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
 }
 
-half4 sampleFrostedContent(float2 pt, float2 tangent, float frost) {
-    if (frost <= 0.15) {
-        return uTexture.eval(pt);
-    }
-    half4 c0 = uTexture.eval(pt) * 0.50;
-    half4 c1 = (uTexture.eval(pt + tangent * frost) + uTexture.eval(pt - tangent * frost)) * 0.25;
-    return c0 + c1;
-}
-
 half4 main(float2 fragCoord) {
     if (uLift <= 0.005) {
         return uTexture.eval(fragCoord);
     }
     float dpr = max(uDensity, 1.0);
-    float2 halfSize = uLensSize * 0.5;
+    float2 halfSize = max(uLensSize * 0.5, float2(1.0));
     float halfMinor = min(halfSize.x, halfSize.y);
-    float2 centered = (fragCoord - uLensOrigin) - halfSize;
+    float2 lensCenter = uLensOrigin + halfSize;
+    float2 centered = fragCoord - lensCenter;
     float dist = roundedBoxDistance(centered, halfSize, halfMinor);
-    if (dist > 0.5) {
+    float edgeMask = clamp(0.5 - dist, 0.0, 1.0);
+    if (edgeMask <= 0.002) {
         return half4(0.0);
     }
 
     float inset = max(-dist, 0.0);
-    float bevel = max(min(11.2 * dpr, halfMinor * 0.5), 1.0);
+    float bevel = max(min(12.0 * dpr, halfMinor * 0.52), 1.0);
     float2 normal = roundedBoxNormal(centered, halfSize, max(halfMinor, bevel * 1.05));
-    float rise = 1.0 - clamp(inset / bevel, 0.0, 1.0);
+    float slope = 1.0 - clamp(inset / bevel, 0.0, 1.0);
 
-    float depth = min(14.0 * dpr * uLift, halfMinor) * (1.0 - sqrt(max(1.0 - rise * rise, 0.0)));
+    float liftClamped = clamp(uLift, 0.0, 1.08);
+    float zoom = mix(1.0, 1.0 / 1.14, liftClamped);
+    float depth = min(4.2 * dpr * liftClamped, halfMinor * 0.22) * slope * slope * slope;
     float2 shift = -normal * depth;
-    float frost = (2.2 * dpr * uLift) * rise * rise;
-    float2 tangent = float2(-normal.y, normal.x);
+    float2 sampleBase = lensCenter + (centered + shift) * zoom;
 
-    half4 base = sampleFrostedContent(fragCoord + shift, tangent, frost);
+    return uTexture.eval(sampleBase) * edgeMask;
+}
+"""
 
-    float brightness = uIsDark > 0.5 ? (1.0 + 0.30 * uLift) : 1.0;
-    float outA = float(base.a);
-    float3 unpremul = outA > 1e-4 ? float3(base.rgb) / outA : float3(0.0);
-    float3 lit = clamp(unpremul * brightness, float3(0.0), float3(1.0));
-    return half4(half3(lit * outA), half(outA));
+// 仅在手指按下/拖拽抬升（uLift > 0.005）时叠加的 iOS 26/27 立体透明水滴液态玻璃壳体：
+// 与 Vitro 顶部/主题球完全一致的柔和球冠厚玻璃通透感：柔滑渐变的弯月面体光、顶部拱面反光、
+// 柔和的 -45°/+135° 双面定向高光缘与轻盈通透内腔（无死板细线框、无混浊灰雾、无彩虹色散杂斑）。
+@Language("AGSL")
+private const val AGSL_DOCK_LIFTED_DROPLET_SHADER = """
+uniform float2 uLensOrigin;
+uniform float2 uLensSize;
+uniform float uLift;
+uniform float uBatchFade;
+uniform float uIsDark;
+uniform float2 uGlowAt;
+uniform float uGlowStrength;
+uniform float uGlowReach;
+uniform float uDensity;
+uniform float uShellScale;
+
+float capsuleDist(float2 p, float2 halfSize, float radius) {
+    float2 q = abs(p) - halfSize + radius;
+    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+float2 capsuleNormal(float2 p, float2 halfSize, float radius) {
+    float2 q = abs(p) - halfSize + radius;
+    float2 softQ = max(q, float2(0.0));
+    float lenQ = length(softQ);
+    float2 n;
+    if (lenQ > 1e-3) {
+        n = softQ / lenQ;
+    } else {
+        float diff = q.x - q.y;
+        float w = smoothstep(-4.0, 4.0, diff);
+        n = normalize(mix(float2(0.0, 1.0), float2(1.0, 0.0), w));
+    }
+    return n * float2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+}
+
+half4 main(float2 fragCoord) {
+    float liftClamped = clamp(uLift, 0.0, 1.08);
+    if (liftClamped <= 0.005) {
+        return half4(0.0);
+    }
+    float2 halfSize = max(uLensSize * 0.5, float2(1.0));
+    float radius = min(halfSize.x, halfSize.y);
+    float2 centered = (fragCoord - uLensOrigin) - halfSize;
+    float dist = capsuleDist(centered, halfSize, radius);
+    float cov = clamp(0.5 - dist, 0.0, 1.0) * uBatchFade;
+    if (cov <= 0.002) {
+        return half4(0.0);
+    }
+
+    float dpr = max(uDensity, 1.0);
+    float inset = max(-dist, 0.0);
+    float bevel = max(min(13.5 * dpr, radius * 0.68), 1.0);
+    float2 n = capsuleNormal(centered, halfSize, radius);
+    float slope = 1.0 - clamp(inset / bevel, 0.0, 1.0);
+    float domeZ = sqrt(max(1.0 - slope * slope, 0.0));
+    float fresnel = pow(1.0 - domeZ, 1.65);
+
+    // 柔顺玻璃厚边（2.4dp 柔滑过渡取代死板细线边框）与 -45°/+135° 双侧曲面光泽
+    float2 lightDir = normalize(float2(-0.7071, -0.7071));
+    float facing = abs(dot(n, lightDir));
+    float dirWeight = 0.22 + 0.78 * facing;
+    float softRim = 1.0 - smoothstep(0.6 * dpr, 2.4 * dpr, inset);
+
+    // 穹顶柔光（顶部凸面主高光 + 底部轻盈反光回弹，内部保持完全通透水感）
+    float yNorm = clamp(centered.y / max(halfSize.y, 1.0), -1.0, 1.0);
+    float domeTopGlow = smoothstep(0.18, -0.96, yNorm) * (0.32 + 0.68 * domeZ);
+    float bottomBounce = smoothstep(0.42, 0.96, yNorm) * (0.28 + 0.72 * fresnel);
+
+    float3 rgb;
+    float alpha;
+    if (uIsDark > 0.5) {
+        float3 glassTint = mix(float3(0.80, 0.87, 0.98), float3(1.0), clamp(softRim * 0.72 + domeTopGlow * 0.40, 0.0, 1.0));
+        rgb = glassTint;
+        float crystalBody = 0.010 + 0.072 * domeTopGlow + 0.030 * bottomBounce;
+        float bevelGlow = fresnel * (0.14 + 0.20 * dirWeight);
+        float edgeSpec = softRim * (0.14 + 0.36 * dirWeight);
+        alpha = clamp((crystalBody + bevelGlow + edgeSpec) * uShellScale, 0.0, 0.62);
+    } else {
+        float3 glassTint = mix(float3(0.95, 0.97, 1.0), float3(1.0), clamp(softRim * 0.80 + domeTopGlow * 0.50, 0.0, 1.0));
+        rgb = glassTint;
+        float crystalBody = 0.025 + 0.115 * domeTopGlow + 0.045 * bottomBounce;
+        float bevelGlow = fresnel * (0.13 + 0.19 * dirWeight);
+        float edgeSpec = softRim * (0.18 + 0.42 * dirWeight);
+        alpha = clamp((crystalBody + bevelGlow + edgeSpec) * uShellScale, 0.0, 0.68);
+    }
+
+    if (uGlowStrength > 0.002 && uGlowReach > 1.0) {
+        float gDist = length(fragCoord - uGlowAt);
+        float gAtten = clamp(1.0 - gDist / uGlowReach, 0.0, 1.0);
+        float gSoft = gAtten * gAtten * uGlowStrength;
+        rgb = mix(rgb, float3(1.0), clamp(gSoft * 0.55, 0.0, 0.85));
+        alpha = clamp(alpha + gSoft * 0.16 * uShellScale, 0.0, 0.78);
+    }
+
+    float outAlpha = alpha * cov * liftClamped;
+    return half4(half3(clamp(rgb, 0.0, 1.0) * outAlpha), half(outAlpha));
 }
 """
 
@@ -225,6 +320,7 @@ data class DockContextualAction(
     val onClick: () -> Unit,
     val onAnchorBoundsChanged: ((Rect) -> Unit)? = null,
     val hideOrb: Boolean = false,
+    val hideOrbProvider: (() -> Boolean)? = null,
     val orbVisibilityProvider: (() -> Float)? = null,
 )
 
@@ -392,7 +488,7 @@ private const val TOTAL_CONTAINER_HEIGHT_DP = BAR_HEIGHT_DP + LENS_OVERFLOW_PAD_
 private const val BAR_PADDING_DP = 4f
 private const val PRESS_GROWTH = 0.125f
 private const val MAX_PRESS_GROWTH_DP = 14f
-private const val LENS_GROWTH_DP = 9f
+private const val LENS_GROWTH_DP = 12f
 private const val LENS_MAGNIFY = 0.20f
 private const val LIFT_SNAP = 0.96f
 private const val LIFT_RELEASE = 0.035f
@@ -445,6 +541,9 @@ fun FlClashNavigationDock(
     importJustCompleted: Boolean = false,
     unmountWhenOffscreen: Boolean = true,
     suspendGlassBlur: Boolean = false,
+    suspendBackgroundBlur: Boolean = false,
+    selectedIndexState: State<Int>? = null,
+    onCenterDestinationCenterXChanged: ((Float) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
@@ -453,8 +552,13 @@ fun FlClashNavigationDock(
     val vitroBackdrop = if (powerSave) null else (backdrop ?: LocalVitroBackdrop.current)
     val readingStyle = LocalReadingStyle.current
     val lastIndex = max(0, destinations.size - 1)
-    val safeSelected = selectedIndex.coerceIn(0, lastIndex)
-    val currentSelected by rememberUpdatedState(safeSelected)
+    val latestSelectedIndexParam = rememberUpdatedState(selectedIndex)
+    val resolvedSelectedIndexState = remember(selectedIndexState) {
+        selectedIndexState ?: latestSelectedIndexParam
+    }
+    val safeSelectedState = remember(lastIndex, resolvedSelectedIndexState) {
+        derivedStateOf { resolvedSelectedIndexState.value.coerceIn(0, lastIndex) }
+    }
     val currentOnSelected by rememberUpdatedState(onSelected)
     val currentOnOffscreenSettledChanged by rememberUpdatedState(onOffscreenSettledChanged)
     val currentBatchMode by rememberUpdatedState(batchMode)
@@ -470,7 +574,7 @@ fun FlClashNavigationDock(
         label = "dockBatchMode",
     )
 
-    val lens = remember { DockSpring(safeSelected.toFloat()) }
+    val lens = remember { DockSpring(safeSelectedState.value.toFloat()) }
     val lift = remember { DockSpring(0f) }
     val swell = remember { DockSpring(0f) }
     val stretch = remember { DockSpring(0f) }
@@ -481,6 +585,7 @@ fun FlClashNavigationDock(
     var glowAt by remember { mutableStateOf(Offset.Zero) }
     var pressedIndex by remember { mutableStateOf<Int?>(null) }
     var dropping by remember { mutableStateOf(false) }
+    var isDragScrubbing by remember { mutableStateOf(false) }
 
     LaunchedEffect(batchMode) {
         if (batchMode) {
@@ -503,12 +608,24 @@ fun FlClashNavigationDock(
             }
         } else null
     }
+    val lensShellShader = remember(powerSave) {
+        if (!powerSave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                RuntimeShader(AGSL_DOCK_LIFTED_DROPLET_SHADER)
+            } catch (_: Throwable) {
+                null
+            }
+        } else null
+    }
+    val cachedLensShellPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG) }
 
-    LaunchedEffect(safeSelected) {
-        if (pressedIndex == null && lens.target != safeSelected.toFloat()) {
-            dropping = true
-            lift.springTo(1f, liftUpSpring)
-            lens.springTo(safeSelected.toFloat(), travelSpring)
+    LaunchedEffect(safeSelectedState) {
+        snapshotFlow { safeSelectedState.value }.collect { targetIdx ->
+            if (pressedIndex == null && lens.target != targetIdx.toFloat()) {
+                dropping = true
+                lift.springTo(1f, liftUpSpring)
+                lens.springTo(targetIdx.toFloat(), travelSpring)
+            }
         }
     }
 
@@ -652,9 +769,15 @@ fun FlClashNavigationDock(
     }
     val currentPowerSaveState = rememberUpdatedState(powerSave)
     val currentSuspendGlassBlurState = rememberUpdatedState(suspendGlassBlur)
+    val currentSuspendBgBlurState = rememberUpdatedState(suspendBackgroundBlur)
     val isDockGlassSuspended by remember {
         derivedStateOf {
             currentSuspendGlassBlurState.value || currentPowerSaveState.value
+        }
+    }
+    val isBackgroundGlassSuspended by remember {
+        derivedStateOf {
+            currentSuspendGlassBlurState.value || currentSuspendBgBlurState.value || currentPowerSaveState.value
         }
     }
     val slideSettledOffscreen by remember {
@@ -671,23 +794,16 @@ fun FlClashNavigationDock(
     }
 
     val dockAppearance = if (isLight) GlassAppearance.Light else GlassAppearance.Dark
-    val opacity = readingStyle.glassOpacityLevel.coerceIn(0f, 1f)
-    // 浅/深色模式均保持纯净中性磨砂底色，阻隔底层氛围光透入或染脏 Dock 胶囊与 `+` 圆球，同时保留滑动书封/卡片经过时的玻璃折射
-    val dockTintOverride = remember(isLight, readingStyle.glassClarityMode, opacity) {
+    val blurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
+    val distortionLevel = readingStyle.glassDistortionLevel.coerceIn(0f, 1f)
+    // 浅/深色模式随设置中的模糊度与扭曲度平滑联动，允许底层柔和氛围光自然透入，避免纯黑死底无反差
+    val dockTintOverride = remember(isLight, blurLevel) {
         if (!isLight) {
-            val a = when (readingStyle.glassClarityMode) {
-                GlassClarityMode.clear -> 0.06f + opacity * 0.14f
-                GlassClarityMode.regular -> 0.14f + opacity * 0.20f
-                GlassClarityMode.tinted -> 0.24f + opacity * 0.24f
-            }
-            Color(0xFF1D1E23).copy(alpha = a.coerceIn(0.06f, 0.48f))
+            val a = (0.02f + blurLevel * 0.36f).coerceIn(0.02f, 0.42f)
+            Color(0xFF16181E).copy(alpha = a)
         } else {
-            val a = when (readingStyle.glassClarityMode) {
-                GlassClarityMode.clear -> 0.18f + opacity * 0.18f
-                GlassClarityMode.regular -> 0.28f + opacity * 0.26f
-                GlassClarityMode.tinted -> 0.42f + opacity * 0.28f
-            }
-            Color(0xFFFAFAFC).copy(alpha = a.coerceIn(0.18f, 0.70f))
+            val a = (0.04f + blurLevel * 0.46f).coerceIn(0.04f, 0.56f)
+            Color(0xFFFAFAFC).copy(alpha = a)
         }
     }
     val rawPillGlass = rememberIos27Glass(
@@ -698,8 +814,8 @@ fun FlClashNavigationDock(
         appearanceOverride = dockAppearance,
         tintOverride = dockTintOverride,
     )
-    val pillGlass = remember(rawPillGlass, isLight) {
-        rawPillGlass.withCleanDockFrostedLook(isLight = isLight)
+    val pillGlass = remember(rawPillGlass, isLight, blurLevel) {
+        rawPillGlass.withCleanDockFrostedLook(isLight = isLight, blurLevel = blurLevel)
     }
     // 右侧动作圆球与主胶囊采用同一 GlassMaterial 参数，确保 Vitro glassEffectContainer 自动合并同组渲染管线
     val rawActionGlass = rememberIos27Glass(
@@ -710,8 +826,8 @@ fun FlClashNavigationDock(
         appearanceOverride = dockAppearance,
         tintOverride = dockTintOverride,
     )
-    val actionGlass = remember(rawActionGlass, isLight) {
-        rawActionGlass.withCleanDockFrostedLook(isLight = isLight)
+    val actionGlass = remember(rawActionGlass, isLight, blurLevel) {
+        rawActionGlass.withCleanDockFrostedLook(isLight = isLight, blurLevel = blurLevel)
     }
     // 落地弹性缩放期间临时关闭 MotionStretch，避免居中的 Layout 尺寸变化触发横向果冻拉伸
     val staticActionGlass = remember(actionGlass) { actionGlass.interactive(false) }
@@ -736,7 +852,7 @@ fun FlClashNavigationDock(
     val cachedAmbientShadowBlurPx = with(density) { 14.dp.toPx() }
     val cachedSpotShadowBlurPx = with(density) { 5.dp.toPx() }
     val cachedRestingLensShadowBlurPx = with(density) { 3.5.dp.toPx() }
-    val rimStrokeWidthPx = with(density) { 0.65.dp.toPx() }
+    val rimStrokeWidthPx = with(density) { 0.8.dp.toPx() }
     val progressRingStrokePx = with(density) { 2.6.dp.toPx() }
     val progressGlowStrokePx = with(density) { 5.dp.toPx() }
     val cachedLensShadowPaint = remember(cachedShadowBlurPx) {
@@ -777,9 +893,9 @@ fun FlClashNavigationDock(
     }
     val darkOpticalRimBrush = remember {
         Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.22f),
-            0.38f to Color.White.copy(alpha = 0.055f),
-            1f to Color.White.copy(alpha = 0.12f),
+            0f to Color.White.copy(alpha = 0.34f),
+            0.38f to Color.White.copy(alpha = 0.10f),
+            1f to Color.White.copy(alpha = 0.20f),
         )
     }
     val opticalRimBrush = if (isLight) lightOpticalRimBrush else darkOpticalRimBrush
@@ -792,24 +908,18 @@ fun FlClashNavigationDock(
         )
     }
 
-    val atRestCapsuleFill = remember(isLight, readingStyle.glassClarityMode, opacity) {
+    val atRestCapsuleFill = remember(isLight, blurLevel) {
         if (isLight) {
-            val a = when (readingStyle.glassClarityMode) {
-                GlassClarityMode.clear -> 0.84f + opacity * 0.08f
-                GlassClarityMode.regular -> 0.88f + opacity * 0.07f
-                GlassClarityMode.tinted -> 0.91f + opacity * 0.05f
-            }
-            Color.White.copy(alpha = a.coerceIn(0.82f, 0.96f))
+            val a = (0.58f + blurLevel * 0.36f).coerceIn(0.56f, 0.96f)
+            Color.White.copy(alpha = a)
         } else {
-            val a = when (readingStyle.glassClarityMode) {
-                GlassClarityMode.clear -> 0.14f + opacity * 0.08f
-                GlassClarityMode.regular -> 0.19f + opacity * 0.10f
-                GlassClarityMode.tinted -> 0.25f + opacity * 0.12f
-            }
-            Color(0xFFF0F2FA).copy(alpha = a.coerceIn(0.13f, 0.39f))
+            val a = (0.09f + blurLevel * 0.26f).coerceIn(0.09f, 0.36f)
+            Color(0xFFF0F2FA).copy(alpha = a)
         }
     }
 
+    val importSpinActive = !batchMode && importInProgress
+    val importSpinAngle = remember { Animatable(0f) }
     val orbRingProgressAnim = remember { Animatable(0f) }
     val orbRingAlphaAnim = remember { Animatable(0f) }
     var showImportCompletedCheck by remember { mutableStateOf(false) }
@@ -840,7 +950,7 @@ fun FlClashNavigationDock(
                 launch {
                     orbRingAlphaAnim.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                     )
                 }
                 orbRingProgressAnim.animateTo(
@@ -860,7 +970,7 @@ fun FlClashNavigationDock(
                 }
                 orbRingProgressAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                 )
                 showImportCompletedCheck = true
             }
@@ -875,6 +985,43 @@ fun FlClashNavigationDock(
                 }
                 orbRingProgressAnim.snapTo(0f)
             }
+        }
+    }
+    val importSpinScale by animateFloatAsState(
+        targetValue = if (importSpinActive) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+        label = "dockImportSpinScale",
+    )
+    val importSpinTint by animateColorAsState(
+        targetValue = if (importSpinActive) palette.primary else palette.text,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "dockImportSpinTint",
+    )
+    LaunchedEffect(importSpinActive) {
+        if (importSpinActive) {
+            // 平缓加速切入适中转速（1440ms/圈），与外圈进度环同步呈现
+            importSpinAngle.animateTo(
+                targetValue = importSpinAngle.value + 90f,
+                animationSpec = tween(durationMillis = 420, easing = CubicBezierEasing(0.35f, 0f, 1f, 1f)),
+            )
+            while (true) {
+                val base = importSpinAngle.value % 360f
+                importSpinAngle.snapTo(base)
+                importSpinAngle.animateTo(
+                    targetValue = base + 360f,
+                    animationSpec = tween(durationMillis = 1440, easing = LinearEasing),
+                )
+            }
+        } else {
+            val current = importSpinAngle.value
+            val remainder = ((current % 90f) + 90f) % 90f
+            if (remainder > 0.5f) {
+                importSpinAngle.animateTo(
+                    targetValue = current + (90f - remainder),
+                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                )
+            }
+            importSpinAngle.snapTo(0f)
         }
     }
 
@@ -898,6 +1045,16 @@ fun FlClashNavigationDock(
         mutableStateOf<Rect?>(null)
     }
 
+    val dockWindowWidthPx = LocalWindowInfo.current.containerSize.width.coerceAtLeast(1)
+    val fallbackDockWidthPx = (dockWindowWidthPx - with(density) { 40.dp.roundToPx() }).coerceAtLeast(1)
+    var dockContainerWidthPx by remember { mutableIntStateOf(-1) }
+    val dockMeasured = dockContainerWidthPx > 0
+    val effectiveDockWidthPx = if (dockMeasured) dockContainerWidthPx else fallbackDockWidthPx
+
+    val maxWidth = with(density) { effectiveDockWidthPx.toDp() }
+    val hasContextual = batchMode || contextualAction != null
+    val desiredOrbFootprintDp = if (hasContextual) (ORB_SIZE_DP + 10f).dp else 0.dp
+
     val isStretchCompressed by remember(stretch) {
         derivedStateOf { stretch.value > 3f }
     }
@@ -906,9 +1063,6 @@ fun FlClashNavigationDock(
         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
         label = "dockActionGap",
     )
-
-    val dockWindowWidthPx = LocalWindowInfo.current.containerSize.width.coerceAtLeast(1)
-    var dockContainerWidthPx by remember { mutableIntStateOf(dockWindowWidthPx) }
 
     if (unmountWhenOffscreen && isOffscreenSettled) {
         return
@@ -936,18 +1090,18 @@ fun FlClashNavigationDock(
             },
         contentAlignment = Alignment.Center,
     ) {
-        val maxWidth = with(density) { dockContainerWidthPx.toDp() }
-        val hasContextual = batchMode || contextualAction != null
-        val targetPillWidth = if (hasContextual) {
-            min(284.dp, (maxWidth - (ORB_SIZE_DP + 18f).dp).coerceAtLeast(220.dp))
-        } else {
-            min(336.dp, (maxWidth - 16.dp).coerceAtLeast(240.dp))
-        }
-        val animatedPillWidthState = animateDpAsState(
-            targetValue = targetPillWidth,
+        val animatedOrbFootprintState = animateDpAsState(
+            targetValue = desiredOrbFootprintDp,
             animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMedium),
-            label = "dockPillWidth",
+            label = "dockOrbFootprint",
         )
+        val maxWidthState = rememberUpdatedState(maxWidth)
+        val minPillWidth = if (hasContextual) 216.dp else 240.dp
+        val animatedPillWidthState = remember(minPillWidth, animatedOrbFootprintState) {
+            derivedStateOf {
+                (maxWidthState.value - animatedOrbFootprintState.value).coerceAtLeast(minPillWidth)
+            }
+        }
 
         val barHeightPx = with(density) { BAR_HEIGHT_DP.dp.toPx() }
         val vPadPx = with(density) { LENS_OVERFLOW_PAD_DP.dp.toPx() }
@@ -958,12 +1112,139 @@ fun FlClashNavigationDock(
         val barTopPx = vPadPx
         val barBottomPx = vPadPx + barHeightPx
 
-        Row(
-            modifier = if (vitroBackdrop != null) {
-                Modifier.glassEffectContainer(spacing = 10.dp)
+        val computeLensRectPx = { containerWidthPx: Float ->
+            val safeW = max(1f, containerWidthPx)
+            val innerSpan = max(1f, safeW - padPx * 4f)
+            val pitchPx = innerSpan / max(1, destinations.size)
+            val lensBaseWidthPx = pitchPx + padPx * 2f
+            val curLifted = lift.value.coerceIn(0f, 1.08f)
+            val curGrowth = lensGrowthPx * 2f * curLifted
+            val curW = (lensBaseWidthPx + curGrowth) * (1f + jelly.value)
+            val jellyVert = 1f - max(0f, jelly.value) * 0.24f - min(0f, jelly.value) * 0.85f
+            val curH = (innerHeightPx + curGrowth) * jellyVert
+            val curLeft = trackStartX + (lens.value + 0.5f) * pitchPx - curW / 2f
+            val curTop = vPadPx + padPx + (innerHeightPx - curH) / 2f
+            Rect(
+                left = curLeft,
+                top = curTop,
+                right = curLeft + curW,
+                bottom = curTop + curH,
+            )
+        }
+        val isLensSettledAtRestNow = {
+            lift.value.coerceIn(0f, 1.08f) <= 0.005f && abs(lens.value - safeSelectedState.value) <= 0.01f
+        }
+
+        val useVitroDroplet = vitroBackdrop != null &&
+            !powerSave &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        val dockSceneBackdrop = if (useVitroDroplet) rememberGlassBackdrop() else null
+        val isLensLifted by remember {
+            derivedStateOf {
+                lift.value > 0.005f && batchProgressState.value < 0.98f
+            }
+        }
+        val passthroughGlass = remember(dockAppearance) {
+            Glass.Clear.copy(
+                blurRadius = 0.dp,
+                refractionHeight = 1.dp,
+                refractionAmount = 0.dp,
+                dispersion = 0f,
+                magnification = 1f,
+                saturation = 1f,
+                brightness = 0f,
+                appearance = dockAppearance,
+                tint = Color.Unspecified,
+                dimming = 0f,
+                highlightIntensity = 0f,
+                shadowRadius = 0.dp,
+                shadowOffset = 0.dp,
+                shadowOpacity = 0f,
+                isInteractive = false,
+            )
+        }
+        val backdropOverflowDp = 24.dp
+
+        Box(contentAlignment = Alignment.CenterStart) {
+            Box(
+                modifier = if (useVitroDroplet && dockSceneBackdrop != null) {
+                    Modifier
+                        .layout { measurable, constraints ->
+                            val padIntPx = backdropOverflowDp.roundToPx()
+                            val expandedMaxW = if (constraints.hasBoundedWidth) {
+                                constraints.maxWidth + padIntPx * 2
+                            } else {
+                                constraints.maxWidth
+                            }
+                            val placeable = measurable.measure(constraints.copy(maxWidth = expandedMaxW))
+                            val reportedW = (placeable.width - padIntPx * 2).coerceAtLeast(0)
+                            layout(reportedW, placeable.height) {
+                                placeable.placeRelative(-padIntPx, 0)
+                            }
+                        }
+                        .glassBackdrop(dockSceneBackdrop)
+                } else {
+                    Modifier
+                },
+            ) {
+                if (useVitroDroplet) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .glassEffectContainer(spacing = 0.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .layout { measurable, _ ->
+                                    val pillW = animatedPillWidthState.value.toPx()
+                                    val r = computeLensRectPx(pillW)
+                                    val hPadPx = backdropOverflowDp.roundToPx()
+                                    val w = r.width.roundToInt().coerceAtLeast(1)
+                                    val h = r.height.roundToInt().coerceAtLeast(1)
+                                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                                    layout(w, h) {
+                                        placeable.placeRelative(
+                                            hPadPx + stretch.value.roundToInt() + r.left.roundToInt(),
+                                            r.top.roundToInt(),
+                                        )
+                                    }
+                                }
+                                .glassEffect(
+                                    backdrop = vitroBackdrop,
+                                    glass = if (isLensLifted && !isBackgroundGlassSuspended) passthroughGlass else Glass.Identity,
+                                    shape = CircleShape,
+                                ),
+                        )
+                    }
+                }
+
+        val orbDragX = remember { Animatable(0f) }
+        val orbDragY = remember { Animatable(0f) }
+        val computeFusionRimAlpha: Density.() -> Float = {
+            if (!hasContextual || orbRevealState.value <= 0.01f) {
+                1f
             } else {
-                Modifier
-            },
+                val baseGapPx = actionGapDpState.value.toPx() * orbRevealState.value.coerceIn(0f, 1f)
+                val pullClosePx = stretch.value.coerceAtLeast(0f) + swell.value.coerceAtLeast(0f) * 1.5f.dp.toPx()
+                val currentGapPx = baseGapPx + orbDragX.value - pullClosePx
+                val fadeStartPx = 8.5.dp.toPx()
+                val fadeZeroPx = 3.5.dp.toPx()
+                ((currentGapPx - fadeZeroPx) / (fadeStartPx - fadeZeroPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .then(
+                    if (useVitroDroplet) Modifier.padding(horizontal = backdropOverflowDp) else Modifier,
+                )
+                .then(
+                    if (vitroBackdrop != null) {
+                        Modifier.glassEffectContainer(spacing = 6.dp)
+                    } else {
+                        Modifier
+                    },
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
@@ -980,28 +1261,6 @@ fun FlClashNavigationDock(
                     }
                 },
             ) {
-                val computeLensRectPx = { containerWidthPx: Float ->
-                    val safeW = max(1f, containerWidthPx)
-                    val innerSpan = max(1f, safeW - padPx * 4f)
-                    val pitchPx = innerSpan / max(1, destinations.size)
-                    val lensBaseWidthPx = pitchPx + padPx * 2f
-                    val curLifted = lift.value.coerceIn(0f, 1.08f)
-                    val curGrowth = lensGrowthPx * 2f * curLifted
-                    val curW = (lensBaseWidthPx + curGrowth) * (1f + jelly.value)
-                    val jellyVert = 1f - max(0f, jelly.value) * 0.24f - min(0f, jelly.value) * 0.85f
-                    val curH = (innerHeightPx + curGrowth) * jellyVert
-                    val curLeft = trackStartX + (lens.value + 0.5f) * pitchPx - curW / 2f
-                    val curTop = vPadPx + padPx + (innerHeightPx - curH) / 2f
-                    Rect(
-                        left = curLeft,
-                        top = curTop,
-                        right = curLeft + curW,
-                        bottom = curTop + curH,
-                    )
-                }
-                val isLensSettledAtRestNow = {
-                    lift.value.coerceIn(0f, 1.08f) <= 0.005f && abs(lens.value - safeSelected) <= 0.01f
-                }
 
                 // A. Vitro 0.1.0 实时玻璃底基座（swell 仅触发 Measure/Layout，不在组合阶段读取动画值）
                 Box(
@@ -1018,7 +1277,7 @@ fun FlClashNavigationDock(
                             }
                         }
                         .drawBehind {
-                            if (vitroBackdrop != null && isDockGlassSuspended && size.width > 1f && size.height > 1f) {
+                            if (vitroBackdrop != null && isBackgroundGlassSuspended && size.width > 1f && size.height > 1f) {
                                 val r = size.height * 0.5f
                                 drawRoundRect(
                                     color = fallbackDockBg,
@@ -1092,7 +1351,7 @@ fun FlClashNavigationDock(
                                 // and reallocates the dock GlassGroup / ShaderRenderer across modal/reader exits.
                                 Modifier.glassEffect(
                                     backdrop = vitroBackdrop,
-                                    glass = if (isDockGlassSuspended) Glass.Identity else pillGlass,
+                                    glass = if (isBackgroundGlassSuspended) Glass.Identity else pillGlass,
                                     shape = pillShape,
                                     state = pillGlassState,
                                 )
@@ -1106,7 +1365,8 @@ fun FlClashNavigationDock(
                 ) {
                     if (vitroBackdrop != null) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
-                            if (size.width > 2f && size.height > 2f) {
+                            val rimAlpha = computeFusionRimAlpha()
+                            if (rimAlpha > 0.01f && size.width > 2f && size.height > 2f) {
                                 val inset = rimStrokeWidthPx * 0.5f
                                 val r = (size.height - rimStrokeWidthPx).coerceAtLeast(1f) * 0.5f
                                 drawRoundRect(
@@ -1114,6 +1374,7 @@ fun FlClashNavigationDock(
                                     topLeft = Offset(inset, inset),
                                     size = Size(size.width - rimStrokeWidthPx, size.height - rimStrokeWidthPx),
                                     cornerRadius = CornerRadius(r, r),
+                                    alpha = rimAlpha,
                                     style = cachedRimStroke,
                                 )
                             }
@@ -1127,7 +1388,8 @@ fun FlClashNavigationDock(
                     if (batchFade <= 0.005f) return@Canvas
                     val lifted = lift.value.coerceIn(0f, 1.08f)
                     val lensRectPx = computeLensRectPx(size.width)
-                    val platterAlphaFactor = (1f - lifted * 0.78f).coerceIn(0.14f, 1f) * batchFade
+                    // 静止态保留纯正无边框柔和熏色/浅霜滑块；一旦按下/拖动抬升，旧实心底色迅速褪成完全透明清澈水滴
+                    val restPlatterAlpha = ((1f - lifted) * (1f - lifted)).coerceIn(0f, 1f) * batchFade
                     val glowReachPx = GLOW_REACH_DP.dp.toPx() * (1f + GLOW_GROWTH * glowSpread.value)
                     val glowStrength = GLOW_PEAK * glow.value * glow.value * batchFade
                     val lensR = lensRectPx.height / 2f
@@ -1139,12 +1401,12 @@ fun FlClashNavigationDock(
                         lensRectPx.height > 1f &&
                         drawContext.canvas.nativeCanvas.isHardwareAccelerated
                     ) {
-                        if (isLight && !isDockGlassSuspended && platterAlphaFactor > 0.01f) {
+                        if (isLight && restPlatterAlpha > 0.01f) {
                             cachedShadowClipPath.reset()
                             cachedShadowClipPath.addRoundRect(RoundRect(lensRectPx, lensCorner))
                             clipPath(cachedShadowClipPath, clipOp = ClipOp.Difference) {
                                 drawIntoCanvas { canvas ->
-                                    val restAlpha = 0.055f * platterAlphaFactor
+                                    val restAlpha = 0.055f * restPlatterAlpha
                                     cachedRestingLensShadowPaint.color = android.graphics.Color.argb(
                                         (restAlpha * 255).toInt().coerceIn(0, 255),
                                         0,
@@ -1164,7 +1426,7 @@ fun FlClashNavigationDock(
                                 }
                             }
                         }
-                        if (lifted > 0.01f) {
+                        if (lifted > 0.01f && !useVitroDroplet) {
                             cachedShadowClipPath.reset()
                             cachedShadowClipPath.addRoundRect(RoundRect(lensRectPx, lensCorner))
                             clipPath(cachedShadowClipPath, clipOp = ClipOp.Difference) {
@@ -1176,7 +1438,7 @@ fun FlClashNavigationDock(
                                         0,
                                         0,
                                     )
-                                    val dy = 6.dp.toPx() * lifted
+                                    val dy = 5.5.dp.toPx() * lifted
                                     canvas.nativeCanvas.drawRoundRect(
                                         lensRectPx.left,
                                         lensRectPx.top + dy,
@@ -1191,49 +1453,682 @@ fun FlClashNavigationDock(
                         }
                     }
 
-                    // 静止选区：无框线柔和磨砂/熏色玻璃胶囊，保留纯正连续液态质感
-                    if (lensRectPx.width > 1f && lensRectPx.height > 1f) {
+                    // 1) 静止选区：完全保留原有纯净无边框磨砂/熏色胶囊；抬升时自动淡出露出澄澈透明液体内部
+                    if (restPlatterAlpha > 0.005f && lensRectPx.width > 1f && lensRectPx.height > 1f) {
                         drawRoundRect(
-                            color = atRestCapsuleFill.copy(alpha = atRestCapsuleFill.alpha * platterAlphaFactor),
+                            color = atRestCapsuleFill.copy(alpha = atRestCapsuleFill.alpha * restPlatterAlpha),
                             topLeft = lensRectPx.topLeft,
                             size = lensRectPx.size,
                             cornerRadius = lensCorner,
                         )
                     }
 
-                    // 抬升态柔和折射体与指尖光晕（移除拖拽透镜外框线与横截线）
-                    if (lifted > 0.01f && lensRectPx.width > 1f && lensRectPx.height > 1f) {
-                        cachedShadowClipPath.reset()
-                        cachedShadowClipPath.addRoundRect(RoundRect(lensRectPx, lensCorner))
-                        clipPath(cachedShadowClipPath) {
+                    // 2) 抬升/拖拽态：非 Vitro 回退分支（API 33+ Vitro 路径由外层 DockLiftedGlassDroplet 直接对 dockSceneBackdrop 做真实玻璃折射放大）
+                    if (!useVitroDroplet && lifted > 0.005f && lensRectPx.width > 1f && lensRectPx.height > 1f) {
+                        val hwAccel = drawContext.canvas.nativeCanvas.isHardwareAccelerated
+                        if (lensShellShader != null &&
+                            hwAccel &&
+                            !isDockGlassSuspended &&
+                            !powerSave &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                        ) {
+                            drawLiftedDropletShell(
+                                shader = lensShellShader,
+                                paint = cachedLensShellPaint,
+                                lensRectPx = lensRectPx,
+                                cornerRadiusPx = lensR,
+                                lift = lifted,
+                                batchFade = batchFade,
+                                isLight = isLight,
+                                glowAt = glowAt,
+                                glowStrength = glowStrength.coerceIn(0f, 1f),
+                                glowReachPx = glowReachPx,
+                                shellScale = 1f,
+                            )
+                        } else {
+                            val specStrokePx = 1.dp.toPx()
+                            val insetHalf = specStrokePx * 0.5f
                             drawRoundRect(
-                                color = if (isLight) {
-                                    Color.White.copy(alpha = 0.20f * lifted * batchFade)
-                                } else {
-                                    Color(0xFF3E404C).copy(alpha = 0.26f * lifted * batchFade)
-                                },
-                                topLeft = lensRectPx.topLeft,
-                                size = lensRectPx.size,
-                                cornerRadius = lensCorner,
+                                brush = Brush.linearGradient(
+                                    0f to Color.White.copy(alpha = (if (isLight) 0.88f else 0.56f) * lifted * batchFade),
+                                    0.48f to Color.White.copy(alpha = 0.06f * lifted * batchFade),
+                                    1f to Color.White.copy(alpha = (if (isLight) 0.58f else 0.36f) * lifted * batchFade),
+                                    start = lensRectPx.topLeft,
+                                    end = lensRectPx.bottomRight,
+                                ),
+                                topLeft = Offset(lensRectPx.left + insetHalf, lensRectPx.top + insetHalf),
+                                size = Size(
+                                    (lensRectPx.width - specStrokePx).coerceAtLeast(1f),
+                                    (lensRectPx.height - specStrokePx).coerceAtLeast(1f),
+                                ),
+                                cornerRadius = CornerRadius(
+                                    (lensR - insetHalf).coerceAtLeast(1f),
+                                    (lensR - insetHalf).coerceAtLeast(1f),
+                                ),
+                                style = Stroke(width = specStrokePx),
                             )
                             if (glowStrength > 0.002f && glowReachPx > 1f) {
-                                withTransform({
-                                    translate(left = glowAt.x, top = glowAt.y)
-                                    scale(scaleX = glowReachPx, scaleY = glowReachPx, pivot = Offset.Zero)
-                                }) {
-                                    drawCircle(
-                                        brush = cachedUnitGlowBrush,
-                                        radius = 1f,
-                                        center = Offset.Zero,
-                                        alpha = glowStrength.coerceIn(0f, 1f),
-                                    )
+                                cachedShadowClipPath.reset()
+                                cachedShadowClipPath.addRoundRect(RoundRect(lensRectPx, lensCorner))
+                                clipPath(cachedShadowClipPath) {
+                                    withTransform({
+                                        translate(left = glowAt.x, top = glowAt.y)
+                                        scale(scaleX = glowReachPx, scaleY = glowReachPx, pivot = Offset.Zero)
+                                    }) {
+                                        drawCircle(
+                                            brush = cachedUnitGlowBrush,
+                                            radius = 1f,
+                                            center = Offset.Zero,
+                                            alpha = glowStrength.coerceIn(0f, 1f),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
 
-                // C. 图标与手势跟手 Scrub 层 / 书架批量选择操作切换层
+            // =====================================================================
+            // 2. 右侧上下文独立动作圆球（与主胶囊同组，支持常态 contextualAction 与批量选择 `×` 无缝变身）
+            // =====================================================================
+            val activeAction = contextualAction ?: if (hasOrbReveal) lastAction else null
+            if (batchMode || activeAction != null || hasOrbReveal) {
+                val actionGlassVisible by remember {
+                    derivedStateOf { orbRevealState.value.coerceIn(0f, 1f) * ORB_SIZE_DP >= 4f }
+                }
+                val actionGlassAttached = if (unmountWhenOffscreen) {
+                    !hidden && actionGlassVisible
+                } else {
+                    actionGlassVisible
+                }
+                val showOrbIcon by remember {
+                    derivedStateOf { orbRevealState.value.coerceIn(0f, 1f) * ORB_SIZE_DP >= 24f }
+                }
+                val actionGlassState = rememberSafeGlassEffectState(
+                    interactionSource = actionInteractionSource,
+                    active = actionGlassAttached,
+                )
+                val orbCoroutineScope = rememberCoroutineScope()
+                val latestActionOnClick by rememberUpdatedState(activeAction?.onClick)
+                val latestOrbVisibilityProvider by rememberUpdatedState(activeAction?.orbVisibilityProvider)
+                val latestHideOrbProvider by rememberUpdatedState(activeAction?.hideOrbProvider)
+                val staticHideOrb = activeAction?.hideOrb == true
+                val orbHiddenFlagState = remember(batchMode, staticHideOrb) {
+                    derivedStateOf {
+                        !batchMode && (staticHideOrb || latestHideOrbProvider?.invoke() == true)
+                    }
+                }
+                // Effective orb presence = reveal fade * popover handoff visibility. While the `+` popover is
+                // presenting (hideOrb / orbVisibilityProvider -> 0f), the orb's Vitro glassEffect node must be
+                // fully DETACHED so its pane (with the stale rasterized `+` icon) is dropped from the shared
+                // rootBackdrop and can never be sampled/blurred into the opened popover's corner. On close, the
+                // popover ramps orbVisibility 0f -> 1f across collapse 0.12f -> 0.01f, so the glass re-attaches at
+                // <= 2% alpha (invisible) and the tail stays seamless.
+                val effectiveOrbPresenceState = remember(batchMode, staticHideOrb) {
+                    derivedStateOf {
+                        val clamped = orbRevealState.value.coerceIn(0f, 1f)
+                        val revealAlpha = ((clamped - 0.08f) / 0.35f).coerceIn(0f, 1f)
+                        val hiddenNow = orbHiddenFlagState.value
+                        val presence = if (batchMode) {
+                            1f
+                        } else {
+                            (latestOrbVisibilityProvider?.invoke() ?: if (hiddenNow) 0f else 1f).coerceIn(0f, 1f)
+                        }
+                        (revealAlpha * presence).coerceIn(0f, 1f)
+                    }
+                }
+                val orbGlassHidden by remember(effectiveOrbPresenceState) {
+                    derivedStateOf { effectiveOrbPresenceState.value <= 0.01f }
+                }
+                val orbSlotActive = !hidden && isSlideVisible && orbVisible &&
+                    (batchMode || activeAction != null)
+                val actionEnabledState = remember(orbSlotActive, batchMode, staticHideOrb) {
+                    derivedStateOf {
+                        orbSlotActive && (batchMode || !orbHiddenFlagState.value)
+                    }
+                }
+
+                val orbLandScale = remember { Animatable(1f) }
+                val isOrbLandBouncing by remember {
+                    derivedStateOf { kotlin.math.abs(orbLandScale.value - 1f) > 0.002f }
+                }
+                val popoverOrbHidden by remember(batchMode, staticHideOrb) {
+                    derivedStateOf {
+                        !batchMode &&
+                            (latestOrbVisibilityProvider?.invoke() ?: if (orbHiddenFlagState.value) 0f else 1f) < 0.15f
+                    }
+                }
+                val popoverOrbLanded = orbSlotActive && !popoverOrbHidden
+                var popoverOrbArmed by remember { mutableStateOf(false) }
+
+                LaunchedEffect(popoverOrbLanded, orbSlotActive) {
+                    if (!orbSlotActive) {
+                        popoverOrbArmed = false
+                        orbLandScale.snapTo(1f)
+                    } else if (popoverOrbLanded) {
+                        if (popoverOrbArmed) {
+                            orbLandScale.snapTo(0.86f)
+                            orbLandScale.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
+                                initialVelocity = 1.6f,
+                            )
+                        }
+                        popoverOrbArmed = false
+                    } else {
+                        popoverOrbArmed = true
+                    }
+                }
+
+                LaunchedEffect(actionEnabledState) {
+                    snapshotFlow { actionEnabledState.value }.collect { enabled ->
+                        if (!enabled) {
+                            orbDragX.snapTo(0f)
+                            orbDragY.snapTo(0f)
+                        }
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(
+                        modifier = Modifier.layout { measurable, _ ->
+                            val clamped = orbRevealState.value.coerceIn(0f, 1f)
+                            val gapPx = (actionGapDpState.value.toPx() * clamped).roundToInt().coerceAtLeast(0)
+                            val placeable = measurable.measure(Constraints.fixed(gapPx, 0))
+                            layout(gapPx, 0) {
+                                placeable.placeRelative(0, 0)
+                            }
+                        },
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .layout { measurable, _ ->
+                                val clamped = orbRevealState.value.coerceIn(0f, 1f)
+                                val orbPx = (ORB_SIZE_DP.dp.toPx() * clamped).roundToInt().coerceAtLeast(0)
+                                val placeable = measurable.measure(Constraints.fixed(orbPx, orbPx))
+                                layout(orbPx, orbPx) {
+                                    placeable.placeRelative(0, 0)
+                                }
+                            }
+                            .onGloballyPositioned { coords ->
+                                if (!currentBatchMode && orbVisible && orbRevealState.value > 0.85f) {
+                                    val rect = coords.boundsInRoot()
+                                    if (rect != lastReportedOrbBounds) {
+                                        lastReportedOrbBounds = rect
+                                        activeAction?.onAnchorBoundsChanged?.invoke(rect)
+                                    }
+                                }
+                            }
+                            .offset {
+                                IntOffset(orbDragX.value.roundToInt(), orbDragY.value.roundToInt())
+                            }
+                            .pointerInput(orbSlotActive, actionInteractionSource) {
+                                if (!orbSlotActive) return@pointerInput
+                                val maxPullPx = 14.dp.toPx()
+                                val commitRadiusPx = 42.dp.toPx()
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    if (!actionEnabledState.value) return@awaitEachGesture
+                                    val pointerId = down.id
+                                    val startScreenX = down.position.x + orbDragX.value
+                                    val startScreenY = down.position.y + orbDragY.value
+                                    val press = PressInteraction.Press(down.position)
+                                    actionInteractionSource.tryEmit(press)
+                                    var totalDx = 0f
+                                    var totalDy = 0f
+
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Main)
+                                        val active = event.changes.firstOrNull { it.id == pointerId }
+                                            ?: event.changes.firstOrNull()
+                                        if (active == null || !active.pressed) {
+                                            active?.consume()
+                                            val lifted = active != null
+                                            actionInteractionSource.tryEmit(
+                                                if (lifted) PressInteraction.Release(press) else PressInteraction.Cancel(press),
+                                            )
+                                            orbCoroutineScope.launch {
+                                                orbDragX.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
+                                            }
+                                            orbCoroutineScope.launch {
+                                                orbDragY.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
+                                            }
+                                            if (lifted && hypot(totalDx, totalDy) <= commitRadiusPx) {
+                                                performConfirmHaptic()
+                                                if (currentBatchMode) {
+                                                    currentBatchExit()
+                                                } else {
+                                                    latestActionOnClick?.invoke()
+                                                }
+                                            }
+                                            break
+                                        }
+                                        active.consume()
+                                        val curScreenX = active.position.x + orbDragX.value
+                                        val curScreenY = active.position.y + orbDragY.value
+                                        totalDx = curScreenX - startScreenX
+                                        totalDy = curScreenY - startScreenY
+                                        val pullX = maxPullPx * tanh(totalDx * 0.34f / maxPullPx.coerceAtLeast(1f))
+                                        val pullY = maxPullPx * tanh(totalDy * 0.34f / maxPullPx.coerceAtLeast(1f))
+                                        orbCoroutineScope.launch {
+                                            orbDragX.snapTo(pullX)
+                                            orbDragY.snapTo(pullY)
+                                        }
+                                    }
+                                }
+                            },
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                // 通过 Layout 尺寸居中驱动玻璃圆球与内层光学描边同步回弹，严禁对 .glassEffect 节点施加 graphicsLayer 缩放，
+                                // 否则 glassEffectContainer 下 Backdrop 坐标偏移但 measured 未缩，导致外圈玻璃边框位移而内部 `+` 仅原地缩放。
+                                .layout { measurable, constraints ->
+                                    val basePx = minOf(constraints.maxWidth, constraints.maxHeight).coerceAtLeast(0)
+                                    val landScale = orbLandScale.value.coerceIn(0.6f, 1.35f)
+                                    val scaledPx = (basePx * landScale).roundToInt().coerceAtLeast(if (basePx > 0) 1 else 0)
+                                    val placeable = measurable.measure(Constraints.fixed(scaledPx, scaledPx))
+                                    layout(basePx, basePx) {
+                                        placeable.placeRelative(
+                                            ((basePx - scaledPx) * 0.5f).roundToInt(),
+                                            ((basePx - scaledPx) * 0.5f).roundToInt(),
+                                        )
+                                    }
+                                }
+                                .graphicsLayer {
+                                    // Keep alpha = 1f when live Vitro orb is hidden so GlassNode.draw() executes
+                                    // arrange() -> clear(pane) via Glass.Identity instead of skipping draw() and
+                                    // leaving a frozen orb/plus pixel ghost in the backdrop.
+                                    alpha = if (orbGlassHidden && vitroBackdrop != null) 1f else effectiveOrbPresenceState.value
+                                }
+                                .drawBehind {
+                                    if (vitroBackdrop != null &&
+                                        isBackgroundGlassSuspended &&
+                                        actionGlassVisible &&
+                                        !orbGlassHidden &&
+                                        effectiveOrbPresenceState.value > 0.02f &&
+                                        size.width > 1f &&
+                                        size.height > 1f
+                                    ) {
+                                        val radius = size.minDimension * 0.5f
+                                        drawCircle(
+                                            color = fallbackDockBg,
+                                            radius = radius,
+                                        )
+                                        drawCircle(
+                                            color = fallbackBorderColor,
+                                            radius = radius,
+                                            style = Stroke(width = 0.5.dp.toPx()),
+                                        )
+                                    }
+                                    val shadowSlideVis = (1f - (slideProgressState.value / 0.25f)).coerceIn(0f, 1f)
+                                    if (isLight &&
+                                        !powerSave &&
+                                        !isDockGlassSuspended &&
+                                        shadowSlideVis > 0.02f &&
+                                        actionGlassVisible &&
+                                        !orbGlassHidden &&
+                                        effectiveOrbPresenceState.value > 0.02f &&
+                                        size.width > 1f &&
+                                        size.height > 1f &&
+                                        drawContext.canvas.nativeCanvas.isHardwareAccelerated
+                                    ) {
+                                        val radius = size.minDimension * 0.5f
+                                        val cx = size.width * 0.5f
+                                        val cy = size.height * 0.5f
+                                        cachedOrbShadowClipPath.reset()
+                                        cachedOrbShadowClipPath.addRoundRect(
+                                            RoundRect(
+                                                cx - radius,
+                                                cy - radius,
+                                                cx + radius,
+                                                cy + radius,
+                                                radius,
+                                                radius,
+                                            ),
+                                        )
+                                        clipPath(cachedOrbShadowClipPath, clipOp = ClipOp.Difference) {
+                                            drawIntoCanvas { canvas ->
+                                                val pressBoost = if (actionPressed) 1f else 0f
+                                                val ambientAlpha = (0.065f + 0.025f * pressBoost) * shadowSlideVis
+                                                cachedDockAmbientShadowPaint.color = android.graphics.Color.argb(
+                                                    (ambientAlpha * 255).toInt().coerceIn(0, 255),
+                                                    0,
+                                                    0,
+                                                    0,
+                                                )
+                                                val ambientDy = 4.dp.toPx() + 1.5.dp.toPx() * pressBoost
+                                                canvas.nativeCanvas.drawCircle(
+                                                    cx,
+                                                    cy + ambientDy,
+                                                    radius + 0.5.dp.toPx(),
+                                                    cachedDockAmbientShadowPaint,
+                                                )
+
+                                                val spotAlpha = (0.045f + 0.02f * pressBoost) * shadowSlideVis
+                                                cachedDockSpotShadowPaint.color = android.graphics.Color.argb(
+                                                    (spotAlpha * 255).toInt().coerceIn(0, 255),
+                                                    0,
+                                                    0,
+                                                    0,
+                                                )
+                                                val spotDy = 1.5.dp.toPx() + 0.5.dp.toPx() * pressBoost
+                                                canvas.nativeCanvas.drawCircle(
+                                                    cx,
+                                                    cy + spotDy,
+                                                    radius,
+                                                    cachedDockSpotShadowPaint,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                .then(
+                                    if (actionGlassAttached) {
+                                        if (vitroBackdrop != null) {
+                                            Modifier.glassEffect(
+                                                backdrop = vitroBackdrop,
+                                                glass = when {
+                                                    orbGlassHidden || isBackgroundGlassSuspended -> Glass.Identity
+                                                    isOrbLandBouncing -> staticActionGlass
+                                                    else -> actionGlass
+                                                },
+                                                shape = CircleShape,
+                                                state = actionGlassState,
+                                                interactionSource = actionInteractionSource,
+                                            )
+                                        } else {
+                                            Modifier
+                                                .clip(CircleShape)
+                                                .background(fallbackDockBg)
+                                                .border(width = 0.5.dp, color = fallbackBorderColor, shape = CircleShape)
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .vitroFingerSpotlight(
+                                    shape = CircleShape,
+                                    accentColor = palette.primary,
+                                    isDarkSurface = !isLight,
+                                    enabled = !orbGlassHidden && actionEnabledState.value,
+                                    maxRadiusDp = 56.dp,
+                                    intensity = 1.15f,
+                                ),
+                        ) {
+                            if ((actionGlassAttached && !orbGlassHidden && vitroBackdrop != null) ||
+                                (!batchMode && orbRingAlphaAnim.value > 0.005f)
+                            ) {
+                                Canvas(modifier = Modifier.matchParentSize()) {
+                                    val rimAlpha = computeFusionRimAlpha()
+                                    if (rimAlpha > 0.01f &&
+                                        actionGlassAttached &&
+                                        !orbGlassHidden &&
+                                        vitroBackdrop != null &&
+                                        effectiveOrbPresenceState.value > 0.02f &&
+                                        size.minDimension > 2f
+                                    ) {
+                                        val inset = rimStrokeWidthPx * 0.5f
+                                        val diameter = (size.minDimension - rimStrokeWidthPx).coerceAtLeast(1f)
+                                        drawArc(
+                                            brush = opticalRimBrush,
+                                            startAngle = 0f,
+                                            sweepAngle = 360f,
+                                            useCenter = false,
+                                            topLeft = Offset(
+                                                (size.width - size.minDimension) * 0.5f + inset,
+                                                (size.height - size.minDimension) * 0.5f + inset,
+                                            ),
+                                            size = Size(diameter, diameter),
+                                            alpha = rimAlpha,
+                                            style = cachedRimStroke,
+                                        )
+                                    }
+                                    val ringAlpha = orbRingAlphaAnim.value.coerceIn(0f, 1f)
+                                    if (!batchMode && ringAlpha > 0.005f && size.minDimension > 8f) {
+                                        val ringInset = 2.4.dp.toPx() + progressRingStrokePx * 0.5f
+                                        val ringDiameter = (size.minDimension - ringInset * 2f).coerceAtLeast(1f)
+                                        val arcTopLeft = Offset(
+                                            (size.width - ringDiameter) * 0.5f,
+                                            (size.height - ringDiameter) * 0.5f,
+                                        )
+                                        val arcSize = Size(ringDiameter, ringDiameter)
+                                        val sweepAngle = orbRingProgressAnim.value.coerceIn(0f, 1f) * 360f
+                                        drawArc(
+                                            color = palette.primary.copy(alpha = (if (isLight) 0.16f else 0.22f) * ringAlpha),
+                                            startAngle = 0f,
+                                            sweepAngle = 360f,
+                                            useCenter = false,
+                                            topLeft = arcTopLeft,
+                                            size = arcSize,
+                                            style = cachedProgressArcStroke,
+                                        )
+                                        if (sweepAngle > 1f && !powerSave) {
+                                            drawArc(
+                                                color = palette.primary.copy(alpha = 0.24f * ringAlpha),
+                                                startAngle = -90f,
+                                                sweepAngle = sweepAngle,
+                                                useCenter = false,
+                                                topLeft = arcTopLeft,
+                                                size = arcSize,
+                                                style = cachedProgressGlowStroke,
+                                            )
+                                        }
+                                        if (sweepAngle > 0.5f) {
+                                            drawArc(
+                                                color = palette.primary.copy(alpha = 0.94f * ringAlpha),
+                                                startAngle = -90f,
+                                                sweepAngle = sweepAngle,
+                                                useCenter = false,
+                                                topLeft = arcTopLeft,
+                                                size = arcSize,
+                                                style = cachedProgressArcStroke,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (showOrbIcon) {
+                                val orbIconMode = when {
+                                    batchMode -> DockOrbIconMode.BATCH_CLOSE
+                                    showImportCompletedCheck -> DockOrbIconMode.IMPORT_COMPLETE
+                                    else -> DockOrbIconMode.ACTION
+                                }
+                                AnimatedContent(
+                                    targetState = orbIconMode,
+                                    // Hide icon pixels when orbGlassHidden == true (while outer alpha stays 1f so Vitro
+                                    // executes clear(pane)); otherwise scale `+` concentrically with orbLandScale.
+                                    modifier = Modifier.graphicsLayer {
+                                        alpha = if (orbGlassHidden) 0f else 1f
+                                        val landScale = orbLandScale.value.coerceIn(0.6f, 1.35f)
+                                        val activeScale = if (orbIconMode == DockOrbIconMode.ACTION) importSpinScale else 1f
+                                        scaleX = landScale * activeScale
+                                        scaleY = landScale * activeScale
+                                    },
+                                    transitionSpec = {
+                                        if (targetState == DockOrbIconMode.IMPORT_COMPLETE) {
+                                            (fadeIn(tween(durationMillis = 200, easing = FastOutSlowInEasing)) + scaleIn(
+                                                initialScale = 0.62f,
+                                                animationSpec = spring(dampingRatio = 0.64f, stiffness = 440f),
+                                            )) togetherWith (fadeOut(tween(durationMillis = 150)) + scaleOut(
+                                                targetScale = 0.70f,
+                                                animationSpec = tween(durationMillis = 150),
+                                            ))
+                                        } else {
+                                            (fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)) + scaleIn(
+                                                initialScale = 0.72f,
+                                                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                                            )) togetherWith (fadeOut(tween(durationMillis = 160)) + scaleOut(
+                                                targetScale = 0.72f,
+                                                animationSpec = tween(durationMillis = 160),
+                                            ))
+                                        }
+                                    },
+                                    label = "dockOrbIconMorph",
+                                ) { mode ->
+                                    when (mode) {
+                                        DockOrbIconMode.BATCH_CLOSE -> {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "退出批量选择",
+                                                tint = palette.text,
+                                                modifier = Modifier.size(23.dp),
+                                            )
+                                        }
+                                        DockOrbIconMode.IMPORT_COMPLETE -> {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "导入完成",
+                                                tint = palette.primary,
+                                                modifier = Modifier.size(23.dp),
+                                            )
+                                        }
+                                        DockOrbIconMode.ACTION -> {
+                                            val displayAction = activeAction
+                                            if (displayAction != null) {
+                                                Icon(
+                                                    imageVector = displayAction.icon,
+                                                    contentDescription = displayAction.contentDescription,
+                                                    tint = importSpinTint,
+                                                    modifier = Modifier
+                                                        .size(23.dp)
+                                                        .graphicsLayer {
+                                                            rotationZ = importSpinAngle.value
+                                                        },
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "退出批量选择",
+                                                    tint = palette.text,
+                                                    modifier = Modifier.size(23.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+            } // close dockSceneBackdrop Box
+            if (useVitroDroplet && dockSceneBackdrop != null) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .glassEffectContainer(spacing = 0.dp),
+                ) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        val batchFade = (1f - batchProgressState.value.coerceIn(0f, 1f))
+                        if (batchFade <= 0.005f || isDockGlassSuspended) return@Canvas
+                        val lifted = lift.value.coerceIn(0f, 1.08f)
+                        if (lifted <= 0.01f) return@Canvas
+                        val pillWidthPx = animatedPillWidthState.value.toPx()
+                        val rawLens = computeLensRectPx(pillWidthPx)
+                        val stretchPx = stretch.value
+                        val lensRectPx = Rect(
+                            left = rawLens.left + stretchPx,
+                            top = rawLens.top,
+                            right = rawLens.right + stretchPx,
+                            bottom = rawLens.bottom,
+                        )
+                        if (lensRectPx.width <= 1f || lensRectPx.height <= 1f) return@Canvas
+                        if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@Canvas
+                        val lensR = lensRectPx.height * 0.5f
+                        val lensCorner = CornerRadius(lensR, lensR)
+                        cachedShadowClipPath.reset()
+                        cachedShadowClipPath.addRoundRect(RoundRect(lensRectPx, lensCorner))
+                        clipPath(cachedShadowClipPath, clipOp = ClipOp.Difference) {
+                            drawIntoCanvas { canvas ->
+                                val lensShadowAlpha = (if (isLight) 0.08f else 0.18f) * lifted * batchFade
+                                cachedLensShadowPaint.color = android.graphics.Color.argb(
+                                    (lensShadowAlpha * 255).toInt().coerceIn(0, 255),
+                                    0,
+                                    0,
+                                    0,
+                                )
+                                val dy = 5.5.dp.toPx() * lifted
+                                canvas.nativeCanvas.drawRoundRect(
+                                    lensRectPx.left,
+                                    lensRectPx.top + dy,
+                                    lensRectPx.right,
+                                    lensRectPx.bottom + dy,
+                                    lensR,
+                                    lensR,
+                                    cachedLensShadowPaint,
+                                )
+                            }
+                        }
+                    }
+                    DockLiftedGlassDroplet(
+                        dockSceneBackdrop = dockSceneBackdrop,
+                        isLensLifted = isLensLifted && !isDockGlassSuspended,
+                        liftState = lift,
+                        stretchState = stretch,
+                        pillWidthDpProvider = { animatedPillWidthState.value },
+                        computeLensRectPx = computeLensRectPx,
+                        isLight = isLight,
+                        blurLevel = blurLevel,
+                        distortionLevel = distortionLevel,
+                        appearance = dockAppearance,
+                    )
+                }
+            }
+            if (useVitroDroplet &&
+                lensShellShader != null &&
+                !powerSave &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            ) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val batchFade = (1f - batchProgressState.value.coerceIn(0f, 1f))
+                    if (batchFade <= 0.005f || isDockGlassSuspended) return@Canvas
+                    val lifted = lift.value.coerceIn(0f, 1.08f)
+                    if (lifted <= 0.005f) return@Canvas
+                    if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@Canvas
+                    val pillWidthPx = animatedPillWidthState.value.toPx()
+                    val rawLens = computeLensRectPx(pillWidthPx)
+                    val stretchPx = stretch.value
+                    val lensRectPx = Rect(
+                        left = rawLens.left + stretchPx,
+                        top = rawLens.top,
+                        right = rawLens.right + stretchPx,
+                        bottom = rawLens.bottom,
+                    )
+                    if (lensRectPx.width <= 1f || lensRectPx.height <= 1f) return@Canvas
+                    val glowReachPx = GLOW_REACH_DP.dp.toPx() * (1f + GLOW_GROWTH * glowSpread.value)
+                    val glowStrength = (GLOW_PEAK * glow.value * glow.value * batchFade).coerceIn(0f, 1f)
+                    val shellScale = 0.88f + distortionLevel * 0.34f
+                    drawLiftedDropletShell(
+                        shader = lensShellShader,
+                        paint = cachedLensShellPaint,
+                        lensRectPx = lensRectPx,
+                        cornerRadiusPx = lensRectPx.height * 0.5f,
+                        lift = lifted,
+                        batchFade = batchFade,
+                        isLight = isLight,
+                        glowAt = Offset(glowAt.x + stretchPx, glowAt.y),
+                        glowStrength = glowStrength,
+                        glowReachPx = glowReachPx,
+                        shellScale = shellScale,
+                    )
+                }
+            }
+
+            // C. 图标与手势跟手 Scrub 层 / 书架批量选择操作切换层（位于玻璃水滴上方，保障文字/图标始终锐利无重影，并与主胶囊等宽对齐不遮挡右侧动作球）
+            Box(
+                modifier = Modifier.layout { measurable, _ ->
+                    val w = animatedPillWidthState.value.roundToPx().coerceAtLeast(1)
+                    val h = TOTAL_CONTAINER_HEIGHT_DP.dp.roundToPx().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    layout(w, h) {
+                        placeable.placeRelative(stretch.value.roundToInt(), 0)
+                    }
+                },
+            ) {
                 val activeTint = if (isLight) palette.accentText else lerpColor(palette.primarySoft, Color.White, 0.20f)
                 val inactiveColor = if (isLight) Color(0xFF44424A) else Color(0xFFE6E8F2)
                 val dangerTint = if (isLight) Color(0xFFDC3545) else Color(0xFFFF6B76)
@@ -1325,819 +2220,378 @@ fun FlClashNavigationDock(
                                 .fillMaxSize()
                                 .pointerInput(destinations.size, hidden, batchMode) {
                                     if (hidden || currentBatchMode) return@pointerInput
-                            val bottomGestureGuardPx = 5.dp.toPx()
-                            val upSwipeAbortThresholdPx = 18.dp.toPx()
-                            val horizontalDragSlopPx = viewConfiguration.touchSlop * 0.55f
-                            val edgeThresholdPx = 3.dp.toPx()
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = true)
-                                if (slideProgressState.value > 0.05f) {
-                                    return@awaitEachGesture
-                                }
-
-                                val liveBarWidthPx = max(1f, size.width.toFloat())
-                                val liveInnerSpan = max(1f, liveBarWidthPx - padPx * 4f)
-                                val livePitchPx = liveInnerSpan / max(1, destinations.size)
-                                val liveTrackStartX = padPx * 2f
-
-                                fun livePositionAt(xPx: Float): Float {
-                                    val pos = (xPx - liveTrackStartX) / livePitchPx - 0.5f
-                                    if (pos < 0f) return rubberBand(pos, OVERDRAG)
-                                    if (pos > lastIndex) return lastIndex + rubberBand(pos - lastIndex, OVERDRAG)
-                                    return pos
-                                }
-
-                                fun liveIndexAt(pos: Float): Int = pos.roundToInt().coerceIn(0, lastIndex)
-
-                                val startX = down.position.x
-                                val startY = down.position.y
-
-                                if (startX < 0f ||
-                                    startX > liveBarWidthPx ||
-                                    startY < barTopPx ||
-                                    startY > barBottomPx - bottomGestureGuardPx
-                                ) {
-                                    return@awaitEachGesture
-                                }
-
-                                val tracker = VelocityTracker()
-                                tracker.addPosition(down.uptimeMillis, down.position)
-                                var dragging = false
-                                var abortedByVerticalGesture = false
-                                var lastX = startX
-                                var wasOverdragging = false
-                                var wasLimitReached = false
-
-                                val initialIdx = liveIndexAt(livePositionAt(startX))
-                                pressedIndex = initialIdx
-                                dropping = false
-                                swell.springTo(1f, pressSpring)
-                                glowAt = down.position
-                                glowSpread.jumpTo(0f)
-                                glow.springTo(1f, glowInSpring)
-                                lift.springTo(1f, liftUpSpring)
-                                lens.springTo(initialIdx.toFloat(), travelSpring)
-
-                                var pointerId = down.id
-                                var committed = true
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Main)
-                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
-                                    if (change == null) {
-                                        committed = false
-                                        break
-                                    }
-                                    if (change.isConsumed && !dragging) {
-                                        abortedByVerticalGesture = true
-                                        committed = false
-                                        break
-                                    }
-                                    val dx = change.position.x
-                                    val dy = change.position.y
-                                    lastX = dx
-                                    val rawDx = dx - startX
-                                    val rawDy = dy - startY
-
-                                    tracker.addPosition(change.uptimeMillis, change.position)
-
-                                    if (!dragging) {
-                                        if (abs(rawDx) > horizontalDragSlopPx && abs(rawDx) >= abs(rawDy) * 0.75f) {
-                                            dragging = true
-                                        } else if (rawDy < -upSwipeAbortThresholdPx && abs(rawDy) > abs(rawDx) * 1.6f) {
-                                            abortedByVerticalGesture = true
-                                            committed = false
-                                            break
-                                        }
-                                    }
-
-                                    if (!change.pressed) {
-                                        committed = true
-                                        break
-                                    }
-                                    pointerId = change.id
-                                    glowAt = change.position
-                                    if (dragging) {
-                                        val overshoot = dx - dx.coerceIn(0f, liveBarWidthPx)
-                                        val isOverdrag = abs(overshoot) > edgeThresholdPx
-                                        if (isOverdrag && !wasOverdragging) {
-                                            wasOverdragging = true
-                                            performEdgeHaptic()
-                                        } else if (!isOverdrag && wasOverdragging) {
-                                            wasOverdragging = false
+                                    val bottomGestureGuardPx = 1.5.dp.toPx()
+                                    val topHitMarginPx = 3.dp.toPx()
+                                    val upSwipeAbortThresholdPx = 22.dp.toPx()
+                                    val horizontalDragSlopPx = viewConfiguration.touchSlop * 0.45f
+                                    val edgeThresholdPx = 3.dp.toPx()
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = true)
+                                        if (slideProgressState.value > 0.05f) {
+                                            return@awaitEachGesture
                                         }
 
-                                        val maxPullPx = barHeightPx * PULL_LIMIT
-                                        stretch.springTo(
-                                            rubberBand(overshoot, maxPullPx),
-                                            trackSpring,
-                                        )
+                                        val liveBarWidthPx = max(1f, size.width.toFloat())
+                                        val liveInnerSpan = max(1f, liveBarWidthPx - padPx * 4f)
+                                        val livePitchPx = liveInnerSpan / max(1, destinations.size)
+                                        val liveTrackStartX = padPx * 2f
 
-                                        val isAtLimit = abs(stretch.value) >= maxPullPx * 0.90f
-                                        if (isAtLimit && !wasLimitReached) {
-                                            wasLimitReached = true
-                                            performLimitHaptic()
-                                        } else if (!isAtLimit && wasLimitReached) {
-                                            wasLimitReached = false
+                                        fun livePositionAt(xPx: Float): Float {
+                                            val pos = (xPx - liveTrackStartX) / livePitchPx - 0.5f
+                                            if (pos < 0f) return rubberBand(pos, OVERDRAG)
+                                            if (pos > lastIndex) return lastIndex + rubberBand(pos - lastIndex, OVERDRAG)
+                                            return pos
                                         }
 
-                                        val pos = livePositionAt(dx)
-                                        lens.springTo(pos, followSpring)
-                                        val idx = liveIndexAt(pos)
-                                        if (idx != pressedIndex) {
-                                            performTickHaptic()
-                                            pressedIndex = idx
+                                        fun liveIndexAt(pos: Float): Int = pos.roundToInt().coerceIn(0, lastIndex)
+
+                                        val startX = down.position.x
+                                        val startY = down.position.y
+
+                                        if (startX < 0f ||
+                                            startX > liveBarWidthPx ||
+                                            startY < barTopPx - topHitMarginPx ||
+                                            startY > barBottomPx - bottomGestureGuardPx
+                                        ) {
+                                            return@awaitEachGesture
                                         }
-                                        change.consume()
-                                    }
-                                }
 
-                                if (abortedByVerticalGesture) {
-                                    pressedIndex = null
-                                    dropping = true
-                                    lens.springTo(currentSelected.toFloat(), travelSpring)
-                                    lift.springTo(0f, liftDownSpring)
-                                    glow.springTo(0f, glowOutSpring)
-                                    glowSpread.springTo(1f, glowOutSpring)
-                                    stretch.springTo(0f, pressSpring)
-                                    swell.springTo(0f, pressSpring)
-                                    return@awaitEachGesture
-                                }
+                                        val tracker = VelocityTracker()
+                                        tracker.addPosition(down.uptimeMillis, down.position)
+                                        var dragging = false
+                                        var abortedByVerticalGesture = false
+                                        var lastX = startX
+                                        var wasOverdragging = false
+                                        var wasLimitReached = false
 
-                                val currentPressed = pressedIndex
-                                var releaseVelocityOverride: Float? = null
-                                if (dragging && currentPressed != null && committed) {
-                                    val vx = tracker.calculateVelocity().x
-                                    val velSlots = (vx / livePitchPx).coerceIn(-12f, 12f)
-                                    val endPos = livePositionAt(lastX)
-                                    val deltaFromStart = endPos - initialIdx.toFloat()
-                                    val lead = (vx / livePitchPx * 0.16f).coerceIn(-1.25f, 1.25f)
-                                    var flingIdx = (endPos + lead).roundToInt().coerceIn(0, lastIndex)
+                                        val initialIdx = liveIndexAt(livePositionAt(startX))
+                                        pressedIndex = initialIdx
+                                        dropping = false
+                                        isDragScrubbing = false
+                                        glowAt = down.position
+                                        glowSpread.jumpTo(0f)
+                                        glow.springTo(1f, glowInSpring)
+                                        lift.springTo(1f, liftUpSpring)
+                                        lens.springTo(initialIdx.toFloat(), travelSpring)
 
-                                    if (flingIdx == initialIdx) {
-                                        if (abs(deltaFromStart) >= 0.22f && velSlots * deltaFromStart >= -0.4f) {
-                                            flingIdx = (initialIdx + sign(deltaFromStart).toInt()).coerceIn(0, lastIndex)
-                                        } else if (abs(velSlots) >= 1.35f && velSlots * deltaFromStart >= -0.05f) {
-                                            flingIdx = (initialIdx + sign(velSlots).toInt()).coerceIn(0, lastIndex)
+                                        var pointerId = down.id
+                                        var committed = true
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Main)
+                                            val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
+                                            if (change == null) {
+                                                committed = false
+                                                break
+                                            }
+                                            if (change.isConsumed && !dragging) {
+                                                abortedByVerticalGesture = true
+                                                committed = false
+                                                break
+                                            }
+                                            val dx = change.position.x
+                                            val dy = change.position.y
+                                            lastX = dx
+                                            val rawDx = dx - startX
+                                            val rawDy = dy - startY
+
+                                            tracker.addPosition(change.uptimeMillis, change.position)
+
+                                            if (!dragging) {
+                                                if (abs(rawDx) > horizontalDragSlopPx && abs(rawDx) >= abs(rawDy) * 0.75f) {
+                                                    dragging = true
+                                                    isDragScrubbing = true
+                                                    swell.springTo(1f, pressSpring)
+                                                } else if (rawDy < -upSwipeAbortThresholdPx && abs(rawDy) > abs(rawDx) * 1.6f) {
+                                                    abortedByVerticalGesture = true
+                                                    committed = false
+                                                    break
+                                                }
+                                            }
+
+                                            if (!change.pressed) {
+                                                committed = true
+                                                break
+                                            }
+                                            pointerId = change.id
+                                            glowAt = change.position
+                                            if (dragging) {
+                                                val overshoot = dx - dx.coerceIn(0f, liveBarWidthPx)
+                                                val isOverdrag = abs(overshoot) > edgeThresholdPx
+                                                if (isOverdrag && !wasOverdragging) {
+                                                    wasOverdragging = true
+                                                    performEdgeHaptic()
+                                                } else if (!isOverdrag && wasOverdragging) {
+                                                    wasOverdragging = false
+                                                }
+
+                                                val maxPullPx = barHeightPx * PULL_LIMIT
+                                                stretch.springTo(
+                                                    rubberBand(overshoot, maxPullPx),
+                                                    trackSpring,
+                                                )
+
+                                                val isAtLimit = abs(stretch.value) >= maxPullPx * 0.90f
+                                                if (isAtLimit && !wasLimitReached) {
+                                                    wasLimitReached = true
+                                                    performLimitHaptic()
+                                                } else if (!isAtLimit && wasLimitReached) {
+                                                    wasLimitReached = false
+                                                }
+
+                                                val pos = livePositionAt(dx)
+                                                lens.springTo(pos, followSpring)
+                                                val idx = liveIndexAt(pos)
+                                                if (idx != pressedIndex) {
+                                                    performTickHaptic()
+                                                    pressedIndex = idx
+                                                }
+                                                change.consume()
+                                            }
+                                        }
+
+                                        if (abortedByVerticalGesture) {
+                                            pressedIndex = null
+                                            dropping = true
+                                            isDragScrubbing = false
+                                            lens.springTo(safeSelectedState.value.toFloat(), travelSpring)
+                                            lift.springTo(0f, liftDownSpring)
+                                            glow.springTo(0f, glowOutSpring)
+                                            glowSpread.springTo(1f, glowOutSpring)
+                                            stretch.springTo(0f, pressSpring)
+                                            swell.springTo(0f, pressSpring)
+                                            return@awaitEachGesture
+                                        }
+
+                                        val currentPressed = pressedIndex
+                                        var releaseVelocityOverride: Float? = null
+                                        if (dragging && currentPressed != null && committed) {
+                                            val vx = tracker.calculateVelocity().x
+                                            val velSlots = (vx / livePitchPx).coerceIn(-12f, 12f)
+                                            val endPos = livePositionAt(lastX)
+                                            val deltaFromStart = endPos - initialIdx.toFloat()
+                                            val lead = (vx / livePitchPx * 0.16f).coerceIn(-1.25f, 1.25f)
+                                            var flingIdx = (endPos + lead).roundToInt().coerceIn(0, lastIndex)
+
+                                            if (flingIdx == initialIdx) {
+                                                if (abs(deltaFromStart) >= 0.22f && velSlots * deltaFromStart >= -0.4f) {
+                                                    flingIdx = (initialIdx + sign(deltaFromStart).toInt()).coerceIn(0, lastIndex)
+                                                } else if (abs(velSlots) >= 1.35f && velSlots * deltaFromStart >= -0.05f) {
+                                                    flingIdx = (initialIdx + sign(velSlots).toInt()).coerceIn(0, lastIndex)
+                                                }
+                                            }
+
+                                            if (flingIdx != currentPressed) {
+                                                performTickHaptic()
+                                                pressedIndex = flingIdx
+                                            }
+                                            releaseVelocityOverride = (velSlots * 0.65f + lens.velocity * 0.35f).coerceIn(-10f, 10f)
+                                        }
+
+                                        val finalIdx = pressedIndex
+                                        pressedIndex = null
+                                        dropping = true
+                                        isDragScrubbing = false
+                                        val currentSelected = safeSelectedState.value
+                                        val settleIdx = if (committed && finalIdx != null) finalIdx else currentSelected
+                                        lens.springTo(settleIdx.toFloat(), travelSpring, velocityOverride = releaseVelocityOverride)
+                                        if (lift.value >= LIFT_SNAP && abs(lens.target - lens.value) <= LIFT_RELEASE) {
+                                            dropping = false
+                                            lift.springTo(0f, liftDownSpring)
+                                        }
+                                        glow.springTo(0f, glowOutSpring)
+                                        glowSpread.springTo(1f, glowOutSpring)
+                                        stretch.springTo(0f, pressSpring)
+                                        swell.springTo(0f, pressSpring)
+
+                                        if (committed && finalIdx != null) {
+                                            if (finalIdx != currentSelected) {
+                                                performConfirmHaptic()
+                                            } else {
+                                                performTickHaptic()
+                                            }
+                                            currentOnSelected(finalIdx)
                                         }
                                     }
-
-                                    if (flingIdx != currentPressed) {
-                                        performTickHaptic()
-                                        pressedIndex = flingIdx
-                                    }
-                                    releaseVelocityOverride = (velSlots * 0.65f + lens.velocity * 0.35f).coerceIn(-10f, 10f)
-                                }
-
-                                val finalIdx = pressedIndex
-                                pressedIndex = null
-                                dropping = true
-                                val settleIdx = if (committed && finalIdx != null) finalIdx else currentSelected
-                                lens.springTo(settleIdx.toFloat(), travelSpring, velocityOverride = releaseVelocityOverride)
-                                if (lift.value >= LIFT_SNAP && abs(lens.target - lens.value) <= LIFT_RELEASE) {
-                                    dropping = false
-                                    lift.springTo(0f, liftDownSpring)
-                                }
-                                glow.springTo(0f, glowOutSpring)
-                                glowSpread.springTo(1f, glowOutSpring)
-                                stretch.springTo(0f, pressSpring)
-                                swell.springTo(0f, pressSpring)
-
-                                if (committed && finalIdx != null) {
-                                    if (finalIdx != currentSelected) {
-                                        performConfirmHaptic()
-                                    } else {
-                                        performTickHaptic()
-                                    }
-                                    currentOnSelected(finalIdx)
-                                }
-                            }
-                        },
-                ) {
-                    // 外部未选中图标文字层（静止时跳过 clipPath 离屏裁切，保留语义节点 count = 2）
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .drawWithContent {
-                                if (isLensSettledAtRestNow()) {
-                                    this@drawWithContent.drawContent()
-                                } else {
-                                    val lensRectPx = computeLensRectPx(size.width)
-                                    val r = lensRectPx.height / 2f
-                                    cachedInactiveClipPath.reset()
-                                    cachedInactiveClipPath.addRoundRect(RoundRect(lensRectPx, CornerRadius(r, r)))
-                                    clipPath(cachedInactiveClipPath, clipOp = ClipOp.Difference) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                }
-                            }
-                            .padding(
-                                horizontal = (BAR_PADDING_DP * 2f).dp,
-                                vertical = (LENS_OVERFLOW_PAD_DP + BAR_PADDING_DP).dp,
-                            ),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
+                                },
                         ) {
-                            destinations.forEachIndexed { idx, dest ->
-                                val isSelected = idx == safeSelected
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .drawWithContent {
-                                            if (!(isLensSettledAtRestNow() && idx == safeSelected)) {
+                            // 外部未选中图标文字层（静止时跳过 clipPath 离屏裁切，保留语义节点 count = 2）
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .drawWithContent {
+                                        if (isLensSettledAtRestNow()) {
+                                            this@drawWithContent.drawContent()
+                                        } else {
+                                            val lensRectPx = computeLensRectPx(size.width)
+                                            val r = lensRectPx.height / 2f
+                                            cachedInactiveClipPath.reset()
+                                            cachedInactiveClipPath.addRoundRect(RoundRect(lensRectPx, CornerRadius(r, r)))
+                                            clipPath(cachedInactiveClipPath, clipOp = ClipOp.Difference) {
                                                 this@drawWithContent.drawContent()
                                             }
-                                        },
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
+                                        }
+                                    }
+                                    .padding(
+                                        horizontal = (BAR_PADDING_DP * 2f).dp,
+                                        vertical = (LENS_OVERFLOW_PAD_DP + BAR_PADDING_DP).dp,
+                                    ),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Icon(
-                                        imageVector = if (isSelected) dest.filled else dest.outlined,
-                                        contentDescription = dest.label,
-                                        tint = inactiveColor,
-                                        modifier = Modifier.size(23.dp),
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = dest.label,
-                                        color = inactiveColor,
-                                        fontSize = 10.5.sp,
-                                        lineHeight = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 内部聚焦选中层：静止时跳过 clipPath，抬升/滑动时启用微放大纯净折射
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .drawWithContent {
-                                if (isLensSettledAtRestNow()) {
-                                    this@drawWithContent.drawContent()
-                                } else {
-                                    val lensRectPx = computeLensRectPx(size.width)
-                                    val r = lensRectPx.height / 2f
-                                    cachedActiveClipPath.reset()
-                                    cachedActiveClipPath.addRoundRect(RoundRect(lensRectPx, CornerRadius(r, r)))
-                                    clipPath(cachedActiveClipPath, clipOp = ClipOp.Intersect) {
-                                        this@drawWithContent.drawContent()
+                                    destinations.forEachIndexed { idx, dest ->
+                                        val isSelected = idx == safeSelectedState.value
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .drawWithContent {
+                                                    if (!(isLensSettledAtRestNow() && idx == safeSelectedState.value)) {
+                                                        this@drawWithContent.drawContent()
+                                                    }
+                                                }
+                                                .graphicsLayer(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isSelected) dest.filled else dest.outlined,
+                                                contentDescription = dest.label,
+                                                tint = inactiveColor,
+                                                modifier = Modifier.size(23.dp),
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = dest.label,
+                                                color = inactiveColor,
+                                                fontSize = 10.5.sp,
+                                                lineHeight = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
-                            },
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(
-                                    if (!powerSave &&
-                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                        lensContentShader != null
-                                    ) {
-                                        Modifier.graphicsLayer {
-                                            val lifted = lift.value.coerceIn(0f, 1.08f)
+                            }
+
+                            // 内部聚焦选中层：静止时跳过 clipPath，抬升/滑动时置于水滴上方并以 AGSL 做纯净 2D 放大
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .drawWithContent {
+                                        if (isLensSettledAtRestNow()) {
+                                            this@drawWithContent.drawContent()
+                                        } else {
                                             val lensRectPx = computeLensRectPx(size.width)
-                                            if (lifted > 0.005f &&
-                                                lensRectPx.width > 1f &&
-                                                lensRectPx.height > 1f
+                                            val r = lensRectPx.height / 2f
+                                            cachedActiveClipPath.reset()
+                                            cachedActiveClipPath.addRoundRect(RoundRect(lensRectPx, CornerRadius(r, r)))
+                                            clipPath(cachedActiveClipPath, clipOp = ClipOp.Intersect) {
+                                                this@drawWithContent.drawContent()
+                                            }
+                                        }
+                                    },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (!powerSave &&
+                                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                lensContentShader != null
                                             ) {
-                                                lensContentShader.setFloatUniform("uLensOrigin", lensRectPx.left, lensRectPx.top)
-                                                lensContentShader.setFloatUniform("uLensSize", lensRectPx.width, lensRectPx.height)
-                                                lensContentShader.setFloatUniform("uLift", lifted)
-                                                lensContentShader.setFloatUniform("uIsDark", if (isLight) 0f else 1f)
-                                                lensContentShader.setFloatUniform("uDensity", this.density)
-                                                renderEffect = AndroidRenderEffect.createRuntimeShaderEffect(
-                                                    lensContentShader,
-                                                    "uTexture",
-                                                ).asComposeRenderEffect()
-                                            } else {
-                                                renderEffect = null
-                                            }
-                                        }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .padding(
-                                    horizontal = (BAR_PADDING_DP * 2f).dp,
-                                    vertical = (LENS_OVERFLOW_PAD_DP + BAR_PADDING_DP).dp,
-                                ),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                destinations.forEachIndexed { idx, dest ->
-                                    val isSelected = idx == safeSelected
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                            .drawWithContent {
-                                                if (!isLensSettledAtRestNow() || idx == safeSelected) {
-                                                    this@drawWithContent.drawContent()
+                                                Modifier.graphicsLayer {
+                                                    val lifted = lift.value.coerceIn(0f, 1.08f)
+                                                    val lensRectPx = computeLensRectPx(size.width)
+                                                    if (lifted > 0.005f &&
+                                                        lensRectPx.width > 1f &&
+                                                        lensRectPx.height > 1f
+                                                    ) {
+                                                        lensContentShader.setFloatUniform("uLensOrigin", lensRectPx.left, lensRectPx.top)
+                                                        lensContentShader.setFloatUniform("uLensSize", lensRectPx.width, lensRectPx.height)
+                                                        lensContentShader.setFloatUniform("uLift", lifted)
+                                                        lensContentShader.setFloatUniform("uIsDark", if (isLight) 0f else 1f)
+                                                        lensContentShader.setFloatUniform("uDensity", this.density)
+                                                        renderEffect = AndroidRenderEffect.createRuntimeShaderEffect(
+                                                            lensContentShader,
+                                                            "uTexture",
+                                                        ).asComposeRenderEffect()
+                                                    } else {
+                                                        renderEffect = null
+                                                    }
                                                 }
-                                            }
-                                            .graphicsLayer {
-                                                val magnifyScale = 1f + LENS_MAGNIFY * lift.value.coerceIn(0f, 1.08f)
-                                                scaleX = magnifyScale
-                                                scaleY = magnifyScale
+                                            } else {
+                                                Modifier
                                             },
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center,
+                                        )
+                                        .padding(
+                                            horizontal = (BAR_PADDING_DP * 2f).dp,
+                                            vertical = (LENS_OVERFLOW_PAD_DP + BAR_PADDING_DP).dp,
+                                        ),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Icon(
-                                            imageVector = if (isSelected) dest.filled else dest.outlined,
-                                            contentDescription = dest.label,
-                                            tint = activeTint,
-                                            modifier = Modifier.size(23.dp),
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = dest.label,
-                                            color = activeTint,
-                                            fontSize = 10.5.sp,
-                                            lineHeight = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                        }
-                    }
-                }
-            }
-
-            // =====================================================================
-            // 2. 右侧上下文独立动作圆球（与主胶囊同组，支持常态 contextualAction 与批量选择 `×` 无缝变身）
-            // =====================================================================
-            val activeAction = contextualAction ?: if (hasOrbReveal) lastAction else null
-            if (batchMode || activeAction != null || hasOrbReveal) {
-                val actionGlassVisible by remember {
-                    derivedStateOf { orbRevealState.value.coerceIn(0f, 1f) * ORB_SIZE_DP >= 4f }
-                }
-                val actionGlassAttached = if (unmountWhenOffscreen) {
-                    !hidden && actionGlassVisible
-                } else {
-                    actionGlassVisible
-                }
-                val showOrbIcon by remember {
-                    derivedStateOf { orbRevealState.value.coerceIn(0f, 1f) * ORB_SIZE_DP >= 24f }
-                }
-                val actionGlassState = rememberSafeGlassEffectState(
-                    interactionSource = actionInteractionSource,
-                    active = actionGlassAttached,
-                )
-                val orbCoroutineScope = rememberCoroutineScope()
-                val orbDragX = remember { Animatable(0f) }
-                val orbDragY = remember { Animatable(0f) }
-                val latestActionOnClick by rememberUpdatedState(activeAction?.onClick)
-                val latestOrbVisibilityProvider by rememberUpdatedState(activeAction?.orbVisibilityProvider)
-                val orbHiddenFlag = !batchMode && (activeAction?.hideOrb == true)
-                // Effective orb presence = reveal fade * popover handoff visibility. While the `+` popover is
-                // presenting (hideOrb / orbVisibilityProvider -> 0f), the orb's Vitro glassEffect node must be
-                // fully DETACHED so its pane (with the stale rasterized `+` icon) is dropped from the shared
-                // rootBackdrop and can never be sampled/blurred into the opened popover's corner. On close, the
-                // popover ramps orbVisibility 0f -> 1f across collapse 0.12f -> 0.01f, so the glass re-attaches at
-                // <= 2% alpha (invisible) and the tail stays seamless.
-                val effectiveOrbPresenceState = remember(batchMode, orbHiddenFlag) {
-                    derivedStateOf {
-                        val clamped = orbRevealState.value.coerceIn(0f, 1f)
-                        val revealAlpha = ((clamped - 0.08f) / 0.35f).coerceIn(0f, 1f)
-                        val presence = if (batchMode) {
-                            1f
-                        } else {
-                            (latestOrbVisibilityProvider?.invoke() ?: if (orbHiddenFlag) 0f else 1f).coerceIn(0f, 1f)
-                        }
-                        (revealAlpha * presence).coerceIn(0f, 1f)
-                    }
-                }
-                val orbGlassHidden by remember(effectiveOrbPresenceState) {
-                    derivedStateOf { effectiveOrbPresenceState.value <= 0.01f }
-                }
-                val orbSlotActive = !hidden && isSlideVisible && orbVisible &&
-                    (batchMode || activeAction != null)
-                val actionEnabled = orbSlotActive &&
-                    (batchMode || activeAction?.hideOrb != true)
-
-                val orbLandScale = remember { Animatable(1f) }
-                val isOrbLandBouncing by remember {
-                    derivedStateOf { kotlin.math.abs(orbLandScale.value - 1f) > 0.002f }
-                }
-                val popoverOrbHidden by remember(batchMode, orbHiddenFlag) {
-                    derivedStateOf {
-                        !batchMode &&
-                            (latestOrbVisibilityProvider?.invoke() ?: if (orbHiddenFlag) 0f else 1f) < 0.15f
-                    }
-                }
-                val popoverOrbLanded = orbSlotActive && !popoverOrbHidden
-                var popoverOrbArmed by remember { mutableStateOf(false) }
-
-                LaunchedEffect(popoverOrbLanded, orbSlotActive) {
-                    if (!orbSlotActive) {
-                        popoverOrbArmed = false
-                        orbLandScale.snapTo(1f)
-                    } else if (popoverOrbLanded) {
-                        if (popoverOrbArmed) {
-                            orbLandScale.snapTo(0.86f)
-                            orbLandScale.animateTo(
-                                targetValue = 1f,
-                                animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
-                                initialVelocity = 1.6f,
-                            )
-                        }
-                        popoverOrbArmed = false
-                    } else {
-                        popoverOrbArmed = true
-                    }
-                }
-
-                LaunchedEffect(actionEnabled) {
-                    if (!actionEnabled) {
-                        orbDragX.snapTo(0f)
-                        orbDragY.snapTo(0f)
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(
-                        modifier = Modifier.layout { measurable, _ ->
-                            val clamped = orbRevealState.value.coerceIn(0f, 1f)
-                            val gapPx = (actionGapDpState.value.toPx() * clamped).roundToInt().coerceAtLeast(0)
-                            val placeable = measurable.measure(Constraints.fixed(gapPx, 0))
-                            layout(gapPx, 0) {
-                                placeable.placeRelative(0, 0)
-                            }
-                        },
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .layout { measurable, _ ->
-                                val clamped = orbRevealState.value.coerceIn(0f, 1f)
-                                val orbPx = (ORB_SIZE_DP.dp.toPx() * clamped).roundToInt().coerceAtLeast(0)
-                                val placeable = measurable.measure(Constraints.fixed(orbPx, orbPx))
-                                layout(orbPx, orbPx) {
-                                    placeable.placeRelative(0, 0)
-                                }
-                            }
-                            .onGloballyPositioned { coords ->
-                                if (!currentBatchMode && orbVisible && orbRevealState.value > 0.85f) {
-                                    val rect = coords.boundsInRoot()
-                                    if (rect != lastReportedOrbBounds) {
-                                        lastReportedOrbBounds = rect
-                                        activeAction?.onAnchorBoundsChanged?.invoke(rect)
-                                    }
-                                }
-                            }
-                            .offset {
-                                IntOffset(orbDragX.value.roundToInt(), orbDragY.value.roundToInt())
-                            }
-                            .pointerInput(actionEnabled, actionInteractionSource) {
-                                if (!actionEnabled) return@pointerInput
-                                val maxPullPx = 14.dp.toPx()
-                                val commitRadiusPx = 42.dp.toPx()
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                    val pointerId = down.id
-                                    val startScreenX = down.position.x + orbDragX.value
-                                    val startScreenY = down.position.y + orbDragY.value
-                                    val press = PressInteraction.Press(down.position)
-                                    actionInteractionSource.tryEmit(press)
-                                    var totalDx = 0f
-                                    var totalDy = 0f
-
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Main)
-                                        val active = event.changes.firstOrNull { it.id == pointerId }
-                                            ?: event.changes.firstOrNull()
-                                        if (active == null || !active.pressed) {
-                                            active?.consume()
-                                            val lifted = active != null
-                                            actionInteractionSource.tryEmit(
-                                                if (lifted) PressInteraction.Release(press) else PressInteraction.Cancel(press),
-                                            )
-                                            orbCoroutineScope.launch {
-                                                orbDragX.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
-                                            }
-                                            orbCoroutineScope.launch {
-                                                orbDragY.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
-                                            }
-                                            if (lifted && hypot(totalDx, totalDy) <= commitRadiusPx) {
-                                                performConfirmHaptic()
-                                                if (currentBatchMode) {
-                                                    currentBatchExit()
-                                                } else {
-                                                    latestActionOnClick?.invoke()
-                                                }
-                                            }
-                                            break
-                                        }
-                                        active.consume()
-                                        val curScreenX = active.position.x + orbDragX.value
-                                        val curScreenY = active.position.y + orbDragY.value
-                                        totalDx = curScreenX - startScreenX
-                                        totalDy = curScreenY - startScreenY
-                                        val pullX = maxPullPx * tanh(totalDx * 0.34f / maxPullPx.coerceAtLeast(1f))
-                                        val pullY = maxPullPx * tanh(totalDy * 0.34f / maxPullPx.coerceAtLeast(1f))
-                                        orbCoroutineScope.launch {
-                                            orbDragX.snapTo(pullX)
-                                            orbDragY.snapTo(pullY)
-                                        }
-                                    }
-                                }
-                            },
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                // 通过 Layout 尺寸居中驱动玻璃圆球与内层光学描边同步回弹，严禁对 .glassEffect 节点施加 graphicsLayer 缩放，
-                                // 否则 glassEffectContainer 下 Backdrop 坐标偏移但 measured 未缩，导致外圈玻璃边框位移而内部 `+` 仅原地缩放。
-                                .layout { measurable, constraints ->
-                                    val basePx = minOf(constraints.maxWidth, constraints.maxHeight).coerceAtLeast(0)
-                                    val landScale = orbLandScale.value.coerceIn(0.6f, 1.35f)
-                                    val scaledPx = (basePx * landScale).roundToInt().coerceAtLeast(if (basePx > 0) 1 else 0)
-                                    val placeable = measurable.measure(Constraints.fixed(scaledPx, scaledPx))
-                                    layout(basePx, basePx) {
-                                        placeable.placeRelative(
-                                            ((basePx - scaledPx) * 0.5f).roundToInt(),
-                                            ((basePx - scaledPx) * 0.5f).roundToInt(),
-                                        )
-                                    }
-                                }
-                                .graphicsLayer {
-                                    // Keep alpha = 1f when live Vitro orb is hidden so GlassNode.draw() executes
-                                    // arrange() -> clear(pane) via Glass.Identity instead of skipping draw() and
-                                    // leaving a frozen orb/plus pixel ghost in the backdrop.
-                                    alpha = if (orbGlassHidden && vitroBackdrop != null) 1f else effectiveOrbPresenceState.value
-                                }
-                                .drawBehind {
-                                    if (vitroBackdrop != null &&
-                                        isDockGlassSuspended &&
-                                        actionGlassVisible &&
-                                        !orbGlassHidden &&
-                                        effectiveOrbPresenceState.value > 0.02f &&
-                                        size.width > 1f &&
-                                        size.height > 1f
-                                    ) {
-                                        val radius = size.minDimension * 0.5f
-                                        drawCircle(
-                                            color = fallbackDockBg,
-                                            radius = radius,
-                                        )
-                                        drawCircle(
-                                            color = fallbackBorderColor,
-                                            radius = radius,
-                                            style = Stroke(width = 0.5.dp.toPx()),
-                                        )
-                                    }
-                                    val shadowSlideVis = (1f - (slideProgressState.value / 0.25f)).coerceIn(0f, 1f)
-                                    if (isLight &&
-                                        !powerSave &&
-                                        !isDockGlassSuspended &&
-                                        shadowSlideVis > 0.02f &&
-                                        actionGlassVisible &&
-                                        !orbGlassHidden &&
-                                        effectiveOrbPresenceState.value > 0.02f &&
-                                        size.width > 1f &&
-                                        size.height > 1f &&
-                                        drawContext.canvas.nativeCanvas.isHardwareAccelerated
-                                    ) {
-                                        val radius = size.minDimension * 0.5f
-                                        val cx = size.width * 0.5f
-                                        val cy = size.height * 0.5f
-                                        cachedOrbShadowClipPath.reset()
-                                        cachedOrbShadowClipPath.addRoundRect(
-                                            RoundRect(
-                                                cx - radius,
-                                                cy - radius,
-                                                cx + radius,
-                                                cy + radius,
-                                                radius,
-                                                radius,
-                                            ),
-                                        )
-                                        clipPath(cachedOrbShadowClipPath, clipOp = ClipOp.Difference) {
-                                            drawIntoCanvas { canvas ->
-                                                val pressBoost = if (actionPressed) 1f else 0f
-                                                val ambientAlpha = (0.065f + 0.025f * pressBoost) * shadowSlideVis
-                                                cachedDockAmbientShadowPaint.color = android.graphics.Color.argb(
-                                                    (ambientAlpha * 255).toInt().coerceIn(0, 255),
-                                                    0,
-                                                    0,
-                                                    0,
-                                                )
-                                                val ambientDy = 4.dp.toPx() + 1.5.dp.toPx() * pressBoost
-                                                canvas.nativeCanvas.drawCircle(
-                                                    cx,
-                                                    cy + ambientDy,
-                                                    radius + 0.5.dp.toPx(),
-                                                    cachedDockAmbientShadowPaint,
-                                                )
-
-                                                val spotAlpha = (0.045f + 0.02f * pressBoost) * shadowSlideVis
-                                                cachedDockSpotShadowPaint.color = android.graphics.Color.argb(
-                                                    (spotAlpha * 255).toInt().coerceIn(0, 255),
-                                                    0,
-                                                    0,
-                                                    0,
-                                                )
-                                                val spotDy = 1.5.dp.toPx() + 0.5.dp.toPx() * pressBoost
-                                                canvas.nativeCanvas.drawCircle(
-                                                    cx,
-                                                    cy + spotDy,
-                                                    radius,
-                                                    cachedDockSpotShadowPaint,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                .then(
-                                    if (actionGlassAttached) {
-                                        if (vitroBackdrop != null) {
-                                            Modifier.glassEffect(
-                                                backdrop = vitroBackdrop,
-                                                glass = when {
-                                                    orbGlassHidden || isDockGlassSuspended -> Glass.Identity
-                                                    isOrbLandBouncing -> staticActionGlass
-                                                    else -> actionGlass
-                                                },
-                                                shape = CircleShape,
-                                                state = actionGlassState,
-                                                interactionSource = actionInteractionSource,
-                                            )
-                                        } else {
-                                            Modifier
-                                                .clip(CircleShape)
-                                                .background(fallbackDockBg)
-                                                .border(width = 0.5.dp, color = fallbackBorderColor, shape = CircleShape)
-                                        }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .vitroFingerSpotlight(
-                                    shape = CircleShape,
-                                    accentColor = palette.primary,
-                                    isDarkSurface = !isLight,
-                                    enabled = !orbGlassHidden && actionEnabled,
-                                    maxRadiusDp = 56.dp,
-                                    intensity = 1.15f,
-                                ),
-                        ) {
-                            if ((actionGlassAttached && !orbGlassHidden && vitroBackdrop != null) ||
-                                (!batchMode && orbRingAlphaAnim.value > 0.005f)
-                            ) {
-                                Canvas(modifier = Modifier.matchParentSize()) {
-                                    if (actionGlassAttached &&
-                                        !orbGlassHidden &&
-                                        vitroBackdrop != null &&
-                                        effectiveOrbPresenceState.value > 0.02f &&
-                                        size.minDimension > 2f
-                                    ) {
-                                        val inset = rimStrokeWidthPx * 0.5f
-                                        val diameter = (size.minDimension - rimStrokeWidthPx).coerceAtLeast(1f)
-                                        drawArc(
-                                            brush = opticalRimBrush,
-                                            startAngle = 0f,
-                                            sweepAngle = 360f,
-                                            useCenter = false,
-                                            topLeft = Offset(
-                                                (size.width - size.minDimension) * 0.5f + inset,
-                                                (size.height - size.minDimension) * 0.5f + inset,
-                                            ),
-                                            size = Size(diameter, diameter),
-                                            style = cachedRimStroke,
-                                        )
-                                    }
-                                    val ringAlpha = orbRingAlphaAnim.value.coerceIn(0f, 1f)
-                                    if (!batchMode && ringAlpha > 0.005f && size.minDimension > 8f) {
-                                        val ringInset = 2.4.dp.toPx() + progressRingStrokePx * 0.5f
-                                        val ringDiameter = (size.minDimension - ringInset * 2f).coerceAtLeast(1f)
-                                        val arcTopLeft = Offset(
-                                            (size.width - ringDiameter) * 0.5f,
-                                            (size.height - ringDiameter) * 0.5f,
-                                        )
-                                        val arcSize = Size(ringDiameter, ringDiameter)
-                                        val sweepAngle = orbRingProgressAnim.value.coerceIn(0f, 1f) * 360f
-                                        drawArc(
-                                            color = palette.primary.copy(alpha = (if (isLight) 0.16f else 0.22f) * ringAlpha),
-                                            startAngle = 0f,
-                                            sweepAngle = 360f,
-                                            useCenter = false,
-                                            topLeft = arcTopLeft,
-                                            size = arcSize,
-                                            style = cachedProgressArcStroke,
-                                        )
-                                        if (sweepAngle > 1f && !powerSave) {
-                                            drawArc(
-                                                color = palette.primary.copy(alpha = 0.24f * ringAlpha),
-                                                startAngle = -90f,
-                                                sweepAngle = sweepAngle,
-                                                useCenter = false,
-                                                topLeft = arcTopLeft,
-                                                size = arcSize,
-                                                style = cachedProgressGlowStroke,
-                                            )
-                                        }
-                                        if (sweepAngle > 0.5f) {
-                                            drawArc(
-                                                color = palette.primary.copy(alpha = 0.94f * ringAlpha),
-                                                startAngle = -90f,
-                                                sweepAngle = sweepAngle,
-                                                useCenter = false,
-                                                topLeft = arcTopLeft,
-                                                size = arcSize,
-                                                style = cachedProgressArcStroke,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            if (showOrbIcon) {
-                                val orbIconMode = when {
-                                    batchMode -> DockOrbIconMode.BATCH_CLOSE
-                                    showImportCompletedCheck -> DockOrbIconMode.IMPORT_COMPLETE
-                                    importInProgress || importJustCompleted -> DockOrbIconMode.IMPORT_PROGRESS
-                                    else -> DockOrbIconMode.ACTION
-                                }
-                                AnimatedContent(
-                                    targetState = orbIconMode,
-                                    // Hide icon pixels when orbGlassHidden == true (while outer alpha stays 1f so Vitro
-                                    // executes clear(pane)); otherwise scale `+` concentrically with orbLandScale.
-                                    modifier = Modifier.graphicsLayer {
-                                        alpha = if (orbGlassHidden) 0f else 1f
-                                        val landScale = orbLandScale.value.coerceIn(0.6f, 1.35f)
-                                        scaleX = landScale
-                                        scaleY = landScale
-                                    },
-                                    transitionSpec = {
-                                        if (targetState == DockOrbIconMode.IMPORT_COMPLETE) {
-                                            (fadeIn(tween(durationMillis = 180)) + scaleIn(
-                                                initialScale = 0.65f,
-                                                animationSpec = spring(dampingRatio = 0.60f, stiffness = 480f),
-                                            )) togetherWith (fadeOut(tween(durationMillis = 110)) + scaleOut(
-                                                targetScale = 0.72f,
-                                                animationSpec = tween(durationMillis = 110),
-                                            ))
-                                        } else {
-                                            (fadeIn(tween(durationMillis = 180)) + scaleIn(
-                                                initialScale = 0.72f,
-                                                animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMedium),
-                                            )) togetherWith (fadeOut(tween(durationMillis = 140)) + scaleOut(
-                                                targetScale = 0.72f,
-                                                animationSpec = tween(durationMillis = 140),
-                                            ))
-                                        }
-                                    },
-                                    label = "dockOrbIconMorph",
-                                ) { mode ->
-                                    when (mode) {
-                                        DockOrbIconMode.BATCH_CLOSE -> {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Close,
-                                                contentDescription = "退出批量选择",
-                                                tint = palette.text,
-                                                modifier = Modifier.size(23.dp),
-                                            )
-                                        }
-                                        DockOrbIconMode.IMPORT_PROGRESS -> {
-                                            Box(modifier = Modifier.size(23.dp))
-                                        }
-                                        DockOrbIconMode.IMPORT_COMPLETE -> {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = "导入完成",
-                                                tint = palette.primary,
-                                                modifier = Modifier.size(23.dp),
-                                            )
-                                        }
-                                        DockOrbIconMode.ACTION -> {
-                                            val displayAction = activeAction
-                                            if (displayAction != null) {
+                                        destinations.forEachIndexed { idx, dest ->
+                                            val isSelected = idx == safeSelectedState.value
+                                            val isCenterAnchorDest = idx == if (destinations.size >= 4) 2 else destinations.size / 2
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight()
+                                                    .drawWithContent {
+                                                        if (!isLensSettledAtRestNow() || idx == safeSelectedState.value) {
+                                                            this@drawWithContent.drawContent()
+                                                        }
+                                                    }
+                                                    .graphicsLayer {
+                                                        val useAgslZoom = !powerSave &&
+                                                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                            lensContentShader != null
+                                                        val magnifyScale = if (useAgslZoom) {
+                                                            1f
+                                                        } else {
+                                                            1f + LENS_MAGNIFY * lift.value.coerceIn(0f, 1.08f)
+                                                        }
+                                                        scaleX = magnifyScale
+                                                        scaleY = magnifyScale
+                                                    },
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center,
+                                            ) {
                                                 Icon(
-                                                    imageVector = displayAction.icon,
-                                                    contentDescription = displayAction.contentDescription,
-                                                    tint = palette.text,
-                                                    modifier = Modifier.size(23.dp),
+                                                    imageVector = if (isSelected) dest.filled else dest.outlined,
+                                                    contentDescription = dest.label,
+                                                    tint = activeTint,
+                                                    modifier = Modifier
+                                                        .size(23.dp)
+                                                        .then(
+                                                            if (isCenterAnchorDest && onCenterDestinationCenterXChanged != null) {
+                                                                Modifier.onGloballyPositioned { coords ->
+                                                                    if (abs(stretch.value) <= 0.5f &&
+                                                                        slideProgressState.value <= 0.01f &&
+                                                                        !currentBatchMode
+                                                                    ) {
+                                                                        onCenterDestinationCenterXChanged(coords.boundsInRoot().center.x)
+                                                                    }
+                                                                }
+                                                            } else {
+                                                                Modifier
+                                                            },
+                                                        ),
                                                 )
-                                            } else {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "退出批量选择",
-                                                    tint = palette.text,
-                                                    modifier = Modifier.size(23.dp),
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = dest.label,
+                                                    color = activeTint,
+                                                    fontSize = 10.5.sp,
+                                                    lineHeight = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
                                         }
@@ -2148,7 +2602,126 @@ fun FlClashNavigationDock(
                     }
                 }
             }
+        } // close wrapContent Box
+    }
+}
+
+@Composable
+private fun DockLiftedGlassDroplet(
+    dockSceneBackdrop: GlassBackdrop,
+    isLensLifted: Boolean,
+    liftState: DockSpring,
+    stretchState: DockSpring,
+    pillWidthDpProvider: () -> androidx.compose.ui.unit.Dp,
+    computeLensRectPx: (Float) -> Rect,
+    isLight: Boolean,
+    blurLevel: Float,
+    distortionLevel: Float,
+    appearance: GlassAppearance,
+) {
+    val liftedGlass = if (!isLensLifted) {
+        Glass.Identity
+    } else {
+        val t = liftState.value.coerceIn(0f, 1f)
+        if (t <= 0.005f) {
+            Glass.Identity
+        } else {
+            val tSmooth = t * t
+            val clampedBlur = blurLevel.coerceIn(0f, 1f)
+            val clampedDistortion = distortionLevel.coerceIn(0f, 1f)
+            // Skip per-resize BlurTaps acrossEffect FBO pyramid on the fast-moving droplet so
+            // optical magnification, edge refraction, brightness, and specular rim stay crisp at zero FBO churn.
+            val blurVal = 0.dp
+            val refractionHeightVal = (8.5f + clampedDistortion * 10.5f) * t
+            val refractionAmountVal = (6.0f + clampedDistortion * 13.0f) * t
+            val dispersionVal = 0f
+            val magnificationVal = 1f + (0.09f + clampedDistortion * 0.14f) * t
+            val brightnessVal = (if (isLight) 0.008f + clampedBlur * 0.032f else 0.014f + clampedBlur * 0.056f) * tSmooth
+            val highlightVal = (0.95f + clampedDistortion * 0.55f) * t
+            val saturationVal = 1f + (0.06f + clampedDistortion * 0.14f) * t
+            val tintAlpha = if (isLight) (clampedBlur * 0.08f) * tSmooth else (clampedBlur * 0.05f) * tSmooth
+            val tintVal = when {
+                tintAlpha <= 0.001f -> Color.Unspecified
+                isLight -> Color.White.copy(alpha = tintAlpha)
+                else -> Color(0xFFE8EEF8).copy(alpha = tintAlpha)
+            }
+            Glass.Clear.copy(
+                blurRadius = blurVal,
+                refractionHeight = refractionHeightVal.dp,
+                refractionAmount = refractionAmountVal.dp,
+                dispersion = dispersionVal,
+                magnification = magnificationVal,
+                saturation = saturationVal,
+                brightness = brightnessVal,
+                appearance = appearance,
+                tint = tintVal,
+                dimming = 0f,
+                highlightIntensity = highlightVal,
+                shadowRadius = 0.dp,
+                shadowOffset = 0.dp,
+                shadowOpacity = 0f,
+                isInteractive = false,
+            )
         }
+    }
+    Box(
+        modifier = Modifier
+            .layout { measurable, _ ->
+                val pillW = pillWidthDpProvider().toPx()
+                val r = computeLensRectPx(pillW)
+                val w = r.width.roundToInt().coerceAtLeast(1)
+                val h = r.height.roundToInt().coerceAtLeast(1)
+                val placeable = measurable.measure(Constraints.fixed(w, h))
+                layout(w, h) {
+                    placeable.placeRelative(
+                        stretchState.value.roundToInt() + r.left.roundToInt(),
+                        r.top.roundToInt(),
+                    )
+                }
+            }
+            .glassEffect(
+                backdrop = dockSceneBackdrop,
+                glass = liftedGlass,
+                shape = CircleShape,
+            ),
+    )
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiftedDropletShell(
+    shader: RuntimeShader,
+    paint: AndroidPaint,
+    lensRectPx: Rect,
+    cornerRadiusPx: Float,
+    lift: Float,
+    batchFade: Float,
+    isLight: Boolean,
+    glowAt: Offset,
+    glowStrength: Float,
+    glowReachPx: Float,
+    shellScale: Float,
+) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    shader.setFloatUniform("uLensOrigin", lensRectPx.left, lensRectPx.top)
+    shader.setFloatUniform("uLensSize", lensRectPx.width, lensRectPx.height)
+    shader.setFloatUniform("uLift", lift)
+    shader.setFloatUniform("uBatchFade", batchFade)
+    shader.setFloatUniform("uIsDark", if (isLight) 0f else 1f)
+    shader.setFloatUniform("uGlowAt", glowAt.x, glowAt.y)
+    shader.setFloatUniform("uGlowStrength", glowStrength)
+    shader.setFloatUniform("uGlowReach", glowReachPx)
+    shader.setFloatUniform("uDensity", this.density)
+    shader.setFloatUniform("uShellScale", shellScale)
+    paint.shader = shader
+    drawIntoCanvas { canvas ->
+        canvas.nativeCanvas.drawRoundRect(
+            lensRectPx.left,
+            lensRectPx.top,
+            lensRectPx.right,
+            lensRectPx.bottom,
+            cornerRadiusPx,
+            cornerRadiusPx,
+            paint,
+        )
     }
 }
 
@@ -2234,16 +2807,22 @@ private class DockSpringLoopState(
 
 private enum class DockOrbIconMode {
     BATCH_CLOSE,
-    IMPORT_PROGRESS,
     IMPORT_COMPLETE,
     ACTION,
 }
 
 /**
- * Tunes Dock glass brightness and saturation uniformly for both main capsule and `+` orb so dark-mode
- * subtle corner glow is never lifted/oversaturated inside the Dock while preserving card scroll blur.
+ * Tunes Dock glass brightness and saturation uniformly for both main capsule and `+` orb according to Settings
+ * blur/distortion levels while preserving resting frosted poise over dark backgrounds and scrolling book covers.
  */
-private fun Glass.withCleanDockFrostedLook(isLight: Boolean): Glass = copy(
-    brightness = if (isLight) brightness else brightness.coerceAtLeast(0.44f),
-    saturation = if (isLight) 1.04f else 1.10f,
-)
+private fun Glass.withCleanDockFrostedLook(
+    isLight: Boolean,
+    blurLevel: Float,
+): Glass {
+    val clampedBlur = blurLevel.coerceIn(0f, 1f)
+    val darkMinBrightness = 0.04f + clampedBlur * 0.34f
+    return copy(
+        brightness = if (isLight) brightness else brightness.coerceAtLeast(darkMinBrightness),
+        saturation = 1.04f,
+    )
+}

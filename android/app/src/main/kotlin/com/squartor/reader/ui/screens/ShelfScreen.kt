@@ -1,14 +1,21 @@
 package com.squartor.reader.ui.screens
 
 import android.graphics.BitmapFactory
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.RuntimeShader
+import android.os.Build
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.runtime.Immutable
@@ -34,6 +41,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
@@ -70,7 +80,6 @@ import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
 import androidx.compose.foundation.lazy.grid.LazyGridPrefetchScope
 import androidx.compose.foundation.lazy.grid.LazyGridPrefetchStrategy
@@ -96,9 +105,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
@@ -108,6 +120,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -131,6 +144,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -151,18 +165,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -178,6 +195,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -196,7 +214,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -217,12 +237,17 @@ import com.squartor.reader.model.DEFAULT_SHELF_NAME
 import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.glass.Ios27EmbeddedIconButton
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.IsolatedAmbientGlassContainer
 import com.squartor.reader.ui.glass.LiquidGlassDialog
 import com.squartor.reader.ui.glass.LocalBookLaunchTracker
+import com.squartor.reader.ui.glass.LocalDockCenterIconCenterXPxState
 import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
+import com.squartor.reader.ui.glass.LocalPagerTransitioning
+import com.squartor.reader.ui.glass.LocalPagerTransitioningState
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalReadingNowRecentCoverBoundsPxState
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
@@ -234,19 +259,71 @@ import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
 import io.github.itshedimisawi.vitro.glassBackdrop
+import io.github.itshedimisawi.vitro.glassEffectContainer
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassEffectState
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.intellij.lang.annotations.Language
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.tanh
+
+@Language("AGSL")
+private const val AGSL_SERIES_TOP_PROGRESSIVE_BLUR = """
+uniform shader uContent;
+uniform float uFadeStart;
+uniform float uFadeEnd;
+uniform float uMaxBlurPx;
+
+half4 sampleClamped(float2 pt) {
+    return uContent.eval(float2(pt.x, max(pt.y, 0.0)));
+}
+
+half4 main(float2 fragCoord) {
+    if (fragCoord.y >= uFadeEnd) {
+        return uContent.eval(fragCoord);
+    }
+    if (fragCoord.y <= uFadeStart) {
+        return half4(0.0);
+    }
+    float t = clamp((fragCoord.y - uFadeStart) / max(uFadeEnd - uFadeStart, 1.0), 0.0, 1.0);
+    float blurFactor = (1.0 - t) * (1.0 - t);
+    float r = blurFactor * uMaxBlurPx;
+
+    half4 acc = sampleClamped(fragCoord) * half(0.20);
+    float r1 = 0.5 * r;
+    acc += (
+        sampleClamped(fragCoord + float2(1.0, 0.0) * r1) +
+        sampleClamped(fragCoord + float2(0.5, 0.8660254) * r1) +
+        sampleClamped(fragCoord + float2(-0.5, 0.8660254) * r1) +
+        sampleClamped(fragCoord + float2(-1.0, 0.0) * r1) +
+        sampleClamped(fragCoord + float2(-0.5, -0.8660254) * r1) +
+        sampleClamped(fragCoord + float2(0.5, -0.8660254) * r1)
+    ) * half(0.08);
+    acc += (
+        sampleClamped(fragCoord + float2(0.8660254, 0.5) * r) +
+        sampleClamped(fragCoord + float2(0.0, 1.0) * r) +
+        sampleClamped(fragCoord + float2(-0.8660254, 0.5) * r) +
+        sampleClamped(fragCoord + float2(-0.8660254, -0.5) * r) +
+        sampleClamped(fragCoord + float2(0.0, -1.0) * r) +
+        sampleClamped(fragCoord + float2(0.8660254, -0.5) * r)
+    ) * half(0.053333);
+
+    float s = t * t * (3.0 - 2.0 * t);
+    float fadeAlpha = s * mix(0.65, 1.0, s);
+    return acc * half(fadeAlpha);
+}
+"""
 
 internal fun frostedSurfaceColor(palette: AppPalette): Color =
     if (palette.isLight) Color.White.copy(alpha = 0.68f)
@@ -369,7 +446,12 @@ private object CoverBitmapCache {
     fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
 
     fun put(key: String, bitmap: ImageBitmap) {
-        synchronized(cache) { cache.put(key, bitmap) }
+        synchronized(cache) {
+            val existing = cache.get(key)
+            if (existing == null || bitmap.width >= existing.width) {
+                cache.put(key, bitmap)
+            }
+        }
     }
 
     fun trimMemory(level: Int) {
@@ -410,20 +492,649 @@ private fun IsolatedRecomposeScope(content: @Composable () -> Unit) {
     content()
 }
 
+private class ShelfNineGridPagerHandle {
+    var settledPage by mutableIntStateOf(0)
+    var totalPages by mutableIntStateOf(0)
+    var transitioningFromPage by mutableStateOf<Int?>(null)
+    var isDraggingOrRebounding by mutableStateOf(false)
+    val dragOffsetState = mutableFloatStateOf(0f)
+    var onChevronFlipRequested: (() -> Unit)? = null
+
+    fun resetToFirstPage() {
+        settledPage = 0
+        transitioningFromPage = null
+        isDraggingOrRebounding = false
+        dragOffsetState.floatValue = 0f
+    }
+}
+
 @Composable
-private fun LazyGridItemScope.ShelfPlacementGridItemBox(
-    suppressPlacementState: State<Boolean>,
-    content: @Composable () -> Unit,
+private fun ShelfNineGridPager(
+    blocks: List<ShelfBookBlock>,
+    handle: ShelfNineGridPagerHandle,
+    containerWidthDp: Dp,
+    containerHeightDp: Dp,
+    shelfBoxTopInRootPx: Float,
+    topEdgeClearance: Dp,
+    searchSlotHeightDp: Dp,
+    searchExpandFractionProvider: () -> Float,
+    dockPillTopFromBottom: Dp,
+    topInset: Dp,
+    bottomInset: Dp,
+    palette: AppPalette,
+    isSelectionMode: Boolean,
+    selectedBookIds: Set<String>,
+    isActiveRenderTarget: Boolean,
+    activeSeriesOverlayKeyState: State<String?>?,
+    seriesSlotAlpha: () -> Float,
+    onBlockPlaced: (ShelfBookBlock, LayoutCoordinates) -> Unit,
+    onBlockClick: (ShelfBookBlock, Rect?) -> Unit,
+    onBlockLongClick: (ShelfBookBlock) -> Unit,
+    onVisualStateChanged: () -> Unit,
 ) {
-    Box(
-        modifier = Modifier.animateItem(
-            placementSpec = spring(
-                dampingRatio = 0.88f,
-                stiffness = 480f,
-            ),
-        ),
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val touchSlop = LocalViewConfiguration.current.touchSlop
+
+    val pages = remember(blocks) { blocks.chunked(9) }
+    val totalPages = pages.size
+    LaunchedEffect(totalPages, isActiveRenderTarget) {
+        if (isActiveRenderTarget) {
+            handle.totalPages = totalPages
+        }
+        if (totalPages == 0) {
+            handle.settledPage = 0
+        } else if (handle.settledPage >= totalPages) {
+            handle.settledPage = totalPages - 1
+        }
+    }
+
+    val gridBaseTopDp = topEdgeClearance + 4.dp
+    val chevronTopDp = (containerHeightDp - (dockPillTopFromBottom + 2.dp) - 28.dp).coerceAtLeast(gridBaseTopDp + 240.dp)
+    val sharedRecentBoundsState = LocalReadingNowRecentCoverBoundsPxState.current
+    val sharedBoundsVal = sharedRecentBoundsState?.value ?: Offset.Unspecified
+    val (recentCoverTopDp, recentCoverBottomDp) = if (sharedBoundsVal.isSpecified) {
+        with(density) {
+            (sharedBoundsVal.x - shelfBoxTopInRootPx).toDp() to
+                (sharedBoundsVal.y - shelfBoxTopInRootPx).toDp()
+        }
+    } else {
+        computeReadingNowFallbackRecentCoverBoundsDp(
+            containerWidthDp = containerWidthDp,
+            containerHeightDp = containerHeightDp,
+            topInsetDp = topInset,
+            bottomInsetDp = bottomInset,
+        )
+    }
+
+    val restingGeometry = remember(
+        containerWidthDp,
+        containerHeightDp,
+        gridBaseTopDp,
+        chevronTopDp,
+        recentCoverTopDp,
+        recentCoverBottomDp,
     ) {
-        content()
+        computeAlignedShelfGridGeometry(
+            containerWidthDp = containerWidthDp,
+            containerHeightDp = containerHeightDp,
+            gridBaseTopDp = gridBaseTopDp,
+            searchShiftDp = 0.dp,
+            chevronTopDp = chevronTopDp,
+            recentCoverTopDp = recentCoverTopDp,
+            recentCoverBottomDp = recentCoverBottomDp,
+        )
+    }
+    val searchFrac = searchExpandFractionProvider().coerceIn(0f, 1f)
+    val activeGeometry = if (searchFrac <= 0.001f) {
+        restingGeometry
+    } else {
+        computeAlignedShelfGridGeometry(
+            containerWidthDp = containerWidthDp,
+            containerHeightDp = containerHeightDp,
+            gridBaseTopDp = gridBaseTopDp,
+            searchShiftDp = searchSlotHeightDp * searchFrac,
+            chevronTopDp = chevronTopDp,
+            recentCoverTopDp = recentCoverTopDp,
+            recentCoverBottomDp = recentCoverBottomDp,
+        )
+    }
+
+    var transitionDirection by remember { mutableIntStateOf(0) }
+    var transitionStartOffsetPx by remember { mutableFloatStateOf(0f) }
+    var transitionInStartOffsetPx by remember { mutableFloatStateOf(0f) }
+    var reboundJob by remember { mutableStateOf<Job?>(null) }
+    var activeFlipJob by remember { mutableStateOf<Job?>(null) }
+    var activeFlipToken by remember { mutableIntStateOf(0) }
+    var catchBaseOffsetPx by remember { mutableFloatStateOf(0f) }
+    var catchGapCorrectionPx by remember { mutableFloatStateOf(0f) }
+    val flipProgress = remember { Animatable(1f) }
+    val latestOnVisualStateChanged by rememberUpdatedState(onVisualStateChanged)
+
+    val row1TopBasePx = with(density) { gridBaseTopDp.toPx() }
+    val row3BottomRestPx = with(density) {
+        (restingGeometry.row1TopDp + restingGeometry.rowHeightDp * 3f + restingGeometry.rowGapDp * 2f).toPx()
+    }
+    val containerHPx = with(density) { containerHeightDp.toPx() }
+    val gridPagePitchPx = (row3BottomRestPx - row1TopBasePx + with(density) { 28.dp.toPx() })
+        .coerceAtLeast(with(density) { 360.dp.toPx() })
+    val travelOutPx = (row3BottomRestPx + with(density) { 24.dp.toPx() })
+        .coerceAtLeast(with(density) { 480.dp.toPx() })
+    val travelInPx = (containerHPx - row1TopBasePx + with(density) { 24.dp.toPx() })
+        .coerceAtLeast(with(density) { 480.dp.toPx() })
+    val previewBridgeUpPx = with(density) { VERTICAL_PAGE_PREVIEW_BRIDGE_UP_DP.dp.toPx().coerceAtLeast(1f) }
+    val previewBridgeDownPx = with(density) { VERTICAL_PAGE_PREVIEW_BRIDGE_DOWN_DP.dp.toPx().coerceAtLeast(1f) }
+    val previewEdgeMarginPx = with(density) { 4.dp.toPx() }
+
+    val metricsRef = remember {
+        floatArrayOf(gridPagePitchPx, travelOutPx, travelInPx, row3BottomRestPx)
+    }
+    metricsRef[0] = gridPagePitchPx
+    metricsRef[1] = travelOutPx
+    metricsRef[2] = travelInPx
+    metricsRef[3] = row3BottomRestPx
+
+    fun computePreviewOffsetPx(pullPx: Float, dir: Int): Float =
+        computeVerticalPagePreviewOffsetPx(
+            pullPx = pullPx,
+            dir = dir,
+            pitchPx = metricsRef[0],
+            travelInPx = metricsRef[2],
+            itemHeightPx = metricsRef[3],
+            topBoundaryLocalPx = 0f,
+            previewEdgeMarginPx = previewEdgeMarginPx,
+            previewBridgeUpPx = previewBridgeUpPx,
+            previewBridgeDownPx = previewBridgeDownPx,
+        )
+
+    fun computeAdjustedPreviewOffsetPx(pullPx: Float, dir: Int): Float {
+        val raw = computePreviewOffsetPx(pullPx, dir)
+        val correction = catchGapCorrectionPx
+        if (abs(correction) <= 0.5f) return raw
+        val decay = (1f - (abs(pullPx - catchBaseOffsetPx) / previewBridgeUpPx).coerceIn(0f, 1f))
+        return raw + correction * decay
+    }
+
+    fun evalOutOffsetPx(): Float =
+        evalVerticalPageOutOffsetPx(
+            progress = flipProgress.value,
+            direction = transitionDirection,
+            startOffsetPx = transitionStartOffsetPx,
+            inStartOffsetPx = transitionInStartOffsetPx,
+            travelOutPx = metricsRef[1],
+            travelInPx = metricsRef[2],
+        )
+
+    fun evalActiveOffsetPx(): Float {
+        val from = handle.transitioningFromPage
+        val curDir = transitionDirection
+        return if (from != null && curDir != 0) {
+            val flipEase = UnifiedVerticalPageFlipEasing.transform(flipProgress.value.coerceIn(0f, 1f))
+            transitionInStartOffsetPx * (1f - flipEase)
+        } else {
+            handle.dragOffsetState.floatValue
+        }
+    }
+
+    fun triggerPageFlip(
+        targetPage: Int,
+        direction: Int,
+        outStartOffsetPx: Float? = null,
+        inStartOffsetPx: Float? = null,
+    ) {
+        if (totalPages <= 1) return
+        val clampedTarget = targetPage.coerceIn(0, totalPages - 1)
+        if (clampedTarget == handle.settledPage && handle.transitioningFromPage == null) return
+        reboundJob?.cancel()
+        reboundJob = null
+        handle.isDraggingOrRebounding = false
+        catchGapCorrectionPx = 0f
+
+        val curFrom = handle.transitioningFromPage
+        val curActive = handle.settledPage
+        val wasFlipping = curFrom != null && transitionDirection != 0
+        val snapActiveY = if (wasFlipping) evalActiveOffsetPx() else 0f
+        val snapOutY = if (wasFlipping) evalOutOffsetPx() else 0f
+        if (wasFlipping && clampedTarget == curActive && outStartOffsetPx == null) {
+            return
+        }
+
+        val myToken = ++activeFlipToken
+        activeFlipJob?.cancel()
+        activeFlipJob = null
+
+        val oldPage = curActive
+        val unifiedSpanPx = maxOf(metricsRef[1], metricsRef[2]).coerceAtLeast(1f)
+        val resolvedOutStart = outStartOffsetPx ?: if (wasFlipping) snapActiveY else 0f
+        val resolvedInStart = inStartOffsetPx ?: if (wasFlipping && clampedTarget == curFrom) {
+            snapOutY
+        } else if (direction > 0) {
+            unifiedSpanPx
+        } else {
+            -unifiedSpanPx
+        }
+        val remainingOut = if (direction > 0) {
+            (metricsRef[1] + resolvedOutStart).coerceAtLeast(0f)
+        } else {
+            (metricsRef[2] - resolvedOutStart).coerceAtLeast(0f)
+        }
+        val maxDelta = maxOf(abs(resolvedInStart), remainingOut)
+        val durationMs = (340f * (maxDelta / unifiedSpanPx).coerceIn(0.45f, 1f))
+            .roundToInt()
+            .coerceIn(160, 340)
+
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        activeFlipJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                flipProgress.snapTo(0f)
+                handle.transitioningFromPage = oldPage
+                transitionDirection = direction
+                transitionStartOffsetPx = resolvedOutStart
+                transitionInStartOffsetPx = resolvedInStart
+                handle.dragOffsetState.floatValue = 0f
+                handle.settledPage = clampedTarget
+                flipProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = durationMs, easing = LinearEasing),
+                )
+            } finally {
+                if (activeFlipToken == myToken) {
+                    activeFlipJob = null
+                    handle.transitioningFromPage = null
+                    transitionDirection = 0
+                    transitionStartOffsetPx = 0f
+                    transitionInStartOffsetPx = 0f
+                    latestOnVisualStateChanged()
+                }
+            }
+        }
+    }
+
+    if (isActiveRenderTarget) {
+        SideEffect {
+            handle.totalPages = totalPages
+            handle.onChevronFlipRequested = {
+                val last = (totalPages - 1).coerceAtLeast(0)
+                if (handle.settledPage >= last) {
+                    triggerPageFlip(targetPage = 0, direction = -1)
+                } else {
+                    triggerPageFlip(targetPage = handle.settledPage + 1, direction = +1)
+                }
+            }
+        }
+    }
+
+    val safePageIndex = handle.settledPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+    val dragPreviewDir by remember(totalPages, safePageIndex) {
+        derivedStateOf {
+            if (handle.transitioningFromPage != null || totalPages <= 1) {
+                0
+            } else {
+                val d = handle.dragOffsetState.floatValue
+                when {
+                    d < -1.5f && safePageIndex < totalPages - 1 -> 1
+                    d > 1.5f && safePageIndex > 0 -> -1
+                    else -> 0
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(totalPages) {
+                if (totalPages <= 1) return@pointerInput
+                val triggerThresholdPx = with(density) { 28.dp.toPx() }
+                val wallMaxPullPx = with(density) { 58.dp.toPx() }
+                val velocityTracker = VelocityTracker()
+                var baseOffsetPx = 0f
+                var cumulativeDy = 0f
+
+                fun startRebound(vy: Float) {
+                    reboundJob?.cancel()
+                    handle.isDraggingOrRebounding = true
+                    reboundJob = scope.launch {
+                        try {
+                            animate(
+                                initialValue = handle.dragOffsetState.floatValue,
+                                targetValue = 0f,
+                                initialVelocity = (vy * 0.45f).coerceIn(-2400f, 2400f),
+                                animationSpec = spring(
+                                    dampingRatio = 0.74f,
+                                    stiffness = 420f,
+                                ),
+                            ) { value, _ ->
+                                handle.dragOffsetState.floatValue = value
+                            }
+                            catchGapCorrectionPx = 0f
+                        } finally {
+                            handle.dragOffsetState.floatValue = 0f
+                            handle.isDraggingOrRebounding = false
+                        }
+                    }
+                }
+
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        reboundJob?.cancel()
+                        reboundJob = null
+                        handle.isDraggingOrRebounding = true
+                        val curFrom = handle.transitioningFromPage
+                        if (curFrom != null && transitionDirection != 0) {
+                            val curTo = handle.settledPage
+                            val snapActiveY = evalActiveOffsetPx()
+                            val snapOutY = evalOutOffsetPx()
+                            activeFlipToken++
+                            activeFlipJob?.cancel()
+                            activeFlipJob = null
+                            handle.transitioningFromPage = null
+                            transitionDirection = 0
+                            transitionStartOffsetPx = 0f
+                            transitionInStartOffsetPx = 0f
+                            if (curFrom in pages.indices && abs(snapOutY) <= abs(snapActiveY)) {
+                                handle.settledPage = curFrom
+                                val previewDir = if (curTo > curFrom) +1 else -1
+                                baseOffsetPx = snapOutY
+                                handle.dragOffsetState.floatValue = snapOutY
+                                catchBaseOffsetPx = snapOutY
+                                catchGapCorrectionPx = snapActiveY - computePreviewOffsetPx(snapOutY, previewDir)
+                            } else {
+                                val previewDir = if (curFrom > curTo) +1 else -1
+                                baseOffsetPx = snapActiveY
+                                handle.dragOffsetState.floatValue = snapActiveY
+                                catchBaseOffsetPx = snapActiveY
+                                catchGapCorrectionPx = if (curFrom in pages.indices) {
+                                    snapOutY - computePreviewOffsetPx(snapActiveY, previewDir)
+                                } else {
+                                    0f
+                                }
+                            }
+                        } else {
+                            catchGapCorrectionPx = 0f
+                            baseOffsetPx = handle.dragOffsetState.floatValue
+                        }
+                        cumulativeDy = 0f
+                        velocityTracker.resetTracking()
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        cumulativeDy += dragAmount
+                        if (abs(cumulativeDy) > touchSlop * 0.4f) {
+                            change.consume()
+                        }
+                        val curPage = handle.settledPage
+                        val rawOffset = baseOffsetPx + cumulativeDy
+                        val atStart = curPage <= 0 && rawOffset > 0f
+                        val atEnd = curPage >= totalPages - 1 && rawOffset < 0f
+                        handle.dragOffsetState.floatValue = if (atStart || atEnd) {
+                            val absRaw = abs(rawOffset)
+                            val sign = if (rawOffset >= 0f) 1f else -1f
+                            val rubber = (absRaw * 0.46f) / (1f + absRaw / (wallMaxPullPx * 1.55f))
+                            sign * rubber.coerceAtMost(wallMaxPullPx)
+                        } else {
+                            val pullCap = maxOf(metricsRef[0] * 1.08f, wallMaxPullPx * 3.4f)
+                            rawOffset.coerceIn(-pullCap, pullCap)
+                        }
+                    },
+                    onDragEnd = {
+                        val curPage = handle.settledPage
+                        val vy = velocityTracker.calculateVelocity().y
+                        val currentPull = handle.dragOffsetState.floatValue
+                        val unifiedSpanPx = maxOf(metricsRef[1], metricsRef[2])
+                        when {
+                            (currentPull < -triggerThresholdPx || vy < -320f) && curPage < totalPages - 1 -> {
+                                handle.isDraggingOrRebounding = false
+                                val inStart = if (currentPull < -0.5f) {
+                                    computeAdjustedPreviewOffsetPx(currentPull, +1)
+                                } else {
+                                    unifiedSpanPx
+                                }
+                                triggerPageFlip(
+                                    targetPage = curPage + 1,
+                                    direction = +1,
+                                    outStartOffsetPx = currentPull,
+                                    inStartOffsetPx = inStart,
+                                )
+                            }
+                            (currentPull > triggerThresholdPx || vy > 320f) && curPage > 0 -> {
+                                handle.isDraggingOrRebounding = false
+                                val inStart = if (currentPull > 0.5f) {
+                                    computeAdjustedPreviewOffsetPx(currentPull, -1)
+                                } else {
+                                    -unifiedSpanPx
+                                }
+                                triggerPageFlip(
+                                    targetPage = curPage - 1,
+                                    direction = -1,
+                                    outStartOffsetPx = currentPull,
+                                    inStartOffsetPx = inStart,
+                                )
+                            }
+                            else -> startRebound(vy)
+                        }
+                    },
+                    onDragCancel = {
+                        startRebound(0f)
+                    },
+                )
+            },
+    ) {
+        val previewPageIdx = safePageIndex + dragPreviewDir
+        if (dragPreviewDir != 0 && previewPageIdx in pages.indices) {
+            val previewDir = dragPreviewDir
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = computeAdjustedPreviewOffsetPx(handle.dragOffsetState.floatValue, previewDir)
+                    },
+            ) {
+                ShelfNineBookPage(
+                    pageBlocks = pages[previewPageIdx],
+                    geometry = activeGeometry,
+                    palette = palette,
+                    isSelectionMode = isSelectionMode,
+                    selectedBookIds = selectedBookIds,
+                    trackCoords = false,
+                    activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
+                    seriesSlotAlpha = seriesSlotAlpha,
+                    onBlockPlaced = onBlockPlaced,
+                    onBlockClick = onBlockClick,
+                    onBlockLongClick = onBlockLongClick,
+                )
+            }
+        }
+
+        val fromIdx = handle.transitioningFromPage
+        if (fromIdx != null && fromIdx in pages.indices && transitionDirection != 0) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = flipProgress.value.coerceIn(0f, 1f)
+                        translationY = evalOutOffsetPx()
+                        alpha = 1f - ((p - 0.86f) / 0.14f).coerceIn(0f, 1f)
+                    },
+            ) {
+                ShelfNineBookPage(
+                    pageBlocks = pages[fromIdx],
+                    geometry = activeGeometry,
+                    palette = palette,
+                    isSelectionMode = isSelectionMode,
+                    selectedBookIds = selectedBookIds,
+                    trackCoords = false,
+                    activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
+                    seriesSlotAlpha = seriesSlotAlpha,
+                    onBlockPlaced = onBlockPlaced,
+                    onBlockClick = onBlockClick,
+                    onBlockLongClick = onBlockLongClick,
+                )
+            }
+        }
+
+        val activeBooks = pages.getOrNull(safePageIndex).orEmpty()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = evalActiveOffsetPx()
+                },
+        ) {
+            ShelfNineBookPage(
+                pageBlocks = activeBooks,
+                geometry = activeGeometry,
+                palette = palette,
+                isSelectionMode = isSelectionMode,
+                selectedBookIds = selectedBookIds,
+                trackCoords = isActiveRenderTarget && handle.transitioningFromPage == null,
+                activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
+                seriesSlotAlpha = seriesSlotAlpha,
+                onBlockPlaced = onBlockPlaced,
+                onBlockClick = onBlockClick,
+                onBlockLongClick = onBlockLongClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShelfNineBookPage(
+    pageBlocks: List<ShelfBookBlock>,
+    geometry: AlignedShelfGridGeometry,
+    palette: AppPalette,
+    isSelectionMode: Boolean,
+    selectedBookIds: Set<String>,
+    trackCoords: Boolean,
+    activeSeriesOverlayKeyState: State<String?>?,
+    seriesSlotAlpha: () -> Float,
+    onBlockPlaced: (ShelfBookBlock, LayoutCoordinates) -> Unit,
+    onBlockClick: (ShelfBookBlock, Rect?) -> Unit,
+    onBlockLongClick: (ShelfBookBlock) -> Unit,
+) {
+    val coverDims = geometry.coverWidthDp to geometry.coverHeightDp
+    val isLight = palette.isLight
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = geometry.row1TopDp),
+        verticalArrangement = Arrangement.spacedBy(geometry.rowGapDp),
+    ) {
+        for (rowIdx in 0 until 3) {
+            val start = rowIdx * 3
+            val rowBlocks = if (start < pageBlocks.size) {
+                pageBlocks.subList(start, minOf(start + 3, pageBlocks.size))
+            } else {
+                emptyList()
+            }
+            if (rowIdx > 0 && rowBlocks.isEmpty()) {
+                Spacer(modifier = Modifier.height(geometry.rowHeightDp))
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(geometry.rowHeightDp)
+                        .drawBehind {
+                            val ledgeInsetPx = 14.dp.toPx()
+                            val ledgeWidthPx = (size.width - ledgeInsetPx * 2f).coerceAtLeast(1f)
+                            val coverBaselineY = geometry.coverHeightDp.toPx()
+                            val shadowTopY = (coverBaselineY - 0.5.dp.toPx()).coerceAtLeast(0f)
+                            val shadowHeightPx = 6.dp.toPx()
+                            val shadowPeakAlpha = if (isLight) 0.085f else 0.34f
+                            // Soft edge-tapered contact shadow beneath cover baseline (coverH - 0.5.dp to coverH + 5.5.dp)
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.0f to Color.Black.copy(alpha = shadowPeakAlpha * 0.45f),
+                                    0.22f to Color.Black.copy(alpha = shadowPeakAlpha),
+                                    0.65f to Color.Black.copy(alpha = shadowPeakAlpha * 0.38f),
+                                    1.0f to Color.Transparent,
+                                    startY = shadowTopY,
+                                    endY = shadowTopY + shadowHeightPx,
+                                ),
+                                topLeft = Offset(ledgeInsetPx + 4.dp.toPx(), shadowTopY),
+                                size = Size((ledgeWidthPx - 8.dp.toPx()).coerceAtLeast(1f), shadowHeightPx),
+                            )
+                            // Whisper-thin 1.dp horizontal shelf lip (top specular hairline + under-hairline, horizontally edge-faded)
+                            val topLipPeak = Color.White.copy(alpha = if (isLight) 0.72f else 0.11f)
+                            val underLipPeak = Color.Black.copy(alpha = if (isLight) 0.055f else 0.42f)
+                            val halfLipPx = 0.5.dp.toPx().coerceAtLeast(0.5f)
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.08f to topLipPeak,
+                                    0.92f to topLipPeak,
+                                    1.0f to Color.Transparent,
+                                    startX = ledgeInsetPx,
+                                    endX = size.width - ledgeInsetPx,
+                                ),
+                                topLeft = Offset(ledgeInsetPx, coverBaselineY),
+                                size = Size(ledgeWidthPx, halfLipPx),
+                            )
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.08f to underLipPeak,
+                                    0.92f to underLipPeak,
+                                    1.0f to Color.Transparent,
+                                    startX = ledgeInsetPx,
+                                    endX = size.width - ledgeInsetPx,
+                                ),
+                                topLeft = Offset(ledgeInsetPx, coverBaselineY + halfLipPx),
+                                size = Size(ledgeWidthPx, halfLipPx),
+                            )
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        for (col in 0 until 3) {
+                            val block = rowBlocks.getOrNull(col)
+                            if (block != null) {
+                                key(block.key) {
+                                    val blockSelected = block.books.all { it.id in selectedBookIds }
+                                    val partiallySelected = !blockSelected && block.books.any { it.id in selectedBookIds }
+                                    val onCoverPlacedItem = remember(block.key, trackCoords) {
+                                        if (trackCoords) {
+                                            { coords: LayoutCoordinates -> onBlockPlaced(block, coords) }
+                                        } else {
+                                            null
+                                        }
+                                    }
+                                    val onClickItem = remember(block) {
+                                        { bounds: Rect? -> onBlockClick(block, bounds) }
+                                    }
+                                    val onLongClickItem = remember(block) {
+                                        { onBlockLongClick(block) }
+                                    }
+                                    Box(modifier = Modifier.width(geometry.coverWidthDp)) {
+                                        ShelfGrid3Item(
+                                            block = block,
+                                            palette = palette,
+                                            isSelectionMode = isSelectionMode,
+                                            isSelected = blockSelected,
+                                            isPartial = partiallySelected,
+                                            activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
+                                            seriesSlotAlpha = seriesSlotAlpha,
+                                            overrideCoverDimensions = coverDims,
+                                            onCoverPlaced = onCoverPlacedItem,
+                                            onClick = onClickItem,
+                                            onLongClick = onLongClickItem,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.width(geometry.coverWidthDp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -473,7 +1184,15 @@ fun BookCover(
     cornerRadius: Dp = 12.dp,
 ) {
     val coverPath = book.coverPath?.takeIf { it.isNotBlank() }
-    val initialCached = remember(book.id, coverPath) {
+    val fastCached = remember(book.id, coverPath) {
+        CoverAssetCache.getThumb(book.id) ?: coverPath?.let { CoverBitmapCache.get(it) }
+    }
+    val upgradeTick = if (coverPath != null && (fastCached == null || fastCached.width < 360)) {
+        CoverAssetCache.versionTick
+    } else {
+        0
+    }
+    val initialCached = remember(book.id, coverPath, upgradeTick) {
         CoverAssetCache.getThumb(book.id) ?: coverPath?.let { CoverBitmapCache.get(it) }
     }
 
@@ -508,6 +1227,7 @@ fun BookCover(
                 bitmap = initialCached,
                 contentDescription = book.title,
                 contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -588,8 +1308,8 @@ private fun AsyncBookCoverContent(
     cornerRadius: Dp,
 ) {
     val density = LocalDensity.current
-    val targetWidthPx = with(density) { width.roundToPx().coerceIn(96, 720) }
-    val targetHeightPx = with(density) { height.roundToPx().coerceIn(136, 960) }
+    val targetWidthPx = with(density) { width.roundToPx().coerceIn(360, 720) }
+    val targetHeightPx = with(density) { height.roundToPx().coerceIn(520, 960) }
     var loadFailed by remember(book.id, coverPath) { mutableStateOf(false) }
 
     val syncCached = remember(book.id, coverPath) {
@@ -600,13 +1320,13 @@ private fun AsyncBookCoverContent(
     }
     val loaded by produceState<ImageBitmap?>(initialValue = syncCached, book.id, coverPath) {
         val globalCached = CoverAssetCache.getThumb(book.id)
-        if (globalCached != null) {
+        if (globalCached != null && globalCached.width >= 360) {
             loadFailed = false
             value = globalCached
             return@produceState
         }
         val cached = CoverBitmapCache.get(coverPath)
-        if (cached != null) {
+        if (cached != null && cached.width >= 360) {
             CoverAssetCache.putThumbIfAbsent(book.id, coverPath, cached)
             loadFailed = false
             value = cached
@@ -619,8 +1339,8 @@ private fun AsyncBookCoverContent(
                 val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
                 if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return@runCatching null
-                val minSampleWidthPx = (targetWidthPx * 0.82f).toInt().coerceAtLeast(1)
-                val minSampleHeightPx = (targetHeightPx * 0.82f).toInt().coerceAtLeast(1)
+                val minSampleWidthPx = targetWidthPx.coerceAtLeast(380)
+                val minSampleHeightPx = targetHeightPx.coerceAtLeast(560)
                 var sampleSize = 1
                 while (
                     boundsOpts.outWidth / (sampleSize * 2) >= minSampleWidthPx &&
@@ -630,12 +1350,12 @@ private fun AsyncBookCoverContent(
                 }
                 val decodeOpts = BitmapFactory.Options().apply {
                     inSampleSize = sampleSize
-                    inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                    inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
                 }
                 val rawDecoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
                     ?: return@runCatching null
-                val maxCapW = (targetWidthPx * 1.2f).roundToInt().coerceAtLeast(120)
-                val maxCapH = (targetHeightPx * 1.2f).roundToInt().coerceAtLeast(168)
+                val maxCapW = (targetWidthPx * 1.25f).roundToInt().coerceAtLeast(440)
+                val maxCapH = (targetHeightPx * 1.25f).roundToInt().coerceAtLeast(640)
                 val boundedBmp = if (rawDecoded.width > maxCapW || rawDecoded.height > maxCapH) {
                     val scale = minOf(
                         maxCapW.toFloat() / rawDecoded.width.coerceAtLeast(1),
@@ -706,6 +1426,7 @@ private fun AsyncBookCoverContent(
                     bitmap = bmp,
                     contentDescription = book.title,
                     contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High,
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
@@ -1057,7 +1778,6 @@ private data class ShelfTabSwitchKey(
     val tabIndex: Int,
     val selectedTab: String,
     val viewMode: ShelfViewMode,
-    val isEmpty: Boolean,
 )
 
 @Immutable
@@ -1123,6 +1843,7 @@ fun ShelfScreen(
     onDeleteBooks: (Set<String>) -> Unit,
     onMoveBooksToShelf: (Set<String>, String?) -> Unit,
     onGroupSeries: (Set<String>, String) -> Unit,
+    onReorderSeriesBooks: (List<String>) -> Unit = {},
     onRemoveFromSeries: (String) -> Unit,
     onUpdateBookMeta: (String, String, String) -> Unit,
     onAddShelf: (String) -> Unit,
@@ -1142,6 +1863,7 @@ fun ShelfScreen(
     externalCreateShelfToken: Int = 0,
     externalEnterBatchToken: Int = 0,
     isActive: Boolean = true,
+    isActiveState: State<Boolean>? = null,
     isVisible: Boolean = true,
     isVisibleState: State<Boolean>? = null,
     sharedBackdrop: GlassBackdrop? = null,
@@ -1150,6 +1872,9 @@ fun ShelfScreen(
     onRegisterBoundsResolver: (((String) -> Rect?) -> Unit)? = null,
     onRegisterClosingAlphaResolver: (((String) -> Float) -> Unit)? = null,
     onRegisterClipBoundsResolver: (((String) -> Rect?) -> Unit)? = null,
+    isBooksLoading: Boolean = false,
+    onVisualStateChanged: () -> Unit = {},
+    onTransitionRunningChanged: (Boolean) -> Unit = {},
 ) {
     val latestAccelerateSeriesCloseParam = rememberUpdatedState(accelerateSeriesClose)
     val resolvedAccelerateSeriesCloseState = remember(accelerateSeriesCloseState) {
@@ -1162,6 +1887,10 @@ fun ShelfScreen(
     val latestSuspendChromeBlurParam = rememberUpdatedState(false)
     val resolvedSuspendChromeBlurState = remember(suspendChromeBlurState) {
         suspendChromeBlurState ?: latestSuspendChromeBlurParam
+    }
+    val latestIsActiveParam = rememberUpdatedState(isActive)
+    val resolvedIsActiveState = remember(isActiveState) {
+        isActiveState ?: latestIsActiveParam
     }
     val latestIsVisibleParam = rememberUpdatedState(isVisible)
     val resolvedIsVisibleState = remember(isVisibleState) {
@@ -1196,18 +1925,23 @@ fun ShelfScreen(
     val searchSlotHeightDp = 60.dp
     val targetSearchVisible = searchExpanded && !isSelectionMode
     val searchExpandAnim = remember { Animatable(if (targetSearchVisible) 1f else 0f) }
-    LaunchedEffect(targetSearchVisible, isActive) {
-        if (!isActive && !targetSearchVisible) {
-            searchExpandAnim.snapTo(0f)
-        } else {
-            searchExpandAnim.animateTo(
-                targetValue = if (targetSearchVisible) 1f else 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = if (targetSearchVisible) 440f else 480f,
-                    visibilityThreshold = 0.001f,
-                ),
-            )
+    LaunchedEffect(targetSearchVisible, resolvedIsActiveState) {
+        snapshotFlow { resolvedIsActiveState.value }.collectLatest { activeNow ->
+            val targetVal = if (targetSearchVisible) 1f else 0f
+            if (!activeNow && !targetSearchVisible) {
+                if (searchExpandAnim.value > 0.001f) {
+                    searchExpandAnim.snapTo(0f)
+                }
+            } else if (kotlin.math.abs(searchExpandAnim.value - targetVal) > 0.001f || searchExpandAnim.targetValue != targetVal) {
+                searchExpandAnim.animateTo(
+                    targetValue = targetVal,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = if (targetSearchVisible) 440f else 480f,
+                        visibilityThreshold = 0.001f,
+                    ),
+                )
+            }
         }
     }
 
@@ -1219,6 +1953,9 @@ fun ShelfScreen(
     // (read only in the draw phase, never recomposes the header or regroups sibling glass nodes).
     var sortOrbVisibility by remember { mutableFloatStateOf(1f) }
     var moreOrbVisibility by remember { mutableFloatStateOf(1f) }
+    var sortOrbBouncing by remember { mutableStateOf(false) }
+    var moreOrbBouncing by remember { mutableStateOf(false) }
+    var searchIconAnimating by remember { mutableStateOf(false) }
     var showCreateShelfDialog by remember { mutableStateOf(false) }
     val createShelfVisibleState = remember { MutableTransitionState(false) }
     createShelfVisibleState.targetState = showCreateShelfDialog
@@ -1309,32 +2046,66 @@ fun ShelfScreen(
         onDispose { }
     }
 
-    LaunchedEffect(isActive) {
-        if (!isActive) {
-            searchExpanded = false
-            searchQuery = ""
-            showSortMenu = false
-            showMoreMenu = false
-            sortPopoverPresenting = false
-            morePopoverPresenting = false
-            sortOrbVisibility = 1f
-            moreOrbVisibility = 1f
-            activeSeriesBlockKeyState.value = null
-            retainedSeriesBlockState.value = null
-            seriesLiveState.activeOverlayKeyState.value = null
-            seriesOriginRect = null
-            activeSeriesBoundsT.floatValue = 0f
-            activeSeriesSlotAlpha.floatValue = 1f
-            seriesActionTargetBookState.value = null
-            seriesTileCoverCoords.clear()
-            seriesLiveState.collapsedToGrid = false
-            seriesLiveState.lastSeriesKey = null
-            seriesLiveState.lastStackRect = null
-            seriesLiveState.openTileRects.clear()
-            shelfCoverCoords.entries.removeAll { !it.value.isAttached }
-            shelfBlockOriginCoords.entries.removeAll { !it.value.isAttached }
-            focusManager.clearFocus(force = true)
-            softwareKeyboardController?.hide()
+    LaunchedEffect(resolvedIsActiveState) {
+        snapshotFlow { resolvedIsActiveState.value }.collect { activeNow ->
+            if (!activeNow) {
+                val hadSearchInput = searchExpanded || searchQuery.isNotEmpty() || searchExpandAnim.value > 0.001f
+                val hadTransientUi = hadSearchInput ||
+                    showSortMenu ||
+                    showMoreMenu ||
+                    sortPopoverPresenting ||
+                    morePopoverPresenting ||
+                    sortOrbVisibility < 0.995f ||
+                    moreOrbVisibility < 0.995f ||
+                    sortOrbBouncing ||
+                    moreOrbBouncing ||
+                    searchIconAnimating ||
+                    activeSeriesBlockKeyState.value != null ||
+                    retainedSeriesBlockState.value != null ||
+                    seriesLiveState.activeOverlayKeyState.value != null ||
+                    seriesActionTargetBookState.value != null ||
+                    seriesOriginRect != null ||
+                    activeSeriesBoundsT.floatValue > 0.001f ||
+                    activeSeriesSlotAlpha.floatValue < 0.995f ||
+                    seriesLiveState.collapsedToGrid ||
+                    seriesLiveState.lastSeriesKey != null ||
+                    seriesLiveState.lastStackRect != null ||
+                    seriesTileCoverCoords.isNotEmpty() ||
+                    seriesLiveState.openTileRects.isNotEmpty()
+                if (hadTransientUi) {
+                    searchExpanded = false
+                    searchQuery = ""
+                    searchExpandAnim.snapTo(0f)
+                    showSortMenu = false
+                    showMoreMenu = false
+                    sortPopoverPresenting = false
+                    morePopoverPresenting = false
+                    sortOrbVisibility = 1f
+                    moreOrbVisibility = 1f
+                    sortOrbBouncing = false
+                    moreOrbBouncing = false
+                    searchIconAnimating = false
+                    activeSeriesBlockKeyState.value = null
+                    retainedSeriesBlockState.value = null
+                    seriesLiveState.activeOverlayKeyState.value = null
+                    seriesOriginRect = null
+                    activeSeriesBoundsT.floatValue = 0f
+                    activeSeriesSlotAlpha.floatValue = 1f
+                    seriesActionTargetBookState.value = null
+                    seriesTileCoverCoords.clear()
+                    seriesLiveState.collapsedToGrid = false
+                    seriesLiveState.lastSeriesKey = null
+                    seriesLiveState.lastStackRect = null
+                    seriesLiveState.openTileRects.clear()
+                    shelfCoverCoords.entries.removeAll { !it.value.isAttached }
+                    shelfBlockOriginCoords.entries.removeAll { !it.value.isAttached }
+                    if (hadSearchInput) {
+                        focusManager.clearFocus(force = true)
+                        softwareKeyboardController?.hide()
+                    }
+                    onVisualStateChanged()
+                }
+            }
         }
     }
 
@@ -1665,16 +2436,27 @@ fun ShelfScreen(
         }
     }
 
-    val tabGridStates = remember { mutableMapOf<String, LazyGridState>() }
+    val shelfDensity = LocalDensity.current
+    val tabGridPagers = remember { mutableMapOf<String, ShelfNineGridPagerHandle>() }
     val tabListStates = remember { mutableMapOf<String, LazyListState>() }
-    val currentGridState = tabGridStates.getOrPut("${selectedTab}::${viewMode.name}") { LazyGridState() }
+    val currentGridPager = tabGridPagers.getOrPut(selectedTab) { ShelfNineGridPagerHandle() }
     val currentListState = tabListStates.getOrPut(selectedTab) { LazyListState() }
-    val isScrolled by remember(viewMode, currentGridState, currentListState) {
+    var gridFilterResetInitialized by remember { mutableStateOf(false) }
+    LaunchedEffect(sortMode, searchQuery) {
+        if (!gridFilterResetInitialized) {
+            gridFilterResetInitialized = true
+            return@LaunchedEffect
+        }
+        tabGridPagers.values.forEach { it.resetToFirstPage() }
+    }
+    val isScrolled by remember(viewMode, currentGridPager, currentListState) {
         derivedStateOf {
             if (viewMode == ShelfViewMode.ListView) {
                 currentListState.firstVisibleItemIndex > 0 || currentListState.firstVisibleItemScrollOffset > 28
             } else {
-                currentGridState.firstVisibleItemIndex > 0 || currentGridState.firstVisibleItemScrollOffset > 28
+                currentGridPager.transitioningFromPage != null ||
+                    currentGridPager.isDraggingOrRebounding ||
+                    currentGridPager.settledPage > 0
             }
         }
     }
@@ -1683,6 +2465,8 @@ fun ShelfScreen(
     val topInset = maxOf(statusTopInset, cutoutTopInset)
     val bottomInset = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
     val topEdgeClearance = topInset + 10.dp + 44.dp + 8.dp + 44.dp + 10.dp
+    val dockBottom = (bottomInset.value * 0.65f + 16f).coerceIn(24f, 32f).dp
+    val dockPillTopFromBottom = dockBottom + 62.dp
     val bottomClearanceDp = (bottomInset.value * 0.65f + 104f).coerceIn(108f, 132f).dp
     val gridContentPadding = remember(topEdgeClearance, bottomClearanceDp) {
         object : PaddingValues {
@@ -1700,12 +2484,11 @@ fun ShelfScreen(
         lerpColor(palette.accentText, Color.White, 0.10f)
     }
 
-    val shelfSwitchKey = remember(tabs, selectedTab, viewMode, filteredBooks.isEmpty()) {
+    val shelfSwitchKey = remember(tabs, selectedTab, viewMode) {
         ShelfTabSwitchKey(
             tabIndex = tabs.indexOf(selectedTab).coerceAtLeast(0),
             selectedTab = selectedTab,
             viewMode = viewMode,
-            isEmpty = filteredBooks.isEmpty(),
         )
     }
     val blocksByTabCache = remember { HashMap<String, List<ShelfBookBlock>>(4) }
@@ -1713,6 +2496,9 @@ fun ShelfScreen(
     if (filteredBooks.isNotEmpty()) {
         blocksByTabCache[selectedTab] = sortedBlocks
         flatBooksByTabCache[selectedTab] = sortedFlatBooks
+    } else {
+        blocksByTabCache.remove(selectedTab)
+        flatBooksByTabCache.remove(selectedTab)
     }
     val latestSortedBlocksState = rememberUpdatedState(sortedBlocks)
     val latestSortedFlatBooksState = rememberUpdatedState(sortedFlatBooks)
@@ -1743,7 +2529,7 @@ fun ShelfScreen(
         if (prewarmIdentitySignature.isEmpty() || prewarmIdentitySignature == lastPrewarmedSignature) {
             return@LaunchedEffect
         }
-        delay(320L)
+        delay(120L)
         while (suspendShelfChromeBlurState.value || latestIsScrolled) {
             delay(120L)
         }
@@ -1751,7 +2537,12 @@ fun ShelfScreen(
         val candidates = latestPrewarmSeriesBooks
         val missingThumbs = candidates.filter { CoverAssetCache.getThumb(it.id) == null }
         if (missingThumbs.isNotEmpty()) {
-            CoverAssetCache.preloadBooks(missingThumbs, includeExtendedAssets = false)
+            CoverAssetCache.preloadBooks(
+                books = missingThumbs,
+                includeExtendedAssets = false,
+                coalesceBatchUpdates = true,
+                isHomeRelevant = false,
+            )
         }
         var preparedInBatch = 0
         for (book in candidates) {
@@ -1774,7 +2565,67 @@ fun ShelfScreen(
         LocalVitroBackdrop provides activeScreenBackdrop,
         LocalGlassDarkTheme provides !palette.isLight,
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        val isAmbientAnimatingState = remember(
+            resolvedIsActiveState,
+            activeSeriesBlockKeyState,
+            retainedSeriesBlockState,
+            resolvedIsReaderOverlayActiveState,
+        ) {
+            derivedStateOf {
+                resolvedIsActiveState.value &&
+                    activeSeriesBlockKeyState.value == null &&
+                    retainedSeriesBlockState.value == null &&
+                    !resolvedIsReaderOverlayActiveState.value
+            }
+        }
+        val windowContainerSize = LocalWindowInfo.current.containerSize
+        var shelfRootWidthPx by remember { mutableIntStateOf(windowContainerSize.width.coerceAtLeast(1)) }
+        var shelfRootHeightPx by remember { mutableIntStateOf(windowContainerSize.height.coerceAtLeast(1)) }
+        var shelfRootTopInRootPx by remember { mutableFloatStateOf(0f) }
+        val shelfRootWidthDp = with(shelfDensity) { shelfRootWidthPx.toDp() }
+        val shelfRootHeightDp = with(shelfDensity) { shelfRootHeightPx.toDp() }
+        val latestIsSelectionMode by rememberUpdatedState(isSelectionMode)
+        val gridOnBlockPlaced = remember {
+            { block: ShelfBookBlock, coords: LayoutCoordinates ->
+                shelfBlockOriginCoords[block.key] = coords
+                if (block.books.size == 1) {
+                    shelfCoverCoords[block.books.first().id] = coords
+                }
+            }
+        }
+        val gridOnBlockClick = remember(haptics) {
+            { block: ShelfBookBlock, bounds: Rect? ->
+                if (latestIsSelectionMode) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    toggleBlockSelection(block)
+                } else if (block.books.size > 1) {
+                    seriesOriginRect = bounds
+                    activeSeriesBlockKeyState.value = block.key
+                } else {
+                    launchBook(block.books.first(), bounds)
+                }
+            }
+        }
+        val gridOnBlockLongClick = remember(haptics) {
+            { block: ShelfBookBlock ->
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                toggleBlockSelection(block)
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { sz ->
+                    if (sz.width > 0 && shelfRootWidthPx != sz.width) shelfRootWidthPx = sz.width
+                    if (sz.height > 0 && shelfRootHeightPx != sz.height) shelfRootHeightPx = sz.height
+                }
+                .onPlaced { coords ->
+                    val topY = coords.positionInRoot().y
+                    if (abs(shelfRootTopInRootPx - topY) > 0.5f) {
+                        shelfRootTopInRootPx = topY
+                    }
+                },
+        ) {
             // 1. 书架独立页面 Backdrop 隔离底层氛围光 + 透明滚动层，保持 Dock / Chrome 纯净磨砂质感
             IsolatedAmbientGlassContainer(
                 backdrop = activeScreenBackdrop,
@@ -1783,137 +2634,164 @@ fun ShelfScreen(
                     AmbientSubpageBackground(
                         palette = palette,
                         topOnlyWhenPagerTransitioning = true,
-                        isAnimating = isActive &&
-                            activeSeriesBlockKeyState.value == null &&
-                            retainedSeriesBlockState.value == null &&
-                            !resolvedIsReaderOverlayActiveState.value,
+                        isAnimatingState = isAmbientAnimatingState,
                     )
                 },
             ) {
-            AnimatedContent(
+            val shelfSwitchTransition = updateTransition(
                 targetState = shelfSwitchKey,
-                contentKey = { "${it.selectedTab}::${it.viewMode}::${it.isEmpty}" },
+                label = "shelfTabContentSwitch",
+            )
+            val shelfTransitionInFlight by remember {
+                derivedStateOf {
+                    shelfSwitchTransition.currentState != shelfSwitchTransition.targetState ||
+                        shelfSwitchTransition.isRunning ||
+                        searchExpandAnim.isRunning ||
+                        showSortMenu ||
+                        showMoreMenu ||
+                        sortPopoverPresenting ||
+                        morePopoverPresenting ||
+                        sortOrbVisibility < 0.995f ||
+                        moreOrbVisibility < 0.995f ||
+                        sortOrbBouncing ||
+                        moreOrbBouncing ||
+                        searchIconAnimating ||
+                        currentGridPager.transitioningFromPage != null ||
+                        currentGridPager.isDraggingOrRebounding ||
+                        activeSeriesBlockKeyState.value != null ||
+                        retainedSeriesBlockState.value != null
+                }
+            }
+            var prevShelfTransitionInFlight by remember { mutableStateOf(shelfTransitionInFlight) }
+            LaunchedEffect(shelfTransitionInFlight) {
+                onTransitionRunningChanged(shelfTransitionInFlight)
+                val finishedNow = prevShelfTransitionInFlight && !shelfTransitionInFlight
+                prevShelfTransitionInFlight = shelfTransitionInFlight
+                if (finishedNow) {
+                    onVisualStateChanged()
+                }
+            }
+            var shelfVisualEffectInitialized by remember { mutableStateOf(false) }
+            LaunchedEffect(
+                viewModeName,
+                selectedTab,
+                sortMode,
+                searchExpanded,
+                searchQuery,
+                isSelectionMode,
+                selectedBookIds.size,
+            ) {
+                if (!shelfVisualEffectInitialized) {
+                    shelfVisualEffectInitialized = true
+                    return@LaunchedEffect
+                }
+                onVisualStateChanged()
+            }
+            shelfSwitchTransition.AnimatedContent(
                 transitionSpec = {
-                    val tabDir = targetState.tabIndex.compareTo(initialState.tabIndex)
-                    if (tabDir != 0) {
-                        val slideSpec = spring<IntOffset>(
-                            dampingRatio = 0.88f,
-                            stiffness = 420f,
-                        )
-                        if (tabDir > 0) {
-                            (slideInHorizontally(slideSpec) { w -> (w * 0.22f).roundToInt() } +
-                                fadeIn(animationSpec = tween(220))) togetherWith
-                                (slideOutHorizontally(slideSpec) { w -> -(w * 0.16f).roundToInt() } +
-                                    fadeOut(animationSpec = tween(150)))
-                        } else {
-                            (slideInHorizontally(slideSpec) { w -> -(w * 0.22f).roundToInt() } +
-                                fadeIn(animationSpec = tween(220))) togetherWith
-                                (slideOutHorizontally(slideSpec) { w -> (w * 0.16f).roundToInt() } +
-                                    fadeOut(animationSpec = tween(150)))
-                        }
+                    if (!resolvedIsVisibleState.value) {
+                        EnterTransition.None togetherWith ExitTransition.None
                     } else {
-                        (fadeIn(animationSpec = tween(210)) +
-                            scaleIn(initialScale = 0.98f, animationSpec = tween(210))) togetherWith
-                            fadeOut(animationSpec = tween(140))
+                        val tabDir = targetState.tabIndex.compareTo(initialState.tabIndex)
+                        if (tabDir != 0) {
+                            val slideSpec = spring<IntOffset>(
+                                dampingRatio = 0.88f,
+                                stiffness = 420f,
+                            )
+                            if (tabDir > 0) {
+                                (slideInHorizontally(slideSpec) { w -> (w * 0.22f).roundToInt() } +
+                                    fadeIn(animationSpec = tween(220))) togetherWith
+                                    (slideOutHorizontally(slideSpec) { w -> -(w * 0.16f).roundToInt() } +
+                                        fadeOut(animationSpec = tween(150)))
+                            } else {
+                                (slideInHorizontally(slideSpec) { w -> -(w * 0.22f).roundToInt() } +
+                                    fadeIn(animationSpec = tween(220))) togetherWith
+                                    (slideOutHorizontally(slideSpec) { w -> (w * 0.16f).roundToInt() } +
+                                        fadeOut(animationSpec = tween(150)))
+                            }
+                        } else {
+                            (fadeIn(animationSpec = tween(210)) +
+                                scaleIn(initialScale = 0.98f, animationSpec = tween(210))) togetherWith
+                                fadeOut(animationSpec = tween(140))
+                        }
                     }
                 },
-                label = "shelfTabContentSwitch",
                 modifier = Modifier
                     .fillMaxSize(),
             ) { renderTarget ->
-                val targetGridState = tabGridStates.getOrPut("${renderTarget.selectedTab}::${renderTarget.viewMode.name}") {
-                    LazyGridState(
-                        prefetchStrategy = TransitionGatedGridPrefetchStrategy(shelfPrefetchBusyProvider),
-                    )
+                val targetGridPager = tabGridPagers.getOrPut(renderTarget.selectedTab) {
+                    ShelfNineGridPagerHandle()
                 }
                 val targetListState = tabListStates.getOrPut(renderTarget.selectedTab) {
                     LazyListState(
                         prefetchStrategy = TransitionGatedListPrefetchStrategy(shelfPrefetchBusyProvider),
                     )
                 }
-                if (renderTarget.isEmpty) {
-                    val emptyPlaceholderDensity = LocalDensity.current
-                    EmptyShelfPlaceholder(
-                        palette = palette,
-                        backdrop = null,
-                        isAllShelf = renderTarget.selectedTab == DEFAULT_SHELF_NAME,
-                        hasSearchQuery = searchQuery.isNotBlank(),
-                        onClearSearch = { searchQuery = "" },
-                        onImportFiles = onImportFilesClick,
-                        onImportFolder = onImportFolderClick,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = topEdgeClearance, bottom = bottomClearanceDp)
-                            .offset {
-                                val shiftPx = with(emptyPlaceholderDensity) { searchSlotHeightDp.toPx() } *
-                                    searchExpandAnim.value.coerceIn(0f, 1f)
-                                IntOffset(0, shiftPx.roundToInt())
-                            },
-                    )
+                val isCurrentRenderTarget = renderTarget == latestShelfSwitchKeyState.value
+                val renderBlocks = if (isCurrentRenderTarget) {
+                    latestSortedBlocksState.value
+                } else {
+                    blocksByTabCache[renderTarget.selectedTab] ?: emptyList()
+                }
+                val renderFlatBooks = if (isCurrentRenderTarget) {
+                    latestSortedFlatBooksState.value
+                } else {
+                    flatBooksByTabCache[renderTarget.selectedTab] ?: emptyList()
+                }
+                val renderIsEmpty = if (renderTarget.viewMode == ShelfViewMode.ListView) {
+                    renderFlatBooks.isEmpty()
+                } else {
+                    renderBlocks.isEmpty()
+                }
+                if (renderIsEmpty) {
+                    if (isBooksLoading && books.isEmpty()) {
+                        Spacer(modifier = Modifier.fillMaxSize())
+                    } else {
+                        val emptyPlaceholderDensity = LocalDensity.current
+                        EmptyShelfPlaceholder(
+                            palette = palette,
+                            backdrop = null,
+                            isAllShelf = renderTarget.selectedTab == DEFAULT_SHELF_NAME,
+                            hasSearchQuery = searchQuery.isNotBlank(),
+                            onClearSearch = { searchQuery = "" },
+                            onImportFiles = onImportFilesClick,
+                            onImportFolder = onImportFolderClick,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = topEdgeClearance, bottom = bottomClearanceDp)
+                                .offset {
+                                    val shiftPx = with(emptyPlaceholderDensity) { searchSlotHeightDp.toPx() } *
+                                        searchExpandAnim.value.coerceIn(0f, 1f)
+                                    IntOffset(0, shiftPx.roundToInt())
+                                },
+                        )
+                    }
                 } else {
                     when (renderTarget.viewMode) {
                         ShelfViewMode.Grid3 -> {
-                            LazyVerticalGrid(
-                                state = targetGridState,
-                                columns = GridCells.Fixed(3),
-                                contentPadding = gridContentPadding,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(18.dp),
-                                modifier = Modifier.fillMaxSize(),
-                            ) {
-                                val gridBlocks = if (renderTarget == latestShelfSwitchKeyState.value) {
-                                    latestSortedBlocksState.value
-                                } else {
-                                    blocksByTabCache[renderTarget.selectedTab] ?: emptyList()
-                                }
-                                items(gridBlocks, key = { it.key }) { block ->
-                                    val blockSelected = block.books.all { it.id in selectedBookIds }
-                                    val partiallySelected = !blockSelected && block.books.any { it.id in selectedBookIds }
-                                    val onCoverPlacedItem = remember(block.key, block.books.firstOrNull()?.id, block.books.size) {
-                                        { coords: LayoutCoordinates ->
-                                            shelfBlockOriginCoords[block.key] = coords
-                                            if (block.books.size == 1) {
-                                                shelfCoverCoords[block.books.first().id] = coords
-                                            }
-                                        }
-                                    }
-                                    val onClickItem = remember(block, isSelectionMode) {
-                                        { bounds: Rect? ->
-                                            if (isSelectionMode) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                toggleBlockSelection(block)
-                                            } else if (block.books.size > 1) {
-                                                seriesOriginRect = bounds
-                                                activeSeriesBlockKeyState.value = block.key
-                                            } else {
-                                                launchBook(block.books.first(), bounds)
-                                            }
-                                        }
-                                    }
-                                    val onLongClickItem = remember(block) {
-                                        {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            toggleBlockSelection(block)
-                                        }
-                                    }
-                                    ShelfPlacementGridItemBox(
-                                        suppressPlacementState = suppressGridPlacementState,
-                                    ) {
-                                        ShelfGrid3Item(
-                                            block = block,
-                                            palette = palette,
-                                            isSelectionMode = isSelectionMode,
-                                            isSelected = blockSelected,
-                                            isPartial = partiallySelected,
-                                            activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
-                                            seriesSlotAlpha = readSeriesSlotAlpha,
-                                            onCoverPlaced = onCoverPlacedItem,
-                                            onClick = onClickItem,
-                                            onLongClick = onLongClickItem,
-                                        )
-                                    }
-                                }
-                            }
+                            ShelfNineGridPager(
+                                blocks = renderBlocks,
+                                handle = targetGridPager,
+                                containerWidthDp = shelfRootWidthDp,
+                                containerHeightDp = shelfRootHeightDp,
+                                shelfBoxTopInRootPx = shelfRootTopInRootPx,
+                                topEdgeClearance = topEdgeClearance,
+                                searchSlotHeightDp = searchSlotHeightDp,
+                                searchExpandFractionProvider = { searchExpandAnim.value },
+                                dockPillTopFromBottom = dockPillTopFromBottom,
+                                topInset = topInset,
+                                bottomInset = bottomInset,
+                                palette = palette,
+                                isSelectionMode = isSelectionMode,
+                                selectedBookIds = selectedBookIds,
+                                isActiveRenderTarget = isCurrentRenderTarget,
+                                activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
+                                seriesSlotAlpha = readSeriesSlotAlpha,
+                                onBlockPlaced = gridOnBlockPlaced,
+                                onBlockClick = gridOnBlockClick,
+                                onBlockLongClick = gridOnBlockLongClick,
+                                onVisualStateChanged = onVisualStateChanged,
+                            )
                         }
 
                         ShelfViewMode.ListView -> {
@@ -1923,12 +2801,7 @@ fun ShelfScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxSize(),
                             ) {
-                                val listBooks = if (renderTarget == latestShelfSwitchKeyState.value) {
-                                    latestSortedFlatBooksState.value
-                                } else {
-                                    flatBooksByTabCache[renderTarget.selectedTab] ?: emptyList()
-                                }
-                                items(listBooks, key = { it.id }) { book ->
+                                items(renderFlatBooks, key = { it.id }) { book ->
                                     val selected = book.id in selectedBookIds
                                     val onCoverPlacedItem = remember(book.id) {
                                         { coords: LayoutCoordinates ->
@@ -1984,6 +2857,47 @@ fun ShelfScreen(
             }
             }
 
+            // Isolated coaxial bottom flip chevron for paginated 9-book Grid3 view (sits outside backdrop
+            // so bobbing never invalidates background blur, directly aligned with ReadingNowScreen's chevron).
+            val activeGridTotalPages = (sortedBlocks.size + 8) / 9
+            if (viewMode == ShelfViewMode.Grid3 && activeGridTotalPages > 1) {
+                val cueFadeSpanPx = with(shelfDensity) { 24.dp.toPx().coerceAtLeast(1f) }
+                val dockAnchorXPxState = LocalDockCenterIconCenterXPxState.current
+                val chevronVisibleState = remember(resolvedIsVisibleState, activeSeriesBlockKeyState) {
+                    derivedStateOf {
+                        resolvedIsVisibleState.value && activeSeriesBlockKeyState.value == null
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(1.15f),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = dockPillTopFromBottom + 2.dp),
+                    ) {
+                        PagerChevronCue(
+                            accentColor = accentOnGlass,
+                            isAtLastPage = currentGridPager.settledPage >= activeGridTotalPages - 1,
+                            isFlipping = currentGridPager.transitioningFromPage != null,
+                            isActiveState = resolvedIsActiveState,
+                            isVisibleState = chevronVisibleState,
+                            pagerTransitioningState = LocalPagerTransitioningState.current,
+                            forwardContentDescription = "上翻查看更多书架书籍",
+                            backwardContentDescription = "返回书架第一页",
+                            anchorCenterXPxProvider = { dockAnchorXPxState?.value ?: -1f },
+                            dragFadeProvider = {
+                                (1f - abs(currentGridPager.dragOffsetState.floatValue) / cueFadeSpanPx).coerceIn(0f, 1f)
+                            },
+                            onClick = { currentGridPager.onChevronFlipRequested?.invoke() },
+                        )
+                    }
+                }
+            }
+
             // 2. 悬浮在 Backdrop 之上的 iOS 27 顶部玻璃控制栏 + 搜索滤书条 + 平滑胶囊标签栏
             Column(
                 modifier = Modifier
@@ -1991,9 +2905,9 @@ fun ShelfScreen(
                     .fillMaxWidth()
                     .padding(top = topInset + 10.dp),
             ) {
-                // Every header glass node ([书架] capsule, [🔍], [≡], [⋯]) is a standalone Vitro glass scope:
-                // no shared glassEffectContainer / GlassGroup regroup and no key(...) remount, so neither popover
-                // presentation nor captureScreenBackdrop flips can tear down or regroup sibling header orbs.
+                // Left [书架] title capsule stays an independent Vitro glass node, while the right
+                // action Row ([🔍], [≡], [⋯]) shares glassEffectContainer(spacing = 6.dp) so resting
+                // buttons with 8.dp spacing stay separated and fuse smoothly on >= 3.dp elastic drag.
                 run {
                     Row(
                         modifier = Modifier
@@ -2093,7 +3007,15 @@ fun ShelfScreen(
                         Spacer(modifier = Modifier.width(8.dp))
 
                         Row(
-                            modifier = Modifier.heightIn(min = 44.dp),
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .then(
+                                    if (headerBackdrop != null && !powerSave) {
+                                        Modifier.glassEffectContainer(spacing = 6.dp)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -2136,6 +3058,8 @@ fun ShelfScreen(
                                     size = topPillHeight,
                                     tint = if (searchExpanded || searchQuery.isNotBlank()) accentOnGlass else palette.text,
                                     animateIconChange = true,
+                                    animateTransitionsState = resolvedIsActiveState,
+                                    onTransitionAnimatingChanged = { searchIconAnimating = it },
                                     suspendBlurState = shelfEffectiveSuspendBlurState,
                                     onClick = onSearchButtonClick,
                                 )
@@ -2151,6 +3075,8 @@ fun ShelfScreen(
                                         size = topPillHeight,
                                         hidden = sortPopoverPresenting || showSortMenu,
                                         orbVisibility = sortOrbVisibilityProvider,
+                                        animateTransitionsState = resolvedIsActiveState,
+                                        onTransitionAnimatingChanged = { sortOrbBouncing = it },
                                         suspendBlurState = shelfEffectiveSuspendBlurState,
                                         onClick = onSortButtonClick,
                                     )
@@ -2181,6 +3107,8 @@ fun ShelfScreen(
                                     size = topPillHeight,
                                     hidden = morePopoverPresenting || showMoreMenu,
                                     orbVisibility = moreOrbVisibilityProvider,
+                                    animateTransitionsState = resolvedIsActiveState,
+                                    onTransitionAnimatingChanged = { moreOrbBouncing = it },
                                     suspendBlurState = shelfEffectiveSuspendBlurState,
                                     onClick = onMoreButtonClick,
                                 )
@@ -2319,12 +3247,12 @@ fun ShelfScreen(
                 // Unified iOS 27 Liquid Glass Capsule Track aligned with header left/right edges (20.dp)
                 val (_, accentPillTint) = ios27FilterPillTints(palette, readingStyle)
                 val isDarkGlass = !palette.isLight
-                val glassOpacity = readingStyle.glassOpacityLevel.coerceIn(0f, 1f)
-                val trackTintOverride = remember(palette, isDarkGlass, glassOpacity) {
+                val glassBlur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
+                val trackTintOverride = remember(palette, isDarkGlass, glassBlur) {
                     if (isDarkGlass) {
-                        Color.White.copy(alpha = (0.06f + 0.05f * glassOpacity).coerceIn(0.05f, 0.14f))
+                        Color.White.copy(alpha = (0.06f + 0.06f * glassBlur).coerceIn(0.05f, 0.14f))
                     } else {
-                        Color.White.copy(alpha = (0.28f + 0.14f * glassOpacity).coerceIn(0.24f, 0.50f))
+                        Color.White.copy(alpha = (0.28f + 0.16f * glassBlur).coerceIn(0.24f, 0.50f))
                     }
                 }
                 val activeInnerCapsuleColor = remember(palette, accentPillTint, isDarkGlass) {
@@ -2631,6 +3559,7 @@ fun ShelfScreen(
             )
         }
 
+        val seriesReorderModeState = remember { mutableStateOf(false) }
         IsolatedRecomposeScope {
             val activeSeriesBlock = activeSeriesBlockState.value
             val retainedSeriesBlock = retainedSeriesBlockState.value
@@ -2638,8 +3567,11 @@ fun ShelfScreen(
             var seriesDrawerGridMode by rememberSaveable { mutableStateOf(true) }
             val isSeriesOpen = activeSeriesBlock != null
             LaunchedEffect(isSeriesOpen, activeSeriesBlockKeyState.value) {
-                if (!isSeriesOpen && retainedSeriesBlockState.value == null) {
-                    seriesTileCoverCoords.clear()
+                if (!isSeriesOpen) {
+                    seriesReorderModeState.value = false
+                    if (retainedSeriesBlockState.value == null) {
+                        seriesTileCoverCoords.clear()
+                    }
                 }
             }
             BackHandler(enabled = isSeriesOpen) {
@@ -2666,7 +3598,12 @@ fun ShelfScreen(
             LaunchedEffect(drawerBlock.key) {
                 val missingThumbs = drawerBlock.books.filter { CoverAssetCache.getThumb(it.id) == null }
                 if (missingThumbs.isNotEmpty()) {
-                    CoverAssetCache.preloadBooks(missingThumbs, includeExtendedAssets = false)
+                    CoverAssetCache.preloadBooks(
+                        books = missingThumbs,
+                        includeExtendedAssets = false,
+                        coalesceBatchUpdates = true,
+                        isHomeRelevant = false,
+                    )
                 }
                 val thumbsToWarm = drawerBlock.books.take(15)
                 var preparedInBatch = 0
@@ -2942,15 +3879,6 @@ fun ShelfScreen(
                                     ),
                                 )
                             }
-                            val isModalContentScrolled by remember(drawerBlock.key, seriesDrawerGridMode) {
-                                derivedStateOf {
-                                    if (seriesDrawerGridMode) {
-                                        modalGridState.firstVisibleItemIndex > 0 || modalGridState.firstVisibleItemScrollOffset > 6
-                                    } else {
-                                        modalListState.firstVisibleItemIndex > 0 || modalListState.firstVisibleItemScrollOffset > 6
-                                    }
-                                }
-                            }
                             val isSeriesSettled by remember(drawerBlock.key, isSeriesOpen) {
                                 derivedStateOf {
                                     isSeriesOpen &&
@@ -2959,7 +3887,7 @@ fun ShelfScreen(
                                         centerTState.value >= 0.96f
                                 }
                             }
-                            val modalGlassBackdrop: GlassBackdrop? = null
+                            val modalGlassBackdrop: GlassBackdrop? = activeScreenBackdrop
                             Box(
                                 modifier = Modifier
                                     .matchParentSize()
@@ -3012,37 +3940,75 @@ fun ShelfScreen(
                                 LocalGlassDarkTheme provides !palette.isLight,
                             ) {
                                 val modalDensity = LocalDensity.current
-                                val floatingFadeHeightPx = remember(modalDensity) {
-                                    mutableFloatStateOf(with(modalDensity) { 68.dp.toPx() })
+                                val headerRowHeightPxState = remember(modalDensity) {
+                                    mutableFloatStateOf(with(modalDensity) { 44.dp.toPx() })
                                 }
-                                val floatingTopClearanceDp = remember { 68.dp }
-                                val scrimBaseColor = if (palette.isLight) {
-                                    lerpColor(palette.surface, Color.White, 0.52f)
-                                } else {
-                                    lerpColor(palette.surface, Color(0xFF10131A), 0.58f)
+                                val floatingTopClearanceDp = with(modalDensity) {
+                                    // Top padding (14dp) + header Row + 18dp clears progressive blur + S-curve fade end cleanly below subtitle.
+                                    (14.dp + headerRowHeightPxState.floatValue.toDp() + 18.dp).coerceAtLeast(74.dp)
                                 }
-                                val seriesHeaderScrimBrush = remember(scrimBaseColor, palette.isLight) {
-                                    if (palette.isLight) {
-                                        Brush.verticalGradient(
-                                            0.0f to scrimBaseColor.copy(alpha = 0.97f),
-                                            0.52f to scrimBaseColor.copy(alpha = 0.90f),
-                                            0.78f to scrimBaseColor.copy(alpha = 0.62f),
-                                            0.92f to scrimBaseColor.copy(alpha = 0.24f),
-                                            1.0f to Color.Transparent,
-                                        )
+                                val seriesTopBlurShader = remember(powerSave) {
+                                    if (!powerSave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        RuntimeShader(AGSL_SERIES_TOP_PROGRESSIVE_BLUR)
                                     } else {
-                                        Brush.verticalGradient(
-                                            0.0f to scrimBaseColor.copy(alpha = 0.96f),
-                                            0.52f to scrimBaseColor.copy(alpha = 0.88f),
-                                            0.78f to scrimBaseColor.copy(alpha = 0.58f),
-                                            0.92f to scrimBaseColor.copy(alpha = 0.22f),
-                                            1.0f to Color.Transparent,
-                                        )
+                                        null
                                     }
                                 }
-                                    val fadeCachePx = remember { floatArrayOf(-1f) }
-                                    val cachedDstInBrush = remember { arrayOfNulls<Brush>(1) }
-                                    val applyScrollFadeMask = isSeriesSettled && isModalContentScrolled
+                                val fadeCacheBounds = remember { floatArrayOf(-1f, -1f) }
+                                val cachedDstInBrush = remember { arrayOfNulls<Brush>(1) }
+                                    val isReorderMode = seriesReorderModeState.value
+                                    var workingBooks by remember(drawerBlock.key) { mutableStateOf(drawerBlock.books) }
+                                    var draggedBookId by remember(drawerBlock.key) { mutableStateOf<String?>(null) }
+                                    var dragDelta by remember(drawerBlock.key) { mutableStateOf(Offset.Zero) }
+                                    var dragStartCenter by remember(drawerBlock.key) { mutableStateOf(Offset.Zero) }
+                                    LaunchedEffect(drawerBlock.books, draggedBookId) {
+                                        if (draggedBookId == null) {
+                                            workingBooks = drawerBlock.books
+                                        }
+                                    }
+                                    LaunchedEffect(isReorderMode) {
+                                        if (!isReorderMode && draggedBookId != null) {
+                                            draggedBookId = null
+                                            dragDelta = Offset.Zero
+                                        }
+                                    }
+                                    LaunchedEffect(draggedBookId, seriesDrawerGridMode) {
+                                        val activeId = draggedBookId ?: return@LaunchedEffect
+                                        while (draggedBookId == activeId) {
+                                            val curCenter = dragStartCenter + dragDelta
+                                            val scrollDelta = if (seriesDrawerGridMode) {
+                                                val info = modalGridState.layoutInfo
+                                                val topBound = info.viewportStartOffset + with(modalDensity) { 80.dp.toPx() }
+                                                val bottomBound = info.viewportEndOffset - with(modalDensity) { 42.dp.toPx() }
+                                                when {
+                                                    curCenter.y < topBound -> -12f
+                                                    curCenter.y > bottomBound -> 12f
+                                                    else -> 0f
+                                                }
+                                            } else {
+                                                val info = modalListState.layoutInfo
+                                                val topBound = info.viewportStartOffset + with(modalDensity) { 80.dp.toPx() }
+                                                val bottomBound = info.viewportEndOffset - with(modalDensity) { 42.dp.toPx() }
+                                                when {
+                                                    curCenter.y < topBound -> -12f
+                                                    curCenter.y > bottomBound -> 12f
+                                                    else -> 0f
+                                                }
+                                            }
+                                            if (scrollDelta != 0f) {
+                                                val scrolled = if (seriesDrawerGridMode) {
+                                                    modalGridState.scrollBy(scrollDelta)
+                                                } else {
+                                                    modalListState.scrollBy(scrollDelta)
+                                                }
+                                                if (scrolled != 0f) {
+                                                    dragStartCenter = Offset(dragStartCenter.x, dragStartCenter.y - scrolled)
+                                                    dragDelta = Offset(dragDelta.x, dragDelta.y + scrolled)
+                                                }
+                                            }
+                                            withFrameNanos { }
+                                        }
+                                    }
                                     Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -3098,34 +4064,60 @@ fun ShelfScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .graphicsLayer {
-                                                compositingStrategy = if (applyScrollFadeMask) {
-                                                    CompositingStrategy.Offscreen
+                                                val fadeStartPx = 12.dp.toPx()
+                                                val fadeEndPx = (14.dp.toPx() + headerRowHeightPxState.floatValue + 18.dp.toPx())
+                                                    .coerceAtLeast(74.dp.toPx())
+                                                    .coerceAtMost(size.height * 0.45f)
+                                                if (
+                                                    isSeriesSettled &&
+                                                    seriesTopBlurShader != null &&
+                                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                    size.height > 1f
+                                                ) {
+                                                    seriesTopBlurShader.setFloatUniform("uFadeStart", fadeStartPx)
+                                                    seriesTopBlurShader.setFloatUniform("uFadeEnd", fadeEndPx)
+                                                    seriesTopBlurShader.setFloatUniform("uMaxBlurPx", 9.dp.toPx())
+                                                    renderEffect = AndroidRenderEffect.createRuntimeShaderEffect(
+                                                        seriesTopBlurShader,
+                                                        "uContent",
+                                                    ).asComposeRenderEffect()
+                                                    compositingStrategy = CompositingStrategy.Auto
+                                                } else if (isSeriesSettled) {
+                                                    renderEffect = null
+                                                    compositingStrategy = CompositingStrategy.Offscreen
                                                 } else {
-                                                    CompositingStrategy.Auto
+                                                    renderEffect = null
+                                                    compositingStrategy = CompositingStrategy.Auto
                                                 }
                                             }
                                             .drawWithContent {
                                                 drawContent()
-                                                if (applyScrollFadeMask) {
-                                                    val fadeZonePx = (floatingFadeHeightPx.floatValue * 1.06f)
-                                                        .coerceAtLeast(62.dp.toPx())
+                                                if (isSeriesSettled && seriesTopBlurShader == null && size.height > 1f) {
+                                                    val fadeStartPx = 12.dp.toPx()
+                                                    val fadeEndPx = (14.dp.toPx() + headerRowHeightPxState.floatValue + 18.dp.toPx())
+                                                        .coerceAtLeast(74.dp.toPx())
                                                         .coerceAtMost(size.height * 0.45f)
-                                                    if (fadeZonePx > 1f && size.height > 1f) {
+                                                    if (fadeEndPx > fadeStartPx + 1f) {
                                                         val brush = if (
                                                             cachedDstInBrush[0] != null &&
-                                                            abs(fadeZonePx - fadeCachePx[0]) <= 0.5f
+                                                            abs(fadeStartPx - fadeCacheBounds[0]) <= 0.5f &&
+                                                            abs(fadeEndPx - fadeCacheBounds[1]) <= 0.5f
                                                         ) {
                                                             cachedDstInBrush[0]!!
                                                         } else {
                                                             Brush.verticalGradient(
-                                                                0.0f to Color.Black.copy(alpha = 0.06f),
-                                                                0.55f to Color.Black.copy(alpha = 0.18f),
-                                                                0.82f to Color.Black.copy(alpha = 0.60f),
+                                                                0.0f to Color.Transparent,
+                                                                0.18f to Color.Black.copy(alpha = 0.05f),
+                                                                0.35f to Color.Black.copy(alpha = 0.19f),
+                                                                0.52f to Color.Black.copy(alpha = 0.44f),
+                                                                0.70f to Color.Black.copy(alpha = 0.73f),
+                                                                0.86f to Color.Black.copy(alpha = 0.92f),
                                                                 1.0f to Color.Black,
-                                                                startY = 0f,
-                                                                endY = fadeZonePx,
+                                                                startY = fadeStartPx,
+                                                                endY = fadeEndPx,
                                                             ).also {
-                                                                fadeCachePx[0] = fadeZonePx
+                                                                fadeCacheBounds[0] = fadeStartPx
+                                                                fadeCacheBounds[1] = fadeEndPx
                                                                 cachedDstInBrush[0] = it
                                                             }
                                                         }
@@ -3140,6 +4132,7 @@ fun ShelfScreen(
                                         if (useGrid) {
                                             LazyVerticalGrid(
                                                 state = modalGridState,
+                                                userScrollEnabled = draggedBookId == null,
                                                 columns = GridCells.Fixed(3),
                                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -3151,7 +4144,8 @@ fun ShelfScreen(
                                                 ),
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) {
-                                                items(drawerBlock.books, key = { it.id }) { volume ->
+                                                items(workingBooks, key = { it.id }) { volume ->
+                                                    val isDragged = draggedBookId == volume.id
                                                     val onCoverPlacedVolume = remember(volume.id) {
                                                         { coords: LayoutCoordinates ->
                                                             seriesTileCoverCoords[volume.id] = coords
@@ -3163,29 +4157,134 @@ fun ShelfScreen(
                                                             }
                                                         }
                                                     }
-                                                    val onOpenVolume = remember(volume) {
+                                                    val onOpenVolume = remember(volume, isReorderMode) {
                                                         { bounds: Rect? ->
-                                                            // Keep series card open so closing volume zooms back accurately into this slot
-                                                            launchBook(volume, bounds)
+                                                            if (!isReorderMode) {
+                                                                // Keep series card open so closing volume zooms back accurately into this slot
+                                                                launchBook(volume, bounds)
+                                                            }
                                                         }
                                                     }
-                                                    val onOpenVolumeActions = remember(volume) {
-                                                        { seriesActionTargetBookState.value = volume }
+                                                    val onOpenVolumeActions = remember(volume, isReorderMode) {
+                                                        {
+                                                            if (!isReorderMode) {
+                                                                seriesActionTargetBookState.value = volume
+                                                            }
+                                                        }
                                                     }
-                                                    SeriesVolumeGridTile(
-                                                        book = volume,
-                                                        palette = palette,
-                                                        accentOnGlass = accentOnGlass,
-                                                        coverAlpha = 1f,
-                                                        onCoverPlaced = onCoverPlacedVolume,
-                                                        onOpen = onOpenVolume,
-                                                        onOpenActions = onOpenVolumeActions,
-                                                    )
+                                                    val gridHandleMod = if (isReorderMode) {
+                                                        Modifier.pointerInput(volume.id, true) {
+                                                            detectDragGestures(
+                                                                onDragStart = {
+                                                                    val info = modalGridState.layoutInfo.visibleItemsInfo
+                                                                        .firstOrNull { it.key == volume.id }
+                                                                        ?: return@detectDragGestures
+                                                                    dragStartCenter = Offset(
+                                                                        info.offset.x + info.size.width * 0.5f,
+                                                                        info.offset.y + info.size.height * 0.5f,
+                                                                    )
+                                                                    dragDelta = Offset.Zero
+                                                                    draggedBookId = volume.id
+                                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                },
+                                                                onDrag = { change, dragAmount ->
+                                                                    if (draggedBookId != volume.id) return@detectDragGestures
+                                                                    change.consume()
+                                                                    dragDelta += dragAmount
+                                                                    val curCenter = dragStartCenter + dragDelta
+                                                                    val target = modalGridState.layoutInfo.visibleItemsInfo
+                                                                        .firstOrNull { info ->
+                                                                            info.key != volume.id &&
+                                                                                curCenter.x >= info.offset.x &&
+                                                                                curCenter.x <= info.offset.x + info.size.width &&
+                                                                                curCenter.y >= info.offset.y &&
+                                                                                curCenter.y <= info.offset.y + info.size.height
+                                                                        }
+                                                                    if (target != null) {
+                                                                        val fromIdx = workingBooks.indexOfFirst { it.id == volume.id }
+                                                                        val toIdx = workingBooks.indexOfFirst { it.id == target.key }
+                                                                        if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                                                                            val anchorIdx = modalGridState.firstVisibleItemIndex
+                                                                            val anchorOff = modalGridState.firstVisibleItemScrollOffset
+                                                                            val nextList = workingBooks.toMutableList()
+                                                                            val moved = nextList.removeAt(fromIdx)
+                                                                            nextList.add(toIdx, moved)
+                                                                            workingBooks = nextList
+                                                                            if (fromIdx == anchorIdx || toIdx == anchorIdx) {
+                                                                                modalGridState.requestScrollToItem(anchorIdx, anchorOff)
+                                                                            }
+                                                                            val newCenter = Offset(
+                                                                                target.offset.x + target.size.width * 0.5f,
+                                                                                target.offset.y + target.size.height * 0.5f,
+                                                                            )
+                                                                            dragDelta -= (newCenter - dragStartCenter)
+                                                                            dragStartCenter = newCenter
+                                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                        }
+                                                                    }
+                                                                },
+                                                                onDragEnd = {
+                                                                    if (draggedBookId == volume.id) {
+                                                                        val ordered = workingBooks.map { it.id }
+                                                                        draggedBookId = null
+                                                                        dragDelta = Offset.Zero
+                                                                        onReorderSeriesBooks(ordered)
+                                                                    }
+                                                                },
+                                                                onDragCancel = {
+                                                                    if (draggedBookId == volume.id) {
+                                                                        val ordered = workingBooks.map { it.id }
+                                                                        draggedBookId = null
+                                                                        dragDelta = Offset.Zero
+                                                                        onReorderSeriesBooks(ordered)
+                                                                    }
+                                                                },
+                                                            )
+                                                        }
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .then(
+                                                                if (isDragged) {
+                                                                    Modifier
+                                                                        .zIndex(12f)
+                                                                        .graphicsLayer {
+                                                                            translationX = dragDelta.x
+                                                                            translationY = dragDelta.y
+                                                                            scaleX = 1.05f
+                                                                            scaleY = 1.05f
+                                                                        }
+                                                                } else {
+                                                                    Modifier.animateItem(
+                                                                        placementSpec = spring(
+                                                                            dampingRatio = 0.84f,
+                                                                            stiffness = 460f,
+                                                                        ),
+                                                                    )
+                                                                },
+                                                            ),
+                                                    ) {
+                                                        SeriesVolumeGridTile(
+                                                            book = volume,
+                                                            palette = palette,
+                                                            accentOnGlass = accentOnGlass,
+                                                            coverAlpha = 1f,
+                                                            isReorderMode = isReorderMode,
+                                                            isDragged = isDragged,
+                                                            dragHandleModifier = gridHandleMod,
+                                                            onCoverPlaced = onCoverPlacedVolume,
+                                                            onOpen = onOpenVolume,
+                                                            onOpenActions = onOpenVolumeActions,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         } else {
                                             LazyColumn(
                                                 state = modalListState,
+                                                userScrollEnabled = draggedBookId == null,
                                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                                 contentPadding = PaddingValues(
                                                     start = 16.dp,
@@ -3195,8 +4294,9 @@ fun ShelfScreen(
                                                 ),
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) {
-                                                itemsIndexed(drawerBlock.books, key = { _, volume -> volume.id }) { _, volume ->
-                                                    val dismissIfSmall = drawerBlock.books.size <= 2
+                                                itemsIndexed(workingBooks, key = { _, volume -> volume.id }) { _, volume ->
+                                                    val isDragged = draggedBookId == volume.id
+                                                    val dismissIfSmall = workingBooks.size <= 2
                                                     val onCoverPlacedVolume = remember(volume.id) {
                                                         { coords: LayoutCoordinates ->
                                                             seriesTileCoverCoords[volume.id] = coords
@@ -3208,10 +4308,12 @@ fun ShelfScreen(
                                                             }
                                                         }
                                                     }
-                                                    val onOpenVolume = remember(volume) {
+                                                    val onOpenVolume = remember(volume, isReorderMode) {
                                                         { bounds: Rect? ->
-                                                            // Keep series card open so closing volume zooms back accurately into this row
-                                                            launchBook(volume, bounds)
+                                                            if (!isReorderMode) {
+                                                                // Keep series card open so closing volume zooms back accurately into this row
+                                                                launchBook(volume, bounds)
+                                                            }
                                                         }
                                                     }
                                                     val onEditMetaVolume = remember(volume) {
@@ -3225,38 +4327,126 @@ fun ShelfScreen(
                                                             }
                                                         }
                                                     }
-                                                    SeriesVolumeRow(
-                                                        book = volume,
-                                                        palette = palette,
-                                                        accentOnGlass = accentOnGlass,
-                                                        coverAlpha = 1f,
-                                                        onCoverPlaced = onCoverPlacedVolume,
-                                                        onOpen = onOpenVolume,
-                                                        onEditMeta = onEditMetaVolume,
-                                                        onRemoveFromSeries = onRemoveVolume,
-                                                    )
+                                                    val listHandleMod = if (isReorderMode) {
+                                                        Modifier.pointerInput(volume.id, true) {
+                                                            detectDragGestures(
+                                                                onDragStart = {
+                                                                    val info = modalListState.layoutInfo.visibleItemsInfo
+                                                                        .firstOrNull { it.key == volume.id }
+                                                                        ?: return@detectDragGestures
+                                                                    dragStartCenter = Offset(
+                                                                        0f,
+                                                                        info.offset + info.size * 0.5f,
+                                                                    )
+                                                                    dragDelta = Offset.Zero
+                                                                    draggedBookId = volume.id
+                                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                },
+                                                                onDrag = { change, dragAmount ->
+                                                                    if (draggedBookId != volume.id) return@detectDragGestures
+                                                                    change.consume()
+                                                                    dragDelta += dragAmount
+                                                                    val curY = dragStartCenter.y + dragDelta.y
+                                                                    val target = modalListState.layoutInfo.visibleItemsInfo
+                                                                        .firstOrNull { info ->
+                                                                            info.key != volume.id &&
+                                                                                curY >= info.offset &&
+                                                                                curY <= info.offset + info.size
+                                                                        }
+                                                                    if (target != null) {
+                                                                        val fromIdx = workingBooks.indexOfFirst { it.id == volume.id }
+                                                                        val toIdx = workingBooks.indexOfFirst { it.id == target.key }
+                                                                        if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                                                                            val anchorIdx = modalListState.firstVisibleItemIndex
+                                                                            val anchorOff = modalListState.firstVisibleItemScrollOffset
+                                                                            val nextList = workingBooks.toMutableList()
+                                                                            val moved = nextList.removeAt(fromIdx)
+                                                                            nextList.add(toIdx, moved)
+                                                                            workingBooks = nextList
+                                                                            if (fromIdx == anchorIdx || toIdx == anchorIdx) {
+                                                                                modalListState.requestScrollToItem(anchorIdx, anchorOff)
+                                                                            }
+                                                                            val newCenterY = target.offset + target.size * 0.5f
+                                                                            dragDelta = Offset(0f, dragDelta.y - (newCenterY - dragStartCenter.y))
+                                                                            dragStartCenter = Offset(0f, newCenterY)
+                                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                        }
+                                                                    }
+                                                                },
+                                                                onDragEnd = {
+                                                                    if (draggedBookId == volume.id) {
+                                                                        val ordered = workingBooks.map { it.id }
+                                                                        draggedBookId = null
+                                                                        dragDelta = Offset.Zero
+                                                                        onReorderSeriesBooks(ordered)
+                                                                    }
+                                                                },
+                                                                onDragCancel = {
+                                                                    if (draggedBookId == volume.id) {
+                                                                        val ordered = workingBooks.map { it.id }
+                                                                        draggedBookId = null
+                                                                        dragDelta = Offset.Zero
+                                                                        onReorderSeriesBooks(ordered)
+                                                                    }
+                                                                },
+                                                            )
+                                                        }
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .then(
+                                                                if (isDragged) {
+                                                                    Modifier
+                                                                        .zIndex(12f)
+                                                                        .graphicsLayer {
+                                                                            translationY = dragDelta.y
+                                                                            scaleX = 1.02f
+                                                                            scaleY = 1.02f
+                                                                        }
+                                                                } else {
+                                                                    Modifier.animateItem(
+                                                                        placementSpec = spring(
+                                                                            dampingRatio = 0.84f,
+                                                                            stiffness = 460f,
+                                                                        ),
+                                                                    )
+                                                                },
+                                                            ),
+                                                    ) {
+                                                        SeriesVolumeRow(
+                                                            book = volume,
+                                                            palette = palette,
+                                                            accentOnGlass = accentOnGlass,
+                                                            coverAlpha = 1f,
+                                                            isReorderMode = isReorderMode,
+                                                            isDragged = isDragged,
+                                                            dragHandleModifier = listHandleMod,
+                                                            onCoverPlaced = onCoverPlacedVolume,
+                                                            onOpen = onOpenVolume,
+                                                            onEditMeta = onEditMetaVolume,
+                                                            onRemoveFromSeries = onRemoveVolume,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                     }
 
-                                    // Floating Header + vertical gradient shadow over scrolling covers (no flat hard clip)
+                                    // Floating Header without any dark scrim shadow box; scrolled items softly dissolve via DstIn above.
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopCenter)
                                             .fillMaxWidth()
-                                            .background(seriesHeaderScrimBrush)
-                                            .padding(top = 14.dp, start = 16.dp, end = 16.dp, bottom = 22.dp),
+                                            .padding(top = 14.dp, start = 16.dp, end = 16.dp, bottom = 10.dp),
                                     ) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .onSizeChanged { sz ->
-                                                    if (sz.height > 0) {
-                                                        val targetPx = sz.height + with(modalDensity) { 24.dp.toPx() }
-                                                        if (floatingFadeHeightPx.floatValue != targetPx) {
-                                                            floatingFadeHeightPx.floatValue = targetPx
-                                                        }
+                                                    if (sz.height > 0 && abs(headerRowHeightPxState.floatValue - sz.height.toFloat()) > 0.5f) {
+                                                        headerRowHeightPxState.floatValue = sz.height.toFloat()
                                                     }
                                                 },
                                             verticalAlignment = Alignment.CenterVertically,
@@ -3272,8 +4462,16 @@ fun ShelfScreen(
                                                 )
                                                 Spacer(modifier = Modifier.height(2.dp))
                                                 Text(
-                                                    text = "${drawerBlock.author} · ${drawerBlock.books.size} 卷 · 平均 ${(drawerBlock.progress * 100).roundToInt()}%",
-                                                    color = palette.text.copy(alpha = if (palette.isLight) 0.76f else 0.84f),
+                                                    text = if (isReorderMode) {
+                                                        "${workingBooks.size} 卷 · 拖拽排序，点 ✓ 保存"
+                                                    } else {
+                                                        "${drawerBlock.author} · ${workingBooks.size} 卷 · 平均 ${(drawerBlock.progress * 100).roundToInt()}%"
+                                                    },
+                                                    color = if (isReorderMode) {
+                                                        accentOnGlass
+                                                    } else {
+                                                        palette.text.copy(alpha = if (palette.isLight) 0.76f else 0.84f)
+                                                    },
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Medium,
                                                     maxLines = 1,
@@ -3285,36 +4483,42 @@ fun ShelfScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                FrostedCircleIconButton(
+                                                Ios27EmbeddedIconButton(
+                                                    icon = if (isReorderMode) Icons.Rounded.Check else Icons.Rounded.SwapVert,
+                                                    contentDescription = if (isReorderMode) "完成排序" else "调整分卷排序",
+                                                    palette = palette,
+                                                    size = 34.dp,
+                                                    tint = if (isReorderMode) accentOnGlass else palette.text,
+                                                    active = isReorderMode,
+                                                    activeAccentColor = accentOnGlass,
+                                                    animateIconChange = true,
+                                                    onClick = {
+                                                        seriesReorderModeState.value = !isReorderMode
+                                                    },
+                                                )
+                                                Ios27EmbeddedIconButton(
                                                     icon = if (seriesDrawerGridMode) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
                                                     contentDescription = if (seriesDrawerGridMode) "切换列表视图" else "切换网格视图",
                                                     palette = palette,
-                                                    backdrop = null,
                                                     size = 34.dp,
-                                                    showContrastBorder = false,
                                                     animateIconChange = true,
                                                     onClick = {
-                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         seriesDrawerGridMode = !seriesDrawerGridMode
                                                     },
                                                 )
-                                                FrostedCircleIconButton(
+                                                Ios27EmbeddedIconButton(
                                                     icon = Icons.Rounded.Edit,
                                                     contentDescription = "重命名系列",
                                                     palette = palette,
-                                                    backdrop = null,
                                                     size = 34.dp,
                                                     tint = palette.text,
-                                                    showContrastBorder = false,
                                                     onClick = { renamingSeriesBlock = drawerBlock },
                                                 )
-                                                FrostedCircleIconButton(
+                                                Ios27EmbeddedIconButton(
                                                     icon = Icons.Rounded.Close,
                                                     contentDescription = "关闭",
                                                     palette = palette,
-                                                    backdrop = null,
                                                     size = 34.dp,
-                                                    showContrastBorder = false,
                                                     onClick = { activeSeriesBlockKeyState.value = null },
                                                 )
                                             }
@@ -3499,6 +4703,16 @@ fun ShelfScreen(
                         onClick = {
                             seriesActionTargetBookState.value = null
                             editingBook = actionVolume
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    ShelfDialogPillButton(
+                        label = "调整分卷排序",
+                        palette = palette,
+                        isPrimary = false,
+                        onClick = {
+                            seriesActionTargetBookState.value = null
+                            seriesReorderModeState.value = true
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -4056,6 +5270,9 @@ private fun FrostedCircleIconButton(
     suspendBlurState: State<Boolean>? = null,
     showContrastBorder: Boolean = false,
     animateIconChange: Boolean = false,
+    animateTransitions: Boolean = true,
+    animateTransitionsState: State<Boolean>? = null,
+    onTransitionAnimatingChanged: (Boolean) -> Unit = {},
     onClick: () -> Unit,
 ) {
     val readingStyle = LocalReadingStyle.current
@@ -4063,6 +5280,10 @@ private fun FrostedCircleIconButton(
     val currentOnClick by rememberUpdatedState(onClick)
     val currentHidden by rememberUpdatedState(hidden)
     val currentOrbVisibility by rememberUpdatedState(orbVisibility)
+    val latestAnimateTransitionsParam = rememberUpdatedState(animateTransitions)
+    val resolvedAnimateTransitionsState = remember(animateTransitionsState) {
+        animateTransitionsState ?: latestAnimateTransitionsParam
+    }
     val hideOrbGlass by remember {
         derivedStateOf { currentOrbVisibility() <= 0.01f }
     }
@@ -4071,19 +5292,24 @@ private fun FrostedCircleIconButton(
         derivedStateOf { currentOrbVisibility() >= 0.15f }
     }
     var orbLandArmed by remember { mutableStateOf(false) }
-    LaunchedEffect(orbLanded) {
-        if (orbLanded) {
-            if (orbLandArmed) {
-                orbLandScale.snapTo(0.86f)
-                orbLandScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
-                    initialVelocity = 1.6f,
-                )
+    LaunchedEffect(resolvedAnimateTransitionsState) {
+        snapshotFlow { orbLanded to resolvedAnimateTransitionsState.value }.collect { (landedNow, allowAnimate) ->
+            if (!allowAnimate) {
+                orbLandArmed = false
+                orbLandScale.snapTo(1f)
+            } else if (landedNow) {
+                if (orbLandArmed) {
+                    orbLandScale.snapTo(0.86f)
+                    orbLandScale.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
+                        initialVelocity = 1.6f,
+                    )
+                }
+                orbLandArmed = false
+            } else {
+                orbLandArmed = true
             }
-            orbLandArmed = false
-        } else {
-            orbLandArmed = true
         }
     }
     val interaction = remember { MutableInteractionSource() }
@@ -4091,35 +5317,14 @@ private fun FrostedCircleIconButton(
         interactionSource = interaction,
         active = true,
     )
-    // Keep GlassNode and modifier chain structure warm/invariant across Popover hide/unhide.
-    // When live Vitro is active and hideOrbGlass == true, keep outer alpha = 1f and pass isHidden = true
-    // (Glass.Identity) so GlassNode.draw() calls clear(pane) instead of leaving a stale orb ghost in backdrop,
-    // while hiding the inner Icon at alpha = 0f.
-    val buttonModifier = Modifier
+    val dragX = remember { Animatable(0f) }
+    val dragY = remember { Animatable(0f) }
+    val dragScope = rememberCoroutineScope()
+    val maxPullPx = with(LocalDensity.current) { 12.dp.toPx() }
+    // Keep outer Box stationary so pointer coordinates and parent onPlaced popover anchor rects never drift during drag,
+    // while moving the inner .ios27GlassSurface Box via offset + layout sizing so Vitro glassEffectContainer fuses smoothly.
+    val outerModifier = Modifier
         .size(size)
-        .graphicsLayer {
-            alpha = if (hideOrbGlass && usesLiveVitro) {
-                1f
-            } else {
-                currentOrbVisibility().coerceIn(0f, 1f)
-            }
-            val landScale = orbLandScale.value
-            scaleX = landScale
-            scaleY = landScale
-        }
-        .ios27GlassSurface(
-            shape = CircleShape,
-            palette = palette,
-            style = readingStyle,
-            variant = Ios27GlassVariant.Chrome,
-            backdrop = backdrop,
-            isInteractive = true,
-            isHidden = hideOrbGlass,
-            suspendVitroBlur = suspendBlurState?.value == true,
-            showContrastBorder = showContrastBorder,
-            state = glassState,
-            interactionSource = interaction,
-        )
         // Track pointer release directly until physical finger-up (never cancel on edge exit while stretching)
         // so Vitro executes its bouncy ReleaseSpring smoothly when stretched orbs are released.
         .pointerInput(interaction) {
@@ -4141,10 +5346,18 @@ private fun FrostedCircleIconButton(
                             break
                         }
                         pointerId = change.id
-                        val dist = hypot(change.position.x - startPos.x, change.position.y - startPos.y)
+                        val dx = change.position.x - startPos.x
+                        val dy = change.position.y - startPos.y
+                        val dist = hypot(dx, dy)
                         if (dist > maxDistPx) maxDistPx = dist
                         if (maxDistPx > viewConfiguration.touchSlop * 0.45f) {
                             change.consume()
+                        }
+                        val pullX = maxPullPx * tanh(dx * 0.34f / maxPullPx.coerceAtLeast(1f))
+                        val pullY = maxPullPx * tanh(dy * 0.34f / maxPullPx.coerceAtLeast(1f))
+                        dragScope.launch {
+                            dragX.snapTo(pullX)
+                            dragY.snapTo(pullY)
                         }
                     }
                 } finally {
@@ -4152,6 +5365,12 @@ private fun FrostedCircleIconButton(
                         if (committed) PressInteraction.Release(press)
                         else PressInteraction.Cancel(press),
                     )
+                    dragScope.launch {
+                        dragX.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
+                    }
+                    dragScope.launch {
+                        dragY.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
+                    }
                 }
                 if (committed && !currentHidden && maxDistPx <= viewConfiguration.touchSlop) {
                     currentOnClick()
@@ -4169,135 +5388,139 @@ private fun FrostedCircleIconButton(
                 }
             }
         }
+    val glassModifier = Modifier
+        .fillMaxSize()
+        .offset {
+            IntOffset(dragX.value.roundToInt(), dragY.value.roundToInt())
+        }
+        .layout { measurable, constraints ->
+            val baseW = constraints.maxWidth.coerceAtLeast(0)
+            val baseH = constraints.maxHeight.coerceAtLeast(0)
+            val landScale = orbLandScale.value.coerceIn(0.6f, 1.35f)
+            val scaledW = (baseW * landScale).roundToInt().coerceAtLeast(if (baseW > 0) 1 else 0)
+            val scaledH = (baseH * landScale).roundToInt().coerceAtLeast(if (baseH > 0) 1 else 0)
+            val placeable = measurable.measure(Constraints.fixed(scaledW, scaledH))
+            layout(baseW, baseH) {
+                placeable.placeRelative(
+                    ((baseW - scaledW) * 0.5f).roundToInt(),
+                    ((baseH - scaledH) * 0.5f).roundToInt(),
+                )
+            }
+        }
+        .graphicsLayer {
+            alpha = if (hideOrbGlass && usesLiveVitro) {
+                1f
+            } else {
+                currentOrbVisibility().coerceIn(0f, 1f)
+            }
+        }
+        .ios27GlassSurface(
+            shape = CircleShape,
+            palette = palette,
+            style = readingStyle,
+            variant = Ios27GlassVariant.Chrome,
+            backdrop = backdrop,
+            isInteractive = true,
+            isHidden = hideOrbGlass,
+            suspendVitroBlur = suspendBlurState?.value == true,
+            showContrastBorder = showContrastBorder,
+            state = glassState,
+            interactionSource = interaction,
+        )
+    val isScaleAnimating by remember {
+        derivedStateOf {
+            orbLandScale.isRunning || kotlin.math.abs(orbLandScale.value - 1f) > 0.002f
+        }
+    }
+    if (!animateIconChange) {
+        LaunchedEffect(isScaleAnimating) {
+            onTransitionAnimatingChanged(isScaleAnimating)
+        }
+    }
     Box(
-        modifier = buttonModifier,
+        modifier = outerModifier,
         contentAlignment = Alignment.Center,
     ) {
-        if (!animateIconChange) {
-            Box(
-                modifier = Modifier.graphicsLayer {
-                    alpha = if (hideOrbGlass) 0f else 1f
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = contentDescription,
-                    tint = tint,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-        } else {
-            val iconTwist by animateFloatAsState(
-                targetValue = if (icon == Icons.Rounded.Close) 90f else 0f,
-                animationSpec = spring(
-                    dampingRatio = 0.78f,
-                    stiffness = 480f,
-                ),
-                label = "frostedOrbIconTwist",
-            )
-            AnimatedContent(
-                targetState = icon,
-                transitionSpec = {
-                    (fadeIn(animationSpec = tween(durationMillis = 190)) +
-                        scaleIn(
-                            initialScale = 0.56f,
-                            animationSpec = spring(dampingRatio = 0.74f, stiffness = 540f),
-                        )) togetherWith
-                        (fadeOut(animationSpec = tween(durationMillis = 130)) +
-                            scaleOut(
-                                targetScale = 0.56f,
-                                animationSpec = tween(durationMillis = 130),
-                            ))
-                },
-                label = "frostedCircleOrbIcon",
-                modifier = Modifier.graphicsLayer {
-                    alpha = if (hideOrbGlass) 0f else 1f
-                    rotationZ = iconTwist
-                },
-            ) { targetIcon ->
-                Icon(
-                    imageVector = targetIcon,
-                    contentDescription = contentDescription,
-                    tint = tint,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-        }
-    }
-}
-
-private class ShelfCardLayerCacheKey {
-    var bookId: String? = null
-    var coverPath: String? = null
-    var volumeCount: Int = -1
-    var isLight: Boolean = false
-    var palettePrimaryValue: ULong = 0uL
-    var paletteBgValue: ULong = 0uL
-    var paletteAccentTextValue: ULong = 0uL
-    var isSelectionMode: Boolean = false
-    var isSelected: Boolean = false
-    var isPartial: Boolean = false
-    var thumbReady: Boolean = false
-    var settled: Boolean = false
-    var widthPx: Int = -1
-    var heightPx: Int = -1
-
-    fun invalidate() {
-        bookId = null
-        settled = false
-    }
-
-    fun matchesAndUpdate(
-        bookId: String,
-        coverPath: String?,
-        volumeCount: Int,
-        isLight: Boolean,
-        palette: AppPalette,
-        isSelectionMode: Boolean,
-        isSelected: Boolean,
-        isPartial: Boolean,
-        thumbReady: Boolean,
-        settled: Boolean,
-        widthPx: Int,
-        heightPx: Int,
-    ): Boolean {
-        val primaryVal = palette.primary.value
-        val bgVal = palette.background.value
-        val accentVal = palette.accentText.value
-        if (
-            this.bookId == bookId &&
-            this.coverPath == coverPath &&
-            this.volumeCount == volumeCount &&
-            this.isLight == isLight &&
-            this.palettePrimaryValue == primaryVal &&
-            this.paletteBgValue == bgVal &&
-            this.paletteAccentTextValue == accentVal &&
-            this.isSelectionMode == isSelectionMode &&
-            this.isSelected == isSelected &&
-            this.isPartial == isPartial &&
-            this.thumbReady == thumbReady &&
-            this.settled == settled &&
-            this.widthPx == widthPx &&
-            this.heightPx == heightPx
+        Box(
+            modifier = glassModifier,
+            contentAlignment = Alignment.Center,
         ) {
-            return true
+            if (!animateIconChange) {
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        alpha = if (hideOrbGlass) 0f else 1f
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = contentDescription,
+                        tint = tint,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            } else {
+                val targetTwist = if (icon == Icons.Rounded.Close) 90f else 0f
+                val iconTwistAnim = remember { Animatable(targetTwist) }
+                LaunchedEffect(targetTwist) {
+                    if (iconTwistAnim.value == targetTwist) return@LaunchedEffect
+                    if (resolvedAnimateTransitionsState.value) {
+                        iconTwistAnim.animateTo(
+                            targetValue = targetTwist,
+                            animationSpec = spring(
+                                dampingRatio = 0.78f,
+                                stiffness = 480f,
+                            ),
+                        )
+                    } else {
+                        iconTwistAnim.snapTo(targetTwist)
+                    }
+                }
+                val iconTransition = updateTransition(
+                    targetState = icon,
+                    label = "frostedCircleOrbIcon",
+                )
+                val isOrbAnimating by remember {
+                    derivedStateOf {
+                        isScaleAnimating ||
+                            iconTransition.currentState != iconTransition.targetState ||
+                            iconTransition.isRunning
+                    }
+                }
+                LaunchedEffect(isOrbAnimating) {
+                    onTransitionAnimatingChanged(isOrbAnimating)
+                }
+                iconTransition.AnimatedContent(
+                    transitionSpec = {
+                        if (!resolvedAnimateTransitionsState.value) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            (fadeIn(animationSpec = tween(durationMillis = 190)) +
+                                scaleIn(
+                                    initialScale = 0.56f,
+                                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 540f),
+                                )) togetherWith
+                                (fadeOut(animationSpec = tween(durationMillis = 130)) +
+                                    scaleOut(
+                                        targetScale = 0.56f,
+                                        animationSpec = tween(durationMillis = 130),
+                                    ))
+                        }
+                    },
+                    modifier = Modifier.graphicsLayer {
+                        alpha = if (hideOrbGlass) 0f else 1f
+                        rotationZ = iconTwistAnim.value
+                    },
+                ) { targetIcon ->
+                    Icon(
+                        imageVector = targetIcon,
+                        contentDescription = contentDescription,
+                        tint = tint,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
         }
-        this.bookId = bookId
-        this.coverPath = coverPath
-        this.volumeCount = volumeCount
-        this.isLight = isLight
-        this.palettePrimaryValue = primaryVal
-        this.paletteBgValue = bgVal
-        this.paletteAccentTextValue = accentVal
-        this.isSelectionMode = isSelectionMode
-        this.isSelected = isSelected
-        this.isPartial = isPartial
-        this.thumbReady = thumbReady
-        this.settled = settled
-        this.widthPx = widthPx
-        this.heightPx = heightPx
-        return false
     }
 }
 
@@ -4311,6 +5534,7 @@ private fun ShelfGrid3Item(
     isPartial: Boolean,
     activeSeriesOverlayKeyState: State<String?>? = null,
     seriesSlotAlpha: () -> Float = AlwaysOneFloatProvider,
+    overrideCoverDimensions: Pair<Dp, Dp>? = null,
     onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
     onClick: (Rect?) -> Unit,
     onLongClick: () -> Unit,
@@ -4320,31 +5544,7 @@ private fun ShelfGrid3Item(
     val leadBook = block.books.first()
     val volumeCount = block.books.size
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
-    val coverPath = leadBook.coverPath?.takeIf { it.isNotBlank() }
-    val isCoverAssetReady by remember(leadBook.id, coverPath) {
-        derivedStateOf {
-            CoverAssetCache.versionTick
-            coverPath == null ||
-                CoverAssetCache.getThumb(leadBook.id) != null ||
-                CoverBitmapCache.get(coverPath) != null
-        }
-    }
-    var isCardCacheSettled by remember(leadBook.id, coverPath) {
-        mutableStateOf(isCoverAssetReady)
-    }
-    LaunchedEffect(leadBook.id, coverPath, isCoverAssetReady) {
-        if (isCoverAssetReady) {
-            if (!isCardCacheSettled) {
-                // Allow AsyncBookCoverContent's 220ms fade-in to reach alpha 1f before freezing into GraphicsLayer.
-                kotlinx.coroutines.delay(360L)
-                isCardCacheSettled = true
-            }
-        } else {
-            isCardCacheSettled = false
-        }
-    }
     val cardLayer: GraphicsLayer = rememberGraphicsLayer()
-    val layerCacheKey = remember { ShelfCardLayerCacheKey() }
     val targetSelectScale = if (isSelectionMode && (isSelected || isPartial)) 0.94f else 1f
     val selectionScaleAnim = remember { Animatable(targetSelectScale) }
     LaunchedEffect(targetSelectScale) {
@@ -4384,8 +5584,15 @@ private fun ShelfGrid3Item(
         val mainCardShape = SHELF_GRID_MAIN_SHAPE
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(0.71f)
+                .then(
+                    if (overrideCoverDimensions != null) {
+                        Modifier.size(width = overrideCoverDimensions.first, height = overrideCoverDimensions.second)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(0.71f)
+                    },
+                )
                 .drawWithContent {
                     val slotAlpha = if (volumeCount > 1) {
                         if (activeSeriesOverlayKeyState?.value == block.key) {
@@ -4397,44 +5604,24 @@ private fun ShelfGrid3Item(
                         heroSlotAlpha(leadBook.id).coerceIn(0f, 1f)
                     }
                     if (slotAlpha <= 0.002f) return@drawWithContent
-                    val wPx = size.width.roundToInt()
-                    val hPx = size.height.roundToInt()
-                    if (wPx <= 0 || hPx <= 0) return@drawWithContent
-                    if (!isCardCacheSettled && slotAlpha >= 0.999f) {
-                        layerCacheKey.invalidate()
+                    // Draw directly whenever full-alpha so child BookCover RenderNodes never get stuck
+                    // inside a stale per-card offscreen GraphicsLayer across Reader/recomposition updates.
+                    if (slotAlpha >= 0.999f) {
                         this@drawWithContent.drawContent()
                         return@drawWithContent
                     }
+                    val wPx = size.width.roundToInt()
+                    val hPx = size.height.roundToInt()
+                    if (wPx <= 0 || hPx <= 0) return@drawWithContent
                     val padPx = if (volumeCount > 1) 12.dp.roundToPx() else 0
                     val targetSize = IntSize(wPx + padPx * 2, hPx + padPx * 2)
-                    val upToDate = if (isCardCacheSettled) {
-                        layerCacheKey.matchesAndUpdate(
-                            bookId = leadBook.id,
-                            coverPath = coverPath,
-                            volumeCount = volumeCount,
-                            isLight = isLight,
-                            palette = palette,
-                            isSelectionMode = isSelectionMode,
-                            isSelected = isSelected,
-                            isPartial = isPartial,
-                            thumbReady = isCoverAssetReady,
-                            settled = true,
-                            widthPx = wPx,
-                            heightPx = hPx,
-                        ) && cardLayer.size == targetSize
-                    } else {
-                        layerCacheKey.invalidate()
-                        false
-                    }
-                    if (!upToDate) {
-                        cardLayer.record(size = targetSize) {
-                            if (padPx > 0) {
-                                translate(left = padPx.toFloat(), top = padPx.toFloat()) {
-                                    this@drawWithContent.drawContent()
-                                }
-                            } else {
+                    cardLayer.record(size = targetSize) {
+                        if (padPx > 0) {
+                            translate(left = padPx.toFloat(), top = padPx.toFloat()) {
                                 this@drawWithContent.drawContent()
                             }
+                        } else {
+                            this@drawWithContent.drawContent()
                         }
                     }
                     cardLayer.alpha = slotAlpha
@@ -4537,29 +5724,6 @@ private fun ShelfGrid3Item(
                 )
             }
 
-            // 轻量半透明系列卷数角标 ("26 卷")
-            if (volumeCount > 1) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .background(
-                            color = if (isLight) Color(0xFF161820).copy(alpha = 0.72f)
-                            else Color(0xFF0E1016).copy(alpha = 0.78f),
-                            shape = CircleShape,
-                        )
-                        .border(0.5.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = "$volumeCount 卷",
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-
             // Selection indicator overlay
             if (isSelectionMode) {
                 Box(
@@ -4586,33 +5750,74 @@ private fun ShelfGrid3Item(
             }
         }
 
-        Spacer(modifier = Modifier.height(7.dp))
+        val isBookshelfSlot = overrideCoverDimensions != null
+        Spacer(modifier = Modifier.height(if (isBookshelfSlot) 8.dp else 7.dp))
 
         Text(
             text = block.title,
             color = palette.text,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
+            fontSize = if (isBookshelfSlot) 12.5.sp else 13.sp,
+            lineHeight = if (isBookshelfSlot) 15.sp else 17.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
+            style = if (isBookshelfSlot) {
+                TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+            } else {
+                TextStyle.Default
+            },
+            maxLines = if (isBookshelfSlot) 1 else 2,
             overflow = TextOverflow.Ellipsis,
         )
 
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(if (isBookshelfSlot) 3.dp else 2.dp))
 
         val progressPct = (block.progress * 100).roundToInt()
-        Text(
-            text = if (volumeCount > 1) {
-                "共 $volumeCount 卷 · $progressPct%"
-            } else if (progressPct > 0) {
-                "已读 $progressPct%"
-            } else {
-                "未读"
-            },
-            color = palette.text.copy(alpha = if (isLight) 0.58f else 0.64f),
-            fontSize = 11.sp,
-            maxLines = 1,
-        )
+        val metaText = if (volumeCount > 1) {
+            "共 $volumeCount 卷 · $progressPct%"
+        } else if (progressPct > 0) {
+            "已读 $progressPct%"
+        } else {
+            "未读"
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                text = metaText,
+                color = palette.text.copy(alpha = if (isLight) 0.58f else 0.64f),
+                fontSize = if (isBookshelfSlot) 10.5.sp else 11.sp,
+                lineHeight = 13.sp,
+                style = if (isBookshelfSlot) {
+                    TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                } else {
+                    TextStyle.Default
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (isBookshelfSlot && progressPct > 0) {
+                val progressFraction = (progressPct / 100f).coerceIn(0.08f, 1f)
+                val trackColor = palette.text.copy(alpha = if (isLight) 0.11f else 0.18f)
+                val barFillColor = palette.accentText.copy(alpha = if (isLight) 0.82f else 0.90f)
+                Box(
+                    modifier = Modifier
+                        .width(24.dp)
+                        .height(2.5.dp)
+                        .clip(CircleShape)
+                        .background(trackColor),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progressFraction)
+                            .clip(CircleShape)
+                            .background(barFillColor),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -4841,6 +6046,9 @@ private fun SeriesVolumeGridTile(
     palette: AppPalette,
     accentOnGlass: Color,
     coverAlpha: Float = 1f,
+    isReorderMode: Boolean = false,
+    isDragged: Boolean = false,
+    dragHandleModifier: Modifier = Modifier,
     onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
     onOpen: (Rect?) -> Unit,
     onOpenActions: () -> Unit,
@@ -4852,18 +6060,30 @@ private fun SeriesVolumeGridTile(
     // Matches Hero layer [2]'s landing corner (~106.dp * 0.112f clamped to 7..13dp ≈ 12.dp) so the exit lands seamlessly.
     val coverShape = SERIES_TILE_COVER_SHAPE
     val cleanTitle = remember(book.title) { cleanBookTitle(book.title) }
-    val hairline = if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
+    val hairline = if (isReorderMode) {
+        accentOnGlass.copy(alpha = if (isDragged) 0.85f else 0.36f)
+    } else if (isLight) {
+        Color.Black.copy(alpha = 0.08f)
+    } else {
+        Color.White.copy(alpha = 0.14f)
+    }
     val tileInteraction = remember { MutableInteractionSource() }
     val actionInteraction = remember { MutableInteractionSource() }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(
-                interactionSource = tileInteraction,
-                indication = null,
-                onClick = { onOpen(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
-                onLongClick = onOpenActions,
+            .then(
+                if (isReorderMode) {
+                    Modifier
+                } else {
+                    Modifier.combinedClickable(
+                        interactionSource = tileInteraction,
+                        indication = null,
+                        onClick = { onOpen(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
+                        onLongClick = onOpenActions,
+                    )
+                },
             ),
     ) {
         Box(
@@ -4873,7 +6093,11 @@ private fun SeriesVolumeGridTile(
                 .graphicsLayer { alpha = heroSlotAlpha(book.id) }
                 // Hairline fades in lockstep with the cover (coverAlpha) so no unblended dark outline pops in/out
                 // when the Hero cover finishes landing on this tile.
-                .border(0.5.dp, hairline.copy(alpha = hairline.alpha * coverAlpha.coerceIn(0f, 1f)), coverShape)
+                .border(
+                    width = if (isDragged) 1.5.dp else if (isReorderMode) 1.dp else 0.5.dp,
+                    color = hairline.copy(alpha = hairline.alpha * coverAlpha.coerceIn(0f, 1f)),
+                    shape = coverShape,
+                )
                 .clip(coverShape)
                 .onPlaced { coords ->
                     coverCoordsHolder[0] = coords
@@ -4896,40 +6120,69 @@ private fun SeriesVolumeGridTile(
                         },
                     ),
             )
-            val badgeDensity = LocalDensity.current
-            val badgeBitmap = remember(badgeDensity) {
-                val px = with(badgeDensity) { 24.dp.roundToPx() }
-                val stroke = with(badgeDensity) { 0.5.dp.toPx() }
-                SeriesVolumeMoreBadgeCache.get(px, stroke)
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .size(24.dp)
-                    .drawBehind {
-                        val a = coverAlpha.coerceIn(0f, 1f)
-                        if (a > 0.002f) {
-                            drawImage(
-                                image = badgeBitmap,
-                                dstSize = androidx.compose.ui.unit.IntSize(
-                                    size.width.roundToInt().coerceAtLeast(1),
-                                    size.height.roundToInt().coerceAtLeast(1),
-                                ),
-                                alpha = a,
-                            )
+            if (isReorderMode) {
+                // Attach drag gesture strictly to the top-right handle zone so swiping the card body still scrolls the grid.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(38.dp)
+                        .then(dragHandleModifier)
+                        .padding(4.dp),
+                    contentAlignment = Alignment.TopEnd,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .background(
+                                color = (if (isDragged) accentOnGlass else Color.Black.copy(alpha = 0.56f)),
+                                shape = CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DragIndicator,
+                            contentDescription = "拖动调整顺序",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            } else {
+                val badgeDensity = LocalDensity.current
+                val badgeBitmap = remember(badgeDensity) {
+                    val px = with(badgeDensity) { 24.dp.roundToPx() }
+                    val stroke = with(badgeDensity) { 0.5.dp.toPx() }
+                    SeriesVolumeMoreBadgeCache.get(px, stroke)
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(24.dp)
+                        .drawBehind {
+                            val a = coverAlpha.coerceIn(0f, 1f)
+                            if (a > 0.002f) {
+                                drawImage(
+                                    image = badgeBitmap,
+                                    dstSize = androidx.compose.ui.unit.IntSize(
+                                        size.width.roundToInt().coerceAtLeast(1),
+                                        size.height.roundToInt().coerceAtLeast(1),
+                                    ),
+                                    alpha = a,
+                                )
+                            }
                         }
-                    }
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = "分卷操作"
-                    }
-                    .clickable(
-                        interactionSource = actionInteraction,
-                        indication = null,
-                        onClick = onOpenActions,
-                    ),
-            )
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "分卷操作"
+                        }
+                        .clickable(
+                            interactionSource = actionInteraction,
+                            indication = null,
+                            onClick = onOpenActions,
+                        ),
+                )
+            }
             if (book.progress > 0.0) {
                 val progressFraction = book.progress.toFloat().coerceIn(0.06f, 1f)
                 val primaryColor = palette.primary
@@ -4984,6 +6237,9 @@ private fun SeriesVolumeRow(
     palette: AppPalette,
     accentOnGlass: Color,
     coverAlpha: Float = 1f,
+    isReorderMode: Boolean = false,
+    isDragged: Boolean = false,
+    dragHandleModifier: Modifier = Modifier,
     onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
     onOpen: (Rect?) -> Unit,
     onEditMeta: () -> Unit,
@@ -4996,22 +6252,36 @@ private fun SeriesVolumeRow(
     val rowInteraction = remember { MutableInteractionSource() }
     val rowShape = SERIES_VOLUME_ROW_SHAPE
     val cleanTitle = remember(book.title) { cleanBookTitle(book.title) }
-    val rowSurface = if (isLight) {
+    val rowSurface = if (isDragged) {
+        if (isLight) Color.White.copy(alpha = 0.88f) else Color(0xFF282B36).copy(alpha = 0.90f)
+    } else if (isLight) {
         Color.White.copy(alpha = 0.56f)
     } else {
         Color.White.copy(alpha = 0.08f)
     }
-    val rowBorder = if (isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.12f)
+    val rowBorder = if (isReorderMode) {
+        accentOnGlass.copy(alpha = if (isDragged) 0.72f else 0.24f)
+    } else if (isLight) {
+        Color.Black.copy(alpha = 0.06f)
+    } else {
+        Color.White.copy(alpha = 0.12f)
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(rowSurface, rowShape)
-            .border(width = 0.5.dp, color = rowBorder, shape = rowShape)
-            .clickable(
-                interactionSource = rowInteraction,
-                indication = null,
-                onClick = { onOpen(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
+            .border(width = if (isDragged) 1.dp else 0.5.dp, color = rowBorder, shape = rowShape)
+            .then(
+                if (isReorderMode) {
+                    Modifier
+                } else {
+                    Modifier.clickable(
+                        interactionSource = rowInteraction,
+                        indication = null,
+                        onClick = { onOpen(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
+                    )
+                },
             )
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -5078,27 +6348,43 @@ private fun SeriesVolumeRow(
                 )
             }
         }
-        IconButton(
-            onClick = onEditMeta,
-            modifier = Modifier.size(34.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Edit,
-                contentDescription = "编辑信息",
-                tint = palette.text.copy(alpha = 0.68f),
-                modifier = Modifier.size(16.dp),
-            )
-        }
-        IconButton(
-            onClick = onRemoveFromSeries,
-            modifier = Modifier.size(34.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.RemoveCircleOutline,
-                contentDescription = "移出系列",
-                tint = palette.text.copy(alpha = 0.68f),
-                modifier = Modifier.size(16.dp),
-            )
+        if (isReorderMode) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .then(dragHandleModifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DragHandle,
+                    contentDescription = "拖动调整顺序",
+                    tint = if (isDragged) accentOnGlass else palette.text.copy(alpha = 0.64f),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        } else {
+            IconButton(
+                onClick = onEditMeta,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = "编辑信息",
+                    tint = palette.text.copy(alpha = 0.68f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            IconButton(
+                onClick = onRemoveFromSeries,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RemoveCircleOutline,
+                    contentDescription = "移出系列",
+                    tint = palette.text.copy(alpha = 0.68f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }

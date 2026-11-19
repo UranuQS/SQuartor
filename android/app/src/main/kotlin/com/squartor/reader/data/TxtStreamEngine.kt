@@ -489,7 +489,24 @@ object TxtStreamEngine {
 
     fun estimateWordCount(text: String): Int {
         if (text.isEmpty()) return 0
-        return wordCountRegex.findAll(text).count()
+        var count = 0
+        var inAsciiWord = false
+        for (i in 0 until text.length) {
+            val ch = text[i]
+            val code = ch.code
+            if (code in 0x3400..0x9FFF || code in 0xF900..0xFAFF) {
+                count++
+                inAsciiWord = false
+            } else if ((ch in 'A'..'Z') || (ch in 'a'..'z') || (ch in '0'..'9')) {
+                if (!inAsciiWord) {
+                    count++
+                    inAsciiWord = true
+                }
+            } else {
+                inAsciiWord = false
+            }
+        }
+        return count
     }
 
     internal fun isChapterHeading(line: String): Boolean {

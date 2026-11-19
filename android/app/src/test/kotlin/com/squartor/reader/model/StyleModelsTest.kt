@@ -11,21 +11,24 @@ import org.junit.Test
 class StyleModelsTest {
 
     @Test
-    fun glassClarityMode_fromNameResolvesKnownValuesAndFallsBackToRegular() {
-        assertEquals(GlassClarityMode.clear, GlassClarityMode.fromName("clear"))
-        assertEquals(GlassClarityMode.regular, GlassClarityMode.fromName("regular"))
-        assertEquals(GlassClarityMode.tinted, GlassClarityMode.fromName("tinted"))
-        assertEquals(GlassClarityMode.regular, GlassClarityMode.fromName(null))
-        assertEquals(GlassClarityMode.regular, GlassClarityMode.fromName(""))
-        assertEquals(GlassClarityMode.regular, GlassClarityMode.fromName("CLEAR"))
-        assertEquals(GlassClarityMode.regular, GlassClarityMode.fromName("unknown_mode"))
+    fun readingStyle_migratesLegacyClarityAndOpacityWhenNewKeysMissing() {
+        val legacyClear = ReadingStyle.fromJson(
+            JSONObject(mapOf("glassClarityMode" to "clear", "glassOpacityLevel" to 0.5)),
+        )
+        assertEquals(0.35f, legacyClear.glassBlurLevel, 0.0001f)
+        assertEquals(0.5f, legacyClear.glassDistortionLevel, 0.0001f)
+
+        val legacyTinted = ReadingStyle.fromJson(
+            JSONObject(mapOf("glassClarityMode" to "tinted", "glassOpacityLevel" to 1.0)),
+        )
+        assertEquals(0.868f, legacyTinted.glassBlurLevel, 0.0001f)
     }
 
     @Test
     fun readingStyle_defaultsAndFontWeightClampingStayWithinBounds() {
         val defaults = ReadingStyle()
-        assertEquals(GlassClarityMode.regular, defaults.glassClarityMode)
-        assertEquals(0.5f, defaults.glassOpacityLevel, 0.0001f)
+        assertEquals(0.5f, defaults.glassBlurLevel, 0.0001f)
+        assertEquals(0.5f, defaults.glassDistortionLevel, 0.0001f)
         assertEquals(FontWeight(400), defaults.fontWeight)
 
         assertEquals(FontWeight(100), ReadingStyle(fontWeightValue = 10).fontWeight)
@@ -78,8 +81,8 @@ class StyleModelsTest {
             fontPath = "/books/fonts/serif.otf",
             appFontName = "NotoSansSC",
             appFontPath = "/books/fonts/ui.ttf",
-            glassClarityMode = GlassClarityMode.clear,
-            glassOpacityLevel = 0.82f,
+            glassBlurLevel = 0.72f,
+            glassDistortionLevel = 0.84f,
         )
 
         val restored = ReadingStyle.fromJson(original.toJson())

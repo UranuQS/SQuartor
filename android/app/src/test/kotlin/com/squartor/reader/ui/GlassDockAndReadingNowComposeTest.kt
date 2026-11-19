@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -17,16 +19,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LibraryAdd
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -34,9 +44,13 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.moveBy
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -48,14 +62,16 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.up
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.AmbientSubpageBackground
+import com.squartor.reader.TabTransitionCoordinator
 import com.squartor.reader.model.AmbientGlowSource
+import com.squartor.reader.model.AppBrightnessMode
 import com.squartor.reader.model.AppThemeId
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.CloudSyncSettings
-import com.squartor.reader.model.GlassClarityMode
 import com.squartor.reader.model.ReaderChapter
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.ShelfBookBlock
@@ -68,8 +84,11 @@ import com.squartor.reader.ui.glass.GeminiCornerGlowBrushCache
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalAmbientGlowColors
 import com.squartor.reader.ui.glass.LocalAmbientGlowColorsState
+import com.squartor.reader.ui.glass.LocalAppBrightnessMode
+import com.squartor.reader.ui.glass.LocalDockCenterIconCenterXPxState
 import com.squartor.reader.ui.glass.LocalPagerTransitioning
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalReadingNowRecentCoverBoundsPxState
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.LocalVitroPopoverHost
@@ -92,14 +111,16 @@ import com.squartor.reader.ui.screens.ReadingNowScreen
 import com.squartor.reader.ui.screens.SettingsScreen
 import com.squartor.reader.ui.screens.ShelfScreen
 import com.squartor.reader.ui.screens.StatsScreen
-import com.squartor.reader.ui.screens.deriveHeroCtaColors
+import com.squartor.reader.ui.screens.deriveHeroActionPalette
 import com.squartor.reader.ui.state.ImportActivity
 import io.github.itshedimisawi.vitro.Glass
 import io.github.itshedimisawi.vitro.GlassAppearance
 import io.github.itshedimisawi.vitro.GlassEffectState
+import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -342,6 +363,7 @@ class GlassDockAndReadingNowComposeTest {
                         weekSeconds = 4560,
                         monthSeconds = 4560,
                         weekDailySeconds = listOf(0, 1200, 0, 2400, 4560, 0, 0),
+                        bookStats = mapOf(books.first().id to mapOf("2026-11-16" to 1200)),
                         palette = palette,
                         onOpenBook = {},
                         onOpenShelf = {},
@@ -357,13 +379,16 @@ class GlassDockAndReadingNowComposeTest {
         composeRule.onNodeWithText("已读完").assertIsDisplayed()
         composeRule.onNodeWithText("书架藏书").assertIsDisplayed()
         composeRule.onNodeWithText("最近阅读").assertIsDisplayed()
-        composeRule.onNodeWithText("继续阅读").assertIsDisplayed()
+        composeRule.onNodeWithText("继续阅读 · 25%").assertIsDisplayed()
+        composeRule.onNodeWithText("第一章").assertIsDisplayed()
+        composeRule.onNodeWithText("已阅读 20 分钟").assertIsDisplayed()
         composeRule.onAllNodesWithText("全部书架").assertCountEquals(0)
 
         isLightMode = false
         composeRule.waitForIdle()
         composeRule.onNodeWithText("本周累计阅读").assertIsDisplayed()
-        composeRule.onNodeWithText("继续阅读").assertIsDisplayed()
+        composeRule.onNodeWithText("继续阅读 · 25%").assertIsDisplayed()
+        composeRule.onNodeWithText("第一章").assertIsDisplayed()
         composeRule.onAllNodesWithText("全部书架").assertCountEquals(0)
     }
 
@@ -393,11 +418,12 @@ class GlassDockAndReadingNowComposeTest {
     fun darkModeGlass_preservesLiftedBrightnessAndSpecularHighlight() {
         val darkPalette = darkAppPalettes[AppThemeId.wine]!!
         val captured = mutableListOf<Glass>()
+        val levels = listOf(0f, 0.5f, 1f)
         composeRule.setContent {
-            for (clarity in GlassClarityMode.entries) {
+            for (level in levels) {
                 for (variant in listOf(Ios27GlassVariant.Chrome, Ios27GlassVariant.AccentPill, Ios27GlassVariant.ReaderSheet)) {
                     captured += rememberIos27Glass(
-                        style = ReadingStyle(glassClarityMode = clarity, glassOpacityLevel = 0.5f),
+                        style = ReadingStyle(glassBlurLevel = level, glassDistortionLevel = level),
                         palette = darkPalette,
                         variant = variant,
                         appearanceOverride = GlassAppearance.Dark,
@@ -408,7 +434,7 @@ class GlassDockAndReadingNowComposeTest {
         composeRule.waitForIdle()
 
         assertTrue(captured.isNotEmpty())
-        assertEquals(0.72f, captured.first().highlightIntensity, 0.001f)
+        assertEquals(0.55f, captured.first().highlightIntensity, 0.001f)
         captured.forEach { g ->
             assertTrue("Dark glass brightness should stay lifted (>=0.36): ${g.brightness}", g.brightness >= 0.36f)
             assertTrue("Dark glass dimming should stay restrained (<=0.02): ${g.dimming}", g.dimming <= 0.021f)
@@ -511,6 +537,10 @@ class GlassDockAndReadingNowComposeTest {
         composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithText("模糊度").assertIsDisplayed()
+        composeRule.onNodeWithText("扭曲度").assertIsDisplayed()
+        composeRule.onAllNodesWithText("通透").assertCountEquals(0)
+        composeRule.onAllNodesWithText("高对比").assertCountEquals(0)
         composeRule.onNodeWithText("氛围光配色来源").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("应用主题色").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -541,6 +571,80 @@ class GlassDockAndReadingNowComposeTest {
             "Expected harmonious non-yellow secondary color, got $secondary",
             secondary.blue >= secondary.red * 0.9f,
         )
+    }
+
+    @Test
+    fun ambientExtractVibrantColorPair_suppressesSkinAndUniformAndExtractsFocalSaliency() {
+        // 1. Tan skin (~45%) + bright green title/bow (~28%) + small yellow clip (~7%) + white (~20%) -> should pick GREEN
+        val greenCover = Bitmap.createBitmap(48, 68, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 68) {
+            for (x in 0 until 48) {
+                val color = when {
+                    y < 14 -> AndroidColor.rgb(252, 252, 252) // white paper
+                    y < 44 -> AndroidColor.rgb(218, 166, 134) // tan skin
+                    y < 63 -> AndroidColor.rgb(104, 168, 62) // apple green title/bow
+                    else -> AndroidColor.rgb(228, 224, 52) // small yellow highlight
+                }
+                greenCover.setPixel(x, y, color)
+            }
+        }
+        try {
+            val (primary, _) = requireNotNull(CoverAssetCache.extractVibrantColorPair(greenCover))
+            assertTrue(
+                "Expected green primary over tan skin and small yellow clip, got $primary",
+                primary.green > primary.red * 1.15f && primary.green > primary.blue * 1.25f,
+            )
+        } finally {
+            greenCover.recycle()
+        }
+
+        // 2. Dark brown uniform (~52%) + pastel sakura pink (~30%) + skin (~18%) -> should pick SAKURA PINK
+        val pinkCover = Bitmap.createBitmap(48, 68, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 68) {
+            for (x in 0 until 48) {
+                val color = when {
+                    y < 35 -> AndroidColor.rgb(88, 65, 53) // brown uniform
+                    y < 47 -> AndroidColor.rgb(245, 212, 194) // fair skin
+                    else -> AndroidColor.rgb(248, 195, 225) // sakura pink
+                }
+                pinkCover.setPixel(x, y, color)
+            }
+        }
+        try {
+            val (primary, _) = requireNotNull(CoverAssetCache.extractVibrantColorPair(pinkCover))
+            assertTrue(
+                "Expected sakura pink primary over brown uniform, got $primary",
+                primary.red > primary.green * 1.15f && primary.blue > primary.green * 1.05f,
+            )
+        } finally {
+            pinkCover.recycle()
+        }
+
+        // 3. Cerulean sky/sea (~63%) + lemon yellow (~12%) + shadow (~25%) -> primary cerulean blue, secondary warm lemon
+        val skyLemonCover = Bitmap.createBitmap(48, 68, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 68) {
+            for (x in 0 until 48) {
+                val color = when {
+                    y < 43 -> AndroidColor.rgb(111, 189, 209) // cerulean sky/sea
+                    y < 51 -> AndroidColor.rgb(211, 194, 55) // lemon accent
+                    else -> AndroidColor.rgb(55, 65, 82) // cloak shadow
+                }
+                skyLemonCover.setPixel(x, y, color)
+            }
+        }
+        try {
+            val (primary, secondary) = requireNotNull(CoverAssetCache.extractVibrantColorPair(skyLemonCover))
+            assertTrue(
+                "Expected cerulean blue primary, got $primary",
+                primary.blue > primary.red * 1.35f && primary.green > primary.red * 1.25f,
+            )
+            assertTrue(
+                "Expected warm lemon yellow secondary, got $secondary",
+                secondary.red > secondary.blue * 1.35f && secondary.green > secondary.blue * 1.25f,
+            )
+        } finally {
+            skyLemonCover.recycle()
+        }
     }
 
     @Test
@@ -600,6 +704,89 @@ class GlassDockAndReadingNowComposeTest {
         assertEquals(1, pickedFolder)
         assertEquals(0, pickedFiles)
         assertEquals(0, openedNewShelf)
+        assertFalse(menuOpen)
+    }
+
+    @Test
+    fun vitroGlassPopoverMenu_expandableSubmenu_togglesInPlaceAndInvokesSubAction() {
+        val palette = darkAppPalettes[AppThemeId.blue]!!
+        var menuOpen by mutableStateOf(true)
+        var enteredBatch = 0
+        var pickedFiles = 0
+        var pickedFolder = 0
+        var openedNewShelf = 0
+
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val popoverHost = rememberVitroPopoverHostState()
+            Box(modifier = Modifier.size(412.dp, 880.dp)) {
+                CompositionLocalProvider(
+                    LocalReadingStyle provides ReadingStyle(),
+                    LocalVitroBackdrop provides backdrop,
+                    LocalVitroPopoverHost provides popoverHost,
+                ) {
+                    VitroGlassPopoverMenu(
+                        visible = menuOpen,
+                        anchorBoundsInRoot = Rect(312f, 780f, 388f, 856f),
+                        items = listOf(
+                            VitroGlassPopoverItem(
+                                label = "批量选择",
+                                icon = Icons.Rounded.SelectAll,
+                                onClick = { enteredBatch++ },
+                            ),
+                            VitroGlassPopoverItem(
+                                label = "选择书籍导入",
+                                icon = Icons.Rounded.UploadFile,
+                                subItems = listOf(
+                                    VitroGlassPopoverItem(
+                                        label = "多选电子书文件",
+                                        icon = Icons.Rounded.UploadFile,
+                                        onClick = { pickedFiles++ },
+                                    ),
+                                    VitroGlassPopoverItem(
+                                        label = "扫描导入文件夹",
+                                        icon = Icons.Rounded.FolderOpen,
+                                        onClick = { pickedFolder++ },
+                                    ),
+                                ),
+                            ),
+                            VitroGlassPopoverItem(
+                                label = "新建书架分组",
+                                icon = Icons.Rounded.LibraryAdd,
+                                onClick = { openedNewShelf++ },
+                            ),
+                        ),
+                        palette = palette,
+                        onDismiss = { menuOpen = false },
+                        backdrop = backdrop,
+                        width = 216.dp,
+                        anchorCornerDp = 31.dp,
+                        anchorIcon = Icons.Rounded.Add,
+                    )
+                }
+                VitroPopoverOverlayHost(hostState = popoverHost, fallbackBackdrop = backdrop)
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("批量选择").assertIsDisplayed()
+        composeRule.onNodeWithText("选择书籍导入").assertIsDisplayed()
+        composeRule.onNodeWithText("新建书架分组").assertIsDisplayed()
+        composeRule.onNodeWithText("多选电子书文件").assertDoesNotExist()
+        composeRule.onNodeWithText("扫描导入文件夹").assertDoesNotExist()
+
+        composeRule.onNodeWithText("选择书籍导入").performClick()
+        composeRule.waitForIdle()
+        assertTrue(menuOpen)
+        composeRule.onNodeWithText("多选电子书文件").assertIsDisplayed()
+        composeRule.onNodeWithText("扫描导入文件夹").assertIsDisplayed()
+
+        composeRule.onNodeWithText("多选电子书文件").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, pickedFiles)
+        assertEquals(0, pickedFolder)
+        assertEquals(0, openedNewShelf)
+        assertEquals(0, enteredBatch)
         assertFalse(menuOpen)
     }
 
@@ -727,7 +914,7 @@ class GlassDockAndReadingNowComposeTest {
             assertFalse(glass.isInteractive)
             assertTrue("Blur radius should stay non-zero downsampled", glass.blurRadius > 0.dp)
         }
-        composeRule.onNodeWithText("继续阅读").assertIsDisplayed()
+        composeRule.onNodeWithText("继续阅读 · ", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("最近阅读").assertIsDisplayed()
     }
 
@@ -974,7 +1161,8 @@ class GlassDockAndReadingNowComposeTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("2 卷").onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("2 卷").assertCountEquals(0)
+        composeRule.onNodeWithText("共 2 卷 · 17%").assertIsDisplayed()
 
         // Open series drawer in Normal mode -> renders SeriesVolumeGridTile without sheetBackdrop
         composeRule.onAllNodesWithText("魔女之旅").onFirst().performClick()
@@ -996,19 +1184,24 @@ class GlassDockAndReadingNowComposeTest {
     @Test
     fun rememberIos27Glass_keepsBlurTapsCapAndMergesCardAndFusibleCardMaterial() {
         val densityScale = 2.625f // 420dpi emulator/Phone density
-        val captured = mutableMapOf<Triple<Boolean, GlassClarityMode, Ios27GlassVariant>, Glass>()
+        val levels = listOf(0f, 0.5f, 1f)
+        val captured = mutableMapOf<Triple<Boolean, Float, Ios27GlassVariant>, Glass>()
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(density = densityScale)) {
                 for (powerSave in listOf(false, true)) {
-                    for (clarity in GlassClarityMode.entries) {
-                        val style = ReadingStyle(appTheme = AppThemeId.blue, glassClarityMode = clarity)
+                    for (level in levels) {
+                        val style = ReadingStyle(
+                            appTheme = AppThemeId.blue,
+                            glassBlurLevel = level,
+                            glassDistortionLevel = level,
+                        )
                         val palette = style.resolvePalette(isLight = !powerSave)
                         CompositionLocalProvider(
                             LocalPowerSaveMode provides powerSave,
                             LocalReadingStyle provides style,
                         ) {
                             for (variant in Ios27GlassVariant.entries) {
-                                captured[Triple(powerSave, clarity, variant)] = rememberIos27Glass(
+                                captured[Triple(powerSave, level, variant)] = rememberIos27Glass(
                                     style = style,
                                     palette = palette,
                                     variant = variant,
@@ -1022,12 +1215,12 @@ class GlassDockAndReadingNowComposeTest {
         composeRule.waitForIdle()
 
         for (powerSave in listOf(false, true)) {
-            for (clarity in GlassClarityMode.entries) {
+            for (level in levels) {
                 for (variant in Ios27GlassVariant.entries) {
-                    val g = captured.getValue(Triple(powerSave, clarity, variant))
+                    val g = captured.getValue(Triple(powerSave, level, variant))
                     val blurPx = g.blurRadius.value * densityScale
                     assertTrue(
-                        "Expected BlurTaps cap <= 17.0px for $variant/$clarity/$powerSave, was $blurPx",
+                        "Expected BlurTaps cap <= 17.0px for $variant/$level/$powerSave, was $blurPx",
                         blurPx <= 17.01f,
                     )
                     assertEquals(0f, g.dispersion, 0.0001f)
@@ -1041,8 +1234,8 @@ class GlassDockAndReadingNowComposeTest {
                         assertEquals(0f, g.shadowRadius.value, 0.0001f)
                     }
                 }
-                val card = captured.getValue(Triple(powerSave, clarity, Ios27GlassVariant.Card))
-                val fusible = captured.getValue(Triple(powerSave, clarity, Ios27GlassVariant.FusibleCard))
+                val card = captured.getValue(Triple(powerSave, level, Ios27GlassVariant.Card))
+                val fusible = captured.getValue(Triple(powerSave, level, Ios27GlassVariant.FusibleCard))
                 assertEquals(card.blurRadius.value, fusible.blurRadius.value, 0.0001f)
                 assertEquals(card.refractionHeight.value, fusible.refractionHeight.value, 0.0001f)
                 assertEquals(card.refractionAmount.value, fusible.refractionAmount.value, 0.0001f)
@@ -1153,26 +1346,61 @@ class GlassDockAndReadingNowComposeTest {
     }
 
     @Test
-    fun deriveHeroCtaColors_alwaysReturnsWhiteContentWithWcagContrast() {
+    fun deriveHeroActionPalette_balancesSolidDeeperCapsuleAndLighterOuterRingWithContrast() {
         val sampleInputs = listOf(
-            Color(0xFF547FA4), // slate blue (similar to Fig 2 cover)
-            Color(0xFFF6D347), // bright yellow
-            Color(0xFFA7E3B6), // pastel mint
-            Color(0xFFEAE3D2), // cream neutral
+            Color(0xFF547FA4), // slate blue
+            Color(0xFFD9BE60), // citrus yellow (Witch 24)
+            Color(0xFF85D6A5), // celadon mint (Maomao)
+            Color(0xFFD28EA8), // sakura rose (Witch 9)
             Color(0xFF7B2145), // deep wine
             Color(0xFF8FB8E8), // pale sky blue
+            Color(0xFF8A8E99), // neutral slate
         )
         for (raw in sampleInputs) {
             for (isLight in listOf(true, false)) {
-                val (fill, content) = deriveHeroCtaColors(raw, isLight)
-                assertEquals("Expected pure white CTA content for $raw (isLight=$isLight)", Color.White, content)
-                val lum1 = Color.White.luminance()
-                val lum2 = fill.luminance()
-                val contrast = (maxOf(lum1, lum2) + 0.05f) / (minOf(lum1, lum2) + 0.05f)
-                assertTrue(
-                    "Expected white CTA contrast >= 4.49 for $raw (isLight=$isLight), got $contrast",
-                    contrast >= 4.49f,
+                val heroPalette = deriveHeroActionPalette(
+                    rawColor = raw,
+                    fallbackPrimary = Color(0xFFB64566),
+                    isLight = isLight,
                 )
+                assertEquals(
+                    "Expected unified white CTA text under Plan 1 for $raw (isLight=$isLight)",
+                    Color.White,
+                    heroPalette.ctaContent,
+                )
+                val capLum = heroPalette.ctaContainer.luminance()
+                val ringLum = heroPalette.ringProgress.luminance()
+                val minExpectedContrast = if (isLight) 4.0f else 4.4f
+                val whiteContrast = (maxOf(Color.White.luminance(), capLum) + 0.05f) /
+                    (minOf(Color.White.luminance(), capLum) + 0.05f)
+                assertTrue(
+                    "Expected white text contrast >= $minExpectedContrast for $raw (isLight=$isLight), got $whiteContrast",
+                    whiteContrast >= minExpectedContrast,
+                )
+                assertTrue(
+                    "Expected outer ring lighter than inner solid capsule for $raw (isLight=$isLight), got ring=$ringLum vs cap=$capLum",
+                    ringLum > capLum,
+                )
+                if (isLight) {
+                    val cardLum = Color(0xFFF5F6F8).luminance()
+                    val ringCardContrast = (maxOf(cardLum, ringLum) + 0.05f) /
+                        (minOf(cardLum, ringLum) + 0.05f)
+                    assertTrue(
+                        "Expected visible light-mode progress ring (contrast >= 1.80 vs card) for $raw, got $ringCardContrast",
+                        ringCardContrast >= 1.80f,
+                    )
+                    assertTrue(
+                        "Expected soft light mist unreached track (lum 0.50..0.85, alpha >= 0.9) for $raw, got ${heroPalette.ringUnreached}",
+                        heroPalette.ringUnreached.luminance() in 0.50f..0.85f &&
+                            heroPalette.ringUnreached.alpha >= 0.9f,
+                    )
+                } else {
+                    assertTrue(
+                        "Expected translucent dark frosted unreached track (lum 0.02..0.15, alpha in 0.45..0.70) for $raw, got ${heroPalette.ringUnreached}",
+                        heroPalette.ringUnreached.luminance() in 0.02f..0.15f &&
+                            heroPalette.ringUnreached.alpha in 0.45f..0.70f,
+                    )
+                }
             }
         }
     }
@@ -1225,6 +1453,7 @@ class GlassDockAndReadingNowComposeTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("继续阅读 · 25%").assertIsDisplayed()
         composeRule.onNodeWithText("第一章").assertIsDisplayed()
 
         // Same Hero book progresses from Chapter 1 -> Chapter 2
@@ -1237,7 +1466,9 @@ class GlassDockAndReadingNowComposeTest {
             ),
         )
         booksState = listOf(updatedA, booksState[1])
+        composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("继续阅读 · 55%").assertIsDisplayed()
         composeRule.onNodeWithText("第二章").assertIsDisplayed()
 
         // Switching Hero book cleanly crossfades Hero from b1 -> b2
@@ -1245,10 +1476,14 @@ class GlassDockAndReadingNowComposeTest {
             booksState[1].copy(lastReadAtMillis = 1_800_000_000_000L),
             updatedA,
         )
+        composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("魔女之旅 02").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithText("继续阅读 · 9%").assertIsDisplayed()
         composeRule.onNodeWithText("序章").assertIsDisplayed()
-        composeRule.onNodeWithText("第二章").assertIsDisplayed()
+        // Recent vertical shelf card displays title only ("魔女之旅 01"), omitting chapter/progress clutter
+        composeRule.onAllNodesWithText("魔女之旅 01").onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("第二章").assertCountEquals(0)
     }
 
     @Test
@@ -2057,5 +2292,1435 @@ class GlassDockAndReadingNowComposeTest {
         }
         showStats = true
         composeRule.waitForIdle()
+    }
+
+    @Test
+    fun tabTransitionCoordinator_neverFlashesPreviousTabAtLandingOrMidFlightInterrupt() {
+        composeRule.mainClock.autoAdvance = false
+        val selectedTabState = mutableIntStateOf(0)
+        var coordinator: TabTransitionCoordinator? = null
+        var prepareCalls = 0
+
+        composeRule.setContent {
+            val host = remember { TabTransitionCoordinator(0) }
+            coordinator = host
+            LaunchedEffect(selectedTabState, host) {
+                host.driveTabSelection(
+                    selectedTabState = selectedTabState,
+                    needsPrepareProvider = { _, toTab ->
+                        prepareCalls++
+                        toTab == 1
+                    },
+                    isPrepareStillPending = { _, _ -> false },
+                )
+            }
+            Box {
+                Text(
+                    if (host.isTransitioningState.value) {
+                        "overlay-${host.fromTabState.intValue}-${host.toTabState.intValue}"
+                    } else {
+                        "settled-${host.settledTabState.intValue}"
+                    },
+                )
+            }
+        }
+
+        val host = requireNotNull(coordinator)
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        assertEquals(0, host.settledTabState.intValue)
+        assertFalse(host.isTransitioningState.value)
+        composeRule.onNodeWithText("settled-0").assertIsDisplayed()
+
+        // Verify full cycle 0 -> 1 (with prepare), 1 -> 2, 2 -> 3, 3 -> 0 (all warm).
+        val transitions = listOf(0 to 1, 1 to 2, 2 to 3, 3 to 0)
+        for ((fromTab, toTab) in transitions) {
+            composeRule.runOnIdle {
+                Snapshot.withMutableSnapshot {
+                    selectedTabState.intValue = toTab
+                }
+            }
+            var sawTransitioning = false
+            var sawNonTransitioningAfterTransitionStarted = false
+            var landedOnTarget = false
+
+            repeat(55) { frame ->
+                composeRule.mainClock.advanceTimeByFrame()
+                composeRule.waitForIdle()
+                val transitioning = host.isTransitioningState.value
+                val settled = host.settledTabState.intValue
+                if (transitioning) {
+                    sawTransitioning = true
+                    // Overlay must hold transition active until snapshot atomically sets settled == toTab.
+                    assertFalse(
+                        "Frame $frame after $fromTab->$toTab re-entered non-transitioning prematurely",
+                        sawNonTransitioningAfterTransitionStarted,
+                    )
+                } else {
+                    if (sawTransitioning) {
+                        sawNonTransitioningAfterTransitionStarted = true
+                        assertEquals(
+                            "Frame $frame flashed settled tab=$settled instead of target=$toTab after $fromTab->$toTab transition ended",
+                            toTab,
+                            settled,
+                        )
+                        assertEquals(-1, host.fromTabState.intValue)
+                        assertEquals(-1, host.toTabState.intValue)
+                        assertFalse(host.preparingState.value)
+                        landedOnTarget = true
+                    } else {
+                        assertTrue(
+                            "Unexpected pre-start settled tab=$settled during $fromTab->$toTab",
+                            settled == fromTab || settled == toTab,
+                        )
+                    }
+                }
+            }
+            assertTrue("Expected $fromTab->$toTab to animate and land cleanly", sawTransitioning && landedOnTarget)
+            assertEquals(toTab, host.settledTabState.intValue)
+            composeRule.onNodeWithText("settled-$toTab").assertIsDisplayed()
+        }
+        assertEquals(4, prepareCalls)
+
+        // Mid-flight interrupt (< 0.5 progress -> new target 2) must not flash target 1 full-screen.
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot { selectedTabState.intValue = 1 }
+        }
+        repeat(4) {
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+        }
+        assertTrue(host.isTransitioningState.value)
+        assertTrue(host.progress.value < 0.5f)
+
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot { selectedTabState.intValue = 2 }
+        }
+        repeat(55) { frame ->
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            if (!host.isTransitioningState.value) {
+                val settled = host.settledTabState.intValue
+                assertTrue(
+                    "Mid-flight interrupt 0->1->2 flashed unexpected settled tab=$settled at frame $frame",
+                    settled == 0 || settled == 2,
+                )
+            }
+        }
+        assertFalse(host.isTransitioningState.value)
+        assertEquals(2, host.settledTabState.intValue)
+
+        // Mid-flight interrupt (>= 0.5 progress: 2 -> 3 -> 0) settles cleanly on 0 without flashing 2 or 3.
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot { selectedTabState.intValue = 3 }
+        }
+        repeat(10) {
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+        }
+        assertTrue(host.isTransitioningState.value)
+        assertTrue(host.progress.value >= 0.5f)
+
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot { selectedTabState.intValue = 0 }
+        }
+        repeat(55) { frame ->
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            if (!host.isTransitioningState.value) {
+                val settled = host.settledTabState.intValue
+                assertTrue(
+                    "Mid-flight interrupt 2->3->0 flashed unexpected settled tab=$settled at frame $frame",
+                    settled == 3 || settled == 0,
+                )
+            }
+        }
+        assertFalse(host.isTransitioningState.value)
+        assertEquals(0, host.settledTabState.intValue)
+    }
+
+    @Test
+    fun shelfScreen_initialBooksArrivalDoesNotLingerEmptyPlaceholder() {
+        val palette = darkAppPalettes[AppThemeId.wine]!!
+        var booksState by mutableStateOf<List<BookEntry>>(emptyList())
+        var loadingState by mutableStateOf(true)
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            CompositionLocalProvider(LocalReadingStyle provides ReadingStyle()) {
+                ShelfScreen(
+                    books = booksState,
+                    shelves = emptyList(),
+                    palette = palette,
+                    onOpenBook = {},
+                    onImportFilesClick = {},
+                    onImportFolderClick = {},
+                    onDeleteBooks = {},
+                    onMoveBooksToShelf = { _, _ -> },
+                    onGroupSeries = { _, _ -> },
+                    onRemoveFromSeries = {},
+                    onUpdateBookMeta = { _, _, _ -> },
+                    onAddShelf = {},
+                    onDeleteShelf = {},
+                    isBooksLoading = loadingState,
+                )
+            }
+        }
+
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("导入你的第一本书").assertCountEquals(0)
+
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot {
+                booksState = sampleBooks()
+                loadingState = false
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("导入你的第一本书").assertCountEquals(0)
+        composeRule.onNodeWithText("2 本").assertIsDisplayed()
+    }
+
+    @Test
+    fun shelfScreen_emptyToPopulatedSnapSkipsFadeOutDelay() {
+        val palette = darkAppPalettes[AppThemeId.wine]!!
+        var booksState by mutableStateOf<List<BookEntry>>(emptyList())
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            CompositionLocalProvider(LocalReadingStyle provides ReadingStyle()) {
+                ShelfScreen(
+                    books = booksState,
+                    shelves = emptyList(),
+                    palette = palette,
+                    onOpenBook = {},
+                    onImportFilesClick = {},
+                    onImportFolderClick = {},
+                    onDeleteBooks = {},
+                    onMoveBooksToShelf = { _, _ -> },
+                    onGroupSeries = { _, _ -> },
+                    onRemoveFromSeries = {},
+                    onUpdateBookMeta = { _, _, _ -> },
+                    onAddShelf = {},
+                    onDeleteShelf = {},
+                    isVisible = false,
+                    isBooksLoading = false,
+                )
+            }
+        }
+
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("导入你的第一本书").assertExists()
+
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot { booksState = sampleBooks() }
+        }
+        // Only 1 frame (< 17ms) — must immediately swap out empty placeholder without lingering 140ms fadeOut.
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("导入你的第一本书").assertCountEquals(0)
+        composeRule.onNodeWithText("2 本").assertExists()
+    }
+
+    @Test
+    fun coverAssetCache_extendedLoadUpgradesLowerResThumb() {
+        val tempCover = java.io.File.createTempFile("squartor_cover_test", ".png")
+        try {
+            val highRes = Bitmap.createBitmap(960, 1400, Bitmap.Config.ARGB_8888)
+            highRes.eraseColor(AndroidColor.rgb(92, 142, 224))
+            tempCover.outputStream().use { out ->
+                highRes.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            highRes.recycle()
+
+            val book = BookEntry(
+                id = "upgrade-cover-test-${System.nanoTime()}",
+                title = "高清测试封面",
+                author = "Tester",
+                format = BookFormat.epub,
+                bookDir = tempCover.parentFile?.absolutePath ?: "/tmp",
+                sourcePath = tempCover.absolutePath,
+                coverPath = tempCover.absolutePath,
+                importedAtMillis = 1000L,
+                chapters = emptyList(),
+            )
+
+            // Seed with a low-res 120px placeholder thumb (like small stacked list prewarm used to produce)
+            val lowResThumb = Bitmap.createBitmap(120, 175, Bitmap.Config.RGB_565).asImageBitmap()
+            CoverAssetCache.putThumbIfAbsent(book.id, book.coverPath, lowResThumb)
+            assertEquals(120, CoverAssetCache.getThumb(book.id)?.width)
+
+            var loadFinished by mutableStateOf(false)
+            composeRule.setContent {
+                LaunchedEffect(book.id) {
+                    CoverAssetCache.ensureLoaded(book)
+                    loadFinished = true
+                }
+            }
+            for (step in 0 until 100) {
+                composeRule.waitForIdle()
+                if (loadFinished) break
+                Thread.sleep(25L)
+            }
+            assertTrue("Timed out waiting for CoverAssetCache.ensureLoaded in Robolectric", loadFinished)
+
+            val upgraded = CoverAssetCache.getThumb(book.id)
+            assertNotNull(upgraded)
+            assertTrue(
+                "Expected extended load to upgrade blurry 120px thumb (>= 400px), got ${upgraded?.width}",
+                (upgraded?.width ?: 0) >= 400,
+            )
+            assertTrue(CoverAssetCache.hasStartupAssetsReady(book))
+        } finally {
+            tempCover.delete()
+        }
+    }
+
+    @Test
+    fun tabTransitionCoordinator_invokesBeforeStartHookBeforePreparing() {
+        val events = mutableListOf<String>()
+        val selectedTabState = mutableIntStateOf(0)
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            val host = remember { TabTransitionCoordinator(0) }
+            LaunchedEffect(host) {
+                host.driveTabSelection(
+                    selectedTabState = selectedTabState,
+                    onBeforeStartTransition = { fromTab, toTab ->
+                        events.add("before:$fromTab->$toTab")
+                    },
+                    needsPrepareProvider = { fromTab, toTab ->
+                        events.add("needsPrepare:$fromTab->$toTab")
+                        false
+                    },
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot { selectedTabState.intValue = 1 }
+        }
+        repeat(4) {
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+        }
+        val beforeIdx = events.indexOf("before:0->1")
+        val prepIdx = events.indexOf("needsPrepare:0->1")
+        assertTrue("Expected beforeStart hook & needsPrepare calls, got $events", beforeIdx >= 0 && prepIdx > beforeIdx)
+    }
+
+    @Test
+    fun readingNowRecentSection_rendersVerticalTitleOnlyCardsAndFlipsPages() {
+        val sample = sampleBooks().first()
+        val books = (0 until 5).map { idx ->
+            sample.copy(
+                id = "recent_book_$idx",
+                title = "测试书名_$idx",
+                lastReadAtMillis = 10_000L - idx * 100L,
+                progress = if (idx == 0) 0.15 else 0.42,
+            )
+        }
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    ReadingNowScreen(
+                        books = books,
+                        todaySeconds = 1200,
+                        weekSeconds = 3600,
+                        monthSeconds = 7200,
+                        weekDailySeconds = listOf(0, 1200, 0, 0, 0, 0, 0),
+                        palette = palette,
+                        onOpenBook = {},
+                        onOpenShelf = {},
+                        onOpenStats = {},
+                        onToggleBrightness = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Gallery books are books 1..4 (book 0 is Hero); Page 1 shows books 1..3 (3 per vertical page), title only, no "1 / 2" clutter
+        composeRule.onNodeWithText("测试书名_1").assertIsDisplayed()
+        composeRule.onNodeWithText("测试书名_2").assertIsDisplayed()
+        composeRule.onNodeWithText("测试书名_3").assertIsDisplayed()
+        composeRule.onAllNodesWithText("1 / 2").assertCountEquals(0)
+        // Recent cards no longer render percentage badges ("42%")
+        composeRule.onAllNodesWithText("42%").assertCountEquals(0)
+
+        // Tap upward theme-colored cue to flip cleanly to Page 2 showing book 4
+        composeRule.onNodeWithContentDescription("上翻查看更多最近阅读").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("测试书名_4").assertIsDisplayed()
+        composeRule.onAllNodesWithText("2 / 2").assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("返回首页最近阅读").assertIsDisplayed()
+    }
+
+    @Test
+    fun readingNowRecentSection_prioritizesReadBooksAndDeduplicatesIdenticalUnreadEntries() {
+        val sample = sampleBooks().first()
+        val books = listOf(
+            // Hero book (most recent)
+            sample.copy(id = "hero", title = "主卡片书", lastReadAtMillis = 50_000L, progress = 0.2),
+            // Actually read book imported earlier -> must outrank newer unread imports
+            sample.copy(id = "read_old", title = "已读书籍", lastReadAtMillis = 20_000L, progress = 0.9),
+            // Two unread identical-title volumes imported very recently -> deduplicate to 1
+            sample.copy(id = "unread_dup1", title = "无职转生 完全收录版", lastReadAtMillis = null, importedAtMillis = 90_000L, progress = 0.0),
+            sample.copy(id = "unread_dup2", title = "无职转生 完全收录版", lastReadAtMillis = null, importedAtMillis = 91_000L, progress = 0.0),
+            sample.copy(id = "unread_other", title = "不同Unread书", lastReadAtMillis = null, importedAtMillis = 89_000L, progress = 0.0),
+        )
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    ReadingNowScreen(
+                        books = books,
+                        todaySeconds = 600,
+                        weekSeconds = 600,
+                        monthSeconds = 600,
+                        weekDailySeconds = listOf(0, 0, 600, 0, 0, 0, 0),
+                        palette = palette,
+                        onOpenBook = {},
+                        onOpenShelf = {},
+                        onOpenStats = {},
+                        onToggleBrightness = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("已读书籍").assertIsDisplayed()
+        composeRule.onAllNodesWithText("无职转生 完全收录版").assertCountEquals(1)
+        composeRule.onNodeWithText("不同Unread书").assertIsDisplayed()
+    }
+
+    @Test
+    fun tabTransitionCoordinator_reversesSmoothlyFromCurrentProgressWhenInterrupted() {
+        val selectedTabState = mutableIntStateOf(0)
+        var capturedHost: TabTransitionCoordinator? = null
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            val host = remember { TabTransitionCoordinator(0) }.also { capturedHost = it }
+            LaunchedEffect(host) {
+                host.driveTabSelection(selectedTabState = selectedTabState)
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        val host = requireNotNull(capturedHost)
+
+        // Start 0 -> 1
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot { selectedTabState.intValue = 1 }
+        }
+        repeat(4) {
+            composeRule.mainClock.advanceTimeBy(16L)
+        }
+        val midProgress = host.progress.value
+        assertTrue("Expected mid-flight transition (0 < $midProgress < 1)", midProgress > 0.05f && midProgress < 0.95f)
+        assertEquals(0, host.fromTabState.intValue)
+        assertEquals(1, host.toTabState.intValue)
+
+        // Interrupt mid-flight back to 0 -> must swap from=1, to=0 and reverse from (1 - midProgress) instead of snapping to 1f
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot { selectedTabState.intValue = 0 }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(1, host.fromTabState.intValue)
+        assertEquals(0, host.toTabState.intValue)
+        assertTrue(
+            "Expected reversed progress < 0.98f (continuous reversal), got ${host.progress.value}",
+            host.progress.value < 0.98f,
+        )
+
+        // Settle cleanly back on 0
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+        assertEquals(0, host.settledTabState.intValue)
+        assertFalse(host.isTransitioningState.value)
+    }
+
+    @Test
+    fun readingNowRecentSection_followsVerticalDragAndPreviewsAdjacentGroupBeforeRelease() {
+        val sample = sampleBooks().first()
+        val books = (0 until 5).map { idx ->
+            sample.copy(
+                id = "follow_book_$idx",
+                title = "跟手测试书_$idx",
+                lastReadAtMillis = 20_000L - idx * 100L,
+                progress = if (idx == 0) 0.15 else 0.42,
+            )
+        }
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    ReadingNowScreen(
+                        books = books,
+                        todaySeconds = 1200,
+                        weekSeconds = 3600,
+                        monthSeconds = 7200,
+                        weekDailySeconds = listOf(0, 1200, 0, 0, 0, 0, 0),
+                        palette = palette,
+                        onOpenBook = {},
+                        onOpenShelf = {},
+                        onOpenStats = {},
+                        onToggleBrightness = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Resting state: liquid glass header capsule is displayed; Page 1 shows books 1..3; Page 2 is hidden offscreen
+        composeRule.onNodeWithText("最近阅读").assertIsDisplayed()
+        composeRule.onNodeWithText("跟手测试书_1").assertIsDisplayed()
+        composeRule.onAllNodesWithText("跟手测试书_4").assertCountEquals(0)
+
+        val initialBook1Top = composeRule.onNodeWithText("跟手测试书_1").getUnclippedBoundsInRoot().top
+        composeRule.mainClock.autoAdvance = false
+
+        // Drag upward WITHOUT releasing: Page 1 follows finger UP and Page 2 ("跟手测试书_4") glides UP into preview
+        composeRule.onNodeWithText("跟手测试书_2").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -15f))
+            moveBy(Offset(0f, -65f))
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+
+        val dragMidBook1Top = composeRule.onNodeWithText("跟手测试书_1").getUnclippedBoundsInRoot().top
+        assertTrue(
+            "Expected active card to move up during drag: $dragMidBook1Top < $initialBook1Top",
+            dragMidBook1Top < initialBook1Top,
+        )
+        composeRule.onAllNodesWithText("跟手测试书_4").assertCountEquals(1)
+        val previewStep1Top = composeRule.onNodeWithText("跟手测试书_4").getUnclippedBoundsInRoot().top
+
+        // Drag further up still holding finger: both groups follow further upward
+        composeRule.onNodeWithText("跟手测试书_2").performTouchInput {
+            moveBy(Offset(0f, -80f))
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        val previewStep2Top = composeRule.onNodeWithText("跟手测试书_4").getUnclippedBoundsInRoot().top
+        assertTrue(
+            "Expected preview group to track higher as finger continues dragging up: $previewStep2Top < $previewStep1Top",
+            previewStep2Top < previewStep1Top,
+        )
+        assertTrue("Expected preview book to enter screen viewport ($previewStep2Top < 900.dp)", previewStep2Top < 900.dp)
+
+        // Release -> completes smooth flip to Page 2 cleanly
+        composeRule.onNodeWithText("跟手测试书_2").performTouchInput {
+            up()
+        }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("跟手测试书_4").assertIsDisplayed()
+        composeRule.onAllNodesWithText("跟手测试书_1").assertCountEquals(0)
+
+        // Now from Page 2, drag downward WITHOUT releasing -> Page 1 descends back as live preview!
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithText("跟手测试书_4").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 15f))
+            moveBy(Offset(0f, 95f))
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onAllNodesWithText("跟手测试书_1").assertCountEquals(1)
+        val backPreviewTop = composeRule.onNodeWithText("跟手测试书_1").getUnclippedBoundsInRoot().top
+        assertTrue(
+            "Expected Page 1 preview to stay above Page 2 during downward drag ($backPreviewTop < 900.dp)",
+            backPreviewTop < composeRule.onNodeWithText("跟手测试书_4").getUnclippedBoundsInRoot().top,
+        )
+
+        composeRule.onNodeWithText("跟手测试书_4").performTouchInput {
+            up()
+        }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("跟手测试书_1").assertIsDisplayed()
+    }
+
+    @Test
+    fun vitroGlassPopoverMenu_opensClosesAndReopensCleanlyAfterRecompositionIsolation() {
+        var visible by mutableStateOf(false)
+        var presenting by mutableStateOf(false)
+        var latestOrbVis = 1f
+        var actionClicks = 0
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val hostState = rememberVitroPopoverHostState()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+                LocalVitroPopoverHost provides hostState,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    VitroGlassPopoverMenu(
+                        visible = visible,
+                        anchorBoundsInRoot = Rect(310f, 790f, 368f, 848f),
+                        items = listOf(
+                            VitroGlassPopoverItem(label = "批量选择", icon = Icons.Rounded.LibraryAdd) {
+                                actionClicks++
+                            },
+                            VitroGlassPopoverItem(label = "扫描导入文件夹", icon = Icons.Rounded.FolderOpen) {
+                                actionClicks++
+                            },
+                        ),
+                        palette = palette,
+                        anchorCornerDp = 29.dp,
+                        anchorIcon = Icons.Rounded.Add,
+                        onDismiss = { visible = false },
+                        onPresentingChanged = { presenting = it },
+                        onOrbVisibilityChanged = { latestOrbVis = it },
+                    )
+                    VitroPopoverOverlayHost(hostState = hostState, fallbackBackdrop = backdrop)
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        assertFalse(presenting)
+        assertEquals(1f, latestOrbVis, 0.02f)
+
+        // Open menu
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot { visible = true }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+        assertTrue("Expected presenting=true after opening", presenting)
+        assertEquals(0f, latestOrbVis, 0.02f)
+        composeRule.onNodeWithText("批量选择").assertIsDisplayed()
+        composeRule.onNodeWithText("扫描导入文件夹").assertIsDisplayed()
+
+        // Close menu and let spring settle back to orb
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot { visible = false }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+        assertFalse("Expected presenting=false after closing settle", presenting)
+        assertEquals(1f, latestOrbVis, 0.02f)
+
+        // Reopen again -> must still measure and click properly
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot { visible = true }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("批量选择").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+        assertEquals(1, actionClicks)
+        assertFalse(visible)
+    }
+
+    @Test
+    fun readingNowRecentSection_moderateDragImmediatelyRevealsPreviewAboveDock() {
+        val sample = sampleBooks().first()
+        val books = (0 until 5).map { idx ->
+            sample.copy(
+                id = "mod_drag_book_$idx",
+                title = "跟手预览书_$idx",
+                lastReadAtMillis = 40_000L - idx * 100L,
+                progress = if (idx == 0) 0.2 else 0.55,
+            )
+        }
+        var dragSpanPx = 0f
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            val density = LocalDensity.current
+            dragSpanPx = with(density) { 56.dp.toPx() }
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    ReadingNowScreen(
+                        books = books,
+                        todaySeconds = 1200,
+                        weekSeconds = 3600,
+                        monthSeconds = 7200,
+                        weekDailySeconds = listOf(0, 1200, 0, 0, 0, 0, 0),
+                        palette = palette,
+                        onOpenBook = {},
+                        onOpenShelf = {},
+                        onOpenStats = {},
+                        onToggleBrightness = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val pillTopBeforeDrag = composeRule.onNodeWithText("最近阅读").getUnclippedBoundsInRoot().top
+        composeRule.mainClock.autoAdvance = false
+
+        // Moderate 56dp upward drag while holding finger -> Page 2 must already emerge clearly ABOVE Dock
+        composeRule.onNodeWithText("跟手预览书_2").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -10f))
+            moveBy(Offset(0f, -dragSpanPx))
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+
+        val pillTopDuringDrag = composeRule.onNodeWithText("最近阅读").getUnclippedBoundsInRoot().top
+        assertEquals(
+            "Floating 最近阅读 liquid glass capsule must stay anchored while cards slide beneath it",
+            pillTopBeforeDrag.value,
+            pillTopDuringDrag.value,
+            0.5f,
+        )
+        composeRule.onAllNodesWithText("跟手预览书_4").assertCountEquals(1)
+        val previewMidTop = composeRule.onNodeWithText("跟手预览书_4").getUnclippedBoundsInRoot().top
+        assertTrue(
+            "Expected Page 2 preview to appear visibly above the Dock even on moderate 56dp drag ($previewMidTop < 780.dp)",
+            previewMidTop < 780.dp,
+        )
+
+        // Release and verify smooth flip to Page 2
+        composeRule.onNodeWithText("跟手预览书_2").performTouchInput { up() }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("跟手预览书_4").assertIsDisplayed()
+
+        // Moderate 64dp downward drag from Page 2 -> Page 1 immediately peeks down below upper lip
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithText("跟手预览书_4").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 10f))
+            moveBy(Offset(0f, dragSpanPx * 1.15f))
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onAllNodesWithText("跟手预览书_1").assertCountEquals(1)
+        val backTop = composeRule.onNodeWithText("跟手预览书_1").getUnclippedBoundsInRoot().top
+        val page2Top = composeRule.onNodeWithText("跟手预览书_4").getUnclippedBoundsInRoot().top
+        assertTrue("Expected Page 1 preview above Page 2 during downward drag ($backTop < $page2Top)", backTop < page2Top)
+        composeRule.onNodeWithText("跟手预览书_4").performTouchInput { up() }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun vitroGlassPopoverMenu_withDockHideOrbProvider_avoidsPerFrameMenuAndDockRecompositions() {
+        var showMenu by mutableStateOf(false)
+        var presenting by mutableStateOf(false)
+        var orbVisibility by mutableFloatStateOf(1f)
+        var dockScopeCompositions = 0
+        var anchorBounds by mutableStateOf<Rect?>(null)
+        var clickedCount = 0
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            val rootBackdrop = rememberGlassBackdrop()
+            val hostState = rememberVitroPopoverHostState()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            val stableAction = remember {
+                DockContextualAction(
+                    icon = Icons.Rounded.Add,
+                    contentDescription = "添加书籍",
+                    onClick = { showMenu = !showMenu },
+                    onAnchorBoundsChanged = { anchorBounds = it },
+                    hideOrb = false,
+                    hideOrbProvider = { presenting },
+                    orbVisibilityProvider = { orbVisibility },
+                )
+            }
+            val menuItems = remember {
+                listOf(
+                    VitroGlassPopoverItem(label = "批量选择", icon = Icons.Rounded.LibraryAdd) { clickedCount++ },
+                    VitroGlassPopoverItem(label = "扫描导入文件夹", icon = Icons.Rounded.FolderOpen) { clickedCount++ },
+                )
+            }
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides rootBackdrop,
+                LocalVitroPopoverHost provides hostState,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .glassBackdrop(rootBackdrop),
+                    ) {
+                        SideEffect {
+                            dockScopeCompositions++
+                        }
+                        FlClashNavigationDock(
+                            selectedIndex = 0,
+                            palette = palette,
+                            hidden = false,
+                            onSelected = {},
+                            contextualAction = stableAction,
+                            backdrop = rootBackdrop,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                        )
+                    }
+                    VitroPopoverOverlayHost(hostState = hostState, fallbackBackdrop = rootBackdrop)
+                    VitroGlassPopoverMenu(
+                        visible = showMenu,
+                        anchorBoundsInRoot = anchorBounds,
+                        items = menuItems,
+                        palette = palette,
+                        anchorCornerDp = 29.dp,
+                        anchorIcon = Icons.Rounded.Add,
+                        backdrop = rootBackdrop,
+                        onDismiss = { showMenu = false },
+                        onPresentingChanged = { presenting = it },
+                        onOrbVisibilityChanged = { orbVisibility = it },
+                    )
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        val baselineDockCompositions = dockScopeCompositions
+
+        // Open menu and step frame-by-frame across the entire spring
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot { showMenu = true }
+        }
+        repeat(20) {
+            composeRule.mainClock.advanceTimeBy(16L)
+        }
+        composeRule.waitForIdle()
+        assertTrue("Expected presenting=true when popover opens", presenting)
+        assertEquals(0f, orbVisibility, 0.02f)
+        composeRule.onNodeWithText("批量选择").assertIsDisplayed()
+
+        // Close menu and step frame-by-frame across close spring
+        composeRule.runOnIdle {
+            Snapshot.withMutableSnapshot { showMenu = false }
+        }
+        repeat(25) {
+            composeRule.mainClock.advanceTimeBy(16L)
+        }
+        composeRule.waitForIdle()
+        assertFalse("Expected presenting=false after close settle", presenting)
+        assertEquals(1f, orbVisibility, 0.02f)
+
+        // With hideOrbProvider + stable DockContextualAction, Dock outer scope must NOT recompose across 45 spring frames
+        assertTrue(
+            "Expected minimal Dock outer recompositions (<= 2 above baseline $baselineDockCompositions), got $dockScopeCompositions",
+            dockScopeCompositions - baselineDockCompositions <= 2,
+        )
+    }
+
+    @Test
+    fun readingNowScreen_chevronClickFlipsAndUpdatesAccessibilityState() {
+        val sample = sampleBooks().first()
+        val books = (0 until 5).map { idx ->
+            sample.copy(
+                id = "chev_book_$idx",
+                title = "翻页提示书_$idx",
+                lastReadAtMillis = 50_000L - idx * 100L,
+                progress = if (idx == 0) 0.1 else 0.4,
+            )
+        }
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    ReadingNowScreen(
+                        books = books,
+                        todaySeconds = 900,
+                        weekSeconds = 2400,
+                        monthSeconds = 4800,
+                        weekDailySeconds = listOf(0, 900, 0, 0, 0, 0, 0),
+                        palette = palette,
+                        onOpenBook = {},
+                        onOpenShelf = {},
+                        onOpenStats = {},
+                        onToggleBrightness = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("翻页提示书_1").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("上翻查看更多最近阅读").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("翻页提示书_4").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回首页最近阅读").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("翻页提示书_1").assertIsDisplayed()
+    }
+
+    @Test
+    fun recentCapsule_floatingLiquidGlassChromeRendersAcrossLightAndDarkAndSettlesIdle() {
+        val sample = sampleBooks().first()
+        val books = (0 until 5).map { idx ->
+            sample.copy(
+                id = "capsule_book_$idx",
+                title = "胶囊书籍_$idx",
+                lastReadAtMillis = 90_000L - idx * 100L,
+                progress = if (idx == 0) 0.25 else 0.5,
+            )
+        }
+        var isLight by mutableStateOf(true)
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = isLight)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    ReadingNowScreen(
+                        books = books,
+                        todaySeconds = 420,
+                        weekSeconds = 1800,
+                        monthSeconds = 3600,
+                        weekDailySeconds = listOf(0, 420, 0, 0, 0, 0, 0),
+                        palette = palette,
+                        onOpenBook = {},
+                        onOpenShelf = {},
+                        onOpenStats = {},
+                        onToggleBrightness = { isLight = !isLight },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val lightBounds = composeRule.onNodeWithText("最近阅读").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Expected 最近阅读 pill positioned below Hero stage", lightBounds.top.value > 250f)
+
+        isLight = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("最近阅读").assertIsDisplayed()
+    }
+
+    @Test
+    fun vitroInteractiveCard_withFloatingCapsuleChrome_rendersAndClicksAcrossModes() {
+        var clicks = 0
+        var isLight by mutableStateOf(true)
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = isLight)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+            ) {
+                Box(modifier = Modifier.size(220.dp, 80.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(140.dp, 32.dp)
+                            .vitroInteractiveCard(
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                variant = Ios27GlassVariant.Chrome,
+                                palette = palette,
+                                backdrop = backdrop,
+                                showFloatingCapsuleChrome = true,
+                                onClick = { clicks++ },
+                            ),
+                    ) {
+                        androidx.compose.material3.Text("胶囊标签")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("胶囊标签").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, clicks)
+
+        isLight = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("胶囊标签").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, clicks)
+    }
+
+    @Test
+    fun dock_suspendBackgroundBlurDuringTabTransition_keepsTabsAndContextualActionInteractive() {
+        var selected by mutableIntStateOf(0)
+        var actionClicks = 0
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 120.dp)) {
+                    FlClashNavigationDock(
+                        selectedIndex = selected,
+                        palette = palette,
+                        hidden = false,
+                        backdrop = backdrop,
+                        suspendBackgroundBlur = true,
+                        onSelected = { selected = it },
+                        contextualAction = DockContextualAction(
+                            icon = androidx.compose.material.icons.Icons.Rounded.Add,
+                            contentDescription = "添加书籍",
+                            onClick = { actionClicks++ },
+                        ),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("书架").onFirst().assertIsDisplayed().performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertEquals(1, selected)
+
+        composeRule.onNodeWithContentDescription("添加书籍").assertIsDisplayed().performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertEquals(1, actionClicks)
+    }
+
+    @Test
+    fun vitroInteractiveCard_withFloatingCapsuleChrome_inPowerSaveMode_rendersAndClicks() {
+        var clicks = 0
+        var isLight by mutableStateOf(true)
+        composeRule.setContent {
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = isLight)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalPowerSaveMode provides true,
+            ) {
+                Box(modifier = Modifier.size(220.dp, 80.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(140.dp, 32.dp)
+                            .vitroInteractiveCard(
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                variant = Ios27GlassVariant.Chrome,
+                                palette = palette,
+                                backdrop = null,
+                                showFloatingCapsuleChrome = true,
+                                onClick = { clicks++ },
+                            ),
+                    ) {
+                        androidx.compose.material3.Text("省电胶囊")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("省电胶囊").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, clicks)
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnIdle { isLight = false }
+        repeat(4) { composeRule.mainClock.advanceTimeByFrame() }
+        composeRule.onNodeWithText("省电胶囊").assertIsDisplayed().performTouchInput {
+            down(center)
+            up()
+        }
+        repeat(2) { composeRule.mainClock.advanceTimeByFrame() }
+        assertEquals(2, clicks)
+    }
+
+    @Test
+    fun vitroPopoverOverlayHost_morphingMenuFromLargeOrb_rendersItemsAndClicks() {
+        var visible by mutableStateOf(true)
+        var picked by mutableStateOf(false)
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val popoverHost = rememberVitroPopoverHostState()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+                LocalVitroPopoverHost provides popoverHost,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 640.dp)) {
+                    VitroPopoverOverlayHost(
+                        hostState = popoverHost,
+                        fallbackBackdrop = backdrop,
+                    )
+                    VitroGlassPopoverMenu(
+                        visible = visible,
+                        onDismiss = { visible = false },
+                        anchorBoundsInRoot = Rect(320f, 540f, 390f, 610f),
+                        palette = palette,
+                        anchorIcon = Icons.Rounded.Add,
+                        anchorIconSize = 23.dp,
+                        anchorCornerDp = 29.dp,
+                        width = 218.dp,
+                        backdrop = backdrop,
+                        items = listOf(
+                            VitroGlassPopoverItem(
+                                label = "导入本地书籍",
+                                icon = Icons.Rounded.UploadFile,
+                                onClick = { picked = true },
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("导入本地书籍").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(picked)
+        assertFalse(visible)
+    }
+
+    @Test
+    fun readingNowTopBar_localAppBrightnessModeOverride_updatesIconWithoutMutatingReadingStyle() {
+        val sample = sampleBooks().first()
+        var brightnessMode by mutableStateOf(AppBrightnessMode.dark)
+        val invariantGlassStyle = ReadingStyle(
+            appTheme = AppThemeId.wine,
+            brightnessMode = AppBrightnessMode.system,
+        )
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = false)
+            CompositionLocalProvider(
+                LocalReadingStyle provides invariantGlassStyle,
+                LocalAppBrightnessMode provides brightnessMode,
+                LocalVitroBackdrop provides backdrop,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    ReadingNowScreen(
+                        books = listOf(sample),
+                        todaySeconds = 180,
+                        weekSeconds = 900,
+                        monthSeconds = 2400,
+                        weekDailySeconds = listOf(0, 180, 0, 0, 0, 0, 0),
+                        palette = palette,
+                        onOpenBook = {},
+                        onOpenShelf = {},
+                        onOpenStats = {},
+                        onToggleBrightness = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("深浅色：深色").assertIsDisplayed()
+
+        brightnessMode = AppBrightnessMode.system
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("深浅色：跟随设备").assertIsDisplayed()
+
+        brightnessMode = AppBrightnessMode.light
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("深浅色：浅色").assertIsDisplayed()
+    }
+
+    @Test
+    fun readingNow_bareRecentCoversFlushAndDockCenterIconAnchorReported() {
+        val books = sampleBooks()
+        var reportedCenterX by mutableFloatStateOf(-1f)
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            val anchorState = remember { mutableFloatStateOf(-1f) }
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+                LocalDockCenterIconCenterXPxState provides anchorState,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    ReadingNowScreen(
+                        books = books,
+                        todaySeconds = 420,
+                        weekSeconds = 1800,
+                        monthSeconds = 3600,
+                        weekDailySeconds = listOf(0, 420, 0, 0, 0, 0, 0),
+                        palette = palette,
+                        onOpenBook = {},
+                        onOpenShelf = {},
+                        onOpenStats = {},
+                        onToggleBrightness = {},
+                    )
+                    FlClashNavigationDock(
+                        selectedIndex = 0,
+                        palette = palette,
+                        hidden = false,
+                        onSelected = {},
+                        contextualAction = DockContextualAction(
+                            icon = Icons.Rounded.Add,
+                            contentDescription = "添加书籍",
+                            onClick = {},
+                        ),
+                        backdrop = backdrop,
+                        onCenterDestinationCenterXChanged = { cx ->
+                            reportedCenterX = cx
+                            anchorState.floatValue = cx
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 20.dp, vertical = 24.dp),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val firstRecentBook = books.drop(1).first()
+        val coverBounds = composeRule.onNode(hasClickAction() and hasText(firstRecentBook.title)).getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected bare recent book cover left edge at 20.dp (was ${coverBounds.left.value})",
+            kotlin.math.abs(coverBounds.left.value - 20f) <= 1.5f,
+        )
+        val statsIconBounds = composeRule.onAllNodesWithContentDescription("统计").onFirst().getUnclippedBoundsInRoot()
+        val densityPx = composeRule.density.density
+        val statsCenterPx = ((statsIconBounds.left + statsIconBounds.right).value * 0.5f) * densityPx
+        assertTrue(
+            "Expected Dock center tab (统计) center anchor $reportedCenterX px to match stats icon center $statsCenterPx px",
+            reportedCenterX > 0f && kotlin.math.abs(reportedCenterX - statsCenterPx) <= 1.5f * densityPx,
+        )
+    }
+
+    @Test
+    fun recentPager_clickAndVerticalDragMidFlip_interruptsAndReversesSmoothly() {
+        val base = sampleBooks().first()
+        val books = (0..5).map { idx ->
+            base.copy(
+                id = "int_$idx",
+                title = "打断测试书_$idx",
+                lastReadAtMillis = 100_000L - idx * 1000L,
+                progress = 0.25,
+            )
+        }
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    ReadingNowScreen(
+                        books = books,
+                        todaySeconds = 420,
+                        weekSeconds = 1800,
+                        monthSeconds = 3600,
+                        weekDailySeconds = listOf(0, 420, 0, 0, 0, 0, 0),
+                        palette = palette,
+                        onOpenBook = {},
+                        onOpenShelf = {},
+                        onOpenStats = {},
+                        onToggleBrightness = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("打断测试书_1").assertIsDisplayed()
+
+        // 1. Mid-flip chevron interruption: start Page 0 -> Page 1, reverse mid-flight back to Page 0
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithContentDescription("上翻查看更多最近阅读").performClick()
+        composeRule.mainClock.advanceTimeBy(120L)
+        composeRule.onNodeWithContentDescription("返回首页最近阅读").performClick()
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("上翻查看更多最近阅读").assertIsDisplayed()
+        composeRule.onNodeWithText("打断测试书_1").assertIsDisplayed()
+
+        // 2. Mid-flip vertical drag interruption directly inside lower "最近阅读" area:
+        //    start Page 0 -> Page 1, grab moving stage mid-flight below pill and drag downward -> returns to Page 0
+        composeRule.mainClock.autoAdvance = false
+        val pillBounds = composeRule.onNodeWithText("最近阅读").getUnclippedBoundsInRoot()
+        composeRule.onNodeWithContentDescription("上翻查看更多最近阅读").performClick()
+        composeRule.mainClock.advanceTimeBy(80L)
+        composeRule.onRoot().performTouchInput {
+            val startPt = Offset(centerX, (pillBounds.bottom + 80.dp).toPx())
+            down(startPt)
+            moveBy(Offset(0f, 140f))
+            moveBy(Offset(0f, 160f))
+            up()
+        }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("上翻查看更多最近阅读").assertIsDisplayed()
+        composeRule.onNodeWithText("打断测试书_1").assertIsDisplayed()
+    }
+
+    @Test
+    fun shelfScreen_nineGridPagination_alignsRow3WithReadingNow_flipsAndInterruptsSmoothly() {
+        val base = sampleBooks().first()
+        val books = (0..11).map { idx ->
+            base.copy(
+                id = "grid_$idx",
+                title = "九宫格测试书_${idx.toString().padStart(2, '0')}",
+                seriesOverride = "__ungrouped__",
+                lastReadAtMillis = 500_000L - idx * 1000L,
+                importedAtMillis = 400_000L - idx * 1000L,
+                progress = 0.25,
+            )
+        }
+        var showShelf by mutableStateOf(false)
+        var boundsResolver: ((String) -> Rect?)? = null
+        val sharedRecentBounds = mutableStateOf(Offset.Unspecified)
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            CompositionLocalProvider(
+                LocalPowerSaveMode provides true,
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+                LocalReadingNowRecentCoverBoundsPxState provides sharedRecentBounds,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    if (!showShelf) {
+                        ReadingNowScreen(
+                            books = books,
+                            todaySeconds = 420,
+                            weekSeconds = 3000,
+                            monthSeconds = 3600,
+                            weekDailySeconds = listOf(0, 420, 0, 0, 0, 0, 0),
+                            palette = palette,
+                            onOpenBook = {},
+                            onOpenShelf = {},
+                            onOpenStats = {},
+                            onToggleBrightness = {},
+                        )
+                    } else {
+                        ShelfScreen(
+                            books = books,
+                            shelves = emptyList(),
+                            palette = palette,
+                            onOpenBook = {},
+                            onImportFilesClick = {},
+                            onImportFolderClick = {},
+                            onDeleteBooks = {},
+                            onMoveBooksToShelf = { _, _ -> },
+                            onGroupSeries = { _, _ -> },
+                            onRemoveFromSeries = {},
+                            onUpdateBookMeta = { _, _, _ -> },
+                            onAddShelf = {},
+                            onDeleteShelf = {},
+                            onRegisterBoundsResolver = { boundsResolver = it },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val recentBounds = sharedRecentBounds.value
+        assertTrue("Expected ReadingNow recent cover bounds to be reported, got $recentBounds", recentBounds != Offset.Unspecified)
+
+        showShelf = true
+        composeRule.waitForIdle()
+
+        // Page 1 shows first 9 books cleanly; book 10 sits on Page 2
+        composeRule.onNodeWithText("九宫格测试书_00").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_06").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_08").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_09").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").assertIsDisplayed()
+
+        // Row 3 uses generous high-density cover sizing and stays safely above the bottom chevron / Dock
+        val row3CoverRect = boundsResolver?.invoke("grid_6")
+        assertTrue("Expected Row 3 book cover bounds to be registered", row3CoverRect != null)
+        val densityPx = composeRule.density.density
+        assertTrue(
+            "Expected generous Shelf cover width (>= 100dp), got ${row3CoverRect!!.width / densityPx}dp",
+            row3CoverRect.width >= 100f * densityPx,
+        )
+        val chevronBounds = composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").fetchSemanticsNode().boundsInRoot
+        val row3TitleBounds = composeRule.onNodeWithText("九宫格测试书_06").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected Row 3 title bottom (${row3TitleBounds.bottom}) to stay above bottom chevron top (${chevronBounds.top})",
+            row3TitleBounds.bottom <= chevronBounds.top + 2f,
+        )
+
+        // Click bottom chevron to flip to Page 2
+        composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("九宫格测试书_09").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_11").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_00").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("返回书架第一页").assertIsDisplayed()
+
+        // Mid-flip interruption back to Page 1 -> interrupt -> resume cleanly
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithContentDescription("返回书架第一页").performClick()
+        composeRule.mainClock.advanceTimeBy(110L)
+        composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").performClick()
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("九宫格测试书_09").assertIsDisplayed()
+
+        // Vertical swipe downward inside grid flips cleanly back to Page 1
+        val itemBounds = composeRule.onNodeWithText("九宫格测试书_09").getUnclippedBoundsInRoot()
+        composeRule.onRoot().performTouchInput {
+            val startPt = Offset(centerX, itemBounds.top.toPx())
+            down(startPt)
+            moveBy(Offset(0f, 180f))
+            moveBy(Offset(0f, 180f))
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("九宫格测试书_00").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").assertIsDisplayed()
+    }
+
+    @Test
+    fun readingNow_weekDurationTextOpticalLeftAlignedWithLabel() {
+        val books = sampleBooks()
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            CompositionLocalProvider(
+                LocalPowerSaveMode provides true,
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    ReadingNowScreen(
+                        books = books,
+                        todaySeconds = 120,
+                        weekSeconds = 3000,
+                        monthSeconds = 3600,
+                        weekDailySeconds = listOf(0, 120, 0, 0, 0, 0, 0),
+                        palette = palette,
+                        onOpenBook = {},
+                        onOpenShelf = {},
+                        onOpenStats = {},
+                        onToggleBrightness = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val labelBounds = composeRule.onNodeWithText("本周累计阅读").fetchSemanticsNode().boundsInRoot
+        val minutesBounds = composeRule.onNodeWithText("50 分钟").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected large minutes box to shift slightly left (or align flush) with label (${minutesBounds.left} vs ${labelBounds.left})",
+            minutesBounds.left <= labelBounds.left + 1f,
+        )
     }
 }

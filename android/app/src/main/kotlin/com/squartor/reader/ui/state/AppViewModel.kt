@@ -10,20 +10,29 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.CloudSyncSettings
 import com.squartor.reader.model.DEFAULT_SHELF_NAME
 import com.squartor.reader.model.ImportedFont
+import com.squartor.reader.model.ReaderChapter
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StorageStats
+import com.squartor.reader.model.computeWeightedReadingProgress
+import com.squartor.reader.ui.glass.CoverAssetCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -75,6 +84,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
+
+    private val _startupPrewarmReady = MutableStateFlow(false)
+    val startupPrewarmReady: StateFlow<Boolean> = _startupPrewarmReady.asStateFlow()
 
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
@@ -131,27 +143,90 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun loadInitialState() {
         viewModelScope.launch(Dispatchers.IO) {
             _loading.value = true
+            var initialBooks: List<BookEntry> = emptyList()
             try {
-                val loadedStyle = repository.loadStyle()
-                val loadedFonts = repository.loadFonts()
-                val loadedShelves = repository.loadShelves()
-                val loadedStats = repository.loadReadingStats()
-                val loadedCloud = repository.loadCloudSyncSettings()
-                val loadedBooks = deduplicateBooks(repository.loadBooks())
+                coroutineScope {
+                    val prefsSnapshot = repository.prefsSnapshot()
+                    val styleDef = async { repository.loadStyle(prefsSnapshot) }
+                    val fontsDef = async { repository.loadFonts(prefsSnapshot) }
+                    val shelvesDef = async { repository.loadShelves(prefsSnapshot) }
+                    val statsDef = async { repository.loadReadingStats(prefsSnapshot) }
+                    val cloudDef = async { repository.loadCloudSyncSettings(prefsSnapshot) }
+                    val booksDef = async { deduplicateBooks(repository.loadBooksFast(prefsSnapshot)) }
 
-                _style.value = loadedStyle
-                _fonts.value = loadedFonts
-                _shelves.value = loadedShelves
-                _readingStats.value = loadedStats
-                _dailyReadingTotals.value = computeDailyTotals(loadedStats)
-                _cloudSyncSettings.value = loadedCloud
-                _books.value = loadedBooks
-                _storageStats.value = repository.calculateStorageStats()
-                _errorMessage.value = null
+                    val loadedStyle = styleDef.await()
+                    val loadedFonts = fontsDef.await()
+                    val loadedShelves = shelvesDef.await()
+                    val loadedStats = statsDef.await()
+                    val loadedCloud = cloudDef.await()
+                    val loadedBooks = booksDef.await()
+                    initialBooks = loadedBooks
+
+                    _style.value = loadedStyle
+                    _fonts.value = loadedFonts
+                    _shelves.value = loadedShelves
+                    _readingStats.value = loadedStats
+                    _dailyReadingTotals.value = computeDailyTotals(loadedStats)
+                    _cloudSyncSettings.value = loadedCloud
+                    _books.value = loadedBooks
+                    _errorMessage.value = null
+                }
             } catch (t: Throwable) {
                 _errorMessage.value = "加载数据失败：${t.message ?: "未知错误"}"
             } finally {
                 _loading.value = false
+            }
+            val heroTarget = selectHeroBook(initialBooks)
+            val recentCovers = sortRecentBooks(initialBooks)
+                .asSequence()
+                .filter { !it.coverPath.isNullOrBlank() && it.id != heroTarget?.id }
+                .take(23)
+                .toList()
+            val visibleRecentTargets = recentCovers.take(6)
+            val waterfallTargets = buildList {
+                if (heroTarget != null && !heroTarget.coverPath.isNullOrBlank()) {
+                    add(heroTarget)
+                }
+                addAll(recentCovers.take(15))
+            }
+            if (waterfallTargets.isEmpty()) {
+                _startupPrewarmReady.value = true
+            } else {
+                withTimeoutOrNull(900L) {
+                    runCatching {
+                        CoverAssetCache.preloadStartupStage1(
+                            heroBook = heroTarget,
+                            visibleRecentBooks = visibleRecentTargets,
+                            waterfallBooks = waterfallTargets,
+                        )
+                    }
+                }
+                _startupPrewarmReady.value = true
+                val remainingExtended = recentCovers.take(23)
+                if (remainingExtended.isNotEmpty()) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            CoverAssetCache.preloadBooks(
+                                books = remainingExtended,
+                                includeExtendedAssets = true,
+                                coalesceBatchUpdates = true,
+                                isHomeRelevant = true,
+                            )
+                        }
+                    }
+                }
+            }
+            if (initialBooks.isNotEmpty()) {
+                val repaired = runCatching {
+                    deduplicateBooks(repository.repairBookPathsIfNeeded(initialBooks))
+                }.getOrNull()
+                if (repaired != null && repaired != initialBooks && _books.value == initialBooks) {
+                    _books.value = repaired
+                }
+            }
+            val storage = runCatching { repository.calculateStorageStats() }.getOrNull()
+            if (storage != null) {
+                _storageStats.value = storage
             }
         }
     }
@@ -323,6 +398,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 chapterIndex = safeChapterIndex,
                 page = safePage,
                 pageCount = safePageCount,
+                chapters = latest.chapters,
             )
         }
 
@@ -544,6 +620,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         importFiles(collected)
     }
 
+    fun notifyPreparingImport(detail: String = "正在读取文件…") {
+        importClearJob?.cancel()
+        importSessionSeq.incrementAndGet()
+        _importJustCompleted.value = false
+        _importInProgress.value = true
+        _importProgress.value = 0.04f
+        _importActivity.value = ImportActivity(
+            title = "正在导入",
+            detail = detail,
+            active = true,
+            failed = false,
+            current = 0,
+            total = 0,
+            smoothProgress = 0.04f,
+        )
+    }
+
+    fun cancelPreparingImport() {
+        if (importJob?.isActive == true) return
+        importClearJob?.cancel()
+        _importInProgress.value = false
+        _importJustCompleted.value = false
+        _importProgress.value = 0f
+        _importActivity.value = null
+    }
+
     fun importFiles(paths: List<String>) {
         val validFiles = paths
             .map { File(it) }
@@ -552,6 +654,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 file.exists() && file.isFile && (lower.endsWith(".epub") || lower.endsWith(".txt"))
             }
         if (validFiles.isEmpty()) {
+            cancelPreparingImport()
             if (paths.isNotEmpty()) {
                 _errorMessage.value = "未找到可导入的 EPUB 或 TXT 书籍文件"
             }
@@ -578,84 +681,82 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         importJob = viewModelScope.launch(Dispatchers.IO) {
             previousImportJob?.join()
             if (importSessionSeq.get() != sessionToken) return@launch
-            var importedCount = 0
-            try {
-                for ((idx, file) in validFiles.withIndex()) {
-                    val step = idx + 1
-                    val sliceStart = 0.05f + (idx.toFloat() / total.toFloat()) * 0.90f
-                    val sliceEnd = 0.05f + (step.toFloat() / total.toFloat()) * 0.90f
-                    val sliceSpan = (sliceEnd - sliceStart).coerceAtLeast(0.01f)
-                    val parseStartProgress = (sliceStart + sliceSpan * 0.10f).coerceIn(0.05f, 0.95f)
-                    val parseCeiling = (sliceStart + sliceSpan * 0.86f).coerceIn(parseStartProgress, 0.96f)
-
-                    if (parseStartProgress > _importProgress.value) {
-                        _importProgress.value = parseStartProgress
+            val importedCount = AtomicInteger(0)
+            val completedFiles = AtomicInteger(0)
+            val batchExpectedMs = (420.0 + total * 240.0).coerceIn(480.0, 4200.0)
+            val batchStartNs = System.nanoTime()
+            val progressTickerJob = launch(Dispatchers.Default) {
+                while (isActive && importSessionSeq.get() == sessionToken) {
+                    delay(45L)
+                    val done = completedFiles.get()
+                    val floor = 0.06f + (done.toFloat() / total.toFloat()) * 0.86f
+                    val nextCap = (0.06f + ((done + 1).coerceAtMost(total).toFloat() / total.toFloat()) * 0.86f)
+                        .coerceAtMost(0.94f)
+                    val elapsedMs = (System.nanoTime() - batchStartNs) / 1_000_000.0
+                    val curve = (1.0 - exp(-elapsedMs / batchExpectedMs)).toFloat().coerceIn(0f, 0.96f)
+                    val smoothTarget = (floor + (nextCap - floor) * curve).coerceIn(0.06f, 0.94f)
+                    if (smoothTarget > _importProgress.value) {
+                        _importProgress.value = smoothTarget
+                        _importActivity.value = _importActivity.value?.copy(smoothProgress = smoothTarget)
                     }
-                    _importActivity.value = ImportActivity(
-                        title = "正在导入 ($step/$total)",
-                        detail = file.name,
-                        active = true,
-                        failed = false,
-                        current = idx,
-                        total = total,
-                        smoothProgress = _importProgress.value,
-                    )
-
-                    val expectedDurationMs = (320.0 + (file.length().coerceAtLeast(0L) / 3500.0)).coerceIn(320.0, 3200.0)
-                    val startNs = System.nanoTime()
-                    val tickerJob = launch(Dispatchers.Default) {
-                        while (isActive && importSessionSeq.get() == sessionToken) {
-                            delay(45L)
-                            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
-                            val curve = (1.0 - exp(-elapsedMs / expectedDurationMs)).toFloat().coerceIn(0f, 0.98f)
-                            val nextProgress = (parseStartProgress + (parseCeiling - parseStartProgress) * curve)
-                                .coerceIn(0.05f, 0.96f)
-                            if (nextProgress > _importProgress.value) {
-                                _importProgress.value = nextProgress
-                                _importActivity.value = _importActivity.value?.copy(smoothProgress = nextProgress)
+                }
+            }
+            try {
+                val gate = Semaphore(3)
+                coroutineScope {
+                    validFiles.map { file ->
+                        async(Dispatchers.IO) {
+                            gate.withPermit {
+                                val importedBook = try {
+                                    repository.importBookFile(file)
+                                } finally {
+                                    if (file.absolutePath.contains("${File.separator}picked_books${File.separator}")) {
+                                        try {
+                                            file.delete()
+                                        } catch (_: Throwable) {
+                                        }
+                                    }
+                                }
+                                if (importedBook != null && storeImportedBook(importedBook, persistImmediately = false)) {
+                                    importedCount.incrementAndGet()
+                                }
+                                val done = completedFiles.incrementAndGet()
+                                val progress = (0.08f + (done.toFloat() / total.toFloat()) * 0.88f).coerceIn(0.08f, 0.96f)
+                                if (progress > _importProgress.value) {
+                                    _importProgress.value = progress
+                                }
+                                _importActivity.value = ImportActivity(
+                                    title = "正在导入 ($done/$total)",
+                                    detail = file.name,
+                                    active = true,
+                                    failed = false,
+                                    current = done,
+                                    total = total,
+                                    smoothProgress = maxOf(progress, _importProgress.value),
+                                )
                             }
                         }
+                    }.awaitAll()
+                }
+                progressTickerJob.cancel()
+                val finalAdded = importedCount.get()
+                if (finalAdded > 0) {
+                    val snapshotToSave = synchronized(patchLock) {
+                        consumePendingPatchesLocked(_books.value)
                     }
-
-                    val importedBook = try {
-                        repository.importBookFile(file)
-                    } finally {
-                        tickerJob.cancel()
-                    }
-
-                    val storeProgress = (sliceStart + sliceSpan * 0.92f).coerceIn(0.05f, 0.97f)
-                    if (storeProgress > _importProgress.value) {
-                        _importProgress.value = storeProgress
-                    }
-                    if (importedBook != null) {
-                        val added = storeImportedBook(importedBook)
-                        if (added) {
-                            importedCount += 1
-                        }
-                    }
-
-                    val fileDoneProgress = sliceEnd.coerceIn(0.05f, 0.98f)
-                    if (fileDoneProgress > _importProgress.value) {
-                        _importProgress.value = fileDoneProgress
-                    }
-                    _importActivity.value = ImportActivity(
-                        title = "正在导入 ($step/$total)",
-                        detail = file.name,
-                        active = true,
-                        failed = false,
-                        current = step,
-                        total = total,
-                        smoothProgress = _importProgress.value,
-                    )
+                    booksSaveJob?.cancel()
+                    pendingBooksToSave = null
+                    repository.saveBooks(snapshotToSave)
                 }
                 _storageStats.value = repository.calculateStorageStats()
-                val detailMsg = if (importedCount == 0) {
+                val detailMsg = if (finalAdded == 0) {
                     "所选书籍已存在"
                 } else {
-                    "已导入 $importedCount 本书"
+                    "已导入 $finalAdded 本书"
                 }
                 finishImportBanner(detailMsg, failed = false, total = total, sessionToken = sessionToken)
             } catch (t: Throwable) {
+                progressTickerJob.cancel()
                 finishImportBanner("导入失败", failed = true, total = total, sessionToken = sessionToken)
                 _errorMessage.value = "导入书籍失败：${t.message ?: "未知错误"}"
             }
@@ -1037,7 +1138,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun todayKey(): String = formatDateKey(LocalDate.now())
 
-    private fun storeImportedBook(book: BookEntry): Boolean {
+    private fun storeImportedBook(
+        book: BookEntry,
+        persistImmediately: Boolean = true,
+    ): Boolean {
         val nextBooks = synchronized(patchLock) {
             val currentBooks = consumePendingPatchesLocked(_books.value)
             val newKey = BookRepository.duplicateKey(book)
@@ -1052,9 +1156,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             repository.deleteBookFiles(book)
             return false
         }
-        booksSaveJob?.cancel()
-        pendingBooksToSave = null
-        repository.saveBooks(nextBooks)
+        if (persistImmediately) {
+            booksSaveJob?.cancel()
+            pendingBooksToSave = null
+            repository.saveBooks(nextBooks)
+        }
         return true
     }
 
@@ -1253,17 +1359,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             chapterIndex: Int,
             page: Int,
             pageCount: Int,
+            chapters: List<ReaderChapter> = emptyList(),
         ): Double {
-            if (chapterCount <= 0) return 0.0
-            val safeChapter = chapterIndex.coerceIn(0, chapterCount - 1)
-            val safePageCount = pageCount.coerceAtLeast(1)
-            val safePage = page.coerceIn(0, safePageCount - 1)
-            val isLastChapter = safeChapter == chapterCount - 1
-            if (safePageCount <= 1) {
-                return if (isLastChapter) 1.0 else safeChapter.toDouble() / chapterCount.toDouble()
-            }
-            val pageProgress = safePage.toDouble() / (safePageCount - 1).toDouble()
-            return ((safeChapter.toDouble() + pageProgress) / chapterCount.toDouble()).coerceIn(0.0, 1.0)
+            return computeWeightedReadingProgress(
+                chapters = chapters,
+                chapterCountFallback = chapterCount,
+                chapterIndex = chapterIndex,
+                page = page,
+                pageCount = pageCount,
+            )
         }
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -78,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -127,7 +129,6 @@ import com.squartor.reader.model.AppBrightnessMode
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.AppThemeId
 import com.squartor.reader.model.CloudSyncSettings
-import com.squartor.reader.model.GlassClarityMode
 import com.squartor.reader.model.ImportedFont
 import com.squartor.reader.model.ReaderBackgroundId
 import com.squartor.reader.model.ReaderPalette
@@ -143,6 +144,7 @@ import com.squartor.reader.ui.glass.LocalAmbientGlowColors
 import com.squartor.reader.ui.glass.LocalAmbientGlowColorsState
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.LocalRootHandlesBottomAmbient
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.ios27ElevatedDockSurface
 import com.squartor.reader.ui.glass.ios27LiftedInnerPillSurface
@@ -268,13 +270,20 @@ fun SettingsScreen(
     onSyncDownload: () -> Unit,
     onClearCache: () -> Unit,
     onSubPageActiveChanged: (Boolean) -> Unit = {},
+    onVisualStateChanged: () -> Unit = {},
+    onTransitionRunningChanged: (Boolean) -> Unit = {},
     isSyncing: Boolean = false,
     syncFeedbackMessage: String? = null,
     onDismissSyncFeedback: () -> Unit = {},
     sharedBackdrop: GlassBackdrop? = null,
     requireDockBackdrop: Boolean = false,
     isVisible: Boolean = true,
+    isVisibleState: State<Boolean>? = null,
 ) {
+    val latestIsVisibleParam = rememberUpdatedState(isVisible)
+    val resolvedIsVisibleState = remember(isVisibleState) {
+        isVisibleState ?: latestIsVisibleParam
+    }
     var activeSubPage by rememberSaveable { mutableStateOf<SettingsSubPage?>(null) }
     val catalogListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -292,12 +301,14 @@ fun SettingsScreen(
         isEdgeDragging = false
         skipNextPopTransition = false
         activeSubPage = null
+        onVisualStateChanged()
     }
 
     LaunchedEffect(activeSubPage != null) {
         onSubPageActiveChanged(activeSubPage != null)
     }
 
+    var settingsSubPageEffectInitialized by remember { mutableStateOf(false) }
     LaunchedEffect(activeSubPage) {
         if (activeSubPage != null) {
             edgeSettleJob?.cancel()
@@ -307,6 +318,11 @@ fun SettingsScreen(
         } else if (skipNextPopTransition) {
             skipNextPopTransition = false
         }
+        if (!settingsSubPageEffectInitialized) {
+            settingsSubPageEffectInitialized = true
+            return@LaunchedEffect
+        }
+        onVisualStateChanged()
     }
 
     LaunchedEffect(syncFeedbackMessage) {
@@ -484,15 +500,37 @@ fun SettingsScreen(
                 )
             }
 
-            AnimatedContent(
+            val subPageTransition = updateTransition(
                 targetState = activeSubPage,
+                label = "settingsSubPageSlide",
+            )
+            val isSubPageTransitionRunning by remember {
+                derivedStateOf {
+                    subPageTransition.currentState != subPageTransition.targetState ||
+                        subPageTransition.isRunning ||
+                        isEdgeDragging ||
+                        edgeOffsetPx > 0.5f
+                }
+            }
+            var prevSubPageTransitionRunning by remember { mutableStateOf(isSubPageTransitionRunning) }
+            LaunchedEffect(isSubPageTransitionRunning) {
+                onTransitionRunningChanged(isSubPageTransitionRunning)
+                val finishedNow = prevSubPageTransitionRunning && !isSubPageTransitionRunning
+                prevSubPageTransitionRunning = isSubPageTransitionRunning
+                if (finishedNow) {
+                    onVisualStateChanged()
+                }
+            }
+            subPageTransition.AnimatedContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         translationX = if (activeSubPage != null) edgeOffsetPx else 0f
                     },
                 transitionSpec = {
-                    if (targetState == null && skipNextPopTransition) {
+                    if ((targetState == null && skipNextPopTransition) ||
+                        (!resolvedIsVisibleState.value && targetState == null)
+                    ) {
                         EnterTransition.None togetherWith ExitTransition.None
                     } else if (targetState != null) {
                         slideInHorizontally(
@@ -528,7 +566,6 @@ fun SettingsScreen(
                         )
                     }
                 },
-                label = "settingsSubPageSlide",
             ) { subPage ->
                 when (subPage) {
                     null -> {
@@ -543,6 +580,7 @@ fun SettingsScreen(
                             sharedBackdrop = sharedBackdrop,
                             requireDockBackdrop = requireDockBackdrop,
                             isVisible = isVisible,
+                            isVisibleState = isVisibleState,
                             onOpenSubPage = { next ->
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 activeSubPage = next
@@ -624,8 +662,13 @@ private fun MainSettingsCatalog(
     sharedBackdrop: GlassBackdrop? = null,
     requireDockBackdrop: Boolean = false,
     isVisible: Boolean = true,
+    isVisibleState: State<Boolean>? = null,
     onOpenSubPage: (SettingsSubPage) -> Unit,
 ) {
+    val latestIsVisibleParam = rememberUpdatedState(isVisible)
+    val resolvedIsVisibleState = remember(isVisibleState) {
+        isVisibleState ?: latestIsVisibleParam
+    }
     val activeReaderFontLabel = when {
         style.fontName == BUILTIN_VF_FONT_NAME || style.fontPath == BUILTIN_VF_FONT_PATH -> "SQuartor VF"
         !style.fontName.isNullOrBlank() -> style.fontName
@@ -673,18 +716,21 @@ private fun MainSettingsCatalog(
         label = "rootLargeTitleAlpha",
     )
     val effectiveBackdrop = if (powerSave) null else vitroBackdrop
+    val rootHandlesBottomAmbient = LocalRootHandlesBottomAmbient.current
+    val needSettingsBackdrop = if (rootHandlesBottomAmbient) isScrolled else (resolvedIsVisibleState.value || sharedBackdrop != null)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Wrap background + LazyColumn in IsolatedAmbientGlassContainer so Dock refracts scrolled rows
-        // cleanly without the bottom corner ambient glow staining inside the Dock capsule.
+        // Wrap background + LazyColumn in IsolatedAmbientGlassContainer only when standalone or
+        // when scrolled and the floating "设置" pill actually needs live backdrop refraction.
         IsolatedAmbientGlassContainer(
-            backdrop = if (isVisible || sharedBackdrop != null) effectiveBackdrop else null,
+            backdrop = if (needSettingsBackdrop) effectiveBackdrop else null,
             paletteBackgroundColor = palette.background,
+            renderAmbientBackground = !rootHandlesBottomAmbient || isScrolled,
             ambientBackground = {
                 AmbientSubpageBackground(
                     palette = palette,
                     topOnlyWhenPagerTransitioning = true,
-                    isAnimating = isVisible,
+                    isAnimatingState = resolvedIsVisibleState,
                 )
             },
         ) {
@@ -721,7 +767,7 @@ private fun MainSettingsCatalog(
                             SettingsEntryRow(
                                 icon = Icons.Rounded.FormatPaint,
                                 title = "主题与纸张",
-                                value = "$brightnessSummary · ${(style.glassOpacityLevel * 100).roundToInt()}%",
+                                value = "$brightnessSummary · ${(style.glassBlurLevel * 100).roundToInt()}%/${(style.glassDistortionLevel * 100).roundToInt()}%",
                                 palette = palette,
                                 onClick = { onOpenSubPage(SettingsSubPage.ThemeAndPaper) },
                             )
@@ -838,18 +884,27 @@ private fun ThemeAndPaperSubPage(
     onUpdateStyle: (ReadingStyle) -> Unit,
     onBack: () -> Unit,
 ) {
-    val haptics = LocalHapticFeedback.current
     val currentStyle by rememberUpdatedState(style)
-    var isScrubbingOpacity by remember { mutableStateOf(false) }
-    var localOpacity by remember { mutableFloatStateOf(style.glassOpacityLevel) }
-    LaunchedEffect(style.glassOpacityLevel) {
-        if (!isScrubbingOpacity) {
-            localOpacity = style.glassOpacityLevel
+    var isScrubbingBlur by remember { mutableStateOf(false) }
+    var localBlur by remember { mutableFloatStateOf(style.glassBlurLevel) }
+    var isScrubbingDistortion by remember { mutableStateOf(false) }
+    var localDistortion by remember { mutableFloatStateOf(style.glassDistortionLevel) }
+    LaunchedEffect(style.glassBlurLevel) {
+        if (!isScrubbingBlur) {
+            localBlur = style.glassBlurLevel
+        }
+    }
+    LaunchedEffect(style.glassDistortionLevel) {
+        if (!isScrubbingDistortion) {
+            localDistortion = style.glassDistortionLevel
         }
     }
 
-    val liveStyle = remember(style, localOpacity) {
-        style.copy(glassOpacityLevel = localOpacity)
+    val liveStyle = remember(style, localBlur, localDistortion) {
+        style.copy(
+            glassBlurLevel = localBlur,
+            glassDistortionLevel = localDistortion,
+        )
     }
 
     val previewIsLight = when (style.brightnessMode) {
@@ -884,13 +939,6 @@ private fun ThemeAndPaperSubPage(
             AppBrightnessMode.dark to "深色",
         )
     }
-    val clarityOptions = remember {
-        listOf(
-            GlassClarityMode.clear to "通透",
-            GlassClarityMode.regular to "标准",
-            GlassClarityMode.tinted to "高对比",
-        )
-    }
 
     SubPageScaffold(
         title = "主题与纸张",
@@ -907,75 +955,49 @@ private fun ThemeAndPaperSubPage(
                     fontFamily = previewFont,
                 )
 
-                // 2. Liquid Glass Controls directly underneath the preview
+                // 2. Liquid Glass Controls directly underneath the preview (2 continuous sliders)
                 FrostedSectionCard(palette = palette, style = liveStyle) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "液态玻璃",
-                    color = palette.text,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "${(localOpacity * 100).roundToInt()}%",
-                    color = palette.accentText,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = TabularNumStyle,
-                )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            SettingsDockSegmentedPill(
-                options = clarityOptions,
-                selected = style.glassClarityMode,
-                onSelect = { mode ->
-                    if (style.glassClarityMode != mode) {
-                        onUpdateStyle(currentStyle.copy(glassClarityMode = mode))
-                    }
-                },
-                palette = palette,
-                style = liveStyle,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "玻璃浓度",
-                    color = palette.muted,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.width(68.dp),
-                )
-                Ios27PrecisionSlider(
-                    value = localOpacity,
-                    valueRange = 0f..1f,
-                    palette = palette,
-                    onValueChange = { raw ->
-                        isScrubbingOpacity = true
-                        val clamped = raw.coerceIn(0f, 1f)
-                        if ((clamped * 20).roundToInt() != (localOpacity * 20).roundToInt()) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                        localOpacity = clamped
-                    },
-                    onValueChangeFinished = {
-                        isScrubbingOpacity = false
-                        val committed = localOpacity.coerceIn(0f, 1f)
-                        if (committed != currentStyle.glassOpacityLevel) {
-                            onUpdateStyle(currentStyle.copy(glassOpacityLevel = committed))
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
+                    Text(
+                        text = "液态玻璃",
+                        color = palette.text,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    LiquidGlassSliderRow(
+                        label = "模糊度",
+                        value = localBlur,
+                        palette = palette,
+                        onValueChange = { clamped ->
+                            isScrubbingBlur = true
+                            localBlur = clamped
+                        },
+                        onValueChangeFinished = {
+                            isScrubbingBlur = false
+                            val committed = localBlur.coerceIn(0f, 1f)
+                            if (committed != currentStyle.glassBlurLevel) {
+                                onUpdateStyle(currentStyle.copy(glassBlurLevel = committed))
+                            }
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LiquidGlassSliderRow(
+                        label = "扭曲度",
+                        value = localDistortion,
+                        palette = palette,
+                        onValueChange = { clamped ->
+                            isScrubbingDistortion = true
+                            localDistortion = clamped
+                        },
+                        onValueChangeFinished = {
+                            isScrubbingDistortion = false
+                            val committed = localDistortion.coerceIn(0f, 1f)
+                            if (committed != currentStyle.glassDistortionLevel) {
+                                onUpdateStyle(currentStyle.copy(glassDistortionLevel = committed))
+                            }
+                        },
+                    )
+                }
             }
         }
 
@@ -1157,6 +1179,53 @@ private fun ThemeAndPaperSubPage(
                 onCheckedChange = { onUpdateStyle(style.copy(autoNightPaper = it)) },
             )
         }
+    }
+}
+
+@Composable
+private fun LiquidGlassSliderRow(
+    label: String,
+    value: Float,
+    palette: AppPalette,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val clampedValue = value.coerceIn(0f, 1f)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = palette.muted,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.width(56.dp),
+        )
+        Ios27PrecisionSlider(
+            value = clampedValue,
+            valueRange = 0f..1f,
+            palette = palette,
+            onValueChange = { raw ->
+                val clamped = raw.coerceIn(0f, 1f)
+                if ((clamped * 20).roundToInt() != (clampedValue * 20).roundToInt()) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                onValueChange(clamped)
+            },
+            onValueChangeFinished = onValueChangeFinished,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = "${(clampedValue * 100).roundToInt()}%",
+            color = palette.accentText,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            style = TabularNumStyle,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(44.dp),
+        )
     }
 }
 
@@ -2614,11 +2683,11 @@ private fun <T> SettingsDockSegmentedPill(
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
         label = "dockSegmentThumb",
     )
-    val opacity = style.glassOpacityLevel.coerceIn(0f, 1f)
+    val blurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
     val trackBg = if (isLight) {
-        Color(0xFF14161D).copy(alpha = 0.055f + opacity * 0.020f)
+        Color(0xFF14161D).copy(alpha = 0.055f + blurLevel * 0.025f)
     } else {
-        Color.White.copy(alpha = 0.08f + opacity * 0.03f)
+        Color.White.copy(alpha = 0.08f + blurLevel * 0.03f)
     }
     val trackBorder = palette.text.copy(alpha = if (isLight) 0.045f else 0.07f)
 

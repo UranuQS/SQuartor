@@ -10,6 +10,8 @@ import android.graphics.Shader as AndroidShader
 import android.os.Build
 import android.view.Choreographer
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -21,6 +23,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +44,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,10 +67,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,15 +80,18 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,6 +105,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -124,10 +140,10 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import android.view.HapticFeedbackConstants
@@ -135,6 +151,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -156,10 +173,11 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import com.squartor.reader.model.AppBrightnessMode
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
-import com.squartor.reader.model.GlassClarityMode
 import com.squartor.reader.model.ReadingStyle
+import kotlin.math.sqrt
 import io.github.itshedimisawi.vitro.Glass
 import io.github.itshedimisawi.vitro.GlassAppearance
 import io.github.itshedimisawi.vitro.GlassBackdrop
@@ -171,6 +189,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -392,6 +411,8 @@ val LocalVitroBackdrop = compositionLocalOf<GlassBackdrop?> { null }
 
 val LocalReadingStyle = compositionLocalOf { ReadingStyle() }
 
+val LocalAppBrightnessMode = compositionLocalOf<AppBrightnessMode?> { null }
+
 val LocalAmbientGlowColors = compositionLocalOf<Pair<Color, Color>?> { null }
 
 val LocalAmbientGlowColorsState = staticCompositionLocalOf<State<Pair<Color, Color>>?> { null }
@@ -399,6 +420,10 @@ val LocalAmbientGlowColorsState = staticCompositionLocalOf<State<Pair<Color, Col
 val LocalDockOffscreenHiddenState = staticCompositionLocalOf<State<Boolean>?> { null }
 
 val LocalAmbientFlowSeconds = compositionLocalOf<FloatState?> { null }
+
+val LocalDockCenterIconCenterXPxState = staticCompositionLocalOf<State<Float>?> { null }
+
+val LocalReadingNowRecentCoverBoundsPxState = staticCompositionLocalOf<MutableState<Offset>?> { null }
 
 val LocalPagerTransitioning = compositionLocalOf { false }
 
@@ -422,30 +447,22 @@ enum class Ios27GlassVariant {
 
 private fun optimizeIos27GlassForRuntime(
     glass: Glass,
-    clarity: GlassClarityMode,
-    opacity: Float,
+    blurLevel: Float,
     variant: Ios27GlassVariant,
     density: Float,
     powerSave: Boolean = false,
 ): Glass {
-    // Keep blurPx strictly <= 16.8f px (blurSigma < 10.67) so Vitro runs its 2-FBO AGSL
-    // `across` + `seen()` BlurTaps pipeline instead of Skia's ~10-FBO RenderEffect pyramid.
+    // Keep blurPx compact so Vitro runs its 2-FBO AGSL `across` + `seen()` BlurTaps pipeline
+    // cleanly within 144Hz budgets while scaling continuously from 0% crisp glass to 100% frosted blur.
     val safeDensity = density.coerceAtLeast(1f)
-    val maxFastBlurPx = 10.5f
+    val maxFastBlurPx = 5.6f
+    val blur = blurLevel.coerceIn(0f, 1f)
+    val blurCurve = sqrt(blur)
     val blurPx = when (variant) {
         Ios27GlassVariant.Card,
-        Ios27GlassVariant.FusibleCard -> 7.6f
-        else -> when (clarity) {
-            GlassClarityMode.clear -> when (variant) {
-                Ios27GlassVariant.ReaderSheet -> (7.8f + opacity * 1.8f).coerceAtMost(maxFastBlurPx)
-                else -> (7.2f + opacity * 1.4f).coerceAtMost(maxFastBlurPx)
-            }
-            GlassClarityMode.regular -> when (variant) {
-                Ios27GlassVariant.ReaderSheet -> (8.8f + opacity * 1.7f).coerceAtMost(maxFastBlurPx)
-                else -> (8.0f + opacity * 1.4f).coerceAtMost(maxFastBlurPx)
-            }
-            GlassClarityMode.tinted -> (9.2f + opacity * 1.3f).coerceAtMost(maxFastBlurPx)
-        }
+        Ios27GlassVariant.FusibleCard -> (blurCurve * 3.1f).coerceIn(0f, maxFastBlurPx)
+        Ios27GlassVariant.ReaderSheet -> (blurCurve * 5.6f).coerceIn(0f, maxFastBlurPx)
+        else -> (blurCurve * 5.2f).coerceIn(0f, maxFastBlurPx)
     }
     val fastBlurDp = (blurPx / safeDensity).dp
     // Zero resting dispersion eliminates 3x R/G/B `seen()` shader sampling (99-132 taps/px).
@@ -499,13 +516,11 @@ fun rememberIos27Glass(
         isInteractive = isInteractive,
         appearanceOverride = resolvedAppearance,
     )
-    val opacity = style.glassOpacityLevel.coerceIn(0f, 1f)
-    val clarity = style.glassClarityMode
-    return remember(raw, clarity, opacity, variant, density, powerSave) {
+    val blurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
+    return remember(raw, blurLevel, variant, density, powerSave) {
         optimizeIos27GlassForRuntime(
             glass = raw,
-            clarity = clarity,
-            opacity = opacity,
+            blurLevel = blurLevel,
             variant = variant,
             density = density,
             powerSave = powerSave,
@@ -528,12 +543,12 @@ private fun rememberRawIos27Glass(
         GlassAppearance.Light -> false
         else -> envDarkTheme ?: !palette.isLight
     }
-    val opacity = style.glassOpacityLevel.coerceIn(0f, 1f)
-    val clarity = style.glassClarityMode
+    val blur = style.glassBlurLevel.coerceIn(0f, 1f)
+    val distortion = style.glassDistortionLevel.coerceIn(0f, 1f)
 
     return remember(
-        clarity,
-        opacity,
+        blur,
+        distortion,
         isDark,
         palette.primary,
         variant,
@@ -541,55 +556,42 @@ private fun rememberRawIos27Glass(
         isInteractive,
         appearanceOverride,
     ) {
-        val basePreset = if (clarity == GlassClarityMode.clear) Glass.Clear else Glass.Regular
+        val basePreset = if (blur < 0.35f) Glass.Clear else Glass.Regular
 
         // Calibrate Light & Dark Mode strictly against Vitro's GlassShaders AGSL math:
-        // In Dark Mode (`dark = 1`), `deep` lifts black via `veil * (0.19 * (1 - luma)^16)` and
-        // illuminates the -45° specular rim multiplicatively via `deepVivid * (1 + edge * (0.35 + 0.12 / deepLit))`.
-        // Crushing `brightness` below ~0.35 or applying heavy dark `tint`/`dimming` after edge lighting
-        // extinguishes both body lift and specular rim, turning controls into flat black blobs on #000000.
-        val baseBrightness = when (clarity) {
-            GlassClarityMode.clear -> if (isDark) 0.42f + opacity * 0.22f else 0.020f + opacity * 0.022f
-            GlassClarityMode.regular -> if (isDark) 0.56f + opacity * 0.24f else 0.034f + opacity * 0.032f
-            GlassClarityMode.tinted -> if (isDark) 0.64f + opacity * 0.26f else 0.050f + opacity * 0.038f
+        // Keep dark-mode brightness >= 0.38 so specular rim lighting stays vivid against #000000.
+        val baseBrightness = if (isDark) {
+            0.38f + blur * 0.48f
+        } else {
+            0.015f + blur * 0.065f
         }
-        val baseDimming = when (clarity) {
-            GlassClarityMode.clear -> 0f
-            GlassClarityMode.regular -> 0f
-            GlassClarityMode.tinted -> if (isDark) 0f else 0.01f + opacity * 0.02f
+        val baseDimming = if (!isDark && blur > 0.65f) {
+            (blur - 0.65f) * 0.06f
+        } else {
+            0f
         }
-        val baseSaturation = when (clarity) {
-            GlassClarityMode.clear -> if (isDark) 1.15f else 1.12f
-            GlassClarityMode.regular -> if (isDark) 1.12f else 1.10f
-            GlassClarityMode.tinted -> 1.06f
-        }
-        val baseHighlight = when (clarity) {
-            GlassClarityMode.clear -> if (isDark) 0.72f else 0.68f
-            GlassClarityMode.regular -> if (isDark) 0.64f else 0.60f
-            GlassClarityMode.tinted -> if (isDark) 0.56f else 0.52f
-        }
-        val baseTintAlpha = ios27BaseTintAlpha(clarity = clarity, opacity = opacity, isDark = isDark)
+        val baseSaturation = (if (isDark) 1.05f else 1.04f) + distortion * 0.14f
+        val baseHighlight = (if (isDark) 0.55f else 0.52f) + distortion * 0.28f
+        val baseTintAlpha = ios27BaseTintAlpha(blur = blur, isDark = isDark)
 
-        // Unify all 11 GlassMaterial fields across Chrome/SubtlePill/AccentPill/ReaderControl
-        // so fused glassEffectContainer siblings share one GlassGroup without internal seams.
-        // Restore true curved-edge lens refraction & subtle magnification while keeping blur fast.
+        // Unify all 11 GlassMaterial fields across Card/FusibleCard so GlassContainerNode merges them cleanly.
         val refractionHeightDp = when (variant) {
             Ios27GlassVariant.Card,
-            Ios27GlassVariant.FusibleCard -> 16.dp
-            Ios27GlassVariant.ReaderSheet -> 22.dp
-            else -> 14.dp
+            Ios27GlassVariant.FusibleCard -> (8f + distortion * 14f).dp
+            Ios27GlassVariant.ReaderSheet -> (10f + distortion * 20f).dp
+            else -> (6f + distortion * 16f).dp
         }
         val refractionAmountDp = when (variant) {
             Ios27GlassVariant.Card,
-            Ios27GlassVariant.FusibleCard -> 28.dp
-            Ios27GlassVariant.ReaderSheet -> 38.dp
-            else -> 24.dp
+            Ios27GlassVariant.FusibleCard -> (6f + distortion * 38f).dp
+            Ios27GlassVariant.ReaderSheet -> (8f + distortion * 52f).dp
+            else -> (4f + distortion * 38f).dp
         }
         val magnification = when (variant) {
             Ios27GlassVariant.Card,
-            Ios27GlassVariant.FusibleCard -> 1.03f
-            Ios27GlassVariant.ReaderSheet -> 1.04f
-            else -> 1.025f
+            Ios27GlassVariant.FusibleCard -> 1f + distortion * 0.06f
+            Ios27GlassVariant.ReaderSheet -> 1f + distortion * 0.08f
+            else -> 1f + distortion * 0.06f
         }
         val highlight = baseHighlight
         val brightness = when (variant) {
@@ -614,7 +616,7 @@ private fun rememberRawIos27Glass(
             variant == Ios27GlassVariant.AccentPill -> ios27AccentPillTint(
                 palette = palette,
                 baseTintAlpha = baseTintAlpha,
-                opacity = opacity,
+                blurLevel = blur,
                 isDark = isDark,
             )
             variant == Ios27GlassVariant.ReaderSheet -> ios27ReaderSheetTint(
@@ -688,28 +690,27 @@ fun ios27ContrastBorderColor(
 }
 
 private fun ios27BaseTintAlpha(
-    clarity: GlassClarityMode,
-    opacity: Float,
+    blur: Float,
     isDark: Boolean,
-): Float = when (clarity) {
-    GlassClarityMode.clear -> if (isDark) 0.02f + opacity * 0.08f else 0.15f + opacity * 0.12f
-    GlassClarityMode.regular -> if (isDark) 0.14f + opacity * 0.14f else 0.36f + opacity * 0.16f
-    GlassClarityMode.tinted -> if (isDark) 0.34f + opacity * 0.18f else 0.58f + opacity * 0.18f
+): Float = if (isDark) {
+    0.02f + blur.coerceIn(0f, 1f) * 0.44f
+} else {
+    0.12f + blur.coerceIn(0f, 1f) * 0.56f
 }
 
 private fun ios27ChromeTint(baseTintAlpha: Float, isDark: Boolean): Color {
     val baseColor = if (isDark) Color(0xFF2B2D38) else Color(0xFFFAFAFC)
     return baseColor.copy(
-        alpha = baseTintAlpha.coerceIn(if (isDark) 0.02f else 0.15f, if (isDark) 0.54f else 0.78f),
+        alpha = baseTintAlpha.coerceIn(if (isDark) 0.02f else 0.12f, if (isDark) 0.54f else 0.78f),
     )
 }
 
 private fun ios27ReaderSheetTint(baseTintAlpha: Float, isDark: Boolean): Color {
     val baseColor = if (isDark) Color(0xFF23252E) else Color(0xFFF8F9FC)
     val sheetAlpha = if (isDark) {
-        (baseTintAlpha + 0.22f).coerceIn(0.32f, 0.68f)
+        (baseTintAlpha + 0.22f).coerceIn(0.30f, 0.68f)
     } else {
-        (baseTintAlpha + 0.32f).coerceIn(0.48f, 0.86f)
+        (baseTintAlpha + 0.30f).coerceIn(0.45f, 0.86f)
     }
     return baseColor.copy(alpha = sheetAlpha)
 }
@@ -717,11 +718,11 @@ private fun ios27ReaderSheetTint(baseTintAlpha: Float, isDark: Boolean): Color {
 private fun ios27AccentPillTint(
     palette: AppPalette,
     baseTintAlpha: Float,
-    opacity: Float,
+    blurLevel: Float,
     isDark: Boolean,
 ): Color = if (isDark) {
     val jewelTint = lerpColor(palette.primary, palette.primarySoft, 0.28f)
-    val accentAlpha = (0.28f + opacity * 0.16f).coerceIn(0.28f, 0.48f)
+    val accentAlpha = (0.26f + blurLevel.coerceIn(0f, 1f) * 0.20f).coerceIn(0.26f, 0.48f)
     jewelTint.copy(alpha = accentAlpha)
 } else {
     val accentAlpha = (baseTintAlpha * 0.65f + 0.08f).coerceIn(0.14f, 0.58f)
@@ -738,10 +739,10 @@ fun ios27FilterPillTints(
     style: ReadingStyle,
 ): Pair<Color, Color> {
     val isDark = LocalGlassDarkTheme.current ?: !palette.isLight
-    val opacity = style.glassOpacityLevel.coerceIn(0f, 1f)
-    val baseTintAlpha = ios27BaseTintAlpha(style.glassClarityMode, opacity, isDark)
+    val blur = style.glassBlurLevel.coerceIn(0f, 1f)
+    val baseTintAlpha = ios27BaseTintAlpha(blur, isDark)
     return ios27ChromeTint(baseTintAlpha, isDark) to
-        ios27AccentPillTint(palette, baseTintAlpha, opacity, isDark)
+        ios27AccentPillTint(palette, baseTintAlpha, blur, isDark)
 }
 
 /**
@@ -1047,6 +1048,7 @@ fun Modifier.ios27GlassSurface(
     shadowScale: Float = 1f,
     isHidden: Boolean = false,
     suspendVitroBlur: Boolean = false,
+    disableAcrossBlur: Boolean = false,
     showFingerHighlight: Boolean = isInteractive,
     fingerPointerOverride: Offset? = null,
     fingerPressedOverride: Boolean = false,
@@ -1111,18 +1113,14 @@ fun Modifier.ios27GlassSurface(
     } else {
         null
     }
-    val opacity = style.glassOpacityLevel.coerceIn(0f, 1f)
-    val fallbackAlpha = when (style.glassClarityMode) {
-        GlassClarityMode.clear -> 0.56f + opacity * 0.20f
-        GlassClarityMode.regular -> 0.74f + opacity * 0.16f
-        GlassClarityMode.tinted -> 0.86f + opacity * 0.12f
-    }.coerceIn(0.45f, 0.96f)
+    val blur = style.glassBlurLevel.coerceIn(0f, 1f)
+    val fallbackAlpha = (0.52f + blur * 0.42f).coerceIn(0.45f, 0.96f)
     val fallbackColor = when {
         tintOverride.isSpecified && tintOverride.alpha > 0.05f -> tintOverride
         variant == Ios27GlassVariant.AccentPill -> if (isDark) {
-            lerpColor(palette.primary, palette.primarySoft, 0.28f).copy(alpha = 0.34f + opacity * 0.16f)
+            lerpColor(palette.primary, palette.primarySoft, 0.28f).copy(alpha = 0.34f + blur * 0.16f)
         } else {
-            palette.primary.copy(alpha = 0.20f + opacity * 0.18f)
+            palette.primary.copy(alpha = 0.20f + blur * 0.18f)
         }
         isDark -> Color(0xFF262832).copy(alpha = fallbackAlpha)
         else -> Color(0xFFFDFDFF).copy(alpha = fallbackAlpha)
@@ -1161,6 +1159,7 @@ fun Modifier.ios27GlassSurface(
             var size: Size = Size.Unspecified
             var layoutDirection: LayoutDirection? = null
             var density: Float = -1f
+            var cornerPx: Float = -1f
             var outline: Outline? = null
             var strokePx: Float = -1f
             var stroke: Stroke? = null
@@ -1168,15 +1167,18 @@ fun Modifier.ios27GlassSurface(
     }
     val stablePreGlassFallbackModifier = Modifier.drawBehind {
         if (!latestNeedFallback || size.width <= 1f || size.height <= 1f) return@drawBehind
+        val resolvedCornerPx = shape.topStart.toPx(size, this)
         if (fallbackOutlineCache.outline == null ||
             fallbackOutlineCache.size != size ||
             fallbackOutlineCache.layoutDirection != layoutDirection ||
-            fallbackOutlineCache.density != density
+            fallbackOutlineCache.density != density ||
+            kotlin.math.abs(fallbackOutlineCache.cornerPx - resolvedCornerPx) > 0.25f
         ) {
             fallbackOutlineCache.outline = shape.createOutline(size, layoutDirection, this)
             fallbackOutlineCache.size = size
             fallbackOutlineCache.layoutDirection = layoutDirection
             fallbackOutlineCache.density = density
+            fallbackOutlineCache.cornerPx = resolvedCornerPx
         }
         val outline = fallbackOutlineCache.outline ?: return@drawBehind
         drawOutline(outline = outline, color = latestFallbackColor)
@@ -1201,17 +1203,27 @@ fun Modifier.ios27GlassSurface(
         null
     }
 
-    val effectiveGlass = if (isHidden || suspendVitroBlur) {
-        Glass.Identity
-    } else if (shadowScale < 0.999f) {
-        val clampedShadow = shadowScale.coerceIn(0f, 1f)
-        glass.copy(
-            shadowRadius = glass.shadowRadius * clampedShadow,
-            shadowOffset = glass.shadowOffset * clampedShadow,
-            shadowOpacity = glass.shadowOpacity * clampedShadow,
-        )
-    } else {
-        glass
+    val effectiveGlass = when {
+        isHidden || suspendVitroBlur -> Glass.Identity
+        disableAcrossBlur && shadowScale < 0.999f -> {
+            val clampedShadow = shadowScale.coerceIn(0f, 1f)
+            glass.copy(
+                blurRadius = 0.dp,
+                shadowRadius = glass.shadowRadius * clampedShadow,
+                shadowOffset = glass.shadowOffset * clampedShadow,
+                shadowOpacity = glass.shadowOpacity * clampedShadow,
+            )
+        }
+        disableAcrossBlur -> glass.copy(blurRadius = 0.dp)
+        shadowScale < 0.999f -> {
+            val clampedShadow = shadowScale.coerceIn(0f, 1f)
+            glass.copy(
+                shadowRadius = glass.shadowRadius * clampedShadow,
+                shadowOffset = glass.shadowOffset * clampedShadow,
+                shadowOpacity = glass.shadowOpacity * clampedShadow,
+            )
+        }
+        else -> glass
     }
     return this
         .then(stablePreGlassFallbackModifier)
@@ -1230,6 +1242,7 @@ private class Ios27DockElevationRenderCache {
     var cachedLayoutDirection: LayoutDirection? = null
     var cachedDensity: Float = -1f
     var cachedShape: Shape? = null
+    var cachedCornerPx: Float = -1f
     var outline: Outline? = null
     val clipPath: Path = Path()
     var androidPath: android.graphics.Path? = null
@@ -1261,10 +1274,12 @@ private class Ios27DockElevationRenderCache {
         density: Density,
         rimStrokePx: Float,
     ) {
+        val resolvedCornerPx = (shape as? CornerBasedShape)?.topStart?.toPx(size, density) ?: -1f
         if (cachedSize == size &&
             cachedLayoutDirection == layoutDirection &&
             cachedDensity == density.density &&
             cachedShape == shape &&
+            kotlin.math.abs(cachedCornerPx - resolvedCornerPx) <= 0.25f &&
             cachedRimStrokePx == rimStrokePx
         ) {
             return
@@ -1312,6 +1327,7 @@ private class Ios27DockElevationRenderCache {
         cachedLayoutDirection = layoutDirection
         cachedDensity = density.density
         cachedShape = shape
+        cachedCornerPx = resolvedCornerPx
         cachedRimStrokePx = rimStrokePx
     }
 
@@ -1506,16 +1522,11 @@ fun ios27DockMilkyTintColor(
     style: ReadingStyle = LocalReadingStyle.current,
 ): Color {
     val isDark = LocalGlassDarkTheme.current ?: !palette.isLight
-    val opacity = style.glassOpacityLevel.coerceIn(0f, 1f)
+    val blur = style.glassBlurLevel.coerceIn(0f, 1f)
     return if (!isDark) {
-        val a = when (style.glassClarityMode) {
-            GlassClarityMode.clear -> 0.68f + opacity * 0.14f
-            GlassClarityMode.regular -> 0.80f + opacity * 0.10f
-            GlassClarityMode.tinted -> 0.87f + opacity * 0.07f
-        }
-        Color(0xFFECEDF3).copy(alpha = a.coerceIn(0.64f, 0.94f))
+        Color(0xFFECEDF3).copy(alpha = (0.64f + blur * 0.28f).coerceIn(0.62f, 0.94f))
     } else {
-        val baseTintAlpha = ios27BaseTintAlpha(style.glassClarityMode, opacity, isDark = true)
+        val baseTintAlpha = ios27BaseTintAlpha(blur, isDark = true)
         ios27ChromeTint(baseTintAlpha, isDark = true)
     }
 }
@@ -1530,21 +1541,11 @@ fun ios27DockRestingPillColor(
     style: ReadingStyle = LocalReadingStyle.current,
 ): Color {
     val isDark = LocalGlassDarkTheme.current ?: !palette.isLight
-    val opacity = style.glassOpacityLevel.coerceIn(0f, 1f)
+    val blur = style.glassBlurLevel.coerceIn(0f, 1f)
     return if (!isDark) {
-        val a = when (style.glassClarityMode) {
-            GlassClarityMode.clear -> 0.84f + opacity * 0.08f
-            GlassClarityMode.regular -> 0.88f + opacity * 0.07f
-            GlassClarityMode.tinted -> 0.91f + opacity * 0.05f
-        }
-        Color.White.copy(alpha = a.coerceIn(0.82f, 0.96f))
+        Color.White.copy(alpha = (0.80f + blur * 0.16f).coerceIn(0.80f, 0.96f))
     } else {
-        val a = when (style.glassClarityMode) {
-            GlassClarityMode.clear -> 0.14f + opacity * 0.08f
-            GlassClarityMode.regular -> 0.19f + opacity * 0.10f
-            GlassClarityMode.tinted -> 0.25f + opacity * 0.12f
-        }
-        Color(0xFFF0F2FA).copy(alpha = a.coerceIn(0.13f, 0.39f))
+        Color(0xFFF0F2FA).copy(alpha = (0.12f + blur * 0.24f).coerceIn(0.12f, 0.38f))
     }
 }
 
@@ -1568,12 +1569,12 @@ fun Modifier.ios27ElevatedDockSurface(
     val isDark = LocalGlassDarkTheme.current ?: !palette.isLight
     val powerSave = LocalPowerSaveMode.current
     val effectiveBackdrop = if (powerSave) null else backdrop
-    val opacity = style.glassOpacityLevel.coerceIn(0f, 1f)
+    val blur = style.glassBlurLevel.coerceIn(0f, 1f)
     val effectiveTint = when {
         tintOverride.isSpecified -> tintOverride
         effectiveBackdrop != null -> ios27DockMilkyTintColor(palette = palette, style = style)
-        isDark -> Color(0xFF262832).copy(alpha = (0.80f + opacity * 0.10f).coerceIn(0.76f, 0.92f))
-        else -> Color(0xFFECEDF3).copy(alpha = (0.86f + opacity * 0.08f).coerceIn(0.84f, 0.95f))
+        isDark -> Color(0xFF262832).copy(alpha = (0.78f + blur * 0.14f).coerceIn(0.76f, 0.92f))
+        else -> Color(0xFFECEDF3).copy(alpha = (0.84f + blur * 0.10f).coerceIn(0.84f, 0.95f))
     }
     val glassShape: CornerBasedShape = (shape as? CornerBasedShape)
         ?: if (shape == RectangleShape) RoundedCornerShape(0.dp) else RoundedCornerShape(24.dp)
@@ -2514,6 +2515,7 @@ fun LiquidGlassDraggableCircleButton(
     revealProgress: Float = 1f,
     onClickWithCenterInRoot: (Offset) -> Unit,
     modifier: Modifier = Modifier,
+    backdrop: GlassBackdrop? = LocalVitroBackdrop.current,
     pressScaleTarget: Float = 1.13f,
     showFingerHighlight: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
@@ -2521,7 +2523,7 @@ fun LiquidGlassDraggableCircleButton(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val isLight = palette.isLight
-    val vitroBackdrop = LocalVitroBackdrop.current
+    val vitroBackdrop = backdrop
     val readingStyle = LocalReadingStyle.current
     val currentOnClick by rememberUpdatedState(onClickWithCenterInRoot)
 
@@ -2534,8 +2536,8 @@ fun LiquidGlassDraggableCircleButton(
     val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed) pressScaleTarget else 1f,
         animationSpec = spring(
-            dampingRatio = 0.62f,
-            stiffness = 520f,
+            dampingRatio = 0.88f,
+            stiffness = 950f,
         ),
         label = "themeOrbPressScale",
     )
@@ -2858,6 +2860,108 @@ fun LiquidGlassDraggableCircleButton(
 
 
 /**
+ * Controls inside Liquid Glass panels (never glass-on-glass): soft embedded tonal circle button
+ * with spring press scale and animated active accent state.
+ */
+@Composable
+fun Ios27EmbeddedIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    palette: AppPalette,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 34.dp,
+    iconSize: Dp = 18.dp,
+    tint: Color = palette.text,
+    active: Boolean = false,
+    activeAccentColor: Color = palette.accentText,
+    animateIconChange: Boolean = false,
+) {
+    val isLight = palette.isLight
+    val haptics = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 540f),
+        label = "embeddedIconScale",
+    )
+    val targetBg = when {
+        active -> activeAccentColor.copy(
+            alpha = if (isLight) {
+                if (pressed) 0.20f else 0.14f
+            } else {
+                if (pressed) 0.32f else 0.24f
+            },
+        )
+        isLight -> Color.Black.copy(alpha = if (pressed) 0.11f else 0.055f)
+        else -> Color.White.copy(alpha = if (pressed) 0.19f else 0.11f)
+    }
+    val fillColor by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = tween(durationMillis = 120),
+        label = "embeddedIconBg",
+    )
+    val borderColor = if (active) {
+        activeAccentColor.copy(alpha = 0.36f)
+    } else if (isLight) {
+        Color.Black.copy(alpha = 0.05f)
+    } else {
+        Color.White.copy(alpha = 0.10f)
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(fillColor)
+            .border(width = 0.5.dp, color = borderColor, shape = CircleShape)
+            .semantics {
+                role = Role.Button
+                this.contentDescription = contentDescription
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+            ),
+    ) {
+        if (animateIconChange) {
+            AnimatedContent(
+                targetState = icon,
+                transitionSpec = {
+                    (fadeIn(tween(170)) + scaleIn(initialScale = 0.56f, animationSpec = spring(dampingRatio = 0.64f, stiffness = 460f))) togetherWith
+                        (fadeOut(tween(110)) + scaleOut(targetScale = 0.56f, animationSpec = tween(110)))
+                },
+                label = "embeddedIconMorph",
+            ) { targetIcon ->
+                Icon(
+                    imageVector = targetIcon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(iconSize),
+            )
+        }
+    }
+}
+
+/**
  * iOS 26/27 磨砂高阶浮层模态对话框容器：
  * - 在独立 Dialog Window 中不挂载嵌套 Vitro `glassBackdrop`/`glassEffect`（规避 RenderNode 循环引用 SIGSEGV），
  *   改为高质感磨砂渐变层 + 顶部高光釉面 + 镜面细边框 + 柔和阴影；
@@ -2978,7 +3082,15 @@ data class VitroGlassPopoverItem(
     val selected: Boolean = false,
     val icon: ImageVector? = null,
     val tint: Color = Color.Unspecified,
-    val onClick: () -> Unit,
+    val subItems: List<VitroGlassPopoverItem> = emptyList(),
+    val onClick: () -> Unit = {},
+)
+
+private data class PopoverRenderRow(
+    val key: String,
+    val item: VitroGlassPopoverItem,
+    val parentIndex: Int,
+    val isSubItem: Boolean,
 )
 
 @Stable
@@ -3120,7 +3232,7 @@ fun VitroPopoverOverlayHost(
     val entries = hostState.entries
     if (entries.isEmpty()) return
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().graphicsLayer()) {
         for (entry in entries) {
             key(entry.token) {
                 VitroGlassPopoverMenuCore(
@@ -3172,10 +3284,6 @@ fun VitroGlassPopoverMenu(
     val host = LocalVitroPopoverHost.current
     if (host != null) {
         val token = remember { Any() }
-        if (visible && items.isNotEmpty()) {
-            onPresentingChanged?.invoke(true)
-            onOrbVisibilityChanged?.invoke(0f)
-        }
         SideEffect {
             host.upsert(
                 token = token,
@@ -3258,7 +3366,7 @@ private fun VitroGlassPopoverMenuCore(
     // iOS Liquid Glass Popover dual-spring decoupling:
     // Opening: center leaps decisively out of the anchor orb while width/height balloon behind it.
     // Closing: accelerates briskly back into the anchor orb to drive the kinetic landing recoil.
-    val centerT by transition.animateFloat(
+    val centerTState = transition.animateFloat(
         transitionSpec = {
             spring(
                 dampingRatio = if (targetState) 0.76f else 0.80f,
@@ -3269,7 +3377,7 @@ private fun VitroGlassPopoverMenuCore(
         label = "vitroPopoverCenterT",
     ) { target -> if (target) 1f else 0f }
 
-    val rawWidthT by transition.animateFloat(
+    val rawWidthTState = transition.animateFloat(
         transitionSpec = {
             spring(
                 dampingRatio = if (targetState) 0.75f else 0.80f,
@@ -3280,7 +3388,7 @@ private fun VitroGlassPopoverMenuCore(
         label = "vitroPopoverWidthT",
     ) { target -> if (target) 1f else 0f }
 
-    val rawHeightT by transition.animateFloat(
+    val rawHeightTState = transition.animateFloat(
         transitionSpec = {
             spring(
                 dampingRatio = if (targetState) 0.78f else 0.80f,
@@ -3291,37 +3399,39 @@ private fun VitroGlassPopoverMenuCore(
         label = "vitroPopoverHeightT",
     ) { target -> if (target) 1f else 0f }
 
-    val widthMorphT = rawWidthT.coerceAtLeast(0f)
-    val heightMorphT = rawHeightT.coerceAtLeast(0f)
-    val widthProgress = rawWidthT.coerceIn(0f, 1f)
-    val heightProgress = rawHeightT.coerceIn(0f, 1f)
-    val centerProgress = centerT.coerceIn(0f, 1f)
-    val boundsT = maxOf(widthProgress, heightProgress)
-    val collapseMetric = maxOf(boundsT, centerProgress)
+    fun widthMorphT(): Float = rawWidthTState.value.coerceAtLeast(0f)
+    fun heightMorphT(): Float = rawHeightTState.value.coerceAtLeast(0f)
+    fun widthProgress(): Float = rawWidthTState.value.coerceIn(0f, 1f)
+    fun heightProgress(): Float = rawHeightTState.value.coerceIn(0f, 1f)
+    fun centerProgress(): Float = centerTState.value.coerceIn(0f, 1f)
+    fun boundsT(): Float = maxOf(widthProgress(), heightProgress())
+    fun collapseMetric(): Float = maxOf(boundsT(), centerProgress())
 
-    // Menu text fades out faster on close so items dissolve cleanly before orb shrinks to anchor.
-    // Strict zero-concurrency `+` handoff: on close `[2]` anchorIcon fades IN 0.44->0.28, eases to
-    // exact anchor center and fades completely OUT to 0f across 0.24->0.13, BEFORE Dock's resting orb
-    // reveals 0f->1f across 0.12->0.01 (eliminating any overlapping offset `++` double crosshair).
-    val iconAlignT = if (visible) {
+    fun iconAlignT(): Float = if (visible) {
         0f
     } else {
-        val rawAlign = ((0.28f - collapseMetric) / 0.15f).coerceIn(0f, 1f)
+        val rawAlign = ((0.28f - collapseMetric()) / 0.15f).coerceIn(0f, 1f)
         rawAlign * rawAlign * (3f - 2f * rawAlign)
     }
-    val popoverIconAlpha = if (visible) {
-        (1f - boundsT / 0.28f).coerceIn(0f, 1f)
+
+    fun popoverIconAlpha(): Float = if (visible) {
+        (1f - boundsT() / 0.28f).coerceIn(0f, 1f)
     } else {
-        val fadeIn = (1f - ((boundsT - 0.28f).coerceAtLeast(0f) / 0.16f)).coerceIn(0f, 1f)
-        val fadeOutRaw = ((collapseMetric - 0.13f) / 0.11f).coerceIn(0f, 1f)
+        val bT = boundsT()
+        val cM = collapseMetric()
+        val fadeIn = (1f - ((bT - 0.28f).coerceAtLeast(0f) / 0.16f)).coerceIn(0f, 1f)
+        val fadeOutRaw = ((cM - 0.13f) / 0.11f).coerceIn(0f, 1f)
         val fadeOut = fadeOutRaw * fadeOutRaw * (3f - 2f * fadeOutRaw)
         fadeIn * fadeOut
     }
-    val minMorphProgress = minOf(widthProgress, heightProgress)
-    val contentFade = if (visible) {
-        ((minMorphProgress - 0.30f) / 0.42f).coerceIn(0f, 1f)
-    } else {
-        ((minMorphProgress - 0.36f) / 0.34f).coerceIn(0f, 1f)
+
+    fun contentFade(): Float {
+        val minMorphProgress = minOf(widthProgress(), heightProgress())
+        return if (visible) {
+            ((minMorphProgress - 0.30f) / 0.42f).coerceIn(0f, 1f)
+        } else {
+            ((minMorphProgress - 0.36f) / 0.34f).coerceIn(0f, 1f)
+        }
     }
 
     var closingSettledOut by remember { mutableStateOf(false) }
@@ -3329,61 +3439,72 @@ private fun VitroGlassPopoverMenuCore(
         closingSettledOut = false
     }
 
-    val isSettledClosed = !visible &&
-        !transition.targetState &&
-        !transition.currentState &&
-        !transition.isRunning &&
-        collapseMetric <= 0.004f
-    val arrivedAtStart = !visible && (
-        isSettledClosed || (
-            centerProgress <= 0.004f &&
-                widthProgress <= 0.004f &&
-                heightProgress <= 0.004f
-            )
-        )
+    val isSettledClosed by remember {
+        derivedStateOf {
+            !visible &&
+                !transition.targetState &&
+                !transition.currentState &&
+                !transition.isRunning &&
+                collapseMetric() <= 0.004f
+        }
+    }
+    val arrivedAtStart by remember(visible) {
+        derivedStateOf {
+            !visible && (
+                isSettledClosed || (
+                    centerProgress() <= 0.004f &&
+                        widthProgress() <= 0.004f &&
+                        heightProgress() <= 0.004f
+                    )
+                )
+        }
+    }
     // Keep active until closingSettledOut flips alongside onPresentingChanged(false)
     val active = items.isNotEmpty() && !closingSettledOut
 
-    // Continuous handoff between Popover surface and underlying Dock `+` orb after `[2]` is 0f:
-    // Dock orb stays at 0f until collapseMetric <= 0.12f, then crossfades cleanly 0f -> 1f across
-    // 0.12f -> 0.01f while Popover surface/elevation crossfade 1f -> 0f.
-    val orbVisibilityFraction: Float
-    val popoverSurfaceAlpha: Float
-    val popoverElevationFactor: Float
-    when {
-        items.isEmpty() -> {
-            orbVisibilityFraction = 1f
-            popoverSurfaceAlpha = 0f
-            popoverElevationFactor = 0f
-        }
-        visible -> {
-            orbVisibilityFraction = 0f
-            popoverSurfaceAlpha = 1f
-            popoverElevationFactor = 1f
-        }
+    fun resolveOrbVisibilityFraction(): Float = when {
+        items.isEmpty() -> 1f
+        visible -> 0f
+        arrivedAtStart -> 1f
         else -> {
-            val dockRampRaw = ((0.12f - collapseMetric) / 0.11f).coerceIn(0f, 1f)
-            val dockTakeover = dockRampRaw * dockRampRaw * (3f - 2f * dockRampRaw)
-            orbVisibilityFraction = if (arrivedAtStart) 1f else dockTakeover
-            popoverSurfaceAlpha = if (arrivedAtStart) 0f else (1f - dockTakeover).coerceIn(0f, 1f)
-            popoverElevationFactor = (1f - orbVisibilityFraction).coerceIn(0f, 1f)
+            val dockRampRaw = ((0.12f - collapseMetric()) / 0.11f).coerceIn(0f, 1f)
+            dockRampRaw * dockRampRaw * (3f - 2f * dockRampRaw)
         }
     }
 
-    if (visible && items.isNotEmpty()) {
-        currentOnPresentingChanged?.invoke(true)
-        currentOnOrbVisibilityChanged?.invoke(0f)
+    fun resolvePopoverSurfaceAlpha(): Float = when {
+        items.isEmpty() -> 0f
+        visible -> 1f
+        arrivedAtStart -> 0f
+        else -> {
+            val dockRampRaw = ((0.12f - collapseMetric()) / 0.11f).coerceIn(0f, 1f)
+            val dockTakeover = dockRampRaw * dockRampRaw * (3f - 2f * dockRampRaw)
+            (1f - dockTakeover).coerceIn(0f, 1f)
+        }
+    }
+
+    fun resolvePopoverElevationFactor(): Float = when {
+        items.isEmpty() -> 0f
+        visible -> 1f
+        else -> (1f - resolveOrbVisibilityFraction()).coerceIn(0f, 1f)
     }
 
     if (active) {
         SideEffect {
             if (visible && items.isNotEmpty()) {
                 currentOnPresentingChanged?.invoke(true)
+                currentOnOrbVisibilityChanged?.invoke(0f)
             } else if (!visible && (items.isEmpty() || arrivedAtStart)) {
                 currentOnOrbVisibilityChanged?.invoke(1f)
                 currentOnPresentingChanged?.invoke(false)
             }
-            currentOnOrbVisibilityChanged?.invoke(orbVisibilityFraction)
+        }
+        LaunchedEffect(visible, items.isEmpty(), arrivedAtStart) {
+            snapshotFlow { resolveOrbVisibilityFraction() }
+                .distinctUntilChanged()
+                .collect { frac ->
+                    currentOnOrbVisibilityChanged?.invoke(frac)
+                }
         }
     }
 
@@ -3427,59 +3548,76 @@ private fun VitroGlassPopoverMenuCore(
         }
 
         val panelGeometry = remember { VitroPopoverPanelGeometry() }
-        val clipPath = remember { Path() }
         val glassState = if (backdrop != null) rememberGlassEffectState() else null
         val scrimInteraction = remember { MutableInteractionSource() }
 
-        val curCornerDp = lerpFloat(anchorCornerDp.value, 24f, boundsT).coerceAtLeast(4f).dp
-        val glassShape = RoundedCornerShape(curCornerDp)
         val isLight = palette.isLight
         val isDark = LocalGlassDarkTheme.current ?: !isLight
-        val opacity = readingStyle.glassOpacityLevel.coerceIn(0f, 1f)
-        val baseTintAlpha = ios27BaseTintAlpha(readingStyle.glassClarityMode, opacity, isDark)
-        val rawTintT = ((boundsT - 0.14f) / 0.56f).coerceIn(0f, 1f)
-        val smoothTintT = rawTintT * rawTintT * (3f - 2f * rawTintT)
+        val blurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
+        val baseTintAlpha = ios27BaseTintAlpha(blurLevel, isDark)
         val powerSave = LocalPowerSaveMode.current
         val usingFallback = backdrop == null || powerSave
         val isFromLargeOrb = anchorCornerDp > 25.dp
         val dockShadowCache = remember { Ios27DockElevationRenderCache() }
         val dockRimCache = remember { Ios27DockElevationRenderCache() }
         val dockLightRimBrush = rememberDockOpticalRimBrush(isDark = false)
-        val morphTint = if (usingFallback) {
-            val restingFallbackAlpha = when (readingStyle.glassClarityMode) {
-                GlassClarityMode.clear -> 0.56f + opacity * 0.20f
-                GlassClarityMode.regular -> 0.74f + opacity * 0.16f
-                GlassClarityMode.tinted -> 0.86f + opacity * 0.12f
-            }.coerceIn(0.45f, 0.96f)
-            val restingFallback = when {
-                isDark -> Color(0xFF262832).copy(alpha = restingFallbackAlpha)
-                isFromLargeOrb -> Color(0xFFECEDF3).copy(alpha = (0.86f + opacity * 0.08f).coerceIn(0.84f, 0.95f))
-                else -> Color(0xFFFDFDFF).copy(alpha = restingFallbackAlpha)
-            }
-            val expandedFallback = if (isDark) {
-                Color(0xFF23252E).copy(alpha = (restingFallbackAlpha + 0.10f).coerceAtMost(0.95f))
+        // Constant Glass material tint during morph so Vitro never rebuilds Glass/Shader per frame!
+        val dockBaseTint = ios27DockMilkyTintColor(palette = palette, style = readingStyle)
+        val stablePopoverTint = remember(usingFallback, isDark, isFromLargeOrb, blurLevel, baseTintAlpha, dockBaseTint) {
+            if (usingFallback) {
+                val restingFallbackAlpha = (0.52f + blurLevel * 0.42f).coerceIn(0.45f, 0.96f)
+                if (isDark) {
+                    Color(0xFF23252E).copy(alpha = (restingFallbackAlpha + 0.10f).coerceAtMost(0.95f))
+                } else {
+                    Color(0xFFF8F9FC).copy(alpha = (restingFallbackAlpha + 0.08f).coerceAtMost(0.97f))
+                }
+            } else if (!isDark && isFromLargeOrb) {
+                val menuTint = ios27ReaderSheetTint(baseTintAlpha, isDark = false)
+                lerpColor(dockBaseTint, menuTint, 0.65f)
             } else {
-                Color(0xFFF8F9FC).copy(alpha = (restingFallbackAlpha + 0.08f).coerceAtMost(0.97f))
+                ios27ReaderSheetTint(baseTintAlpha, isDark)
             }
-            lerpColor(restingFallback, expandedFallback, smoothTintT)
-        } else if (!isDark && isFromLargeOrb) {
-            val dockBaseTint = ios27DockMilkyTintColor(palette = palette, style = readingStyle)
-            val menuTint = ios27ReaderSheetTint(baseTintAlpha, isDark = false)
-            lerpColor(dockBaseTint, menuTint, smoothTintT)
-        } else if (smoothTintT <= 0.001f) {
-            Color.Unspecified
-        } else {
-            val chromeTint = ios27ChromeTint(baseTintAlpha, isDark)
-            val menuTint = ios27ReaderSheetTint(baseTintAlpha, isDark)
-            lerpColor(chromeTint, menuTint, smoothTintT)
         }
         val view = LocalView.current
         val coroutineScope = rememberCoroutineScope()
 
-        val rowTops = remember(items.size) { FloatArray(items.size) { -1f } }
-        val rowHeights = remember(items.size) { FloatArray(items.size) { 0f } }
+        var expandedSubmenuIndex by remember { mutableStateOf<Int?>(null) }
+        val visibleRows = remember(items, expandedSubmenuIndex) {
+            buildList {
+                items.forEachIndexed { parentIdx, item ->
+                    add(
+                        PopoverRenderRow(
+                            key = "p_$parentIdx",
+                            item = item,
+                            parentIndex = parentIdx,
+                            isSubItem = false,
+                        ),
+                    )
+                    if (expandedSubmenuIndex == parentIdx && item.subItems.isNotEmpty()) {
+                        item.subItems.forEachIndexed { subIdx, subItem ->
+                            add(
+                                PopoverRenderRow(
+                                    key = "s_${parentIdx}_$subIdx",
+                                    item = subItem,
+                                    parentIndex = parentIdx,
+                                    isSubItem = true,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        var menuColumnTopInRootPx by remember { mutableFloatStateOf(0f) }
+        val rowRootBoundsMap = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
         val panelLeftRef = remember { floatArrayOf(0f) }
         val panelTopRef = remember { floatArrayOf(0f) }
+
+        fun rowLocalBounds(rowKey: String): Pair<Float, Float>? {
+            val (rootY, h) = rowRootBoundsMap[rowKey] ?: return null
+            val localTop = rootY - menuColumnTopInRootPx
+            return if (localTop >= -2f && h > 1f) localTop.coerceAtLeast(0f) to h else null
+        }
 
         var isMenuTouching by remember { mutableStateOf(false) }
         var menuOverlayPointer by remember { mutableStateOf(Offset.Unspecified) }
@@ -3492,6 +3630,7 @@ private fun VitroGlassPopoverMenuCore(
 
         LaunchedEffect(visible, items.size) {
             if (!visible) {
+                expandedSubmenuIndex = null
                 isMenuTouching = false
                 hoveredIndex = null
                 launch { highlightAlphaAnim.animateTo(0f, tween(durationMillis = 75)) }
@@ -3500,39 +3639,38 @@ private fun VitroGlassPopoverMenuCore(
             }
         }
 
-        LaunchedEffect(hoveredIndex, isMenuTouching) {
+        LaunchedEffect(hoveredIndex, isMenuTouching, visibleRows) {
             val idx = hoveredIndex
-            if (isMenuTouching && idx != null && idx in items.indices) {
-                val targetTop = rowTops[idx]
-                val targetHeight = rowHeights[idx]
-                if (targetTop >= 0f && targetHeight > 1f) {
-                    val jumpImmediate = highlightAlphaAnim.value < 0.06f
-                    if (jumpImmediate) {
-                        highlightTopAnim.snapTo(targetTop)
-                        highlightHeightAnim.snapTo(targetHeight)
-                    } else {
-                        launch {
-                            highlightTopAnim.animateTo(
-                                targetTop,
-                                spring(dampingRatio = 0.80f, stiffness = 680f),
-                            )
-                        }
-                        launch {
-                            highlightHeightAnim.animateTo(
-                                targetHeight,
-                                spring(dampingRatio = 0.80f, stiffness = 680f),
-                            )
-                        }
+            val row = idx?.let { visibleRows.getOrNull(it) }
+            val bounds = row?.let { rowLocalBounds(it.key) }
+            if (isMenuTouching && bounds != null) {
+                val (targetTop, targetHeight) = bounds
+                val jumpImmediate = highlightAlphaAnim.value < 0.06f
+                if (jumpImmediate) {
+                    highlightTopAnim.snapTo(targetTop)
+                    highlightHeightAnim.snapTo(targetHeight)
+                } else {
+                    launch {
+                        highlightTopAnim.animateTo(
+                            targetTop,
+                            spring(dampingRatio = 0.80f, stiffness = 680f),
+                        )
                     }
-                    highlightAlphaAnim.animateTo(1f, tween(durationMillis = 65))
+                    launch {
+                        highlightHeightAnim.animateTo(
+                            targetHeight,
+                            spring(dampingRatio = 0.80f, stiffness = 680f),
+                        )
+                    }
                 }
+                highlightAlphaAnim.animateTo(1f, tween(durationMillis = 65))
             } else {
                 highlightAlphaAnim.animateTo(0f, tween(durationMillis = 155))
             }
         }
 
         fun resolveHoveredRow(overlayPos: Offset): Int? {
-            if (items.isEmpty()) return null
+            if (visibleRows.isEmpty()) return null
             val colX = overlayPos.x - (panelLeftRef[0] + dragPullX.value)
             val colY = overlayPos.y - (panelTopRef[0] + dragPullY.value)
             val w = panelGeometry.endW
@@ -3542,17 +3680,17 @@ private fun VitroGlassPopoverMenuCore(
             if (colX < -edgeOutX || colX > w + edgeOutX || colY < -edgeOutY || colY > h + edgeOutY) {
                 return null
             }
-            for (i in items.indices) {
-                val top = rowTops[i]
-                val rowH = rowHeights[i]
-                if (top >= 0f && rowH > 0f && colY >= top - 3f && colY <= top + rowH + 3f) {
+            for (i in visibleRows.indices) {
+                val bounds = rowLocalBounds(visibleRows[i].key) ?: continue
+                val (top, rowH) = bounds
+                if (colY >= top - 3f && colY <= top + rowH + 3f) {
                     return i
                 }
             }
             if (colY in 0f..h) {
-                val firstTop = rowTops.firstOrNull { it >= 0f } ?: return null
-                if (colY < firstTop) return 0
-                return items.lastIndex
+                val firstBounds = rowLocalBounds(visibleRows.first().key) ?: return null
+                if (colY < firstBounds.first) return 0
+                return visibleRows.lastIndex
             }
             return null
         }
@@ -3560,14 +3698,24 @@ private fun VitroGlassPopoverMenuCore(
         val marginPx = with(density) { 12.dp.toPx() }
         val targetWidthPx = with(density) { width.roundToPx().coerceAtLeast(120) }
         val fallbackAnchorPx = with(density) { 44.dp.toPx() }
-
-        val panelLocalPointer = if (menuOverlayPointer != Offset.Unspecified) {
-            Offset(
-                x = menuOverlayPointer.x - (panelLeftRef[0] + dragPullX.value),
-                y = menuOverlayPointer.y - (panelTopRef[0] + dragPullY.value),
+        val localPointerProvider: () -> Offset = {
+            if (menuOverlayPointer != Offset.Unspecified) {
+                Offset(
+                    x = menuOverlayPointer.x - (panelLeftRef[0] + dragPullX.value),
+                    y = menuOverlayPointer.y - (panelTopRef[0] + dragPullY.value),
+                )
+            } else {
+                Offset.Unspecified
+            }
+        }
+        val dynamicGlassShape = remember(anchorCornerDp) {
+            RoundedCornerShape(
+                corner = object : CornerSize {
+                    override fun toPx(shapeSize: Size, density: Density): Float = with(density) {
+                        lerpFloat(anchorCornerDp.value, 24f, boundsT()).coerceAtLeast(4f).dp.toPx()
+                    }
+                },
             )
-        } else {
-            Offset.Unspecified
         }
 
         Layout(
@@ -3575,7 +3723,7 @@ private fun VitroGlassPopoverMenuCore(
                 .fillMaxSize()
                 .then(
                     if (visible && items.isNotEmpty()) {
-                        Modifier.pointerInput(visible, items) {
+                        Modifier.pointerInput(visible, items, expandedSubmenuIndex) {
                             val touchSlopPx = with(density) { 8.dp.toPx() }
                             val maxPullXPx = with(density) { 12.dp.toPx() }
                             val maxPullYPx = with(density) { 12.dp.toPx() }
@@ -3638,10 +3786,16 @@ private fun VitroGlassPopoverMenuCore(
                                         coroutineScope.launch {
                                             dragPullY.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 420f))
                                         }
-                                        if (releaseHover != null && releaseHover in items.indices) {
+                                        if (releaseHover != null && releaseHover in visibleRows.indices) {
+                                            val tapped = visibleRows[releaseHover]
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            currentOnDismiss()
-                                            items[releaseHover].onClick()
+                                            if (!tapped.isSubItem && tapped.item.subItems.isNotEmpty()) {
+                                                expandedSubmenuIndex =
+                                                    if (expandedSubmenuIndex == tapped.parentIndex) null else tapped.parentIndex
+                                            } else {
+                                                currentOnDismiss()
+                                                tapped.item.onClick()
+                                            }
                                         } else if (maxTravelPx <= touchSlopPx) {
                                             currentOnDismiss()
                                         }
@@ -3679,69 +3833,49 @@ private fun VitroGlassPopoverMenuCore(
                     },
                 ),
             content = {
-                // [0] Vitro 玻璃背景面板：仅接受 Layout 精确尺寸与坐标，绝不挂载 graphicsLayer scale/translation；
-                // 在大球起点（isFromLargeOrb）下同步绘制 Dock 乳霜 tint、ClipOp.Difference 双层投影与 0.65dp 光学描边，
-                // 并在退场尾段与底层 `+` 球做连续交叉淡出，彻底消除回落光环闪灭。
-                Box(
-                    modifier = Modifier
-                        .graphicsLayer { alpha = popoverSurfaceAlpha }
-                        .drawBehind {
-                            if (!powerSave && !isDark && isFromLargeOrb && popoverElevationFactor > 0.004f) {
-                                drawIos27DockOuterShadows(
-                                    cache = dockShadowCache,
-                                    shape = glassShape,
-                                    isDark = false,
-                                    shadowScale = popoverElevationFactor,
-                                )
-                            }
-                        }
-                        .ios27GlassSurface(
-                            shape = glassShape,
-                            palette = palette,
-                            style = readingStyle,
-                            variant = Ios27GlassVariant.Chrome,
-                            backdrop = backdrop,
-                            tintOverride = morphTint,
-                            isInteractive = false,
-                            state = glassState,
-                            showContrastBorder = usingFallback,
-                            shadowScale = 0f,
-                            showFingerHighlight = true,
-                            fingerPointerOverride = panelLocalPointer,
-                            fingerPressedOverride = isMenuTouching && boundsT > 0.45f,
-                            externalFingerControlled = true,
-                        )
-                        .drawBehind {
-                            if (!usingFallback && !isDark && isFromLargeOrb) {
-                                drawIos27DockOpticalRim(
-                                    cache = dockRimCache,
-                                    shape = glassShape,
-                                    rimBrush = dockLightRimBrush,
-                                    rimAlpha = popoverElevationFactor,
-                                )
-                            }
-                        },
+                val morphingBoundsState = remember(isFromLargeOrb) {
+                    derivedStateOf { isFromLargeOrb && boundsT() < 0.94f }
+                }
+                val paneHiddenState = remember(isFromLargeOrb) {
+                    derivedStateOf { isFromLargeOrb && resolvePopoverSurfaceAlpha() <= 0.004f }
+                }
+                VitroPopoverGlassPane(
+                    glassShape = dynamicGlassShape,
+                    surfaceAlphaProvider = { resolvePopoverSurfaceAlpha() },
+                    elevationFactorProvider = { resolvePopoverElevationFactor() },
+                    isMorphingBoundsState = morphingBoundsState,
+                    isPaneHiddenState = paneHiddenState,
+                    isDark = isDark,
+                    powerSave = powerSave,
+                    isFromLargeOrb = isFromLargeOrb,
+                    usingFallback = usingFallback,
+                    dockShadowCache = dockShadowCache,
+                    dockRimCache = dockRimCache,
+                    dockLightRimBrush = dockLightRimBrush,
+                    palette = palette,
+                    readingStyle = readingStyle,
+                    backdrop = backdrop,
+                    stableTint = stablePopoverTint,
+                    glassState = glassState,
+                    fingerPointerProvider = localPointerProvider,
+                    fingerPressed = isMenuTouching,
                 )
 
-                // [1] 预测量菜单项容器：外层按实时 curW/curH 裁剪至气泡轮廓，内层包含滑动液态高亮胶囊
+                val highlightPath = remember { Path() }
+                // [1] 预测量菜单项容器：外层直接按 dynamicGlassShape 硬件圆角裁剪，零逐帧 clipPath 光栅化
                 Box(
-                    modifier = Modifier.drawWithContent {
-                        clipPath.reset()
-                        val w = panelGeometry.curW.coerceAtLeast(1f)
-                        val h = panelGeometry.curH.coerceAtLeast(1f)
-                        val r = curCornerDp.toPx().coerceAtMost(min(w, h) * 0.5f)
-                        clipPath.addRoundRect(RoundRect(Rect(0f, 0f, w, h), CornerRadius(r, r)))
-                        clipPath(clipPath) {
-                            this@drawWithContent.drawContent()
-                        }
-                    },
+                    modifier = Modifier.clip(dynamicGlassShape),
                 ) {
                     Column(
                         modifier = Modifier
                             .width(width)
+                            .onGloballyPositioned { coords ->
+                                menuColumnTopInRootPx = coords.positionInRoot().y
+                            }
                             .graphicsLayer {
                                 val curH = panelGeometry.curH
                                 val endH = panelGeometry.endH
+                                val fade = contentFade()
                                 transformOrigin = TransformOrigin(
                                     pivotFractionX = 0f,
                                     pivotFractionY = if (panelGeometry.anchoredBottom) 1f else 0f,
@@ -3752,10 +3886,10 @@ private fun VitroGlassPopoverMenuCore(
                                 } else {
                                     0f
                                 }
-                                val scale = lerpFloat(0.86f, 1.0f, contentFade)
+                                val scale = lerpFloat(0.86f, 1.0f, fade)
                                 scaleX = scale
                                 scaleY = scale
-                                alpha = contentFade
+                                alpha = fade
                             }
                             .drawBehind {
                                 val hlAlpha = highlightAlphaAnim.value
@@ -3763,7 +3897,8 @@ private fun VitroGlassPopoverMenuCore(
                                 val hlTop = highlightTopAnim.value
                                 if (hlAlpha > 0.01f && hlHeight > 2f) {
                                     // iOS 26/27 原生同心圆角选中胶囊：外框 24dp - 6dp = 18dp 同心圆角，无突兀描边，边距与每行严格居中对齐
-                                    val hInset = 6.dp.toPx()
+                                    val hoveringSub = hoveredIndex?.let { visibleRows.getOrNull(it)?.isSubItem } == true
+                                    val hInset = if (hoveringSub) 14.dp.toPx() else 6.dp.toPx()
                                     val vInset = 1.dp.toPx()
                                     val pillRect = Rect(
                                         left = hInset,
@@ -3771,9 +3906,13 @@ private fun VitroGlassPopoverMenuCore(
                                         right = (size.width - hInset).coerceAtLeast(hInset + 4f),
                                         bottom = hlTop + hlHeight - vInset,
                                     )
-                                    val pillRadius = minOf(18.dp.toPx(), (pillRect.height * 0.44f).coerceAtLeast(10f))
+                                    val pillRadius = minOf(
+                                        if (hoveringSub) 12.dp.toPx() else 18.dp.toPx(),
+                                        (pillRect.height * 0.44f).coerceAtLeast(10f),
+                                    )
                                     val pillRr = RoundRect(pillRect, CornerRadius(pillRadius, pillRadius))
-                                    val pillPath = Path().apply { addRoundRect(pillRr) }
+                                    highlightPath.reset()
+                                    highlightPath.addRoundRect(pillRr)
                                     val fillBrush = if (isLight) {
                                         Brush.verticalGradient(
                                             colors = listOf(
@@ -3793,17 +3932,21 @@ private fun VitroGlassPopoverMenuCore(
                                             endY = pillRect.bottom,
                                         )
                                     }
-                                    drawPath(path = pillPath, brush = fillBrush)
+                                    drawPath(path = highlightPath, brush = fillBrush)
                                 }
                             },
                     ) {
                         Spacer(modifier = Modifier.height(5.dp))
                         val dividerColor = palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)
                         items.forEachIndexed { index, item ->
-                            val isRowHovered = isMenuTouching && hoveredIndex == index
+                            val parentKey = "p_$index"
+                            val parentVisibleIdx = visibleRows.indexOfFirst { it.key == parentKey }
+                            val isRowHovered = isMenuTouching && parentVisibleIdx >= 0 && hoveredIndex == parentVisibleIdx
+                            val hasSub = item.subItems.isNotEmpty()
+                            val isExpanded = hasSub && expandedSubmenuIndex == index
                             val itemColor = when {
                                 item.tint.isSpecified -> item.tint
-                                isRowHovered || item.selected -> palette.accentText
+                                isRowHovered || item.selected || isExpanded -> palette.accentText
                                 else -> palette.text
                             }
                             Row(
@@ -3811,10 +3954,8 @@ private fun VitroGlassPopoverMenuCore(
                                     .fillMaxWidth()
                                     .heightIn(min = 46.dp)
                                     .onGloballyPositioned { coords ->
-                                        if (index in rowTops.indices) {
-                                            rowTops[index] = coords.positionInParent().y
-                                            rowHeights[index] = coords.size.height.toFloat()
-                                        }
+                                        rowRootBoundsMap[parentKey] =
+                                            coords.positionInRoot().y to coords.size.height.toFloat()
                                     }
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -3833,13 +3974,28 @@ private fun VitroGlassPopoverMenuCore(
                                     color = itemColor,
                                     fontSize = 14.5.sp,
                                     lineHeight = 19.sp,
-                                    fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontWeight = if (item.selected || isExpanded) FontWeight.SemiBold else FontWeight.Medium,
                                     style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                if (item.selected) {
+                                if (hasSub) {
+                                    val chevronRot by animateFloatAsState(
+                                        targetValue = if (isExpanded) 180f else 0f,
+                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+                                        label = "popoverSubChevronRot",
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = itemColor.copy(alpha = 0.78f),
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .graphicsLayer { rotationZ = chevronRot },
+                                    )
+                                } else if (item.selected) {
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
@@ -3849,9 +4005,98 @@ private fun VitroGlassPopoverMenuCore(
                                     )
                                 }
                             }
+                            if (hasSub) {
+                                AnimatedVisibility(
+                                    visible = isExpanded,
+                                    enter = expandVertically(
+                                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
+                                    ) + fadeIn(animationSpec = tween(durationMillis = 170)),
+                                    exit = shrinkVertically(
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
+                                    ) + fadeOut(animationSpec = tween(durationMillis = 110)),
+                                ) {
+                                    val subBg = if (isLight) {
+                                        Color.Black.copy(alpha = 0.038f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.06f)
+                                    }
+                                    val subBorder = if (isLight) {
+                                        Color.Black.copy(alpha = 0.05f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.09f)
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 6.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(subBg)
+                                            .border(width = 0.5.dp, color = subBorder, shape = RoundedCornerShape(14.dp)),
+                                    ) {
+                                        item.subItems.forEachIndexed { subIdx, subItem ->
+                                            val subKey = "s_${index}_$subIdx"
+                                            val subVisibleIdx = if (isExpanded) {
+                                                visibleRows.indexOfFirst { it.key == subKey }
+                                            } else {
+                                                -1
+                                            }
+                                            val isSubHovered =
+                                                isMenuTouching && subVisibleIdx >= 0 && hoveredIndex == subVisibleIdx
+                                            val subColor = when {
+                                                subItem.tint.isSpecified -> subItem.tint
+                                                isSubHovered || subItem.selected -> palette.accentText
+                                                else -> palette.text
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 42.dp)
+                                                    .onGloballyPositioned { coords ->
+                                                        rowRootBoundsMap[subKey] =
+                                                            coords.positionInRoot().y to coords.size.height.toFloat()
+                                                    }
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                if (subItem.icon != null) {
+                                                    Icon(
+                                                        imageVector = subItem.icon,
+                                                        contentDescription = null,
+                                                        tint = subColor,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                    Spacer(modifier = Modifier.width(10.dp))
+                                                }
+                                                Text(
+                                                    text = subItem.label,
+                                                    color = subColor,
+                                                    fontSize = 13.5.sp,
+                                                    lineHeight = 18.sp,
+                                                    fontWeight = if (subItem.selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                            if (subIdx < item.subItems.lastIndex) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 14.dp)
+                                                        .height(0.5.dp)
+                                                        .background(dividerColor),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             if (index < items.lastIndex) {
+                                val nextKey = "p_${index + 1}"
+                                val nextVisibleIdx = visibleRows.indexOfFirst { it.key == nextKey }
                                 val hideDividerForHover = isMenuTouching &&
-                                    (hoveredIndex == index || hoveredIndex == index + 1)
+                                    (isExpanded || hoveredIndex == parentVisibleIdx || hoveredIndex == nextVisibleIdx)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -3874,10 +4119,10 @@ private fun VitroGlassPopoverMenuCore(
                             .graphicsLayer {
                                 val curW = panelGeometry.curW
                                 val expandRatio = (curW / panelGeometry.startW.coerceAtLeast(1f)).coerceIn(0.88f, 1.24f)
-                                val iconScale = lerpFloat(1f, expandRatio, boundsT * (1f - iconAlignT))
+                                val iconScale = lerpFloat(1f, expandRatio, boundsT() * (1f - iconAlignT()))
                                 scaleX = iconScale
                                 scaleY = iconScale
-                                alpha = popoverIconAlpha
+                                alpha = popoverIconAlpha()
                             },
                     ) {
                         Icon(
@@ -3938,15 +4183,15 @@ private fun VitroGlassPopoverMenuCore(
             }
 
             // Dual-spring Popover choreography:
-            // Center leaps first out of the anchor orb (`centerT`), while width & height fluidly balloon behind it.
-            val curW = lerpFloat(startW, endW, widthMorphT)
+            // Center leaps first out of the anchor orb (`centerTState`), while width & height fluidly balloon behind it.
+            val curW = lerpFloat(startW, endW, widthMorphT())
                 .coerceIn(16f, (overlayWf - 8f).coerceAtLeast(16f))
-            val curH = lerpFloat(startH, endH, heightMorphT)
+            val curH = lerpFloat(startH, endH, heightMorphT())
                 .coerceIn(16f, (overlayHf - 8f).coerceAtLeast(16f))
             val endCx = endLeft + endW * 0.5f
             val endCy = endTop + endH * 0.5f
-            val rawCurCx = lerpFloat(startRect.center.x, endCx, centerT)
-            val rawCurCy = lerpFloat(startRect.center.y, endCy, centerT)
+            val rawCurCx = lerpFloat(startRect.center.x, endCx, centerTState.value)
+            val rawCurCy = lerpFloat(startRect.center.y, endCy, centerTState.value)
 
             val curLeft = (rawCurCx - curW * 0.5f).coerceIn(4f, (overlayWf - curW - 4f).coerceAtLeast(4f))
             val curTop = (rawCurCy - curH * 0.5f).coerceIn(4f, (overlayHf - curH - 4f).coerceAtLeast(4f))
@@ -3977,8 +4222,9 @@ private fun VitroGlassPopoverMenuCore(
                 glassPlaceable.placeRelative(x, y)
                 contentPlaceable.placeRelative(x, y)
                 if (iconPlaceable != null) {
-                    val iconCx = lerpFloat(curCx, startRect.center.x, iconAlignT)
-                    val iconCy = lerpFloat(curCy, startRect.center.y, iconAlignT)
+                    val alignT = iconAlignT()
+                    val iconCx = lerpFloat(curCx, startRect.center.x, alignT)
+                    val iconCy = lerpFloat(curCy, startRect.center.y, alignT)
                     iconPlaceable.placeRelative(
                         (iconCx + dragPullX.value - iconPlaceable.width * 0.5f).roundToInt(),
                         (iconCy + dragPullY.value - iconPlaceable.height * 0.5f).roundToInt(),
@@ -3987,6 +4233,84 @@ private fun VitroGlassPopoverMenuCore(
             }
         }
     }
+}
+
+@Composable
+private fun VitroPopoverGlassPane(
+    glassShape: CornerBasedShape,
+    surfaceAlphaProvider: () -> Float,
+    elevationFactorProvider: () -> Float,
+    isMorphingBoundsState: State<Boolean>,
+    isPaneHiddenState: State<Boolean>,
+    isDark: Boolean,
+    powerSave: Boolean,
+    isFromLargeOrb: Boolean,
+    usingFallback: Boolean,
+    dockShadowCache: Ios27DockElevationRenderCache,
+    dockRimCache: Ios27DockElevationRenderCache,
+    dockLightRimBrush: Brush,
+    palette: AppPalette,
+    readingStyle: ReadingStyle,
+    backdrop: GlassBackdrop?,
+    stableTint: Color,
+    glassState: GlassEffectState?,
+    fingerPointerProvider: () -> Offset,
+    fingerPressed: Boolean,
+) {
+    val isMorphingBounds = isMorphingBoundsState.value
+    val isPaneHidden = isPaneHiddenState.value
+    Box(
+        modifier = (
+            if (isFromLargeOrb) {
+                Modifier
+            } else {
+                Modifier.graphicsLayer { alpha = surfaceAlphaProvider() }
+            }
+            )
+            .drawBehind {
+                val elev = elevationFactorProvider()
+                if (isFromLargeOrb && !usingFallback && isMorphingBounds && !isPaneHidden && size.width > 1f && size.height > 1f) {
+                    dockShadowCache.updateGeometry(glassShape, size, layoutDirection, this, 0f)
+                    dockShadowCache.outline?.let { drawOutline(outline = it, color = stableTint) }
+                }
+                if (!powerSave && !isDark && isFromLargeOrb && !isMorphingBounds && elev > 0.004f) {
+                    drawIos27DockOuterShadows(
+                        cache = dockShadowCache,
+                        shape = glassShape,
+                        isDark = false,
+                        shadowScale = elev,
+                    )
+                }
+            }
+            .ios27GlassSurface(
+                shape = glassShape,
+                palette = palette,
+                style = readingStyle,
+                variant = Ios27GlassVariant.Chrome,
+                backdrop = backdrop,
+                tintOverride = stableTint,
+                isInteractive = false,
+                state = glassState,
+                showContrastBorder = usingFallback,
+                shadowScale = 0f,
+                isHidden = isPaneHidden || (isFromLargeOrb && isMorphingBounds),
+                disableAcrossBlur = isMorphingBounds,
+                showFingerHighlight = true,
+                fingerPressedOverride = fingerPressed,
+                externalFingerControlled = true,
+                fingerPointerProvider = fingerPointerProvider,
+            )
+            .drawBehind {
+                if (!usingFallback && !isDark && isFromLargeOrb) {
+                    drawIos27DockOpticalRim(
+                        cache = dockRimCache,
+                        shape = glassShape,
+                        rimBrush = dockLightRimBrush,
+                        rimAlpha = elevationFactorProvider(),
+                    )
+                }
+            },
+    )
 }
 
 /**
@@ -4387,17 +4711,17 @@ fun <T> Ios27SegmentedPill(
         label = "ios27SegmentLens",
     )
 
-    val opacity = readingStyle.glassOpacityLevel.coerceIn(0f, 1f)
+    val blurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
     val trackBg = if (isLight) {
-        Color(0xFF14161D).copy(alpha = 0.055f + opacity * 0.025f)
+        Color(0xFF14161D).copy(alpha = 0.055f + blurLevel * 0.025f)
     } else {
-        Color.White.copy(alpha = 0.085f + opacity * 0.035f)
+        Color.White.copy(alpha = 0.085f + blurLevel * 0.035f)
     }
     val trackBorder = palette.text.copy(alpha = if (isLight) 0.04f else 0.065f)
     val lensBg = if (isLight) {
-        Color.White.copy(alpha = 0.76f + opacity * 0.16f)
+        Color.White.copy(alpha = 0.76f + blurLevel * 0.16f)
     } else {
-        Color.White.copy(alpha = 0.16f + opacity * 0.10f)
+        Color.White.copy(alpha = 0.16f + blurLevel * 0.10f)
     }
     val lensRimBrush = remember(isLight) {
         Brush.verticalGradient(
@@ -4509,10 +4833,13 @@ fun Modifier.vitroInteractiveCard(
     useLayoutOffset: Boolean = false,
     pressScaleTarget: Float? = null,
     showFingerHighlight: Boolean = true,
+    showFloatingCapsuleChrome: Boolean = false,
+    showFloatingCapsuleShadow: Boolean = true,
+    disableVitroBackdrop: Boolean = false,
 ): Modifier {
     val resolvedStyle = style ?: LocalReadingStyle.current
     val powerSave = LocalPowerSaveMode.current
-    val resolvedBackdrop = if (powerSave) null else (backdrop ?: LocalVitroBackdrop.current)
+    val resolvedBackdrop = if (powerSave || disableVitroBackdrop) null else (backdrop ?: LocalVitroBackdrop.current)
     val haptics = LocalHapticFeedback.current
     val currentOnClick by rememberUpdatedState(onClick)
     val cardInteractionSource = remember { MutableInteractionSource() }
@@ -4532,6 +4859,16 @@ fun Modifier.vitroInteractiveCard(
         }
         return this
             .then(clickModifier)
+            .then(
+                if (showFloatingCapsuleChrome && showFloatingCapsuleShadow) {
+                    Modifier.ios27FloatingCapsuleOuterShadow(
+                        shape = shape,
+                        isLight = palette.isLight,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .ios27GlassSurface(
                 shape = shape,
                 palette = palette,
@@ -4543,6 +4880,16 @@ fun Modifier.vitroInteractiveCard(
                 interactionSource = cardInteractionSource,
                 showContrastBorder = false,
                 showFingerHighlight = false,
+            )
+            .then(
+                if (showFloatingCapsuleChrome) {
+                    Modifier.ios27FloatingCapsuleMilkyRim(
+                        shape = shape,
+                        isLight = palette.isLight,
+                    )
+                } else {
+                    Modifier
+                },
             )
     }
 
@@ -4814,6 +5161,16 @@ fun Modifier.vitroInteractiveCard(
         .then(semanticsModifier)
         .then(gestureModifier)
         .then(motionModifier)
+        .then(
+            if (showFloatingCapsuleChrome && showFloatingCapsuleShadow) {
+                Modifier.ios27FloatingCapsuleOuterShadow(
+                    shape = shape,
+                    isLight = palette.isLight,
+                )
+            } else {
+                Modifier
+            },
+        )
         .ios27GlassSurface(
             shape = shape,
             palette = palette,
@@ -4826,9 +5183,167 @@ fun Modifier.vitroInteractiveCard(
             state = null,
             interactionSource = cardInteractionSource,
             showContrastBorder = false,
+            shadowScale = if (!showFloatingCapsuleShadow) 0f else 1f,
             showFingerHighlight = showFingerHighlight,
             fingerPressedOverride = fingerPressed,
             externalFingerControlled = true,
             fingerPointerProvider = fingerPointerProvider,
         )
+        .then(
+            if (showFloatingCapsuleChrome) {
+                Modifier.ios27FloatingCapsuleMilkyRim(
+                    shape = shape,
+                    isLight = palette.isLight,
+                )
+            } else {
+                Modifier
+            },
+        )
+}
+
+@Composable
+private fun Modifier.ios27FloatingCapsuleOuterShadow(
+    shape: Shape,
+    isLight: Boolean,
+): Modifier {
+    val ambientPaint = remember(isLight) {
+        android.graphics.Paint().apply {
+            isAntiAlias = true
+            color = android.graphics.Color.argb(
+                if (isLight) 24 else 82,
+                0,
+                if (isLight) 8 else 0,
+                if (isLight) 20 else 0,
+            )
+        }
+    }
+    val spotPaint = remember(isLight) {
+        android.graphics.Paint().apply {
+            isAntiAlias = true
+            color = android.graphics.Color.argb(
+                if (isLight) 22 else 74,
+                0,
+                if (isLight) 8 else 0,
+                if (isLight) 20 else 0,
+            )
+        }
+    }
+    return this.drawWithCache {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val clipPath = Path().apply { addOutline(outline) }
+        val bounds = when (outline) {
+            is Outline.Rounded -> outline.roundRect.let {
+                Rect(it.left, it.top, it.right, it.bottom)
+            }
+            else -> Rect(0f, 0f, size.width, size.height)
+        }
+        val cornerRadiusPx = when (outline) {
+            is Outline.Rounded -> minOf(
+                outline.roundRect.topLeftCornerRadius.x,
+                size.minDimension * 0.5f,
+            )
+            else -> size.minDimension * 0.5f
+        }
+        val ambientBlurPx = 11.dp.toPx().coerceAtLeast(1f)
+        val spotBlurPx = 5.dp.toPx().coerceAtLeast(1f)
+        val spotOffsetYPx = 2.5.dp.toPx()
+        ambientPaint.maskFilter = android.graphics.BlurMaskFilter(
+            ambientBlurPx,
+            android.graphics.BlurMaskFilter.Blur.NORMAL,
+        )
+        spotPaint.maskFilter = android.graphics.BlurMaskFilter(
+            spotBlurPx,
+            android.graphics.BlurMaskFilter.Blur.NORMAL,
+        )
+        onDrawWithContent {
+            val nativeCanvas = drawContext.canvas.nativeCanvas
+            val hw = nativeCanvas.isHardwareAccelerated
+            if (hw) {
+                drawContext.canvas.save()
+                drawContext.canvas.clipPath(clipPath, ClipOp.Difference)
+                nativeCanvas.drawRoundRect(
+                    bounds.left,
+                    bounds.top,
+                    bounds.right,
+                    bounds.bottom,
+                    cornerRadiusPx,
+                    cornerRadiusPx,
+                    ambientPaint,
+                )
+                nativeCanvas.drawRoundRect(
+                    bounds.left,
+                    bounds.top + spotOffsetYPx,
+                    bounds.right,
+                    bounds.bottom + spotOffsetYPx,
+                    cornerRadiusPx,
+                    cornerRadiusPx,
+                    spotPaint,
+                )
+                drawContext.canvas.restore()
+            }
+            drawContent()
+        }
+    }
+}
+
+@Composable
+private fun Modifier.ios27FloatingCapsuleMilkyRim(
+    shape: Shape,
+    isLight: Boolean,
+): Modifier = this.drawWithCache {
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val fillBrush = if (isLight) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFFFFFFFF).copy(alpha = 0.24f),
+                Color(0xFFECEFF6).copy(alpha = 0.46f),
+                Color(0xFFE3E7F2).copy(alpha = 0.38f),
+            ),
+            startY = 0f,
+            endY = size.height,
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF42485B).copy(alpha = 0.26f),
+                Color(0xFF282C38).copy(alpha = 0.34f),
+            ),
+            startY = 0f,
+            endY = size.height,
+        )
+    }
+    val outerContourColor = if (isLight) {
+        Color(0xFF141D2E).copy(alpha = 0.12f)
+    } else {
+        Color.White.copy(alpha = 0.14f)
+    }
+    val rimBrush = if (isLight) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.96f),
+                Color(0xFFD2DBE9).copy(alpha = 0.36f),
+                Color.White.copy(alpha = 0.76f),
+            ),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height),
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.44f),
+                Color.White.copy(alpha = 0.14f),
+                Color.White.copy(alpha = 0.28f),
+            ),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height),
+        )
+    }
+    val outerStroke = Stroke(width = 0.65.dp.toPx().coerceAtLeast(1f))
+    val rimStroke = Stroke(width = 1.15.dp.toPx().coerceAtLeast(1.2f))
+    onDrawWithContent {
+        drawOutline(outline = outline, brush = fillBrush)
+        drawOutline(outline = outline, color = outerContourColor, style = outerStroke)
+        drawOutline(outline = outline, brush = rimBrush, style = rimStroke)
+        drawContent()
+    }
 }

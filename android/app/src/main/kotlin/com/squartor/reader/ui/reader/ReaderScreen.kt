@@ -193,13 +193,15 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookBookmark
 import com.squartor.reader.model.BookEntry
-import com.squartor.reader.model.GlassClarityMode
+import com.squartor.reader.model.ReaderChapter
 import com.squartor.reader.model.ReaderBackgroundId
 import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingFlowMode
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.model.computeWeightedReadingProgress
 import com.squartor.reader.model.readerPalettes
 import com.squartor.reader.model.resolveThemeReaderPalette
+import com.squartor.reader.model.resolveWeightedProgressPosition
 import com.squartor.reader.ui.glass.Ios27GlassToggle
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
@@ -1276,6 +1278,7 @@ fun ReaderScreen(
             pageCount,
             chapterCount,
             isScrollAtBookEnd,
+            book.chapters,
         ) {
             computeOverallReaderProgress(
                 displayChapterIndex = displayChapterIndex,
@@ -1283,6 +1286,7 @@ fun ReaderScreen(
                 pageCount = pageCount,
                 chapterCount = chapterCount,
                 isScrollAtBookEnd = isScrollAtBookEnd,
+                chapters = book.chapters,
             )
         }
 
@@ -2209,9 +2213,11 @@ fun ReaderScreen(
                 val lastKnown = chapterPagesMap[lastCh]
                 return lastCh to ((lastKnown?.size?.minus(1))?.coerceAtLeast(0) ?: 99999)
             }
-            val scaled = (p * chapterCount).coerceIn(0f, chapterCount - 0.0001f)
-            val chIdx = scaled.toInt().coerceIn(0, chapterCount - 1)
-            val inChFrac = (scaled - chIdx).coerceIn(0f, 1f)
+            val (chIdx, inChFrac) = resolveWeightedProgressPosition(
+                fraction = p,
+                chapters = book.chapters,
+                chapterCountFallback = chapterCount,
+            )
             val knownCount = when (chIdx) {
                 displayChapterIndex -> pageCount
                 else -> chapterPagesMap[chIdx]?.size
@@ -2458,34 +2464,21 @@ fun ReaderScreen(
         // from/to their own Dock anchors; direct cross-switch layers incoming panel above outgoing shrinking panel)
         if (anySheetVisible) {
             val themeSwatchColor = remember(palette) { resolveThemeReaderPalette(palette).background }
-            val sheetBaseTint = remember(isPaperDark, style.glassClarityMode, style.glassOpacityLevel) {
-                val op = style.glassOpacityLevel.coerceIn(0f, 1f)
-                val baseA = when (style.glassClarityMode) {
-                    GlassClarityMode.clear -> if (isPaperDark) 0.02f + op * 0.08f else 0.15f + op * 0.12f
-                    GlassClarityMode.regular -> if (isPaperDark) 0.14f + op * 0.14f else 0.36f + op * 0.16f
-                    GlassClarityMode.tinted -> if (isPaperDark) 0.34f + op * 0.18f else 0.58f + op * 0.18f
-                }
+            val sheetBaseTint = remember(isPaperDark, style.glassBlurLevel) {
+                val blur = style.glassBlurLevel.coerceIn(0f, 1f)
+                val baseA = if (isPaperDark) 0.02f + blur * 0.44f else 0.12f + blur * 0.56f
                 if (isPaperDark) {
-                    Color(0xFF23252E).copy(alpha = (baseA + 0.22f).coerceIn(0.32f, 0.68f))
+                    Color(0xFF23252E).copy(alpha = (baseA + 0.22f).coerceIn(0.30f, 0.68f))
                 } else {
-                    Color(0xFFF8F9FC).copy(alpha = (baseA + 0.32f).coerceIn(0.48f, 0.86f))
+                    Color(0xFFF8F9FC).copy(alpha = (baseA + 0.30f).coerceIn(0.45f, 0.86f))
                 }
             }
-            val dockOrbChromeTint = remember(isPaperDark, style.glassClarityMode, style.glassOpacityLevel) {
-                val op = style.glassOpacityLevel.coerceIn(0f, 1f)
+            val dockOrbChromeTint = remember(isPaperDark, style.glassBlurLevel) {
+                val blur = style.glassBlurLevel.coerceIn(0f, 1f)
                 if (!isPaperDark) {
-                    val a = when (style.glassClarityMode) {
-                        GlassClarityMode.clear -> 0.68f + op * 0.14f
-                        GlassClarityMode.regular -> 0.80f + op * 0.10f
-                        GlassClarityMode.tinted -> 0.87f + op * 0.07f
-                    }
-                    Color(0xFFECEDF3).copy(alpha = a.coerceIn(0.64f, 0.94f))
+                    Color(0xFFECEDF3).copy(alpha = (0.64f + blur * 0.28f).coerceIn(0.62f, 0.94f))
                 } else {
-                    val baseA = when (style.glassClarityMode) {
-                        GlassClarityMode.clear -> 0.02f + op * 0.08f
-                        GlassClarityMode.regular -> 0.14f + op * 0.14f
-                        GlassClarityMode.tinted -> 0.34f + op * 0.18f
-                    }
+                    val baseA = 0.02f + blur * 0.44f
                     Color(0xFF2B2D38).copy(alpha = baseA.coerceIn(0.02f, 0.54f))
                 }
             }
@@ -3315,17 +3308,12 @@ private fun ReaderAppleBooks272DockBar(
     }
     val aaShadowPaint = remember { AndroidPaint().apply { isAntiAlias = true } }
     val dockPowerSave = LocalPowerSaveMode.current
-    val dockOpacity = style.glassOpacityLevel.coerceIn(0f, 1f)
-    val lightDockTintOverride = remember(isLight, style.glassClarityMode, dockOpacity) {
+    val dockBlurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
+    val lightDockTintOverride = remember(isLight, dockBlurLevel) {
         if (!isLight) {
             Color.Unspecified
         } else {
-            val a = when (style.glassClarityMode) {
-                GlassClarityMode.clear -> 0.68f + dockOpacity * 0.14f
-                GlassClarityMode.regular -> 0.80f + dockOpacity * 0.10f
-                GlassClarityMode.tinted -> 0.87f + dockOpacity * 0.07f
-            }
-            Color(0xFFECEDF3).copy(alpha = a.coerceIn(0.64f, 0.94f))
+            Color(0xFFECEDF3).copy(alpha = (0.64f + dockBlurLevel * 0.28f).coerceIn(0.62f, 0.94f))
         }
     }
     val cachedPillShadowClipPath = remember { Path() }
@@ -5158,29 +5146,11 @@ private fun ReaderSettingsFloatingPanel(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                ReaderLiquidSegmentedPill(
-                    options = listOf(
-                        GlassClarityMode.clear to "通透 Clear",
-                        GlassClarityMode.regular to "标准 Regular",
-                        GlassClarityMode.tinted to "高对比 Tinted",
-                    ),
-                    selected = style.glassClarityMode,
-                    onSelect = { clarity ->
-                        val current = latestStyle
-                        if (current.glassClarityMode != clarity) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            latestOnUpdateStyle(current.copy(glassClarityMode = clarity))
-                        }
-                    },
-                    palette = palette,
-                    glass = glass,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
+                val blurVal = style.glassBlurLevel.coerceIn(0f, 1f)
                 ReaderSheetSliderRow(
-                    label = "玻璃雾面强度",
-                    valueLabel = "${(style.glassOpacityLevel.coerceIn(0f, 1f) * 100f).roundToInt()}%",
-                    value = style.glassOpacityLevel.coerceIn(0f, 1f),
+                    label = "玻璃模糊度",
+                    valueLabel = "${(blurVal * 100f).roundToInt()}%",
+                    value = blurVal,
                     min = 0f,
                     max = 1f,
                     step = 0.05f,
@@ -5189,8 +5159,27 @@ private fun ReaderSettingsFloatingPanel(
                     onValueChange = { next ->
                         val stepped = ((next * 20f).roundToInt() / 20f).coerceIn(0f, 1f)
                         val current = latestStyle
-                        if (abs(current.glassOpacityLevel - stepped) > 0.001f) {
-                            latestOnUpdateStyle(current.copy(glassOpacityLevel = stepped))
+                        if (abs(current.glassBlurLevel - stepped) > 0.001f) {
+                            latestOnUpdateStyle(current.copy(glassBlurLevel = stepped))
+                        }
+                    },
+                )
+
+                val distortionVal = style.glassDistortionLevel.coerceIn(0f, 1f)
+                ReaderSheetSliderRow(
+                    label = "玻璃扭曲度",
+                    valueLabel = "${(distortionVal * 100f).roundToInt()}%",
+                    value = distortionVal,
+                    min = 0f,
+                    max = 1f,
+                    step = 0.05f,
+                    palette = palette,
+                    glass = glass,
+                    onValueChange = { next ->
+                        val stepped = ((next * 20f).roundToInt() / 20f).coerceIn(0f, 1f)
+                        val current = latestStyle
+                        if (abs(current.glassDistortionLevel - stepped) > 0.001f) {
+                            latestOnUpdateStyle(current.copy(glassDistortionLevel = stepped))
                         }
                     },
                 )
@@ -6745,17 +6734,14 @@ internal fun computeOverallReaderProgress(
     pageCount: Int,
     chapterCount: Int,
     isScrollAtBookEnd: Boolean = false,
+    chapters: List<ReaderChapter> = emptyList(),
 ): Double {
-    if (chapterCount <= 0) return 0.0
-    if (isScrollAtBookEnd) return 1.0
-    val safeChapter = displayChapterIndex.coerceIn(0, chapterCount - 1)
-    val safePageCount = pageCount.coerceAtLeast(1)
-    val safePage = currentPageIndex.coerceIn(0, safePageCount - 1)
-    val isLastChapter = safeChapter >= chapterCount - 1
-    if (isLastChapter && safePage >= safePageCount - 1) return 1.0
-    if (chapterCount == 1) {
-        return if (safePageCount <= 1) 1.0 else (safePage.toDouble() / (safePageCount - 1).toDouble()).coerceIn(0.0, 1.0)
-    }
-    val chapterFrac = if (safePageCount <= 1) 0.0 else safePage.toDouble() / (safePageCount - 1).toDouble()
-    return ((safeChapter.toDouble() + chapterFrac) / chapterCount.toDouble()).coerceIn(0.0, 1.0)
+    return computeWeightedReadingProgress(
+        chapters = chapters,
+        chapterCountFallback = chapterCount,
+        chapterIndex = displayChapterIndex,
+        page = currentPageIndex,
+        pageCount = pageCount,
+        isScrollAtBookEnd = isScrollAtBookEnd,
+    )
 }
