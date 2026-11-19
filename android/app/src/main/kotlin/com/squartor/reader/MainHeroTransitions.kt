@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -89,7 +90,11 @@ import com.squartor.reader.ui.reader.ReaderBlockItem
 import com.squartor.reader.ui.reader.ReaderPreloadCache
 import com.squartor.reader.ui.reader.ReaderScreen
 import com.squartor.reader.ui.reader.computeReaderPaginationMetrics
+import com.squartor.reader.ui.screens.BookCoverFrame
+import com.squartor.reader.ui.screens.TypographicCoverPlaceholder
 import com.squartor.reader.ui.state.AppViewModel
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -747,12 +752,16 @@ internal fun MainReaderHeroOverlay(
             label = "readerPaperBgMorph",
         )
 
-        val hasHeroCoverOverlay = srcRect != null && coverThumb != null
+        val hasHeroCoverOverlay = srcRect != null
         if (hasHeroCoverOverlay) {
-            // Apple Books 风格（图2）：居中完整无裁切封面展示台 + 封面取色氛围光背景 + 一镜到底正文柔和溶解过渡
-            val bmpW = coverThumb.width.toFloat().coerceAtLeast(1f)
-            val bmpH = coverThumb.height.toFloat().coerceAtLeast(1f)
-            val coverAspect = (bmpW / bmpH).coerceIn(0.42f, 1.6f)
+            // Apple Books 风格：有封面 EPUB 与无封面 TXT/EPUB 统一走居中封面展示台 + 氛围光 + 一镜到底同框缩放退场
+            val coverAspect = if (coverThumb != null) {
+                val bmpW = coverThumb.width.toFloat().coerceAtLeast(1f)
+                val bmpH = coverThumb.height.toFloat().coerceAtLeast(1f)
+                (bmpW / bmpH).coerceIn(0.42f, 1.6f)
+            } else {
+                (startRect.width / startRect.height.coerceAtLeast(1f)).coerceIn(0.55f, 0.85f)
+            }
             val hPadPx = with(rootDensity) { 22.dp.toPx() }
             val topPadPx = statusBarTopPx + with(rootDensity) { 38.dp.toPx() }
             val bottomPadPx = navBarBottomPx + with(rootDensity) { 38.dp.toPx() }
@@ -1185,22 +1194,76 @@ internal fun MainReaderHeroOverlay(
                             alpha = 1f
                         },
                 ) {
-                    Image(
-                        bitmap = coverThumb,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val heroAlpha = resolveHeroCoverAlpha()
-                                compositingStrategy = if (heroAlpha < 0.999f) {
-                                    CompositingStrategy.ModulateAlpha
-                                } else {
-                                    CompositingStrategy.Auto
+                    if (coverThumb != null) {
+                        Image(
+                            bitmap = coverThumb,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val heroAlpha = resolveHeroCoverAlpha()
+                                    compositingStrategy = if (heroAlpha < 0.999f) {
+                                        CompositingStrategy.ModulateAlpha
+                                    } else {
+                                        CompositingStrategy.Auto
+                                    }
+                                    alpha = heroAlpha
+                                },
+                        )
+                    } else {
+                        val cardW = startRect.width.coerceAtLeast(1f)
+                        val cardH = startRect.height.coerceAtLeast(1f)
+                        val cardWDp = with(rootDensity) { cardW.toDp() }
+                        val cardHDp = with(rootDensity) { cardH.toDp() }
+                        val heroCoverBorderBrush = remember(targetReaderThemePalette.isLight) {
+                            Brush.verticalGradient(
+                                0.0f to Color.White.copy(alpha = if (targetReaderThemePalette.isLight) 0.58f else 0.24f),
+                                0.28f to Color.White.copy(alpha = if (targetReaderThemePalette.isLight) 0.14f else 0.08f),
+                                1.0f to Color.Black.copy(alpha = if (targetReaderThemePalette.isLight) 0.12f else 0.30f),
+                            )
+                        }
+                        val cardShape = remember { RoundedCornerShape(12.dp) }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val heroAlpha = resolveHeroCoverAlpha()
+                                    compositingStrategy = if (heroAlpha < 0.999f) {
+                                        CompositingStrategy.ModulateAlpha
+                                    } else {
+                                        CompositingStrategy.Auto
+                                    }
+                                    alpha = heroAlpha
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = cardWDp, height = cardHDp)
+                                    .graphicsLayer {
+                                        scaleX = (fitW / cardW).coerceAtLeast(0.1f)
+                                        scaleY = (fitH / cardH).coerceAtLeast(0.1f)
+                                    }
+                                    .border(0.75.dp, heroCoverBorderBrush, cardShape),
+                            ) {
+                                BookCoverFrame(
+                                    palette = targetReaderThemePalette,
+                                    modifier = Modifier.fillMaxSize(),
+                                    width = cardWDp,
+                                    height = cardHDp,
+                                    cornerRadius = 12.dp,
+                                    showPlaceholderBacking = true,
+                                ) {
+                                    TypographicCoverPlaceholder(
+                                        book = readerBook,
+                                        palette = targetReaderThemePalette,
+                                        isCompact = cardWDp < 72.dp || cardHDp < 96.dp,
+                                    )
                                 }
-                                alpha = heroAlpha
-                            },
-                    )
+                            }
+                        }
+                    }
                 }
             }
         } else {

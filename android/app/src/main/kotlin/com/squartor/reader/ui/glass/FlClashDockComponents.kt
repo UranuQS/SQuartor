@@ -185,10 +185,12 @@ internal fun FlClashDockPillBase(
                         )
                     }
                     val shadowSlideVis = (1f - (slideProgressState.value / 0.25f)).coerceIn(0f, 1f)
+                    val fusionFade = computeFusionRimAlpha()
                     if (isLight &&
                         !powerSave &&
                         !isDockGlassSuspended &&
                         shadowSlideVis > 0.02f &&
+                        fusionFade > 0.01f &&
                         size.width > 1f &&
                         size.height > 1f &&
                         drawContext.canvas.nativeCanvas.isHardwareAccelerated
@@ -201,7 +203,7 @@ internal fun FlClashDockPillBase(
                         )
                         clipPath(cachedPillShadowClipPath, clipOp = ClipOp.Difference) {
                             drawIntoCanvas { canvas ->
-                                val ambientAlpha = (0.065f + 0.025f * swellBoost) * shadowSlideVis
+                                val ambientAlpha = (0.065f + 0.025f * swellBoost) * shadowSlideVis * fusionFade
                                 cachedDockAmbientShadowPaint.color = android.graphics.Color.argb(
                                     (ambientAlpha * 255).toInt().coerceIn(0, 255),
                                     0,
@@ -219,7 +221,7 @@ internal fun FlClashDockPillBase(
                                     cachedDockAmbientShadowPaint,
                                 )
 
-                                val spotAlpha = (0.045f + 0.02f * swellBoost) * shadowSlideVis
+                                val spotAlpha = (0.045f + 0.02f * swellBoost) * shadowSlideVis * fusionFade
                                 cachedDockSpotShadowPaint.color = android.graphics.Color.argb(
                                     (spotAlpha * 255).toInt().coerceIn(0, 255),
                                     0,
@@ -484,10 +486,6 @@ internal fun FlClashDockActionOrb(
     val showOrbIcon by remember {
         derivedStateOf { orbRevealState.value.coerceIn(0f, 1f) * ORB_SIZE_DP >= 24f }
     }
-    val actionGlassState = rememberSafeGlassEffectState(
-        interactionSource = actionInteractionSource,
-        active = actionGlassAttached,
-    )
     val orbCoroutineScope = rememberCoroutineScope()
     val latestActionOnClick by rememberUpdatedState(activeAction?.onClick)
     val latestOrbVisibilityProvider by rememberUpdatedState(activeAction?.orbVisibilityProvider)
@@ -529,6 +527,14 @@ internal fun FlClashDockActionOrb(
     }
 
     val orbLandScale = remember { Animatable(1f) }
+    val actionPressScale by animateFloatAsState(
+        targetValue = if (actionPressed) 1.045f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 520f),
+        label = "dockOrbPressScale",
+    )
+    val isOrbDragging by remember {
+        derivedStateOf { abs(orbDragX.value) >= 1.5f || abs(orbDragY.value) >= 1.5f }
+    }
     val isOrbLandBouncing by remember {
         derivedStateOf { kotlin.math.abs(orbLandScale.value - 1f) > 0.002f }
     }
@@ -666,7 +672,7 @@ internal fun FlClashDockActionOrb(
                     // 否则 glassEffectContainer 下 Backdrop 坐标偏移但 measured 未缩，导致外圈玻璃边框位移而内部 `+` 仅原地缩放。
                     .layout { measurable, constraints ->
                         val basePx = minOf(constraints.maxWidth, constraints.maxHeight).coerceAtLeast(0)
-                        val landScale = orbLandScale.value.coerceIn(0.6f, 1.35f)
+                        val landScale = (orbLandScale.value * actionPressScale).coerceIn(0.6f, 1.35f)
                         val scaledPx = (basePx * landScale).roundToInt().coerceAtLeast(if (basePx > 0) 1 else 0)
                         val placeable = measurable.measure(Constraints.fixed(scaledPx, scaledPx))
                         layout(basePx, basePx) {
@@ -703,10 +709,12 @@ internal fun FlClashDockActionOrb(
                             )
                         }
                         val shadowSlideVis = (1f - (slideProgressState.value / 0.25f)).coerceIn(0f, 1f)
+                        val fusionFade = computeFusionRimAlpha()
                         if (isLight &&
                             !powerSave &&
                             !isDockGlassSuspended &&
                             shadowSlideVis > 0.02f &&
+                            fusionFade > 0.01f &&
                             actionGlassVisible &&
                             !orbGlassHidden &&
                             effectiveOrbPresenceState.value > 0.02f &&
@@ -731,7 +739,7 @@ internal fun FlClashDockActionOrb(
                             clipPath(cachedOrbShadowClipPath, clipOp = ClipOp.Difference) {
                                 drawIntoCanvas { canvas ->
                                     val pressBoost = if (actionPressed) 1f else 0f
-                                    val ambientAlpha = (0.065f + 0.025f * pressBoost) * shadowSlideVis
+                                    val ambientAlpha = (0.065f + 0.025f * pressBoost) * shadowSlideVis * fusionFade
                                     cachedDockAmbientShadowPaint.color = android.graphics.Color.argb(
                                         (ambientAlpha * 255).toInt().coerceIn(0, 255),
                                         0,
@@ -746,7 +754,7 @@ internal fun FlClashDockActionOrb(
                                         cachedDockAmbientShadowPaint,
                                     )
 
-                                    val spotAlpha = (0.045f + 0.02f * pressBoost) * shadowSlideVis
+                                    val spotAlpha = (0.045f + 0.02f * pressBoost) * shadowSlideVis * fusionFade
                                     cachedDockSpotShadowPaint.color = android.graphics.Color.argb(
                                         (spotAlpha * 255).toInt().coerceIn(0, 255),
                                         0,
@@ -775,8 +783,7 @@ internal fun FlClashDockActionOrb(
                                         else -> actionGlass
                                     },
                                     shape = CircleShape,
-                                    state = actionGlassState,
-                                    interactionSource = actionInteractionSource,
+                                    state = null,
                                 )
                             } else {
                                 Modifier
@@ -792,7 +799,7 @@ internal fun FlClashDockActionOrb(
                         shape = CircleShape,
                         accentColor = palette.primary,
                         isDarkSurface = !isLight,
-                        enabled = !orbGlassHidden && actionEnabledState.value,
+                        enabled = !orbGlassHidden && actionEnabledState.value && !isOrbDragging,
                         maxRadiusDp = 56.dp,
                         intensity = 1.15f,
                     ),
@@ -881,7 +888,7 @@ internal fun FlClashDockActionOrb(
                         // executes clear(pane)); otherwise scale `+` concentrically with orbLandScale.
                         modifier = Modifier.graphicsLayer {
                             alpha = if (orbGlassHidden) 0f else 1f
-                            val landScale = orbLandScale.value.coerceIn(0.6f, 1.35f)
+                            val landScale = (orbLandScale.value * actionPressScale).coerceIn(0.6f, 1.35f)
                             val activeScale = if (orbIconMode == DockOrbIconMode.ACTION) importSpinScale else 1f
                             scaleX = landScale * activeScale
                             scaleY = landScale * activeScale

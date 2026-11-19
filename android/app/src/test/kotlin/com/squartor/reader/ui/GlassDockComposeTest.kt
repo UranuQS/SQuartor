@@ -334,11 +334,6 @@ class GlassDockComposeTest {
                         anchorBoundsInRoot = Rect(312f, 780f, 388f, 856f),
                         items = listOf(
                             VitroGlassPopoverItem(
-                                label = "批量选择",
-                                icon = Icons.Rounded.SelectAll,
-                                onClick = { enteredBatch++ },
-                            ),
-                            VitroGlassPopoverItem(
                                 label = "选择书籍导入",
                                 icon = Icons.Rounded.UploadFile,
                                 subItems = listOf(
@@ -353,6 +348,11 @@ class GlassDockComposeTest {
                                         onClick = { pickedFolder++ },
                                     ),
                                 ),
+                            ),
+                            VitroGlassPopoverItem(
+                                label = "批量选择",
+                                icon = Icons.Rounded.SelectAll,
+                                onClick = { enteredBatch++ },
                             ),
                             VitroGlassPopoverItem(
                                 label = "新建书架分组",
@@ -373,8 +373,8 @@ class GlassDockComposeTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("批量选择").assertIsDisplayed()
         composeRule.onNodeWithText("选择书籍导入").assertIsDisplayed()
+        composeRule.onNodeWithText("批量选择").assertIsDisplayed()
         composeRule.onNodeWithText("新建书架分组").assertIsDisplayed()
         composeRule.onNodeWithText("多选电子书文件").assertDoesNotExist()
         composeRule.onNodeWithText("扫描导入文件夹").assertDoesNotExist()
@@ -382,9 +382,29 @@ class GlassDockComposeTest {
         composeRule.onNodeWithText("选择书籍导入").performClick()
         composeRule.waitForIdle()
         assertTrue(menuOpen)
+        // Single-container iOS drill-in morph: back header sits at the top of the same glass card above sub-items
+        composeRule.onNodeWithText("选择书籍导入").assertIsDisplayed()
         composeRule.onNodeWithText("多选电子书文件").assertIsDisplayed()
         composeRule.onNodeWithText("扫描导入文件夹").assertIsDisplayed()
+        composeRule.onNodeWithText("批量选择").assertDoesNotExist()
+        val backHeaderBounds = composeRule.onNodeWithText("选择书籍导入").fetchSemanticsNode().boundsInRoot
+        val subFileBounds = composeRule.onNodeWithText("多选电子书文件").fetchSemanticsNode().boundsInRoot
+        val subFolderBounds = composeRule.onNodeWithText("扫描导入文件夹").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected single-container drill-in back header above sub-items (${backHeaderBounds.bottom} vs ${subFileBounds.top}, ${subFolderBounds.top})",
+            backHeaderBounds.bottom <= subFileBounds.top + 8f && subFileBounds.bottom <= subFolderBounds.top + 8f,
+        )
 
+        // Tapping the back header returns to level-2 without dismissing the popover
+        composeRule.onNodeWithText("选择书籍导入").performClick()
+        composeRule.waitForIdle()
+        assertTrue(menuOpen)
+        composeRule.onNodeWithText("批量选择").assertIsDisplayed()
+        composeRule.onNodeWithText("多选电子书文件").assertDoesNotExist()
+
+        // Re-drill into submenu and execute leaf action
+        composeRule.onNodeWithText("选择书籍导入").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("多选电子书文件").performClick()
         composeRule.waitForIdle()
         assertEquals(1, pickedFiles)

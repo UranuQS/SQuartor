@@ -16,6 +16,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -43,6 +45,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ViewList
@@ -75,6 +78,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
@@ -390,7 +394,7 @@ internal fun ShelfSeriesModalOverlay(
                 }
             }
 
-            val scrimBaseAlpha = if (palette.isLight) 0.24f else 0.50f
+            val scrimBaseAlpha = if (palette.isLight) 0.18f else 0.48f
             val originCornerDp = if ((capturedOriginRect?.width ?: 100f) < with(density) { 72.dp.toPx() }) 8f else 12f
             val originCornerPx = with(density) { originCornerDp.dp.toPx() }
             val targetCornerPx = with(density) { 28.dp.toPx() }
@@ -1124,46 +1128,100 @@ internal fun ShelfSeriesModalOverlay(
                                                 )
                                             }
                                             Spacer(modifier = Modifier.width(8.dp))
+                                            val capsuleShape = CircleShape
+                                            val capsuleFill = if (palette.isLight) {
+                                                Color.White.copy(alpha = 0.84f)
+                                            } else {
+                                                Color.White.copy(alpha = 0.13f)
+                                            }
+                                            val capsuleBorderBrush = remember(palette.isLight) {
+                                                if (palette.isLight) {
+                                                    Brush.verticalGradient(
+                                                        listOf(
+                                                            Color.White.copy(alpha = 0.96f),
+                                                            Color.Black.copy(alpha = 0.09f),
+                                                        ),
+                                                    )
+                                                } else {
+                                                    Brush.verticalGradient(
+                                                        listOf(
+                                                            Color.White.copy(alpha = 0.28f),
+                                                            Color.White.copy(alpha = 0.07f),
+                                                        ),
+                                                    )
+                                                }
+                                            }
                                             Row(
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                Ios27EmbeddedIconButton(
-                                                    icon = if (isReorderMode) Icons.Rounded.Check else Icons.Rounded.SwapVert,
-                                                    contentDescription = if (isReorderMode) "完成排序" else "调整分卷排序",
-                                                    palette = palette,
-                                                    size = 34.dp,
-                                                    tint = if (isReorderMode) accentOnGlass else palette.text,
-                                                    active = isReorderMode,
-                                                    activeAccentColor = accentOnGlass,
-                                                    animateIconChange = true,
-                                                    onClick = {
-                                                        seriesReorderModeState.value = !isReorderMode
-                                                    },
-                                                )
-                                                Ios27EmbeddedIconButton(
-                                                    icon = if (seriesDrawerGridMode) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
-                                                    contentDescription = if (seriesDrawerGridMode) "切换列表视图" else "切换网格视图",
-                                                    palette = palette,
-                                                    size = 34.dp,
-                                                    animateIconChange = true,
-                                                    onClick = {
-                                                        seriesDrawerGridMode = !seriesDrawerGridMode
-                                                    },
-                                                )
-                                                Ios27EmbeddedIconButton(
-                                                    icon = Icons.Rounded.Edit,
-                                                    contentDescription = "重命名系列",
-                                                    palette = palette,
-                                                    size = 34.dp,
-                                                    tint = palette.text,
-                                                    onClick = { renamingSeriesBlock = drawerBlock },
-                                                )
+                                                Row(
+                                                    modifier = Modifier
+                                                        .then(
+                                                            if (palette.isLight) {
+                                                                Modifier.drawBehind {
+                                                                    drawRoundRect(
+                                                                        color = Color.Black.copy(alpha = 0.065f),
+                                                                        topLeft = Offset(0f, 1.5.dp.toPx()),
+                                                                        size = size,
+                                                                        cornerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f),
+                                                                    )
+                                                                }
+                                                            } else {
+                                                                Modifier
+                                                            },
+                                                        )
+                                                        .clip(capsuleShape)
+                                                        .background(capsuleFill)
+                                                        .border(0.6.dp, capsuleBorderBrush, capsuleShape)
+                                                        .padding(horizontal = 3.dp, vertical = 2.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Ios27EmbeddedIconButton(
+                                                        icon = if (isReorderMode) Icons.Rounded.Check else Icons.Rounded.SwapVert,
+                                                        contentDescription = if (isReorderMode) "完成排序" else "调整分卷排序",
+                                                        palette = palette,
+                                                        size = 32.dp,
+                                                        iconSize = 17.dp,
+                                                        tint = if (isReorderMode) accentOnGlass else palette.text,
+                                                        active = isReorderMode,
+                                                        activeAccentColor = accentOnGlass,
+                                                        animateIconChange = true,
+                                                        bare = true,
+                                                        onClick = {
+                                                            seriesReorderModeState.value = !isReorderMode
+                                                        },
+                                                    )
+                                                    Ios27EmbeddedIconButton(
+                                                        icon = if (seriesDrawerGridMode) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                                                        contentDescription = if (seriesDrawerGridMode) "切换列表视图" else "切换网格视图",
+                                                        palette = palette,
+                                                        size = 32.dp,
+                                                        iconSize = 17.dp,
+                                                        animateIconChange = true,
+                                                        bare = true,
+                                                        onClick = {
+                                                            seriesDrawerGridMode = !seriesDrawerGridMode
+                                                        },
+                                                    )
+                                                    Ios27EmbeddedIconButton(
+                                                        icon = Icons.Rounded.Edit,
+                                                        contentDescription = "重命名系列",
+                                                        palette = palette,
+                                                        size = 32.dp,
+                                                        iconSize = 16.dp,
+                                                        tint = palette.text,
+                                                        bare = true,
+                                                        onClick = { renamingSeriesBlock = drawerBlock },
+                                                    )
+                                                }
                                                 Ios27EmbeddedIconButton(
                                                     icon = Icons.Rounded.Close,
                                                     contentDescription = "关闭",
                                                     palette = palette,
-                                                    size = 34.dp,
+                                                    size = 36.dp,
+                                                    iconSize = 18.dp,
                                                     onClick = { activeSeriesBlockKeyState.value = null },
                                                 )
                                             }

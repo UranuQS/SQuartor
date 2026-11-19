@@ -416,7 +416,7 @@ fun FlClashNavigationDock(
         style = readingStyle,
         palette = palette,
         variant = Ios27GlassVariant.Chrome,
-        isInteractive = true,
+        isInteractive = false,
         appearanceOverride = dockAppearance,
         tintOverride = dockTintOverride,
     )
@@ -821,8 +821,8 @@ fun FlClashNavigationDock(
                 val baseGapPx = actionGapDpState.value.toPx() * orbRevealState.value.coerceIn(0f, 1f)
                 val pullClosePx = stretch.value.coerceAtLeast(0f) + swell.value.coerceAtLeast(0f) * 1.5f.dp.toPx()
                 val currentGapPx = baseGapPx + orbDragX.value - pullClosePx
-                val fadeStartPx = 8.5.dp.toPx()
-                val fadeZeroPx = 3.5.dp.toPx()
+                val fadeStartPx = 10.dp.toPx()
+                val fadeZeroPx = 6.dp.toPx()
                 ((currentGapPx - fadeZeroPx) / (fadeStartPx - fadeZeroPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
             }
         }

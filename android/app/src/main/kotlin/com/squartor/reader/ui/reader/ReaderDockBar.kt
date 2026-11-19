@@ -5,7 +5,10 @@ import android.graphics.Paint as AndroidPaint
 import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -34,6 +37,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -76,6 +81,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -107,6 +113,9 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.tanh
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
@@ -117,6 +126,8 @@ internal fun ReaderAppleBooks272DockBar(
     effectiveGlassPalette: AppPalette,
     glass: ReaderGlassColors,
     chapterTitle: String,
+    chapterTitles: List<String> = emptyList(),
+    currentChapterIndex: Int = 0,
     progress: Float,
     dockInteractive: Boolean = true,
     tocTargetOpen: Boolean = false,
@@ -140,9 +151,10 @@ internal fun ReaderAppleBooks272DockBar(
     onTocOrbBoundsChanged: (Rect) -> Unit = {},
     onAaPillBoundsChanged: (Rect) -> Unit = {},
     onTapToc: (Rect?) -> Unit,
-    onScrubStart: () -> Unit,
-    onScrubChange: (Float) -> Unit,
-    onScrubEnd: () -> Unit,
+    onJumpToChapter: (Int) -> Unit = {},
+    onScrubStart: () -> Unit = {},
+    onScrubChange: (Float) -> Unit = {},
+    onScrubEnd: () -> Unit = {},
     onTapSettings: (Rect?) -> Unit,
 ) {
     val barHeight = 62.dp
@@ -621,6 +633,8 @@ internal fun ReaderAppleBooks272DockBar(
 
                     ReaderThickCapsuleProgressBar(
                         chapterTitle = chapterTitle,
+                        chapterTitles = chapterTitles,
+                        currentChapterIndex = currentChapterIndex,
                         percent = percent,
                         progress = progress,
                         activeTint = activeTint,
@@ -628,9 +642,7 @@ internal fun ReaderAppleBooks272DockBar(
                         inkColor = chapterTitleInk,
                         isLight = isLight,
                         enabled = currentDockInteractive,
-                        onDragStart = onScrubStart,
-                        onProgressChanged = onScrubChange,
-                        onDragEnd = onScrubEnd,
+                        onJumpToChapter = onJumpToChapter,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
@@ -911,9 +923,13 @@ internal fun Modifier.readerSpringPress(
         }
 }
 
+private val ReaderChapterFlipEasing = CubicBezierEasing(0.22f, 0.68f, 0.30f, 1.0f)
+
 @Composable
 private fun ReaderThickCapsuleProgressBar(
     chapterTitle: String,
+    chapterTitles: List<String>,
+    currentChapterIndex: Int,
     percent: Int,
     progress: Float,
     activeTint: Color,
@@ -921,26 +937,177 @@ private fun ReaderThickCapsuleProgressBar(
     inkColor: Color,
     isLight: Boolean,
     enabled: Boolean = true,
-    onDragStart: () -> Unit,
-    onProgressChanged: (Float) -> Unit,
-    onDragEnd: () -> Unit,
+    onJumpToChapter: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val safeProgress = progress.coerceIn(0f, 1f)
+    val totalChapters = chapterTitles.size.coerceAtLeast(1)
+    val safeExternalChapter = currentChapterIndex.coerceIn(0, totalChapters - 1)
     val barShape = RoundedCornerShape(27.dp)
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
     var isPressed by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
     var scrubPointerPos by remember { mutableStateOf<Offset?>(null) }
+
+    // 与书架页一致的可打断单章切换状态机（一次仅切换 ±1 章，飞行途中按下立刻无缝接管）
+    var settledChapterIndex by remember { mutableIntStateOf(safeExternalChapter) }
+    var transitioningFromChapter by remember { mutableStateOf<Int?>(null) }
+    var transitionDirection by remember { mutableIntStateOf(0) } // +1 下一章，-1 上一章
+    var transitionStartOffsetPx by remember { mutableFloatStateOf(0f) }
+    var transitionInStartOffsetPx by remember { mutableFloatStateOf(0f) }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var activeFlipJob by remember { mutableStateOf<Job?>(null) }
+    var reboundJob by remember { mutableStateOf<Job?>(null) }
+    var activeFlipToken by remember { mutableIntStateOf(0) }
+    val flipProgress = remember { Animatable(1f) }
+
+    // 当外部页码/目录跳转更新章节时同步（不打断正在进行的手势或连续切章动画）
+    LaunchedEffect(safeExternalChapter) {
+        if (!isDragging && activeFlipJob == null && reboundJob == null) {
+            settledChapterIndex = safeExternalChapter
+        }
+    }
+
     val latestWidthPx by rememberUpdatedState(trackWidthPx)
     val latestEnabled by rememberUpdatedState(enabled)
-    val latestOnDragStart by rememberUpdatedState(onDragStart)
-    val latestOnProgressChanged by rememberUpdatedState(onProgressChanged)
-    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestTotalChapters by rememberUpdatedState(totalChapters)
+    val latestOnJumpToChapter by rememberUpdatedState(onJumpToChapter)
 
-    val haptic = LocalHapticFeedback.current
-    var lastHapticMs by remember { mutableLongStateOf(0L) }
-    var lastHapticPct by remember { mutableIntStateOf(-1) }
+    fun titleForChapter(index: Int): String {
+        val clamped = index.coerceIn(0, totalChapters - 1)
+        return chapterTitles.getOrNull(clamped)?.takeIf { it.isNotBlank() }
+            ?: if (clamped == safeExternalChapter) chapterTitle else "第 ${clamped + 1} 章"
+    }
+
+    val slotGapPx = with(density) { 6.dp.toPx() }
+    val latestSlotGapPx by rememberUpdatedState(slotGapPx)
+
+    fun progressForChapter(index: Int): Float {
+        val clamped = index.coerceIn(0, totalChapters - 1)
+        if (clamped == safeExternalChapter) return progress.coerceIn(0f, 1f)
+        if (totalChapters <= 1) return progress.coerceIn(0f, 1f)
+        return (clamped.toFloat() / totalChapters.toFloat()).coerceIn(0f, 1f)
+    }
+
+    fun percentForChapter(index: Int): Int {
+        val clamped = index.coerceIn(0, totalChapters - 1)
+        if (clamped == safeExternalChapter) return percent
+        if (totalChapters <= 1) return percent
+        return ((clamped.toFloat() / totalChapters.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+    }
+
+    fun evalActiveOffsetPx(): Float {
+        val from = transitioningFromChapter
+        val dir = transitionDirection
+        return if (from != null && dir != 0) {
+            val ease = ReaderChapterFlipEasing.transform(flipProgress.value.coerceIn(0f, 1f))
+            transitionInStartOffsetPx * (1f - ease)
+        } else {
+            dragOffsetPx
+        }
+    }
+
+    fun evalOutOffsetPx(): Float {
+        val pitch = (latestWidthPx + latestSlotGapPx).coerceAtLeast(1f)
+        val dir = transitionDirection
+        if (dir == 0) return 0f
+        val ease = ReaderChapterFlipEasing.transform(flipProgress.value.coerceIn(0f, 1f))
+        val targetOut = if (dir > 0) -pitch else pitch
+        return transitionStartOffsetPx + (targetOut - transitionStartOffsetPx) * ease
+    }
+
+    fun triggerChapterStep(
+        delta: Int,
+        outStartOffsetPx: Float? = null,
+        inStartOffsetPx: Float? = null,
+    ) {
+        if (delta == 0 || latestTotalChapters <= 1) return
+        val curActive = settledChapterIndex.coerceIn(0, latestTotalChapters - 1)
+        val targetChapter = (curActive + delta).coerceIn(0, latestTotalChapters - 1)
+        if (targetChapter == curActive) return
+
+        reboundJob?.cancel()
+        reboundJob = null
+
+        val pitch = (latestWidthPx + latestSlotGapPx).coerceAtLeast(1f)
+        val wasFlipping = transitioningFromChapter != null && transitionDirection != 0
+        val snapActiveX = if (wasFlipping) evalActiveOffsetPx() else dragOffsetPx
+
+        val myToken = ++activeFlipToken
+        activeFlipJob?.cancel()
+        activeFlipJob = null
+
+        val resolvedOutStart = outStartOffsetPx ?: snapActiveX
+        val resolvedInStart = inStartOffsetPx ?: if (delta > 0) {
+            pitch + resolvedOutStart
+        } else {
+            -pitch + resolvedOutStart
+        }
+        val remaining = abs(resolvedInStart)
+        val durationMs = (320f * (remaining / pitch).coerceIn(0.45f, 1f))
+            .roundToInt()
+            .coerceIn(160, 320)
+
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        latestOnJumpToChapter(targetChapter)
+
+        activeFlipJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                flipProgress.snapTo(0f)
+                transitioningFromChapter = curActive
+                transitionDirection = delta
+                transitionStartOffsetPx = resolvedOutStart
+                transitionInStartOffsetPx = resolvedInStart
+                dragOffsetPx = 0f
+                settledChapterIndex = targetChapter
+                flipProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = durationMs, easing = LinearEasing),
+                )
+            } finally {
+                if (activeFlipToken == myToken) {
+                    activeFlipJob = null
+                    transitioningFromChapter = null
+                    transitionDirection = 0
+                    transitionStartOffsetPx = 0f
+                    transitionInStartOffsetPx = 0f
+                }
+            }
+        }
+    }
+
+    fun launchRebound(fromPx: Float) {
+        reboundJob?.cancel()
+        reboundJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                animate(
+                    initialValue = fromPx,
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                ) { v, _ ->
+                    dragOffsetPx = v
+                }
+            } finally {
+                reboundJob = null
+            }
+        }
+    }
+
+    val targetBarProgress = if (settledChapterIndex == safeExternalChapter) {
+        progress.coerceIn(0f, 1f)
+    } else if (totalChapters > 1) {
+        (settledChapterIndex.toFloat() / totalChapters.toFloat()).coerceIn(0f, 1f)
+    } else {
+        progress.coerceIn(0f, 1f)
+    }
+    val smoothProgress by animateFloatAsState(
+        targetValue = targetBarProgress,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+        label = "thickProgressSmooth",
+    )
 
     val fillAlphaBoost by animateFloatAsState(
         targetValue = if (isPressed || isDragging) 1f else 0f,
@@ -954,11 +1121,18 @@ private fun ReaderThickCapsuleProgressBar(
         alpha = (if (isLight) 0.24f else 0.36f) + (if (isLight) 0.10f else 0.12f) * fillAlphaBoost,
     )
 
+    val displayActiveChapter = settledChapterIndex.coerceIn(0, totalChapters - 1)
+    val activeTitle = titleForChapter(displayActiveChapter)
+    val activePercent = percentForChapter(displayActiveChapter)
+    val canStepPrev = displayActiveChapter > 0
+    val canStepNext = displayActiveChapter < totalChapters - 1
+    val edgeTapWidthPx = with(density) { 38.dp.toPx() }
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .semantics(mergeDescendants = true) {
-                contentDescription = "阅读进度，$chapterTitle，$percent%"
+                contentDescription = "阅读进度，$activeTitle，$activePercent%"
             }
             .clip(barShape)
             .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
@@ -971,82 +1145,133 @@ private fun ReaderThickCapsuleProgressBar(
                     }
                     isPressed = true
                     scrubPointerPos = down.position
-                    var dragMode = 0 // 0 = undecided, 1 = horizontal scrub, -1 = vertical cancel
+
+                    // 若在切换动画或回弹途中按下，立即无缝接管当前位置（100% 可打断，无回跳）
+                    val caughtFromFlight = activeFlipJob != null || reboundJob != null || transitioningFromChapter != null
+                    var catchBaseOffsetPx = 0f
+                    if (caughtFromFlight) {
+                        val liveX = evalActiveOffsetPx()
+                        reboundJob?.cancel()
+                        reboundJob = null
+                        ++activeFlipToken
+                        activeFlipJob?.cancel()
+                        activeFlipJob = null
+                        transitioningFromChapter = null
+                        transitionDirection = 0
+                        transitionStartOffsetPx = 0f
+                        transitionInStartOffsetPx = 0f
+                        dragOffsetPx = liveX
+                        catchBaseOffsetPx = liveX
+                    }
+
+                    val velocityTracker = VelocityTracker()
+                    velocityTracker.addPosition(down.uptimeMillis, down.position)
+                    var dragMode = if (caughtFromFlight) 1 else 0 // 0 = undecided, 1 = horizontal swipe, -1 = vertical cancel
+                    if (caughtFromFlight) {
+                        isDragging = true
+                    }
                     var totalDx = 0f
                     var totalDy = 0f
-                    var endedCleanly = false
+                    var pointerId = down.id
+                    var releasedCleanly = false
+
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
+                            val change = event.changes.firstOrNull { it.id == pointerId }
                                 ?: event.changes.firstOrNull()
                                 ?: break
+                            pointerId = change.id
                             scrubPointerPos = change.position
                             val delta = change.positionChange()
                             if (!change.pressed) {
-                                if (dragMode == 0 && !change.isConsumed) {
+                                releasedCleanly = !change.isConsumed
+                                if (dragMode == 1) {
                                     change.consume()
-                                    latestOnDragStart()
-                                    val p = (change.position.x / latestWidthPx).coerceIn(0f, 1f)
-                                    val pct = (p * 100f).roundToInt()
-                                    val now = SystemClock.uptimeMillis()
-                                    if (pct != lastHapticPct && now - lastHapticMs >= 90L) {
-                                        lastHapticMs = now
-                                        lastHapticPct = pct
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                } else if (dragMode == 0 && releasedCleanly && latestTotalChapters > 1) {
+                                    // 轻点胶囊左右边缘箭头区也可平滑切换上/下一章（与书架小箭头手感一致）
+                                    val w = latestWidthPx.coerceAtLeast(1f)
+                                    val tapX = change.position.x
+                                    if (tapX <= edgeTapWidthPx && settledChapterIndex > 0) {
+                                        change.consume()
+                                        triggerChapterStep(delta = -1)
+                                    } else if (tapX >= w - edgeTapWidthPx && settledChapterIndex < latestTotalChapters - 1) {
+                                        change.consume()
+                                        triggerChapterStep(delta = +1)
                                     }
-                                    latestOnProgressChanged(p)
-                                    latestOnDragEnd()
-                                } else if (dragMode == 1) {
-                                    change.consume()
-                                    isDragging = false
-                                    latestOnDragEnd()
                                 }
-                                endedCleanly = true
                                 break
                             }
                             if (change.isConsumed) {
                                 dragMode = -1
-                                endedCleanly = true
                                 break
                             }
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            totalDx += delta.x
+                            totalDy += delta.y
+
                             if (dragMode == 0) {
-                                totalDx += delta.x
-                                totalDy += delta.y
-                                if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 0.85f) {
+                                if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 0.9f) {
                                     dragMode = -1
-                                    endedCleanly = true
                                     break
-                                } else if (abs(totalDx) > touchSlop * 0.55f && abs(totalDx) >= abs(totalDy)) {
+                                } else if (abs(totalDx) > touchSlop * 0.45f && abs(totalDx) >= abs(totalDy)) {
                                     dragMode = 1
                                     isDragging = true
                                     change.consume()
-                                    latestOnDragStart()
-                                    val p = (change.position.x / latestWidthPx).coerceIn(0f, 1f)
-                                    val pct = (p * 100f).roundToInt()
-                                    lastHapticPct = pct
-                                    lastHapticMs = SystemClock.uptimeMillis()
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    latestOnProgressChanged(p)
                                 }
-                            } else if (dragMode == 1) {
+                            }
+                            if (dragMode == 1) {
                                 change.consume()
-                                val p = (change.position.x / latestWidthPx).coerceIn(0f, 1f)
-                                val pct = (p * 100f).roundToInt()
-                                val now = SystemClock.uptimeMillis()
-                                if (pct != lastHapticPct && now - lastHapticMs >= 90L) {
-                                    lastHapticMs = now
-                                    lastHapticPct = pct
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val w = latestWidthPx.coerceAtLeast(1f)
+                                val raw = catchBaseOffsetPx + totalDx
+                                val hasPrev = settledChapterIndex > 0
+                                val hasNext = settledChapterIndex < latestTotalChapters - 1
+                                dragOffsetPx = when {
+                                    raw > 0f && !hasPrev -> {
+                                        val maxPull = w * 0.22f
+                                        maxPull * tanh(raw / (maxPull * 1.8f))
+                                    }
+                                    raw < 0f && !hasNext -> {
+                                        val maxPull = w * 0.22f
+                                        -maxPull * tanh((-raw) / (maxPull * 1.8f))
+                                    }
+                                    raw > w -> w + (w * 0.14f) * tanh((raw - w) / (w * 0.28f))
+                                    raw < -w -> -w - (w * 0.14f) * tanh((-raw - w) / (w * 0.28f))
+                                    else -> raw
                                 }
-                                latestOnProgressChanged(p)
                             }
                         }
                     } finally {
+                        val wasDragging = dragMode == 1
+                        val currentOffset = dragOffsetPx
                         isPressed = false
                         isDragging = false
-                        if (dragMode == 1 && !endedCleanly) {
-                            latestOnDragEnd()
+                        if (wasDragging) {
+                            val w = latestWidthPx.coerceAtLeast(1f)
+                            val vx = runCatching { velocityTracker.calculateVelocity().x }.getOrDefault(0f)
+                            val hasPrev = settledChapterIndex > 0
+                            val hasNext = settledChapterIndex < latestTotalChapters - 1
+                            val commitThresholdPx = w * 0.24f
+                            val commitVelocityPx = 460f
+                            val commitDelta = when {
+                                !releasedCleanly -> 0
+                                hasNext && (currentOffset <= -commitThresholdPx || (vx < -commitVelocityPx && currentOffset < -8f)) -> +1
+                                hasPrev && (currentOffset >= commitThresholdPx || (vx > commitVelocityPx && currentOffset > 8f)) -> -1
+                                else -> 0
+                            }
+                            if (commitDelta != 0) {
+                                val pitch = (w + latestSlotGapPx).coerceAtLeast(1f)
+                                val inStart = if (commitDelta > 0) pitch + currentOffset else -pitch + currentOffset
+                                triggerChapterStep(
+                                    delta = commitDelta,
+                                    outStartOffsetPx = currentOffset,
+                                    inStartOffsetPx = inStart,
+                                )
+                            } else if (abs(currentOffset) > 0.5f) {
+                                launchRebound(currentOffset)
+                            } else {
+                                dragOffsetPx = 0f
+                            }
                         }
                     }
                 }
@@ -1061,8 +1286,162 @@ private fun ReaderThickCapsuleProgressBar(
                 externalPointer = true,
                 maxRadiusDp = 64.dp,
                 intensity = 0.85f,
+            ),
+    ) {
+        val fromChapter = transitioningFromChapter
+        val pitch = (trackWidthPx + slotGapPx).coerceAtLeast(1f)
+        val isSliding = fromChapter != null || abs(dragOffsetPx) > 0.5f
+
+        // 1. 离场章节卡片（飞行动画阶段）
+        if (fromChapter != null && transitionDirection != 0) {
+            val outTitle = titleForChapter(fromChapter)
+            val outPercent = percentForChapter(fromChapter)
+            ReaderChapterSlotCard(
+                title = outTitle,
+                percent = outPercent,
+                chapterProgress = progressForChapter(fromChapter),
+                fillStartColor = fillStartColor,
+                fillEndColor = fillEndColor,
+                inkColor = inkColor,
+                activeTint = activeTint,
+                isLight = isLight,
+                emphasizeBorder = true,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val tx = evalOutOffsetPx()
+                        translationX = tx
+                        alpha = (1f - (abs(tx) / pitch) * 0.25f).coerceIn(0.60f, 1f)
+                    },
             )
+        }
+
+        // 2. 当前主章节卡片（自带独立圆角底色与边界描边）
+        ReaderChapterSlotCard(
+            title = activeTitle,
+            percent = activePercent,
+            chapterProgress = smoothProgress,
+            fillStartColor = fillStartColor,
+            fillEndColor = fillEndColor,
+            inkColor = inkColor,
+            activeTint = activeTint,
+            isLight = isLight,
+            emphasizeBorder = isSliding,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val tx = evalActiveOffsetPx()
+                    translationX = tx
+                    alpha = (1f - (abs(tx) / pitch) * 0.25f).coerceIn(0.60f, 1f)
+                },
+        )
+
+        // 3. 拖拽预览相邻章节卡片（与当前章节卡片保持 6dp 间距，清晰呈现章节边界）
+        if (fromChapter == null) {
+            if (dragOffsetPx < -0.5f && canStepNext) {
+                val nextIndex = displayActiveChapter + 1
+                ReaderChapterSlotCard(
+                    title = titleForChapter(nextIndex),
+                    percent = percentForChapter(nextIndex),
+                    chapterProgress = progressForChapter(nextIndex),
+                    fillStartColor = fillStartColor,
+                    fillEndColor = fillEndColor,
+                    inkColor = inkColor,
+                    activeTint = activeTint,
+                    isLight = isLight,
+                    emphasizeBorder = true,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val tx = pitch + dragOffsetPx
+                            translationX = tx
+                            alpha = (1f - (abs(tx) / pitch) * 0.25f).coerceIn(0.60f, 1f)
+                        },
+                )
+            } else if (dragOffsetPx > 0.5f && canStepPrev) {
+                val prevIndex = displayActiveChapter - 1
+                ReaderChapterSlotCard(
+                    title = titleForChapter(prevIndex),
+                    percent = percentForChapter(prevIndex),
+                    chapterProgress = progressForChapter(prevIndex),
+                    fillStartColor = fillStartColor,
+                    fillEndColor = fillEndColor,
+                    inkColor = inkColor,
+                    activeTint = activeTint,
+                    isLight = isLight,
+                    emphasizeBorder = true,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val tx = -pitch + dragOffsetPx
+                            translationX = tx
+                            alpha = (1f - (abs(tx) / pitch) * 0.25f).coerceIn(0.60f, 1f)
+                        },
+                )
+            }
+        }
+
+        // 4. 左右微弱方向提示箭头（视觉传达可左右滑动切换上/下一章，低对比不抢文字）
+        if (totalChapters > 1) {
+            if (canStepPrev) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronLeft,
+                    contentDescription = null,
+                    tint = inkColor.copy(alpha = if (isLight) 0.30f else 0.34f),
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 7.dp)
+                        .size(16.dp),
+                )
+            }
+            if (canStepNext) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = inkColor.copy(alpha = if (isLight) 0.30f else 0.34f),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 7.dp)
+                        .size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderChapterSlotCard(
+    title: String,
+    percent: Int,
+    chapterProgress: Float,
+    fillStartColor: Color,
+    fillEndColor: Color,
+    inkColor: Color,
+    activeTint: Color,
+    isLight: Boolean,
+    emphasizeBorder: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val cardShape = RoundedCornerShape(24.dp)
+    val cardBaseColor = if (isLight) {
+        Color.White.copy(alpha = if (emphasizeBorder) 0.46f else 0.30f)
+    } else {
+        Color.White.copy(alpha = if (emphasizeBorder) 0.095f else 0.055f)
+    }
+    val cardBorderColor = if (isLight) {
+        Color.Black.copy(alpha = if (emphasizeBorder) 0.12f else 0.06f)
+    } else {
+        Color.White.copy(alpha = if (emphasizeBorder) 0.22f else 0.11f)
+    }
+    val safeProgress = chapterProgress.coerceIn(0f, 1f)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .padding(vertical = 1.dp)
+            .clip(cardShape)
             .drawBehind {
+                drawRect(color = cardBaseColor)
                 val fillW = (size.width * safeProgress).coerceAtLeast(0f)
                 if (fillW > 0.5f) {
                     if (safeProgress >= 0.992f) {
@@ -1096,15 +1475,17 @@ private fun ReaderThickCapsuleProgressBar(
                     }
                 }
             }
-            .padding(horizontal = 14.dp),
+            .border(width = if (emphasizeBorder) 0.85.dp else 0.6.dp, color = cardBorderColor, shape = cardShape),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
         ) {
             Text(
-                text = chapterTitle,
+                text = title,
                 color = inkColor.copy(alpha = if (isLight) 0.96f else 0.95f),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,

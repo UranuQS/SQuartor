@@ -24,6 +24,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -138,6 +139,7 @@ import com.squartor.reader.model.StorageStats
 import com.squartor.reader.model.readerPalettes
 import com.squartor.reader.model.resolveThemeReaderPalette
 import com.squartor.reader.ui.glass.Ios27GlassToggle
+import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.Ios27PrecisionSlider
 import com.squartor.reader.ui.glass.IsolatedAmbientGlassContainer
 import com.squartor.reader.ui.glass.LocalAmbientGlowColors
@@ -145,8 +147,12 @@ import com.squartor.reader.ui.glass.LocalAmbientGlowColorsState
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalRootHandlesBottomAmbient
+import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.squartor.reader.ui.glass.ios27ElevatedDockSurface
+import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.ios27LiftedInnerPillSurface
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.glassBackdrop
@@ -581,6 +587,7 @@ fun SettingsScreen(
                             requireDockBackdrop = requireDockBackdrop,
                             isVisible = isVisible,
                             isVisibleState = isVisibleState,
+                            onUpdateStyle = onUpdateStyle,
                             onOpenSubPage = { next ->
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 activeSubPage = next
@@ -663,6 +670,7 @@ private fun MainSettingsCatalog(
     requireDockBackdrop: Boolean = false,
     isVisible: Boolean = true,
     isVisibleState: State<Boolean>? = null,
+    onUpdateStyle: (ReadingStyle) -> Unit = {},
     onOpenSubPage: (SettingsSubPage) -> Unit,
 ) {
     val latestIsVisibleParam = rememberUpdatedState(isVisible)
@@ -717,15 +725,14 @@ private fun MainSettingsCatalog(
     )
     val effectiveBackdrop = if (powerSave) null else vitroBackdrop
     val rootHandlesBottomAmbient = LocalRootHandlesBottomAmbient.current
-    val needSettingsBackdrop = if (rootHandlesBottomAmbient) isScrolled else (resolvedIsVisibleState.value || sharedBackdrop != null)
+    val needSettingsBackdrop = if (rootHandlesBottomAmbient) showFloatingChrome else (resolvedIsVisibleState.value || sharedBackdrop != null)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Wrap background + LazyColumn in IsolatedAmbientGlassContainer only when standalone or
-        // when scrolled and the floating "设置" pill actually needs live backdrop refraction.
+        // Layer 1: Clean ambient canvas + matte inset-grouped cards; floating header refracts smoothly above.
         IsolatedAmbientGlassContainer(
             backdrop = if (needSettingsBackdrop) effectiveBackdrop else null,
             paletteBackgroundColor = palette.background,
-            renderAmbientBackground = !rootHandlesBottomAmbient || isScrolled,
+            renderAmbientBackground = true,
             ambientBackground = {
                 AmbientSubpageBackground(
                     palette = palette,
@@ -740,23 +747,67 @@ private fun MainSettingsCatalog(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 20.dp,
-                        top = topInset + 18.dp,
+                        top = topInset + 72.dp,
                         end = 20.dp,
                         bottom = bottomInset + 116.dp,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    item {
-                        Text(
-                            text = "设置",
-                            color = palette.text,
-                            fontSize = 32.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.5).sp,
-                            modifier = Modifier
-                                .padding(start = 4.dp, top = 4.dp)
-                                .graphicsLayer { alpha = largeTitleAlpha },
-                        )
+                    item(key = "quick_appearance") {
+                        val quickOptions = remember {
+                            listOf(
+                                AppBrightnessMode.system to "跟随系统",
+                                AppBrightnessMode.light to "浅色",
+                                AppBrightnessMode.dark to "深色",
+                            )
+                        }
+                        val quickSelected = when (style.brightnessMode) {
+                            AppBrightnessMode.light -> AppBrightnessMode.light
+                            AppBrightnessMode.dark -> AppBrightnessMode.dark
+                            else -> AppBrightnessMode.system
+                        }
+                        FrostedSectionCard(palette = palette) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "外观模式",
+                                    color = palette.text,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.primary),
+                                    )
+                                    Text(
+                                        text = brightnessSummary,
+                                        color = palette.muted,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            SettingsDockSegmentedPill(
+                                options = quickOptions,
+                                selected = quickSelected,
+                                palette = palette,
+                                onSelect = { mode ->
+                                    if (mode != style.brightnessMode) {
+                                        onUpdateStyle(style.copy(brightnessMode = mode))
+                                    }
+                                },
+                            )
+                        }
                     }
 
                     item {
@@ -771,7 +822,7 @@ private fun MainSettingsCatalog(
                                 palette = palette,
                                 onClick = { onOpenSubPage(SettingsSubPage.ThemeAndPaper) },
                             )
-                            Ios27GroupedDivider(palette, startIndent = 52.dp)
+                            Ios27GroupedDivider(palette, startIndent = 60.dp)
                             SettingsEntryRow(
                                 icon = Icons.Rounded.FontDownload,
                                 title = "字体与字重",
@@ -779,7 +830,7 @@ private fun MainSettingsCatalog(
                                 palette = palette,
                                 onClick = { onOpenSubPage(SettingsSubPage.FontAndWeight) },
                             )
-                            Ios27GroupedDivider(palette, startIndent = 52.dp)
+                            Ios27GroupedDivider(palette, startIndent = 60.dp)
                             SettingsEntryRow(
                                 icon = Icons.Rounded.FormatSize,
                                 title = "排版与翻页",
@@ -802,7 +853,7 @@ private fun MainSettingsCatalog(
                                 palette = palette,
                                 onClick = { onOpenSubPage(SettingsSubPage.CloudSync) },
                             )
-                            Ios27GroupedDivider(palette, startIndent = 52.dp)
+                            Ios27GroupedDivider(palette, startIndent = 60.dp)
                             SettingsEntryRow(
                                 icon = Icons.Rounded.Storage,
                                 title = "存储与缓存",
@@ -838,38 +889,40 @@ private fun MainSettingsCatalog(
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
-        // Scrolled floating 3D Dock title pill sits as a sibling above the backdrop and scrim layers.
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(start = 20.dp, top = topInset + 10.dp, end = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AnimatedVisibility(
-                visible = showFloatingChrome && isScrolled,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(140)),
+        // Layer 2: Unified Floating Liquid Glass Title Pill (consistent with Shelf & Stats headers)
+        if (showFloatingChrome) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, top = topInset + 10.dp, end = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
-                        .height(40.dp)
-                        .ios27ElevatedDockSurface(
+                        .height(44.dp)
+                        .ios27GlassSurface(
                             shape = CircleShape,
                             palette = palette,
                             style = style,
-                            backdrop = if (isScrolled) effectiveBackdrop else null,
-                            shadowScale = 0.88f,
+                            variant = Ios27GlassVariant.Chrome,
+                            backdrop = effectiveBackdrop,
+                            showContrastBorder = true,
+                            showFingerHighlight = false,
                         )
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 17.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = "设置",
-                        color = palette.text,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    CompositionLocalProvider(LocalVitroBackdrop provides null) {
+                        Text(
+                            text = "设置",
+                            color = palette.text,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -2364,7 +2417,9 @@ private fun SubPageScaffold(
     val density = LocalDensity.current
     val powerSave = LocalPowerSaveMode.current
     val vitroBackdrop = rememberGlassBackdrop()
+    val kyantSubBackdrop = rememberLayerBackdrop()
     val effectiveBackdrop = if (powerSave) null else vitroBackdrop
+    val effectiveKyantSubBackdrop = if (powerSave) null else kyantSubBackdrop
     val listState = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
     val backInteraction = remember { MutableInteractionSource() }
@@ -2393,15 +2448,25 @@ private fun SubPageScaffold(
         label = "subPageLargeTitleAlpha",
     )
 
-    CompositionLocalProvider(LocalVitroBackdrop provides effectiveBackdrop) {
+    CompositionLocalProvider(
+        LocalVitroBackdrop provides effectiveBackdrop,
+        LocalKyantBackdrop provides effectiveKyantSubBackdrop,
+    ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Layer 1: Non-scrolling background source sampled cleanly by all sibling 3D Dock cards and top chrome.
+            // Layer 1: Non-scrolling background source sampled cleanly by all sibling 3D Dock cards, sliders, toggles and top chrome.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
                         if (effectiveBackdrop != null) {
                             Modifier.glassBackdrop(effectiveBackdrop)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .then(
+                        if (effectiveKyantSubBackdrop != null) {
+                            Modifier.layerBackdrop(effectiveKyantSubBackdrop)
                         } else {
                             Modifier
                         },
@@ -2527,26 +2592,12 @@ private fun SettingsTopScrollFadeScrim(
     palette: AppPalette,
     modifier: Modifier = Modifier,
 ) {
-    if (alpha <= 0.01f) return
-    val density = LocalDensity.current
-    val totalHeight = topInset + 72.dp
-    val scrimBrush = remember(palette.background, topInset, density) {
-        val totalPx = with(density) { totalHeight.toPx() }.coerceAtLeast(1f)
-        val solidStop = (with(density) { (topInset + 40.dp).toPx() } / totalPx).coerceIn(0.1f, 0.9f)
-        val midStop = (with(density) { (topInset + 56.dp).toPx() } / totalPx).coerceIn(solidStop + 0.01f, 0.98f)
-        Brush.verticalGradient(
-            0.0f to palette.background.copy(alpha = 0.98f),
-            solidStop to palette.background.copy(alpha = 0.92f),
-            midStop to palette.background.copy(alpha = 0.50f),
-            1.0f to Color.Transparent,
-        )
-    }
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(totalHeight)
-            .graphicsLayer { this.alpha = alpha }
-            .background(scrimBrush),
+    com.squartor.reader.ui.glass.Ios27UnifiedTopStatusScrim(
+        topInset = topInset,
+        palette = palette,
+        alpha = alpha,
+        extraFadeDp = 10.dp,
+        modifier = modifier,
     )
 }
 
@@ -2556,25 +2607,45 @@ private fun SettingsGroupCard(
     palette: AppPalette,
     content: @Composable () -> Unit,
 ) {
-    val cardShape = RoundedCornerShape(26.dp)
-    val backdrop = LocalVitroBackdrop.current
+    val cardShape = RoundedCornerShape(24.dp)
+    val isLight = palette.isLight
+    val surfaceBg = if (isLight) {
+        Color.White.copy(alpha = 0.88f)
+    } else {
+        Color(0xFF1B1C22).copy(alpha = 0.88f)
+    }
+    val borderBrush = remember(isLight) {
+        if (isLight) {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.96f),
+                    Color.Black.copy(alpha = 0.06f),
+                ),
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.14f),
+                    Color.White.copy(alpha = 0.04f),
+                ),
+            )
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = title,
             color = palette.muted,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 8.dp),
+            letterSpacing = 0.2.sp,
+            modifier = Modifier.padding(start = 10.dp),
         )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .ios27ElevatedDockSurface(
-                    shape = cardShape,
-                    palette = palette,
-                    backdrop = backdrop,
-                    shadowScale = 1f,
-                )
+                .clip(cardShape)
+                .background(surfaceBg)
+                .border(0.6.dp, borderBrush, cardShape)
                 .padding(vertical = 2.dp),
         ) {
             content()
@@ -2588,18 +2659,36 @@ private fun FrostedSectionCard(
     style: ReadingStyle = LocalReadingStyle.current,
     content: @Composable () -> Unit,
 ) {
-    val cardShape = RoundedCornerShape(26.dp)
-    val backdrop = LocalVitroBackdrop.current
+    val cardShape = RoundedCornerShape(24.dp)
+    val isLight = palette.isLight
+    val surfaceBg = if (isLight) {
+        Color.White.copy(alpha = 0.88f)
+    } else {
+        Color(0xFF1B1C22).copy(alpha = 0.88f)
+    }
+    val borderBrush = remember(isLight) {
+        if (isLight) {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.96f),
+                    Color.Black.copy(alpha = 0.06f),
+                ),
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.14f),
+                    Color.White.copy(alpha = 0.04f),
+                ),
+            )
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .ios27ElevatedDockSurface(
-                shape = cardShape,
-                palette = palette,
-                style = style,
-                backdrop = backdrop,
-                shadowScale = 1f,
-            )
+            .clip(cardShape)
+            .background(surfaceBg)
+            .border(0.6.dp, borderBrush, cardShape)
             .padding(18.dp),
     ) {
         content()
@@ -2614,30 +2703,61 @@ private fun SettingsEntryRow(
     palette: AppPalette,
     onClick: () -> Unit,
 ) {
+    val isLight = palette.isLight
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+        label = "settingsEntryScale",
+    )
+    val badgeShape = RoundedCornerShape(9.dp)
+    val badgeBg = palette.accentText.copy(alpha = if (isLight) 0.11f else 0.18f)
+    val badgeBorder = palette.accentText.copy(alpha = if (isLight) 0.14f else 0.24f)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .background(
+                if (pressed) {
+                    if (isLight) Color.Black.copy(alpha = 0.035f) else Color.White.copy(alpha = 0.06f)
+                } else {
+                    Color.Transparent
+                },
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            modifier = Modifier.width(24.dp),
+            modifier = Modifier
+                .size(32.dp)
+                .clip(badgeShape)
+                .background(badgeBg)
+                .border(0.5.dp, badgeBorder, badgeShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = palette.accentText,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = title,
             color = palette.text,
-            fontSize = 15.5.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

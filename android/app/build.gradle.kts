@@ -58,6 +58,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
     implementation("org.jsoup:jsoup:1.18.3")
     implementation("io.github.itshedimisawi:vitro:0.1.0")
+    implementation("io.github.kyant0:backdrop:2.0.1")
 
     testImplementation(composeBom)
     testImplementation("junit:junit:4.13.2")

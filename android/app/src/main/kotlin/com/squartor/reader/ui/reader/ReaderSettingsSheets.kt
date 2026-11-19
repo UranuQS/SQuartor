@@ -85,6 +85,7 @@ import com.squartor.reader.model.ReadingFlowMode
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.readerPalettes
 import com.squartor.reader.ui.glass.Ios27GlassToggle
+import com.squartor.reader.ui.glass.Ios27PrecisionSlider
 import com.squartor.reader.ui.glass.ios27ContrastBorderColor
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import java.util.Locale
@@ -912,210 +913,16 @@ private fun ReaderLiquidGlassSlider(
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
-    val safeRange = (max - min).coerceAtLeast(0.0001f)
-    val safeStep = step.coerceAtLeast(0.0001f)
-    val totalSteps = (safeRange / safeStep).roundToInt().coerceAtLeast(1)
-    val currentStep = (((value.coerceIn(min, max) - min) / safeStep).roundToInt()).coerceIn(0, totalSteps)
-    val normalizedProgress = ((value.coerceIn(min, max) - min) / safeRange).coerceIn(0f, 1f)
-
-    var sliderWidthPx by remember { mutableFloatStateOf(1f) }
-    var isPressed by remember { mutableStateOf(false) }
-    var isDragging by remember { mutableStateOf(false) }
-    var lastHapticMs by remember { mutableLongStateOf(0L) }
-    var lastEmittedStep by remember { mutableIntStateOf(currentStep) }
-    SideEffect {
-        if (!isDragging) {
-            lastEmittedStep = currentStep
-        }
-    }
-
-    val latestWidthPx by rememberUpdatedState(sliderWidthPx)
-    val latestOnValueChange by rememberUpdatedState(onValueChange)
-    val trackInsetPx = with(density) { 14.dp.toPx() }
-    val rimStroke = remember(density) { Stroke(width = with(density) { 1.dp.toPx() }) }
-
-    val bubbleProgress by animateFloatAsState(
-        targetValue = if (isPressed || isDragging) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.66f, stiffness = 460f),
-        label = "sliderLiquidBubble",
-    )
-
-    val trackBgColor = if (glass.dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.11f)
-    val accentStart = palette.accentText
-    val accentEnd = lerpColor(palette.primary, Color.White, if (glass.dark) 0.16f else 0.08f)
-
-    fun emitAtPointerX(pointerX: Float) {
-        val usableW = (latestWidthPx - trackInsetPx * 2f).coerceAtLeast(1f)
-        val fraction = ((pointerX - trackInsetPx) / usableW).coerceIn(0f, 1f)
-        val nextStep = (fraction * totalSteps).roundToInt().coerceIn(0, totalSteps)
-        if (nextStep != lastEmittedStep) {
-            lastEmittedStep = nextStep
-            val quantized = (min + nextStep * safeStep).coerceIn(min, max)
-            val now = SystemClock.uptimeMillis()
-            if (now - lastHapticMs >= 90L) {
-                lastHapticMs = now
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            }
-            latestOnValueChange(quantized)
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .height(34.dp)
-            .onSizeChanged { sliderWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(min, max, safeStep, totalSteps) {
-                val touchSlop = viewConfiguration.touchSlop
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    var dragMode = 0 // 0 = undecided, 1 = slider drag, -1 = yielded to verticalScroll
-                    var totalDx = 0f
-                    var totalDy = 0f
-                    isPressed = true
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                                ?: break
-                            if (!change.pressed) {
-                                val distSq = totalDx * totalDx + totalDy * totalDy
-                                if (
-                                    dragMode == 0 &&
-                                    !change.isConsumed &&
-                                    distSq <= touchSlop * touchSlop &&
-                                    abs(totalDy) <= touchSlop * 0.85f
-                                ) {
-                                    change.consume()
-                                    emitAtPointerX(change.position.x)
-                                } else if (dragMode == 1) {
-                                    change.consume()
-                                }
-                                break
-                            }
-                            if (change.isConsumed) {
-                                dragMode = -1
-                                isPressed = false
-                                isDragging = false
-                                break
-                            }
-                            val delta = change.positionChange()
-                            if (dragMode == 0) {
-                                totalDx += delta.x
-                                totalDy += delta.y
-                                val ax = abs(totalDx)
-                                val ay = abs(totalDy)
-                                // Strictly yield to verticalScroll when vertical motion exceeds 0.85x horizontal
-                                if (ay > touchSlop * 0.65f && ay > ax * 0.85f) {
-                                    dragMode = -1
-                                    isPressed = false
-                                    isDragging = false
-                                    break
-                                } else if (ax > touchSlop && ax > ay * 1.2f) {
-                                    dragMode = 1
-                                    isDragging = true
-                                    change.consume()
-                                    emitAtPointerX(change.position.x)
-                                }
-                            } else if (dragMode == 1) {
-                                change.consume()
-                                emitAtPointerX(change.position.x)
-                            }
-                        }
-                    } finally {
-                        isPressed = false
-                        isDragging = false
-                    }
-                }
-            }
-            .drawBehind {
-                val barH = 4.dp.toPx()
-                val centerY = size.height * 0.5f
-                val barTop = centerY - barH * 0.5f
-                val usableW = (size.width - trackInsetPx * 2f).coerceAtLeast(1f)
-                val barCorner = CornerRadius(barH * 0.5f, barH * 0.5f)
-
-                drawRoundRect(
-                    color = trackBgColor,
-                    topLeft = Offset(trackInsetPx, barTop),
-                    size = Size(usableW, barH),
-                    cornerRadius = barCorner,
-                )
-
-                val thumbCenterX = trackInsetPx + usableW * normalizedProgress
-                val activeW = (thumbCenterX - trackInsetPx).coerceAtLeast(0f)
-                if (activeW > 0.5f) {
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(accentStart.copy(alpha = 0.88f), accentEnd),
-                            startX = trackInsetPx,
-                            endX = (trackInsetPx + activeW).coerceAtLeast(trackInsetPx + 1f),
-                        ),
-                        topLeft = Offset(trackInsetPx, barTop),
-                        size = Size(activeW, barH),
-                        cornerRadius = barCorner,
-                    )
-                }
-
-                val restRadius = 8.dp.toPx()
-                val dragRadius = 13.dp.toPx()
-                val thumbRadius = restRadius + (dragRadius - restRadius) * bubbleProgress
-
-                if (bubbleProgress > 0.02f) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                accentStart.copy(alpha = 0.25f * bubbleProgress),
-                                Color.Transparent,
-                            ),
-                            center = Offset(thumbCenterX, centerY),
-                            radius = thumbRadius * 1.65f,
-                        ),
-                        radius = thumbRadius * 1.65f,
-                        center = Offset(thumbCenterX, centerY),
-                    )
-                }
-
-                val shadowDy = (1.dp.toPx()) + (1.2.dp.toPx() * bubbleProgress)
-                drawCircle(
-                    color = Color.Black.copy(alpha = 0.16f + 0.10f * bubbleProgress),
-                    radius = thumbRadius,
-                    center = Offset(thumbCenterX, centerY + shadowDy),
-                )
-
-                val topDroplet = Color.White.copy(alpha = if (glass.dark) 0.96f else 0.99f)
-                val bottomDroplet = lerpColor(
-                    Color.White.copy(alpha = if (glass.dark) 0.80f else 0.92f),
-                    accentStart.copy(alpha = 0.34f),
-                    0.50f * bubbleProgress,
-                )
-                drawCircle(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(topDroplet, bottomDroplet),
-                        startY = centerY - thumbRadius,
-                        endY = centerY + thumbRadius,
-                    ),
-                    radius = thumbRadius,
-                    center = Offset(thumbCenterX, centerY),
-                )
-
-                val rimAlpha = (0.45f + 0.48f * bubbleProgress).coerceIn(0f, 1f)
-                drawCircle(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = rimAlpha),
-                            Color.White.copy(alpha = rimAlpha * 0.25f),
-                        ),
-                        startY = centerY - thumbRadius,
-                        endY = centerY + thumbRadius,
-                    ),
-                    radius = (thumbRadius - rimStroke.width * 0.5f).coerceAtLeast(0.5f),
-                    center = Offset(thumbCenterX, centerY),
-                    style = rimStroke,
-                )
-            },
+    Ios27PrecisionSlider(
+        value = value.coerceIn(min, max),
+        onValueChange = onValueChange,
+        palette = palette,
+        valueRange = min..max,
+        accentColor = if (glass.dark) lerpColor(palette.primary, Color.White, 0.16f) else palette.accentText,
+        step = step,
+        hapticOnStep = true,
+        isDarkOverride = glass.dark,
+        modifier = modifier,
     )
 }
 
@@ -1167,6 +974,7 @@ private fun ReaderInlineSwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             palette = palette,
+            isDarkOverride = glass.dark,
         )
     }
 }

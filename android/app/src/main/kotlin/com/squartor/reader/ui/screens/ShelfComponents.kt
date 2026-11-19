@@ -1,6 +1,8 @@
 package com.squartor.reader.ui.screens
 
 import android.graphics.BitmapFactory
+import android.graphics.BlurMaskFilter
+import android.graphics.Paint as AndroidPaint
 import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
@@ -20,7 +22,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -72,7 +77,13 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -617,6 +628,238 @@ internal fun TypographicCoverPlaceholder(
 internal val AlwaysZeroFloatProvider: () -> Float = { 0f }
 internal val AlwaysOneFloatProvider: () -> Float = { 1f }
 
+/**
+ * iOS 27 Beta 1 悬浮液态玻璃胶囊阴影与高对比镜面描边：
+ * 浅色模式下为纯白玻璃胶囊补足柔光外投影（ClipOp.Difference 绝不污染内部透光度）+ 清晰冷灰细轮廓，
+ * 使其在白底页面上呈现与 iOS 27 顶部融合胶囊一致的锐利悬浮立体对比。
+ */
+@Composable
+internal fun Modifier.ios27FloatingChromeElevation(
+    isLight: Boolean,
+    powerSave: Boolean = false,
+): Modifier {
+    val density = LocalDensity.current
+    val ambientBlurPx = with(density) { 10.dp.toPx() }
+    val contactBlurPx = with(density) { 3.dp.toPx() }
+    val ambientPaint = remember(ambientBlurPx) {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            maskFilter = BlurMaskFilter(ambientBlurPx, BlurMaskFilter.Blur.NORMAL)
+        }
+    }
+    val contactPaint = remember(contactBlurPx) {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            maskFilter = BlurMaskFilter(contactBlurPx, BlurMaskFilter.Blur.NORMAL)
+        }
+    }
+    val clipPath = remember { Path() }
+    val rimBrush = remember(isLight) {
+        if (isLight) {
+            Brush.verticalGradient(
+                0.0f to Color.Black.copy(alpha = 0.08f),
+                0.5f to Color.Black.copy(alpha = 0.095f),
+                1.0f to Color.Black.copy(alpha = 0.135f),
+            )
+        } else {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.22f),
+                0.5f to Color.White.copy(alpha = 0.10f),
+                1.0f to Color.White.copy(alpha = 0.06f),
+            )
+        }
+    }
+    return this
+        .drawBehind {
+            if (!powerSave && size.width > 1f && size.height > 1f && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                val r = size.height * 0.5f
+                clipPath.reset()
+                clipPath.addRoundRect(RoundRect(0f, 0f, size.width, size.height, r, r))
+                clipPath(clipPath, clipOp = ClipOp.Difference) {
+                    drawIntoCanvas { canvas ->
+                        val ambA = if (isLight) 0.095f else 0.30f
+                        ambientPaint.color = android.graphics.Color.argb((ambA * 255).roundToInt(), 0, 0, 0)
+                        val ambDy = 3.5.dp.toPx()
+                        canvas.nativeCanvas.drawRoundRect(
+                            -0.5.dp.toPx(),
+                            ambDy,
+                            size.width + 0.5.dp.toPx(),
+                            size.height + ambDy,
+                            r,
+                            r,
+                            ambientPaint,
+                        )
+                        val conA = if (isLight) 0.06f else 0.20f
+                        contactPaint.color = android.graphics.Color.argb((conA * 255).roundToInt(), 0, 0, 0)
+                        val conDy = 1.dp.toPx()
+                        canvas.nativeCanvas.drawRoundRect(
+                            0f,
+                            conDy,
+                            size.width,
+                            size.height + conDy,
+                            r,
+                            r,
+                            contactPaint,
+                        )
+                    }
+                }
+            }
+        }
+        .border(width = if (isLight) 0.8.dp else 0.75.dp, brush = rimBrush, shape = CircleShape)
+}
+
+/**
+ * 合并式 iOS 27 顶部玻璃胶囊内的单个图标按钮（如 [ 🔍  ≡  ⋯ ]）：
+ * 共享外层单一液态玻璃胶囊，按下呈现柔和圆光晕与弹性缩放，支持图标平滑切换与弹窗弹出时的平滑隐去。
+ */
+@Composable
+internal fun ShelfUnifiedActionPillButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    isLight: Boolean,
+    hidden: Boolean = false,
+    orbVisibility: () -> Float = AlwaysOneFloatProvider,
+    animateIconChange: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
+        label = "unifiedPillBtnScale",
+    )
+    val pressHaloAlpha by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(durationMillis = 90),
+        label = "unifiedPillBtnHalo",
+    )
+    val haloColor = if (isLight) Color.Black.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.14f)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(width = 42.dp, height = 40.dp)
+            .clip(CircleShape)
+            .drawBehind {
+                if (pressHaloAlpha > 0.01f) {
+                    drawCircle(color = haloColor.copy(alpha = haloColor.alpha * pressHaloAlpha))
+                }
+            }
+            .graphicsLayer {
+                val vis = orbVisibility().coerceIn(0f, 1f)
+                alpha = if (hidden && vis <= 0.01f) 0f else vis
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = contentDescription,
+                onClick = onClick,
+            ),
+    ) {
+        if (animateIconChange) {
+            AnimatedContent(
+                targetState = icon,
+                transitionSpec = {
+                    (fadeIn(tween(150)) + scaleIn(initialScale = 0.72f, animationSpec = tween(170))) togetherWith
+                        (fadeOut(tween(110)) + scaleOut(targetScale = 0.72f, animationSpec = tween(110)))
+                },
+                label = "unifiedPillIconAnim",
+            ) { targetIcon ->
+                Icon(
+                    imageVector = targetIcon,
+                    contentDescription = contentDescription,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+internal class FrostedOrbMotionState {
+    val dragX = Animatable(0f)
+    val dragY = Animatable(0f)
+    val orbLandScale = Animatable(1f)
+    val pressScale = Animatable(1f)
+}
+
+/**
+ * Pure Vitro glass orb pane for use inside `Modifier.glassEffectContainer(...)` so multiple sibling
+ * orbs fuse smoothly without `GlassContainerNode`'s last-child draw pass ever covering earlier icons.
+ */
+@Composable
+internal fun FrostedCircleGlassLayer(
+    size: Dp,
+    palette: AppPalette,
+    backdrop: GlassBackdrop?,
+    motionState: FrostedOrbMotionState,
+    orbVisibility: () -> Float = AlwaysOneFloatProvider,
+    suspendBlurState: State<Boolean>? = null,
+    showContrastBorder: Boolean = false,
+) {
+    val readingStyle = LocalReadingStyle.current
+    val usesLiveVitro = backdrop != null && !LocalPowerSaveMode.current
+    val currentOrbVisibility by rememberUpdatedState(orbVisibility)
+    val hideOrbGlass by remember {
+        derivedStateOf { currentOrbVisibility() <= 0.01f }
+    }
+    Box(
+        modifier = Modifier
+            .size(size)
+            .offset {
+                IntOffset(
+                    motionState.dragX.value.roundToInt(),
+                    motionState.dragY.value.roundToInt(),
+                )
+            }
+            .layout { measurable, constraints ->
+                val baseW = constraints.maxWidth.coerceAtLeast(0)
+                val baseH = constraints.maxHeight.coerceAtLeast(0)
+                val totalScale = (motionState.orbLandScale.value * motionState.pressScale.value).coerceIn(0.6f, 1.35f)
+                val scaledW = (baseW * totalScale).roundToInt().coerceAtLeast(if (baseW > 0) 1 else 0)
+                val scaledH = (baseH * totalScale).roundToInt().coerceAtLeast(if (baseH > 0) 1 else 0)
+                val placeable = measurable.measure(Constraints.fixed(scaledW, scaledH))
+                layout(baseW, baseH) {
+                    placeable.placeRelative(
+                        ((baseW - scaledW) * 0.5f).roundToInt(),
+                        ((baseH - scaledH) * 0.5f).roundToInt(),
+                    )
+                }
+            }
+            .graphicsLayer {
+                alpha = if (hideOrbGlass && usesLiveVitro) {
+                    1f
+                } else {
+                    currentOrbVisibility().coerceIn(0f, 1f)
+                }
+            }
+            .ios27GlassSurface(
+                shape = CircleShape,
+                palette = palette,
+                style = readingStyle,
+                variant = Ios27GlassVariant.Chrome,
+                backdrop = backdrop,
+                isInteractive = false,
+                isHidden = hideOrbGlass,
+                suspendVitroBlur = suspendBlurState?.value == true,
+                showContrastBorder = showContrastBorder,
+                state = null,
+                showFingerHighlight = false,
+            ),
+    )
+}
+
 @Composable
 internal fun FrostedCircleIconButton(
     icon: ImageVector,
@@ -632,6 +875,8 @@ internal fun FrostedCircleIconButton(
     animateIconChange: Boolean = false,
     animateTransitions: Boolean = true,
     animateTransitionsState: State<Boolean>? = null,
+    motionState: FrostedOrbMotionState = remember { FrostedOrbMotionState() },
+    renderGlassBackground: Boolean = true,
     onTransitionAnimatingChanged: (Boolean) -> Unit = {},
     onClick: () -> Unit,
 ) {
@@ -647,7 +892,8 @@ internal fun FrostedCircleIconButton(
     val hideOrbGlass by remember {
         derivedStateOf { currentOrbVisibility() <= 0.01f }
     }
-    val orbLandScale = remember { Animatable(1f) }
+    val orbLandScale = motionState.orbLandScale
+    val pressScale = motionState.pressScale
     val orbLanded by remember {
         derivedStateOf { currentOrbVisibility() >= 0.15f }
     }
@@ -673,20 +919,21 @@ internal fun FrostedCircleIconButton(
         }
     }
     val interaction = remember { MutableInteractionSource() }
-    val glassState = rememberSafeGlassEffectState(
-        interactionSource = interaction,
-        active = true,
-    )
-    val dragX = remember { Animatable(0f) }
-    val dragY = remember { Animatable(0f) }
+    val glassState = if (renderGlassBackground) {
+        rememberSafeGlassEffectState(
+            interactionSource = interaction,
+            active = true,
+        )
+    } else {
+        null
+    }
+    val dragX = motionState.dragX
+    val dragY = motionState.dragY
     val dragScope = rememberCoroutineScope()
     val maxPullPx = with(LocalDensity.current) { 12.dp.toPx() }
-    // Keep outer Box stationary so pointer coordinates and parent onPlaced popover anchor rects never drift during drag,
-    // while moving the inner .ios27GlassSurface Box via offset + layout sizing so Vitro glassEffectContainer fuses smoothly.
+    // Keep outer Box stationary so pointer coordinates and parent onPlaced popover anchor rects never drift during drag.
     val outerModifier = Modifier
         .size(size)
-        // Track pointer release directly until physical finger-up (never cancel on edge exit while stretching)
-        // so Vitro executes its bouncy ReleaseSpring smoothly when stretched orbs are released.
         .pointerInput(interaction) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -697,6 +944,9 @@ internal fun FrostedCircleIconButton(
                 var committed = false
                 val press = PressInteraction.Press(startPos)
                 interaction.tryEmit(press)
+                dragScope.launch {
+                    pressScale.animateTo(1.06f, spring(dampingRatio = 0.65f, stiffness = 520f))
+                }
                 try {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Main)
@@ -725,6 +975,9 @@ internal fun FrostedCircleIconButton(
                         if (committed) PressInteraction.Release(press)
                         else PressInteraction.Cancel(press),
                     )
+                    dragScope.launch {
+                        pressScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 480f))
+                    }
                     dragScope.launch {
                         dragX.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
                     }
@@ -756,7 +1009,7 @@ internal fun FrostedCircleIconButton(
         .layout { measurable, constraints ->
             val baseW = constraints.maxWidth.coerceAtLeast(0)
             val baseH = constraints.maxHeight.coerceAtLeast(0)
-            val landScale = orbLandScale.value.coerceIn(0.6f, 1.35f)
+            val landScale = (orbLandScale.value * pressScale.value).coerceIn(0.6f, 1.35f)
             val scaledW = (baseW * landScale).roundToInt().coerceAtLeast(if (baseW > 0) 1 else 0)
             val scaledH = (baseH * landScale).roundToInt().coerceAtLeast(if (baseH > 0) 1 else 0)
             val placeable = measurable.measure(Constraints.fixed(scaledW, scaledH))
@@ -768,24 +1021,30 @@ internal fun FrostedCircleIconButton(
             }
         }
         .graphicsLayer {
-            alpha = if (hideOrbGlass && usesLiveVitro) {
+            alpha = if (hideOrbGlass && usesLiveVitro && renderGlassBackground) {
                 1f
             } else {
                 currentOrbVisibility().coerceIn(0f, 1f)
             }
         }
-        .ios27GlassSurface(
-            shape = CircleShape,
-            palette = palette,
-            style = readingStyle,
-            variant = Ios27GlassVariant.Chrome,
-            backdrop = backdrop,
-            isInteractive = true,
-            isHidden = hideOrbGlass,
-            suspendVitroBlur = suspendBlurState?.value == true,
-            showContrastBorder = showContrastBorder,
-            state = glassState,
-            interactionSource = interaction,
+        .then(
+            if (renderGlassBackground) {
+                Modifier.ios27GlassSurface(
+                    shape = CircleShape,
+                    palette = palette,
+                    style = readingStyle,
+                    variant = Ios27GlassVariant.Chrome,
+                    backdrop = backdrop,
+                    isInteractive = false,
+                    isHidden = hideOrbGlass,
+                    suspendVitroBlur = suspendBlurState?.value == true,
+                    showContrastBorder = showContrastBorder,
+                    state = glassState,
+                    interactionSource = interaction,
+                )
+            } else {
+                Modifier
+            },
         )
     val isScaleAnimating by remember {
         derivedStateOf {
@@ -917,7 +1176,46 @@ internal fun ShelfGrid3Item(
     }
     val coverCoordsHolder = remember(leadBook.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val itemInteraction = remember { MutableInteractionSource() }
-    val hairline = if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
+    val outerCardShape = RoundedCornerShape(20.dp)
+    val cardBgBrush = remember(isLight) {
+        if (isLight) {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.80f),
+                1.0f to Color.White.copy(alpha = 0.62f),
+            )
+        } else {
+            Brush.verticalGradient(
+                0.0f to Color(0xFF232532).copy(alpha = 0.66f),
+                1.0f to Color(0xFF181A24).copy(alpha = 0.54f),
+            )
+        }
+    }
+    val cardBorderBrush = remember(isLight, isSelected, isPartial, palette.accentText) {
+        when {
+            isSelectionMode && (isSelected || isPartial) -> Brush.verticalGradient(
+                0.0f to palette.accentText.copy(alpha = 0.82f),
+                1.0f to palette.accentText.copy(alpha = 0.45f),
+            )
+            isLight -> Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.94f),
+                0.45f to Color.Black.copy(alpha = 0.055f),
+                1.0f to Color.Black.copy(alpha = 0.095f),
+            )
+            else -> Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.17f),
+                0.5f to Color.White.copy(alpha = 0.07f),
+                1.0f to Color.White.copy(alpha = 0.045f),
+            )
+        }
+    }
+    val cardShadowBlurPx = with(density) { 10.dp.toPx() }
+    val cardShadowPaint = remember(cardShadowBlurPx) {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            maskFilter = BlurMaskFilter(cardShadowBlurPx, BlurMaskFilter.Blur.NORMAL)
+        }
+    }
+    val cardShadowClipPath = remember { Path() }
+    val powerSave = LocalPowerSaveMode.current
 
     Column(
         modifier = Modifier
@@ -933,15 +1231,64 @@ internal fun ShelfGrid3Item(
                     Modifier
                 },
             )
+            .drawBehind {
+                if (isLight && !powerSave && size.width > 1f && size.height > 1f && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                    val r = 20.dp.toPx()
+                    cardShadowClipPath.reset()
+                    cardShadowClipPath.addRoundRect(RoundRect(0f, 0f, size.width, size.height, r, r))
+                    clipPath(cardShadowClipPath, clipOp = ClipOp.Difference) {
+                        drawIntoCanvas { canvas ->
+                            cardShadowPaint.color = android.graphics.Color.argb((0.065f * 255).roundToInt(), 0, 0, 0)
+                            val dy = 3.dp.toPx()
+                            canvas.nativeCanvas.drawRoundRect(
+                                0f,
+                                dy,
+                                size.width,
+                                size.height + dy,
+                                r,
+                                r,
+                                cardShadowPaint,
+                            )
+                        }
+                    }
+                }
+            }
+            .clip(outerCardShape)
+            .background(cardBgBrush)
+            .border(
+                width = if (isSelectionMode && (isSelected || isPartial)) 1.25.dp else 0.75.dp,
+                brush = cardBorderBrush,
+                shape = outerCardShape,
+            )
             .combinedClickable(
                 interactionSource = itemInteraction,
                 indication = null,
                 onClick = { onClick(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
                 onLongClick = onLongClick,
-            ),
+            )
+            .padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 10.dp),
     ) {
         val backCornerPx = with(density) { 11.dp.toPx() }
         val mainCardShape = SHELF_GRID_MAIN_SHAPE
+        val coverAmbientBlurPx = with(density) { 13.dp.toPx() }
+        val coverContactBlurPx = with(density) { 4.dp.toPx() }
+        val cachedCoverAmbientPaint = remember(coverAmbientBlurPx) {
+            AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                maskFilter = BlurMaskFilter(coverAmbientBlurPx, BlurMaskFilter.Blur.NORMAL)
+            }
+        }
+        val cachedCoverContactPaint = remember(coverContactBlurPx) {
+            AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                maskFilter = BlurMaskFilter(coverContactBlurPx, BlurMaskFilter.Blur.NORMAL)
+            }
+        }
+        val coverSpecularBorderBrush = remember(isLight) {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = if (isLight) 0.58f else 0.24f),
+                0.28f to Color.White.copy(alpha = if (isLight) 0.14f else 0.08f),
+                1.0f to Color.Black.copy(alpha = if (isLight) 0.12f else 0.30f),
+            )
+        }
         Box(
             modifier = Modifier
                 .then(
@@ -991,6 +1338,58 @@ internal fun ShelfGrid3Item(
                         }
                     } else {
                         drawLayer(cardLayer)
+                    }
+                }
+                .drawBehind {
+                    val radiusPx = 12.dp.toPx()
+                    if (drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                        drawIntoCanvas { canvas ->
+                            val ambientAlpha = if (isLight) 0.17f else 0.42f
+                            val ambientInset = 3.dp.toPx()
+                            val ambientDy = 7.dp.toPx()
+                            cachedCoverAmbientPaint.color = android.graphics.Color.argb(
+                                (ambientAlpha * 255).toInt().coerceIn(0, 255),
+                                0,
+                                0,
+                                0,
+                            )
+                            canvas.nativeCanvas.drawRoundRect(
+                                ambientInset,
+                                ambientDy,
+                                size.width - ambientInset,
+                                size.height + ambientDy * 0.85f,
+                                radiusPx,
+                                radiusPx,
+                                cachedCoverAmbientPaint,
+                            )
+
+                            val contactAlpha = if (isLight) 0.14f else 0.36f
+                            val contactInset = 1.dp.toPx()
+                            val contactDy = 2.5.dp.toPx()
+                            cachedCoverContactPaint.color = android.graphics.Color.argb(
+                                (contactAlpha * 255).toInt().coerceIn(0, 255),
+                                0,
+                                0,
+                                0,
+                            )
+                            canvas.nativeCanvas.drawRoundRect(
+                                contactInset,
+                                size.height * 0.55f + contactDy,
+                                size.width - contactInset,
+                                size.height + contactDy,
+                                radiusPx,
+                                radiusPx,
+                                cachedCoverContactPaint,
+                            )
+                        }
+                    } else {
+                        val peakAlpha = if (isLight) 0.14f else 0.34f
+                        drawRoundRect(
+                            color = Color.Black.copy(alpha = peakAlpha),
+                            topLeft = Offset(2.dp.toPx(), 4.dp.toPx()),
+                            size = Size((size.width - 4.dp.toPx()).coerceAtLeast(1f), size.height),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                        )
                     }
                 }
                 .then(
@@ -1067,7 +1466,7 @@ internal fun ShelfGrid3Item(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .border(0.5.dp, hairline, mainCardShape),
+                    .border(0.75.dp, coverSpecularBorderBrush, mainCardShape),
             ) {
                 BookCover(
                     book = leadBook,
@@ -1110,71 +1509,69 @@ internal fun ShelfGrid3Item(
             }
         }
 
-        val isBookshelfSlot = overrideCoverDimensions != null
-        Spacer(modifier = Modifier.height(if (isBookshelfSlot) 8.dp else 7.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        Text(
-            text = block.title,
-            color = palette.text,
-            fontSize = if (isBookshelfSlot) 12.5.sp else 13.sp,
-            lineHeight = if (isBookshelfSlot) 15.sp else 17.sp,
-            fontWeight = FontWeight.SemiBold,
-            style = if (isBookshelfSlot) {
-                TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
-            } else {
-                TextStyle.Default
-            },
-            maxLines = if (isBookshelfSlot) 1 else 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-
-        Spacer(modifier = Modifier.height(if (isBookshelfSlot) 3.dp else 2.dp))
-
-        val progressPct = (block.progress * 100).roundToInt()
-        val metaText = if (volumeCount > 1) {
-            "共 $volumeCount 卷 · $progressPct%"
-        } else if (progressPct > 0) {
-            "已读 $progressPct%"
-        } else {
-            "未读"
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 3.dp),
         ) {
             Text(
-                text = metaText,
-                color = palette.text.copy(alpha = if (isLight) 0.58f else 0.64f),
-                fontSize = if (isBookshelfSlot) 10.5.sp else 11.sp,
-                lineHeight = 13.sp,
-                style = if (isBookshelfSlot) {
-                    TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
-                } else {
-                    TextStyle.Default
-                },
-                maxLines = 1,
+                text = block.title,
+                color = palette.text,
+                fontSize = 13.5.sp,
+                lineHeight = 17.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                minLines = 2,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
             )
-            if (isBookshelfSlot && progressPct > 0) {
-                val progressFraction = (progressPct / 100f).coerceIn(0.08f, 1f)
-                val trackColor = palette.text.copy(alpha = if (isLight) 0.11f else 0.18f)
-                val barFillColor = palette.accentText.copy(alpha = if (isLight) 0.82f else 0.90f)
-                Box(
-                    modifier = Modifier
-                        .width(24.dp)
-                        .height(2.5.dp)
-                        .clip(CircleShape)
-                        .background(trackColor),
-                ) {
+
+            Spacer(modifier = Modifier.height(5.dp))
+
+            val progressPct = (block.progress * 100).roundToInt()
+            val metaText = if (volumeCount > 1) {
+                "共 $volumeCount 卷 · $progressPct%"
+            } else if (progressPct > 0) {
+                "已读 $progressPct%"
+            } else {
+                "未读"
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = metaText,
+                    color = palette.text.copy(alpha = if (isLight) 0.58f else 0.64f),
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (progressPct > 0) {
+                    val progressFraction = (progressPct / 100f).coerceIn(0.08f, 1f)
+                    val trackColor = palette.text.copy(alpha = if (isLight) 0.11f else 0.18f)
+                    val barFillColor = palette.accentText.copy(alpha = if (isLight) 0.82f else 0.90f)
                     Box(
                         modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(progressFraction)
+                            .width(32.dp)
+                            .height(2.5.dp)
                             .clip(CircleShape)
-                            .background(barFillColor),
-                    )
+                            .background(trackColor),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progressFraction)
+                                .clip(CircleShape)
+                                .background(barFillColor),
+                        )
+                    }
                 }
             }
         }

@@ -80,7 +80,10 @@ import com.squartor.reader.model.readerPalettes
 import com.squartor.reader.model.resolveThemeReaderPalette
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
 import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
@@ -339,6 +342,7 @@ fun ReaderScreen(
         if (palette.isLight == !isPaperDark) palette else style.resolvePalette(isLight = !isPaperDark)
     }
     val readerBackdrop = rememberGlassBackdrop()
+    val kyantReaderBackdrop = rememberLayerBackdrop()
 
     val chapterCount = book.chapters.size.coerceAtLeast(1)
     var currentChapterIndex by rememberSaveable(book.id) {
@@ -1348,10 +1352,12 @@ fun ReaderScreen(
             readerBackdropArmed = true
         }
         val activeReaderBackdrop = if (!powerSaveActive && readerBackdropArmed) readerBackdrop else null
+        val activeKyantReaderBackdrop = if (!powerSaveActive && readerBackdropArmed) kyantReaderBackdrop else null
 
         CompositionLocalProvider(
             LocalGlassDarkTheme provides isPaperDark,
             LocalVitroBackdrop provides activeReaderBackdrop,
+            LocalKyantBackdrop provides activeKyantReaderBackdrop,
             LocalReadingStyle provides style,
         ) {
         // 1. Reader Canvas + Footer Layer (attaches persistent readerBackdrop once Chrome/overlay opens so initial reader launch & quick double-back avoid fullscreen blur overhead)
@@ -1362,6 +1368,13 @@ fun ReaderScreen(
                     if (activeReaderBackdrop != null) {
                         Modifier
                             .glassBackdrop(activeReaderBackdrop)
+                            .then(
+                                if (activeKyantReaderBackdrop != null) {
+                                    Modifier.layerBackdrop(activeKyantReaderBackdrop)
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .background(readerPaper.background)
                     } else {
                         Modifier.background(readerPaper.background)

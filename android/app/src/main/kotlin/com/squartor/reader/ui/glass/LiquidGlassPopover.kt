@@ -1,20 +1,17 @@
 package com.squartor.reader.ui.glass
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -33,7 +30,8 @@ import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,6 +83,7 @@ import androidx.compose.ui.platform.LocalDensity
 import android.view.HapticFeedbackConstants
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.PlatformTextStyle
@@ -96,6 +95,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.zIndex
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import io.github.itshedimisawi.vitro.Glass
@@ -402,6 +402,7 @@ private fun VitroGlassPopoverMenuCore(
     val currentOnOrbVisibilityChanged by rememberUpdatedState(onOrbVisibilityChanged)
 
     var overlayOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var overlaySizePx by remember { mutableStateOf(Size.Zero) }
     var lastValidAnchorBounds by remember { mutableStateOf<Rect?>(null) }
     if (anchorBoundsInRoot != null && anchorBoundsInRoot != Rect.Zero) {
         lastValidAnchorBounds = anchorBoundsInRoot
@@ -587,13 +588,13 @@ private fun VitroGlassPopoverMenuCore(
                 if (pos != overlayOriginInRoot) {
                     overlayOriginInRoot = pos
                 }
+                val sz = Size(coords.size.width.toFloat(), coords.size.height.toFloat())
+                if (sz != overlaySizePx) {
+                    overlaySizePx = sz
+                }
             },
     ) {
         if (!active) return@Box
-
-        BackHandler(enabled = visible) {
-            currentOnDismiss()
-        }
 
         val panelGeometry = remember { VitroPopoverPanelGeometry() }
         val glassState = if (backdrop != null) rememberGlassEffectState() else null
@@ -630,29 +631,49 @@ private fun VitroGlassPopoverMenuCore(
         val coroutineScope = rememberCoroutineScope()
 
         var expandedSubmenuIndex by remember { mutableStateOf<Int?>(null) }
+        var lastExpandedParentItem by remember { mutableStateOf<VitroGlassPopoverItem?>(null) }
+        val activeExpandedItem = expandedSubmenuIndex?.let { items.getOrNull(it) }?.takeIf { it.subItems.isNotEmpty() }
+        if (expandedSubmenuIndex != null && activeExpandedItem != null) {
+            lastExpandedParentItem = activeExpandedItem
+        }
+        BackHandler(enabled = visible) {
+            if (expandedSubmenuIndex != null) {
+                expandedSubmenuIndex = null
+            } else {
+                currentOnDismiss()
+            }
+        }
         val visibleRows = remember(items, expandedSubmenuIndex) {
-            buildList {
-                items.forEachIndexed { parentIdx, item ->
+            val exp = expandedSubmenuIndex?.let { items.getOrNull(it) }?.takeIf { it.subItems.isNotEmpty() }
+            if (exp != null) {
+                buildList {
                     add(
                         PopoverRenderRow(
-                            key = "p_$parentIdx",
-                            item = item,
-                            parentIndex = parentIdx,
+                            key = "back",
+                            item = exp,
+                            parentIndex = expandedSubmenuIndex ?: 0,
                             isSubItem = false,
                         ),
                     )
-                    if (expandedSubmenuIndex == parentIdx && item.subItems.isNotEmpty()) {
-                        item.subItems.forEachIndexed { subIdx, subItem ->
-                            add(
-                                PopoverRenderRow(
-                                    key = "s_${parentIdx}_$subIdx",
-                                    item = subItem,
-                                    parentIndex = parentIdx,
-                                    isSubItem = true,
-                                ),
-                            )
-                        }
+                    exp.subItems.forEachIndexed { subIdx, subItem ->
+                        add(
+                            PopoverRenderRow(
+                                key = "s_$subIdx",
+                                item = subItem,
+                                parentIndex = subIdx,
+                                isSubItem = true,
+                            ),
+                        )
                     }
+                }
+            } else {
+                items.mapIndexed { parentIdx, item ->
+                    PopoverRenderRow(
+                        key = "p_$parentIdx",
+                        item = item,
+                        parentIndex = parentIdx,
+                        isSubItem = false,
+                    )
                 }
             }
         }
@@ -675,6 +696,11 @@ private fun VitroGlassPopoverMenuCore(
         val highlightHeightAnim = remember { Animatable(0f) }
         val dragPullX = remember { Animatable(0f) }
         val dragPullY = remember { Animatable(0f) }
+
+        LaunchedEffect(expandedSubmenuIndex) {
+            hoveredIndex = null
+            highlightAlphaAnim.snapTo(0f)
+        }
 
         LaunchedEffect(visible, items.size) {
             if (!visible) {
@@ -746,6 +772,22 @@ private fun VitroGlassPopoverMenuCore(
         val marginPx = with(density) { 12.dp.toPx() }
         val targetWidthPx = with(density) { width.roundToPx().coerceAtLeast(120) }
         val fallbackAnchorPx = with(density) { 44.dp.toPx() }
+        // iOS 原生单容器原地钻入（Drill-In Morph）：同一张液态玻璃卡片平滑变高并在容器内横向淡入淡出切换层级
+        val submenuShowTarget = visible && activeExpandedItem != null
+        val drillProgress by animateFloatAsState(
+            targetValue = if (submenuShowTarget) 1f else 0f,
+            animationSpec = spring(
+                dampingRatio = 0.84f,
+                stiffness = 430f,
+                visibilityThreshold = 0.002f,
+            ),
+            label = "popoverSingleCardDrill",
+        )
+        val submenuDisplayItem = activeExpandedItem ?: lastExpandedParentItem
+        val mountLevel2 = drillProgress < 0.996f
+        val mountLevel3 = submenuDisplayItem != null && (submenuShowTarget || drillProgress > 0.004f)
+        val drillSlidePx = with(density) { 24.dp.toPx() }
+
         val localPointerProvider: () -> Offset = {
             if (menuOverlayPointer != Offset.Unspecified) {
                 Offset(
@@ -828,6 +870,7 @@ private fun VitroGlassPopoverMenuCore(
                                         val releaseHover = resolveHoveredRow(active.position)
                                         isMenuTouching = false
                                         hoveredIndex = null
+                                        menuOverlayPointer = Offset.Unspecified
                                         coroutineScope.launch {
                                             dragPullX.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 420f))
                                         }
@@ -837,12 +880,17 @@ private fun VitroGlassPopoverMenuCore(
                                         if (releaseHover != null && releaseHover in visibleRows.indices) {
                                             val tapped = visibleRows[releaseHover]
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            if (!tapped.isSubItem && tapped.item.subItems.isNotEmpty()) {
-                                                expandedSubmenuIndex =
-                                                    if (expandedSubmenuIndex == tapped.parentIndex) null else tapped.parentIndex
-                                            } else {
-                                                currentOnDismiss()
-                                                tapped.item.onClick()
+                                            when {
+                                                tapped.key == "back" -> {
+                                                    expandedSubmenuIndex = null
+                                                }
+                                                !tapped.isSubItem && tapped.item.subItems.isNotEmpty() -> {
+                                                    expandedSubmenuIndex = tapped.parentIndex
+                                                }
+                                                else -> {
+                                                    currentOnDismiss()
+                                                    tapped.item.onClick()
+                                                }
                                             }
                                         } else if (maxTravelPx <= touchSlopPx) {
                                             currentOnDismiss()
@@ -907,254 +955,331 @@ private fun VitroGlassPopoverMenuCore(
                     glassState = glassState,
                     fingerPointerProvider = localPointerProvider,
                     fingerPressed = isMenuTouching,
+                    showFingerHighlight = true,
                 )
 
                 val highlightPath = remember { Path() }
-                // [1] 预测量菜单项容器：外层直接按 dynamicGlassShape 硬件圆角裁剪，零逐帧 clipPath 光栅化
+                val dividerColor = palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)
+                val backHeaderDividerColor = palette.text.copy(alpha = if (isLight) 0.12f else 0.16f)
+                // [1] 单容器原地变形内容槽：同时承接二级主列表与三级子列表（顶部带「← 父项」返回栏）
                 Box(
-                    modifier = Modifier.clip(dynamicGlassShape),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .width(width)
-                            .onGloballyPositioned { coords ->
-                                menuColumnTopInRootPx = coords.positionInRoot().y
+                    modifier = Modifier
+                        .clip(dynamicGlassShape)
+                        .onGloballyPositioned { coords ->
+                            menuColumnTopInRootPx = coords.positionInRoot().y
+                        }
+                        .graphicsLayer {
+                            val curH = panelGeometry.curH
+                            val endH = panelGeometry.endH
+                            val fade = contentFade()
+                            transformOrigin = TransformOrigin(
+                                pivotFractionX = 0f,
+                                pivotFractionY = if (panelGeometry.anchoredBottom) 1f else 0f,
+                            )
+                            translationX = 0f
+                            translationY = if (panelGeometry.anchoredBottom) {
+                                curH - endH
+                            } else {
+                                0f
                             }
-                            .graphicsLayer {
-                                val curH = panelGeometry.curH
-                                val endH = panelGeometry.endH
-                                val fade = contentFade()
-                                transformOrigin = TransformOrigin(
-                                    pivotFractionX = 0f,
-                                    pivotFractionY = if (panelGeometry.anchoredBottom) 1f else 0f,
+                            val scale = lerpFloat(0.86f, 1.0f, fade)
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = fade
+                        }
+                        .drawBehind {
+                            val hlAlpha = highlightAlphaAnim.value
+                            val hlHeight = highlightHeightAnim.value
+                            val hlTop = highlightTopAnim.value
+                            if (hlAlpha > 0.01f && hlHeight > 2f) {
+                                // iOS 26/27 原生同心圆角选中胶囊：外框 24dp - 6dp = 18dp 同心圆角
+                                val hInset = 6.dp.toPx()
+                                val vInset = 1.dp.toPx()
+                                val pillRect = Rect(
+                                    left = hInset,
+                                    top = hlTop + vInset,
+                                    right = (size.width - hInset).coerceAtLeast(hInset + 4f),
+                                    bottom = hlTop + hlHeight - vInset,
                                 )
-                                translationX = 0f
-                                translationY = if (panelGeometry.anchoredBottom) {
-                                    curH - endH
+                                val pillRadius = minOf(
+                                    18.dp.toPx(),
+                                    (pillRect.height * 0.44f).coerceAtLeast(10f),
+                                )
+                                val pillRr = RoundRect(pillRect, CornerRadius(pillRadius, pillRadius))
+                                highlightPath.reset()
+                                highlightPath.addRoundRect(pillRr)
+                                val fillBrush = if (isLight) {
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Black.copy(alpha = 0.065f * hlAlpha),
+                                            Color.Black.copy(alpha = 0.085f * hlAlpha),
+                                        ),
+                                        startY = pillRect.top,
+                                        endY = pillRect.bottom,
+                                    )
                                 } else {
-                                    0f
-                                }
-                                val scale = lerpFloat(0.86f, 1.0f, fade)
-                                scaleX = scale
-                                scaleY = scale
-                                alpha = fade
-                            }
-                            .drawBehind {
-                                val hlAlpha = highlightAlphaAnim.value
-                                val hlHeight = highlightHeightAnim.value
-                                val hlTop = highlightTopAnim.value
-                                if (hlAlpha > 0.01f && hlHeight > 2f) {
-                                    // iOS 26/27 原生同心圆角选中胶囊：外框 24dp - 6dp = 18dp 同心圆角，无突兀描边，边距与每行严格居中对齐
-                                    val hoveringSub = hoveredIndex?.let { visibleRows.getOrNull(it)?.isSubItem } == true
-                                    val hInset = if (hoveringSub) 14.dp.toPx() else 6.dp.toPx()
-                                    val vInset = 1.dp.toPx()
-                                    val pillRect = Rect(
-                                        left = hInset,
-                                        top = hlTop + vInset,
-                                        right = (size.width - hInset).coerceAtLeast(hInset + 4f),
-                                        bottom = hlTop + hlHeight - vInset,
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = 0.16f * hlAlpha),
+                                            Color.White.copy(alpha = 0.11f * hlAlpha),
+                                        ),
+                                        startY = pillRect.top,
+                                        endY = pillRect.bottom,
                                     )
-                                    val pillRadius = minOf(
-                                        if (hoveringSub) 12.dp.toPx() else 18.dp.toPx(),
-                                        (pillRect.height * 0.44f).coerceAtLeast(10f),
-                                    )
-                                    val pillRr = RoundRect(pillRect, CornerRadius(pillRadius, pillRadius))
-                                    highlightPath.reset()
-                                    highlightPath.addRoundRect(pillRr)
-                                    val fillBrush = if (isLight) {
-                                        Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color.Black.copy(alpha = 0.065f * hlAlpha),
-                                                Color.Black.copy(alpha = 0.085f * hlAlpha),
-                                            ),
-                                            startY = pillRect.top,
-                                            endY = pillRect.bottom,
-                                        )
-                                    } else {
-                                        Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color.White.copy(alpha = 0.16f * hlAlpha),
-                                                Color.White.copy(alpha = 0.11f * hlAlpha),
-                                            ),
-                                            startY = pillRect.top,
-                                            endY = pillRect.bottom,
-                                        )
-                                    }
-                                    drawPath(path = highlightPath, brush = fillBrush)
                                 }
-                            },
-                    ) {
-                        Spacer(modifier = Modifier.height(5.dp))
-                        val dividerColor = palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)
-                        items.forEachIndexed { index, item ->
-                            val parentKey = "p_$index"
-                            val parentVisibleIdx = visibleRows.indexOfFirst { it.key == parentKey }
-                            val isRowHovered = isMenuTouching && parentVisibleIdx >= 0 && hoveredIndex == parentVisibleIdx
-                            val hasSub = item.subItems.isNotEmpty()
-                            val isExpanded = hasSub && expandedSubmenuIndex == index
-                            val itemColor = when {
-                                item.tint.isSpecified -> item.tint
-                                isRowHovered || item.selected || isExpanded -> palette.accentText
-                                else -> palette.text
+                                drawPath(path = highlightPath, brush = fillBrush)
                             }
-                            Row(
+                        },
+                ) {
+                    Layout(
+                        content = {
+                            // 子节点 [0]：二级主菜单列表（始终测量尺寸以便平滑高度插值，钻入后隐藏）
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 46.dp)
-                                    .onGloballyPositioned { coords ->
-                                        rowRootBoundsMap[parentKey] =
-                                            coords.positionInRoot().y to coords.size.height.toFloat()
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .width(width)
+                                    .graphicsLayer {
+                                        val p = drillProgress.coerceIn(0f, 1f)
+                                        translationX = -drillSlidePx * p
+                                        alpha = if (mountLevel2) (1f - p * 1.45f).coerceIn(0f, 1f) else 0f
+                                    },
                             ) {
-                                if (item.icon != null) {
-                                    Icon(
-                                        imageVector = item.icon,
-                                        contentDescription = null,
-                                        tint = itemColor,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                }
-                                Text(
-                                    text = item.label,
-                                    color = itemColor,
-                                    fontSize = 14.5.sp,
-                                    lineHeight = 19.sp,
-                                    fontWeight = if (item.selected || isExpanded) FontWeight.SemiBold else FontWeight.Medium,
-                                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (hasSub) {
-                                    val chevronRot by animateFloatAsState(
-                                        targetValue = if (isExpanded) 180f else 0f,
-                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
-                                        label = "popoverSubChevronRot",
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = itemColor.copy(alpha = 0.78f),
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .graphicsLayer { rotationZ = chevronRot },
-                                    )
-                                } else if (item.selected) {
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = palette.accentText,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                            if (hasSub) {
-                                AnimatedVisibility(
-                                    visible = isExpanded,
-                                    enter = expandVertically(
-                                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
-                                    ) + fadeIn(animationSpec = tween(durationMillis = 170)),
-                                    exit = shrinkVertically(
-                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
-                                    ) + fadeOut(animationSpec = tween(durationMillis = 110)),
-                                ) {
-                                    val subBg = if (isLight) {
-                                        Color.Black.copy(alpha = 0.038f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.06f)
-                                    }
-                                    val subBorder = if (isLight) {
-                                        Color.Black.copy(alpha = 0.05f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.09f)
-                                    }
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 6.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(subBg)
-                                            .border(width = 0.5.dp, color = subBorder, shape = RoundedCornerShape(14.dp)),
-                                    ) {
-                                        item.subItems.forEachIndexed { subIdx, subItem ->
-                                            val subKey = "s_${index}_$subIdx"
-                                            val subVisibleIdx = if (isExpanded) {
-                                                visibleRows.indexOfFirst { it.key == subKey }
-                                            } else {
-                                                -1
-                                            }
-                                            val isSubHovered =
-                                                isMenuTouching && subVisibleIdx >= 0 && hoveredIndex == subVisibleIdx
-                                            val subColor = when {
-                                                subItem.tint.isSpecified -> subItem.tint
-                                                isSubHovered || subItem.selected -> palette.accentText
+                                if (mountLevel2) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Spacer(modifier = Modifier.height(5.dp))
+                                        items.forEachIndexed { index, item ->
+                                            val parentKey = "p_$index"
+                                            val parentVisibleIdx = visibleRows.indexOfFirst { it.key == parentKey }
+                                            val isRowHovered = isMenuTouching && !submenuShowTarget && parentVisibleIdx >= 0 && hoveredIndex == parentVisibleIdx
+                                            val hasSub = item.subItems.isNotEmpty()
+                                            val itemColor = when {
+                                                item.tint.isSpecified -> item.tint
+                                                isRowHovered || item.selected -> palette.accentText
                                                 else -> palette.text
                                             }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .onGloballyPositioned { coords ->
+                                                        rowRootBoundsMap[parentKey] =
+                                                            coords.positionInRoot().y to coords.size.height.toFloat()
+                                                    }
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 42.dp)
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    if (item.icon != null) {
+                                                        Icon(
+                                                            imageVector = item.icon,
+                                                            contentDescription = null,
+                                                            tint = itemColor,
+                                                            modifier = Modifier.size(19.dp),
+                                                        )
+                                                        Spacer(modifier = Modifier.width(10.dp))
+                                                    }
+                                                    Text(
+                                                        text = item.label,
+                                                        color = itemColor,
+                                                        fontSize = 14.5.sp,
+                                                        lineHeight = 19.sp,
+                                                        fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    if (hasSub) {
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.ChevronRight,
+                                                            contentDescription = null,
+                                                            tint = palette.muted.copy(alpha = 0.72f),
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    } else if (item.selected) {
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = palette.accentText,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (index < items.lastIndex) {
+                                                val nextKey = "p_${index + 1}"
+                                                val nextVisibleIdx = visibleRows.indexOfFirst { it.key == nextKey }
+                                                val hideDivider = isMenuTouching && !submenuShowTarget &&
+                                                    (hoveredIndex == parentVisibleIdx || hoveredIndex == nextVisibleIdx)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 16.dp)
+                                                        .height(0.5.dp)
+                                                        .background(if (hideDivider) Color.Transparent else dividerColor),
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(5.dp))
+                                    }
+                                }
+                            }
+
+                            // 子节点 [1]：三级子菜单列表（顶部带「‹ 父项名称」返回栏，与二级共用同一液态玻璃容器）
+                            Box(
+                                modifier = Modifier
+                                    .width(width)
+                                    .graphicsLayer {
+                                        val p = drillProgress.coerceIn(0f, 1f)
+                                        translationX = drillSlidePx * (1f - p)
+                                        alpha = if (mountLevel3) ((p - 0.16f) / 0.84f).coerceIn(0f, 1f) else 0f
+                                    },
+                            ) {
+                                if (mountLevel3 && submenuDisplayItem != null) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Spacer(modifier = Modifier.height(5.dp))
+                                        val backRowHovered = isMenuTouching && submenuShowTarget && hoveredIndex == 0
+                                        val backColor = if (backRowHovered) palette.accentText else palette.muted
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .onGloballyPositioned { coords ->
+                                                    rowRootBoundsMap["back"] =
+                                                        coords.positionInRoot().y to coords.size.height.toFloat()
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        ) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .heightIn(min = 42.dp)
-                                                    .onGloballyPositioned { coords ->
-                                                        rowRootBoundsMap[subKey] =
-                                                            coords.positionInRoot().y to coords.size.height.toFloat()
-                                                    }
-                                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                                    .heightIn(min = 40.dp)
+                                                    .padding(horizontal = 8.dp, vertical = 7.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                if (subItem.icon != null) {
-                                                    Icon(
-                                                        imageVector = subItem.icon,
-                                                        contentDescription = null,
-                                                        tint = subColor,
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                    Spacer(modifier = Modifier.width(10.dp))
-                                                }
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ChevronLeft,
+                                                    contentDescription = "返回上一级菜单",
+                                                    tint = backColor,
+                                                    modifier = Modifier.size(19.dp),
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
                                                 Text(
-                                                    text = subItem.label,
-                                                    color = subColor,
+                                                    text = submenuDisplayItem.label,
+                                                    color = backColor,
                                                     fontSize = 13.5.sp,
                                                     lineHeight = 18.sp,
-                                                    fontWeight = if (subItem.selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    fontWeight = FontWeight.SemiBold,
                                                     style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f),
                                                 )
                                             }
-                                            if (subIdx < item.subItems.lastIndex) {
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 2.dp)
+                                                .height(0.75.dp)
+                                                .background(backHeaderDividerColor),
+                                        )
+                                        submenuDisplayItem.subItems.forEachIndexed { subIdx, subItem ->
+                                            val subKey = "s_$subIdx"
+                                            val subVisibleIdx = subIdx + 1
+                                            val subHovered = isMenuTouching && submenuShowTarget && hoveredIndex == subVisibleIdx
+                                            val subColor = when {
+                                                subItem.tint.isSpecified -> subItem.tint
+                                                subHovered || subItem.selected -> palette.accentText
+                                                else -> palette.text
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .onGloballyPositioned { coords ->
+                                                        rowRootBoundsMap[subKey] =
+                                                            coords.positionInRoot().y to coords.size.height.toFloat()
+                                                    }
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 42.dp)
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    if (subItem.icon != null) {
+                                                        Icon(
+                                                            imageVector = subItem.icon,
+                                                            contentDescription = null,
+                                                            tint = subColor,
+                                                            modifier = Modifier.size(19.dp),
+                                                        )
+                                                        Spacer(modifier = Modifier.width(10.dp))
+                                                    }
+                                                    Text(
+                                                        text = subItem.label,
+                                                        color = subColor,
+                                                        fontSize = 14.5.sp,
+                                                        lineHeight = 19.sp,
+                                                        fontWeight = if (subItem.selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    if (subItem.selected) {
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = palette.accentText,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (subIdx < submenuDisplayItem.subItems.lastIndex) {
+                                                val hideSubDiv = isMenuTouching && submenuShowTarget &&
+                                                    (hoveredIndex == subVisibleIdx || hoveredIndex == subVisibleIdx + 1)
                                                 Box(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .padding(horizontal = 14.dp)
+                                                        .padding(horizontal = 16.dp)
                                                         .height(0.5.dp)
-                                                        .background(dividerColor),
+                                                        .background(if (hideSubDiv) Color.Transparent else dividerColor),
                                                 )
                                             }
                                         }
+                                        Spacer(modifier = Modifier.height(5.dp))
                                     }
                                 }
                             }
-                            if (index < items.lastIndex) {
-                                val nextKey = "p_${index + 1}"
-                                val nextVisibleIdx = visibleRows.indexOfFirst { it.key == nextKey }
-                                val hideDividerForHover = isMenuTouching &&
-                                    (isExpanded || hoveredIndex == parentVisibleIdx || hoveredIndex == nextVisibleIdx)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp)
-                                        .height(0.5.dp)
-                                        .background(if (hideDividerForHover) Color.Transparent else dividerColor),
-                                )
-                            }
+                        },
+                    ) { subMeasurables, subConstraints ->
+                        val l2Placeable = subMeasurables[0].measure(subConstraints)
+                        val l3Placeable = subMeasurables[1].measure(subConstraints)
+                        val l2H = l2Placeable.height.toFloat()
+                        val l3H = l3Placeable.height.toFloat()
+                        val resolvedH = when {
+                            !mountLevel2 && mountLevel3 -> l3H
+                            mountLevel2 && !mountLevel3 -> l2H
+                            else -> lerpFloat(l2H, l3H, drillProgress.coerceIn(0f, 1f))
+                        }.roundToInt().coerceAtLeast(1)
+                        val resolvedW = maxOf(l2Placeable.width, l3Placeable.width).coerceAtLeast(1)
+                        val anchorBottom = panelGeometry.anchoredBottom
+                        layout(resolvedW, resolvedH) {
+                            // 底部锚定时固定底边贴齐（dy == 0px），确保二/三级菜单钻入与返回纯水平左右平移，绝无左下/右上斜向漂移
+                            val l2Y = if (anchorBottom) resolvedH - l2Placeable.height else 0
+                            val l3Y = if (anchorBottom) resolvedH - l3Placeable.height else 0
+                            l2Placeable.placeRelative(0, l2Y)
+                            l3Placeable.placeRelative(0, l3Y)
                         }
-                        Spacer(modifier = Modifier.height(5.dp))
                     }
                 }
 
@@ -1293,6 +1418,7 @@ private fun VitroPopoverGlassPane(
     isDark: Boolean,
     powerSave: Boolean,
     isFromLargeOrb: Boolean,
+    alwaysRenderGlass: Boolean = false,
     usingFallback: Boolean,
     dockShadowCache: Ios27DockElevationRenderCache,
     dockRimCache: Ios27DockElevationRenderCache,
@@ -1304,6 +1430,7 @@ private fun VitroPopoverGlassPane(
     glassState: GlassEffectState?,
     fingerPointerProvider: () -> Offset,
     fingerPressed: Boolean,
+    showFingerHighlight: Boolean = true,
 ) {
     val isMorphingBounds = isMorphingBoundsState.value
     val isPaneHidden = isPaneHiddenState.value
@@ -1341,9 +1468,9 @@ private fun VitroPopoverGlassPane(
                 state = glassState,
                 showContrastBorder = usingFallback,
                 shadowScale = 0f,
-                isHidden = isPaneHidden || (isFromLargeOrb && isMorphingBounds),
-                disableAcrossBlur = isMorphingBounds,
-                showFingerHighlight = true,
+                isHidden = isPaneHidden || (isFromLargeOrb && !alwaysRenderGlass && isMorphingBounds),
+                disableAcrossBlur = !alwaysRenderGlass && isMorphingBounds,
+                showFingerHighlight = showFingerHighlight,
                 fingerPressedOverride = fingerPressed,
                 externalFingerControlled = true,
                 fingerPointerProvider = fingerPointerProvider,

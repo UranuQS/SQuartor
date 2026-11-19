@@ -122,6 +122,7 @@ import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LiquidGlassDialog
+import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
@@ -161,7 +162,7 @@ internal fun ShelfFilterCapsuleTrack(
                     if (isDarkGlass) {
                         Color.White.copy(alpha = (0.06f + 0.06f * glassBlur).coerceIn(0.05f, 0.14f))
                     } else {
-                        Color.White.copy(alpha = (0.28f + 0.16f * glassBlur).coerceIn(0.24f, 0.50f))
+                        Color.White.copy(alpha = (0.72f + 0.14f * glassBlur).coerceIn(0.68f, 0.88f))
                     }
                 }
                 val activeInnerCapsuleColor = remember(palette, accentPillTint, isDarkGlass) {
@@ -239,6 +240,10 @@ internal fun ShelfFilterCapsuleTrack(
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
+                                .ios27FloatingChromeElevation(
+                                    isLight = palette.isLight,
+                                    powerSave = LocalPowerSaveMode.current,
+                                )
                                 .ios27GlassSurface(
                                     shape = CircleShape,
                                     palette = palette,

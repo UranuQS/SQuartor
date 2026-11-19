@@ -473,13 +473,9 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = (dockBottomDp - 14.dp).coerceAtLeast(0.dp)),
         ) {
-            val activeFraction = if (isScrubbingProgress) scrubFraction else overallProgress.toFloat().coerceIn(0f, 1f)
-            val (activePreviewCh, _) = if (isScrubbingProgress) {
-                resolveScrubTarget(scrubFraction)
-            } else {
-                displayChapterIndex to currentPageIndex
-            }
-            val activeChapterTitle = book.chapters.getOrNull(activePreviewCh)?.title ?: displayChapterTitle
+            val activeFraction = overallProgress.toFloat().coerceIn(0f, 1f)
+            val chapterTitles = remember(book.chapters) { book.chapters.map { it.title } }
+            val activeChapterTitle = book.chapters.getOrNull(displayChapterIndex)?.title ?: displayChapterTitle
 
             ReaderAppleBooks272DockBar(
                 style = style,
@@ -488,6 +484,8 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                 effectiveGlassPalette = effectiveGlassPalette,
                 glass = glass,
                 chapterTitle = activeChapterTitle,
+                chapterTitles = chapterTitles,
+                currentChapterIndex = displayChapterIndex,
                 progress = activeFraction,
                 dockInteractive = dockInteractive,
                 tocTargetOpen = tocTargetOpen,
@@ -520,25 +518,12 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                         onOverlayStateChange(ReaderOverlayState.Toc)
                     }
                 },
-                onScrubStart = {
-                    if (dockInteractive) {
-                        isScrubbingProgress = true
-                    }
-                },
-                onScrubChange = { nextFraction ->
-                    if (dockInteractive) {
-                        scrubFraction = nextFraction.coerceIn(0f, 1f)
-                    }
-                },
-                onScrubEnd = {
-                    val (targetCh, targetPg) = resolveScrubTarget(scrubFraction)
-                    isScrubbingProgress = false
-                    if (targetCh != displayChapterIndex) {
+                onJumpToChapter = { targetChapter ->
+                    if (!dockInteractive || book.chapters.isEmpty()) return@ReaderAppleBooks272DockBar
+                    val clampedCh = targetChapter.coerceIn(0, book.chapters.lastIndex)
+                    if (clampedCh != displayChapterIndex) {
                         onPreviousJumpPositionChange(displayChapterIndex to currentPageIndex)
-                    }
-                    if (targetCh != displayChapterIndex || targetPg != currentPageIndex) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onRequestExternalJump(targetCh, targetPg)
+                        onRequestExternalJump(clampedCh, 0)
                     }
                 },
                 onTapSettings = { tapOrigin ->

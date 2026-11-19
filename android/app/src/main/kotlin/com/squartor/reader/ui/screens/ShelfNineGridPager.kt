@@ -59,14 +59,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
@@ -115,7 +113,7 @@ internal fun frostedModalColor(palette: AppPalette): Color =
     else Color(0xFF1A1A20).copy(alpha = 0.95f)
 
 internal enum class ShelfViewMode(val label: String) {
-    Grid3("三列宫格"),
+    Grid3("双列网格"),
     ListView("列表视图"),
 }
 
@@ -197,7 +195,7 @@ internal fun ShelfNineGridPager(
     val scope = rememberCoroutineScope()
     val touchSlop = LocalViewConfiguration.current.touchSlop
 
-    val pages = remember(blocks) { blocks.chunked(9) }
+    val pages = remember(blocks) { blocks.chunked(4) }
     val totalPages = pages.size
     LaunchedEffect(totalPages, isActiveRenderTarget) {
         if (isActiveRenderTarget) {
@@ -274,7 +272,7 @@ internal fun ShelfNineGridPager(
 
     val row1TopBasePx = with(density) { gridBaseTopDp.toPx() }
     val row3BottomRestPx = with(density) {
-        (restingGeometry.row1TopDp + restingGeometry.rowHeightDp * 3f + restingGeometry.rowGapDp * 2f).toPx()
+        (restingGeometry.row1TopDp + restingGeometry.rowHeightDp * 2f + restingGeometry.rowGapDp).toPx()
     }
     val containerHPx = with(density) { containerHeightDp.toPx() }
     val gridPagePitchPx = (row3BottomRestPx - row1TopBasePx + with(density) { 28.dp.toPx() })
@@ -674,122 +672,67 @@ internal fun ShelfNineBookPage(
     onBlockLongClick: (ShelfBookBlock) -> Unit,
 ) {
     val coverDims = geometry.coverWidthDp to geometry.coverHeightDp
-    val isLight = palette.isLight
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = geometry.row1TopDp),
         verticalArrangement = Arrangement.spacedBy(geometry.rowGapDp),
     ) {
-        for (rowIdx in 0 until 3) {
-            val start = rowIdx * 3
+        for (rowIdx in 0 until 2) {
+            val start = rowIdx * 2
             val rowBlocks = if (start < pageBlocks.size) {
-                pageBlocks.subList(start, minOf(start + 3, pageBlocks.size))
+                pageBlocks.subList(start, minOf(start + 2, pageBlocks.size))
             } else {
                 emptyList()
             }
             if (rowIdx > 0 && rowBlocks.isEmpty()) {
                 Spacer(modifier = Modifier.height(geometry.rowHeightDp))
             } else {
-                Box(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(geometry.rowHeightDp)
-                        .drawBehind {
-                            val ledgeInsetPx = 14.dp.toPx()
-                            val ledgeWidthPx = (size.width - ledgeInsetPx * 2f).coerceAtLeast(1f)
-                            val coverBaselineY = geometry.coverHeightDp.toPx()
-                            val shadowTopY = (coverBaselineY - 0.5.dp.toPx()).coerceAtLeast(0f)
-                            val shadowHeightPx = 6.dp.toPx()
-                            val shadowPeakAlpha = if (isLight) 0.085f else 0.34f
-                            // Soft edge-tapered contact shadow beneath cover baseline (coverH - 0.5.dp to coverH + 5.5.dp)
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0.0f to Color.Black.copy(alpha = shadowPeakAlpha * 0.45f),
-                                    0.22f to Color.Black.copy(alpha = shadowPeakAlpha),
-                                    0.65f to Color.Black.copy(alpha = shadowPeakAlpha * 0.38f),
-                                    1.0f to Color.Transparent,
-                                    startY = shadowTopY,
-                                    endY = shadowTopY + shadowHeightPx,
-                                ),
-                                topLeft = Offset(ledgeInsetPx + 4.dp.toPx(), shadowTopY),
-                                size = Size((ledgeWidthPx - 8.dp.toPx()).coerceAtLeast(1f), shadowHeightPx),
-                            )
-                            // Whisper-thin 1.dp horizontal shelf lip (top specular hairline + under-hairline, horizontally edge-faded)
-                            val topLipPeak = Color.White.copy(alpha = if (isLight) 0.72f else 0.11f)
-                            val underLipPeak = Color.Black.copy(alpha = if (isLight) 0.055f else 0.42f)
-                            val halfLipPx = 0.5.dp.toPx().coerceAtLeast(0.5f)
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0.0f to Color.Transparent,
-                                    0.08f to topLipPeak,
-                                    0.92f to topLipPeak,
-                                    1.0f to Color.Transparent,
-                                    startX = ledgeInsetPx,
-                                    endX = size.width - ledgeInsetPx,
-                                ),
-                                topLeft = Offset(ledgeInsetPx, coverBaselineY),
-                                size = Size(ledgeWidthPx, halfLipPx),
-                            )
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0.0f to Color.Transparent,
-                                    0.08f to underLipPeak,
-                                    0.92f to underLipPeak,
-                                    1.0f to Color.Transparent,
-                                    startX = ledgeInsetPx,
-                                    endX = size.width - ledgeInsetPx,
-                                ),
-                                topLeft = Offset(ledgeInsetPx, coverBaselineY + halfLipPx),
-                                size = Size(ledgeWidthPx, halfLipPx),
-                            )
-                        },
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        for (col in 0 until 3) {
-                            val block = rowBlocks.getOrNull(col)
-                            if (block != null) {
-                                key(block.key) {
-                                    val blockSelected = block.books.all { it.id in selectedBookIds }
-                                    val partiallySelected = !blockSelected && block.books.any { it.id in selectedBookIds }
-                                    val onCoverPlacedItem = remember(block.key, trackCoords) {
-                                        if (trackCoords) {
-                                            { coords: LayoutCoordinates -> onBlockPlaced(block, coords) }
-                                        } else {
-                                            null
-                                        }
-                                    }
-                                    val onClickItem = remember(block) {
-                                        { bounds: Rect? -> onBlockClick(block, bounds) }
-                                    }
-                                    val onLongClickItem = remember(block) {
-                                        { onBlockLongClick(block) }
-                                    }
-                                    Box(modifier = Modifier.width(geometry.coverWidthDp)) {
-                                        ShelfGrid3Item(
-                                            block = block,
-                                            palette = palette,
-                                            isSelectionMode = isSelectionMode,
-                                            isSelected = blockSelected,
-                                            isPartial = partiallySelected,
-                                            activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
-                                            seriesSlotAlpha = seriesSlotAlpha,
-                                            overrideCoverDimensions = coverDims,
-                                            onCoverPlaced = onCoverPlacedItem,
-                                            onClick = onClickItem,
-                                            onLongClick = onLongClickItem,
-                                        )
+                    for (col in 0 until 2) {
+                        val block = rowBlocks.getOrNull(col)
+                        if (block != null) {
+                            key(block.key) {
+                                val blockSelected = block.books.all { it.id in selectedBookIds }
+                                val partiallySelected = !blockSelected && block.books.any { it.id in selectedBookIds }
+                                val onCoverPlacedItem = remember(block.key, trackCoords) {
+                                    if (trackCoords) {
+                                        { coords: LayoutCoordinates -> onBlockPlaced(block, coords) }
+                                    } else {
+                                        null
                                     }
                                 }
-                            } else {
-                                Spacer(modifier = Modifier.width(geometry.coverWidthDp))
+                                val onClickItem = remember(block) {
+                                    { bounds: Rect? -> onBlockClick(block, bounds) }
+                                }
+                                val onLongClickItem = remember(block) {
+                                    { onBlockLongClick(block) }
+                                }
+                                Box(modifier = Modifier.width(geometry.coverWidthDp)) {
+                                    ShelfGrid3Item(
+                                        block = block,
+                                        palette = palette,
+                                        isSelectionMode = isSelectionMode,
+                                        isSelected = blockSelected,
+                                        isPartial = partiallySelected,
+                                        activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
+                                        seriesSlotAlpha = seriesSlotAlpha,
+                                        overrideCoverDimensions = coverDims,
+                                        onCoverPlaced = onCoverPlacedItem,
+                                        onClick = onClickItem,
+                                        onLongClick = onLongClickItem,
+                                    )
+                                }
                             }
+                        } else {
+                            Spacer(modifier = Modifier.width(geometry.coverWidthDp))
                         }
                     }
                 }

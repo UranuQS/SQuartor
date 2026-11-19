@@ -17,7 +17,9 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -131,8 +133,9 @@ internal fun computeReadingNowFallbackRecentCoverBoundsDp(
 }
 
 /**
- * Computes 3x3 nine-grid sizing for the high-density 3-tier display bookshelf while keeping
- * Row 1 tracking search expand 1:1 and preventing Row 3 from bleeding into the bottom chevron or Dock.
+ * Computes 2x2 four-grid magazine-scale sizing for the display bookshelf while keeping
+ * Row 1 tracking search expand 1:1 (translating cleanly downward without shrinking covers)
+ * and preventing Row 2 from bleeding into the bottom chevron or Dock.
  */
 internal fun computeAlignedShelfGridGeometry(
     containerWidthDp: Dp,
@@ -143,37 +146,22 @@ internal fun computeAlignedShelfGridGeometry(
     recentCoverTopDp: Dp,
     recentCoverBottomDp: Dp,
 ): AlignedShelfGridGeometry {
-    val textReserve = 42.dp
-    val restingGapMin = 10.dp
-    val restingGapMax = 18.dp
-    val minGap = 6.dp
-    val slotW = ((containerWidthDp - 36.dp - 32.dp) / 3f).coerceIn(84.dp, 118.dp)
-    val safeBottomLimit = (chevronTopDp - 6.dp).coerceAtLeast(gridBaseTopDp + 240.dp)
-    val availableAtRest = (safeBottomLimit - gridBaseTopDp).coerceAtLeast(240.dp)
+    val textReserve = 66.dp
+    val restingGapMin = 12.dp
+    val restingGapMax = 24.dp
+    val minGap = 10.dp
+    val slotW = ((containerWidthDp - 40.dp - 18.dp) / 2f).coerceIn(120.dp, 188.dp)
+    val safeBottomLimit = (chevronTopDp - 8.dp).coerceAtLeast(gridBaseTopDp + 320.dp)
+    val availableAtRest = (safeBottomLimit - gridBaseTopDp).coerceAtLeast(320.dp)
     val maxCoverHFromWidth = (slotW.value / 0.71f).dp
-    val maxCoverHToFit = ((availableAtRest - restingGapMin * 2f) / 3f - textReserve).coerceAtLeast(68.dp)
-    val restingCoverH = minOf(maxCoverHFromWidth, maxCoverHToFit).coerceAtLeast(68.dp)
+    val maxCoverHToFit = ((availableAtRest - restingGapMin) / 2f - textReserve).coerceAtLeast(108.dp)
+    val restingCoverH = minOf(maxCoverHFromWidth, maxCoverHToFit).coerceAtLeast(108.dp)
     val restingRowH = restingCoverH + textReserve
-    val restingGapResolved = ((availableAtRest - restingRowH * 3f) / 2f).coerceIn(minGap, restingGapMax)
+    val restingGapResolved = (availableAtRest - restingRowH * 2f).coerceIn(minGap, restingGapMax)
 
     val row1Top = gridBaseTopDp + searchShiftDp
-    val availableForSearch = (safeBottomLimit - row1Top).coerceAtLeast(220.dp)
-    val neededAtRest = restingRowH * 3f + restingGapResolved * 2f
-    val resolvedCoverH: Dp
-    val resolvedRowGap: Dp
-    if (neededAtRest <= availableForSearch) {
-        resolvedCoverH = restingCoverH
-        resolvedRowGap = restingGapResolved
-    } else if (restingRowH * 3f + minGap * 2f <= availableForSearch) {
-        resolvedCoverH = restingCoverH
-        resolvedRowGap = ((availableForSearch - restingRowH * 3f) / 2f)
-            .coerceIn(minGap, restingGapResolved)
-    } else {
-        resolvedRowGap = minGap
-        resolvedCoverH = ((availableForSearch - minGap * 2f) / 3f - textReserve)
-            .coerceIn(60.dp, restingCoverH)
-    }
-
+    val resolvedCoverH = restingCoverH
+    val resolvedRowGap = restingGapResolved
     val resolvedRowH = resolvedCoverH + textReserve
     val coverW = (resolvedCoverH.value * 0.71f).dp.coerceAtMost(slotW)
     return AlignedShelfGridGeometry(
@@ -186,6 +174,30 @@ internal fun computeAlignedShelfGridGeometry(
         textReserveDp = textReserve,
     )
 }
+
+/**
+ * Shared persistent bottom flip chevron host mounted once above the Dock in MainAppShell so
+ * switching between Tab 0 (在读) and Tab 1 (书架) reuses the exact same chevron with zero reload.
+ */
+@Stable
+internal class SharedPagerChevronSlot {
+    var visible by mutableStateOf(false)
+    var isAtLastPage by mutableStateOf(false)
+    var isFlipping by mutableStateOf(false)
+    var accentColor by mutableStateOf(Color.Unspecified)
+    var forwardContentDescription by mutableStateOf("上翻查看更多")
+    var backwardContentDescription by mutableStateOf("返回第一页")
+    var dragFadeProvider: () -> Float = { 1f }
+    var onClick: () -> Unit = {}
+}
+
+@Stable
+internal class SharedPagerChevronHost {
+    val tab0 = SharedPagerChevronSlot()
+    val tab1 = SharedPagerChevronSlot()
+}
+
+internal val LocalSharedPagerChevronHost = compositionLocalOf<SharedPagerChevronHost?> { null }
 
 /** Bottom coaxial flip chevron cue shared by ReadingNowScreen and ShelfScreen Grid3. */
 @Composable

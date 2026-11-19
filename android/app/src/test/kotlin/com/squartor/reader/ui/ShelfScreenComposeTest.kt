@@ -60,6 +60,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.up
@@ -272,7 +273,7 @@ class ShelfScreenComposeTest {
         composeRule.onNodeWithContentDescription("更多操作").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("批量选择").assertDoesNotExist()
-        composeRule.onNodeWithText("三列宫格").assertIsDisplayed()
+        composeRule.onNodeWithText("双列网格").assertIsDisplayed()
         composeRule.onNodeWithText("列表视图").assertIsDisplayed()
     }
 
@@ -1087,56 +1088,39 @@ class ShelfScreenComposeTest {
         showShelf = true
         composeRule.waitForIdle()
 
-        // Page 1 shows first 9 books cleanly; book 10 sits on Page 2
+        // Continuous Apple-style 2-column vertical scroll grid (no bottom flip chevron on Shelf)
         composeRule.onNodeWithText("九宫格测试书_00").assertIsDisplayed()
-        composeRule.onNodeWithText("九宫格测试书_06").assertIsDisplayed()
-        composeRule.onNodeWithText("九宫格测试书_08").assertIsDisplayed()
-        composeRule.onNodeWithText("九宫格测试书_09").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_01").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_02").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_03").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").assertDoesNotExist()
 
-        // Row 3 uses generous high-density cover sizing and stays safely above the bottom chevron / Dock
-        val row3CoverRect = boundsResolver?.invoke("grid_6")
-        assertTrue("Expected Row 3 book cover bounds to be registered", row3CoverRect != null)
+        // 2-column semi-glass book cards use generous cover width (>= 120dp) and register live bounds
+        val row2CoverRect = boundsResolver?.invoke("grid_2")
+        assertTrue("Expected Row 2 book cover bounds to be registered", row2CoverRect != null)
         val densityPx = composeRule.density.density
         assertTrue(
-            "Expected generous Shelf cover width (>= 100dp), got ${row3CoverRect!!.width / densityPx}dp",
-            row3CoverRect.width >= 100f * densityPx,
-        )
-        val chevronBounds = composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").fetchSemanticsNode().boundsInRoot
-        val row3TitleBounds = composeRule.onNodeWithText("九宫格测试书_06").fetchSemanticsNode().boundsInRoot
-        assertTrue(
-            "Expected Row 3 title bottom (${row3TitleBounds.bottom}) to stay above bottom chevron top (${chevronBounds.top})",
-            row3TitleBounds.bottom <= chevronBounds.top + 2f,
+            "Expected generous 2-column Shelf cover width (>= 120dp), got ${row2CoverRect!!.width / densityPx}dp",
+            row2CoverRect.width >= 120f * densityPx,
         )
 
-        // Click bottom chevron to flip to Page 2
-        composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("九宫格测试书_09").assertIsDisplayed()
-        composeRule.onNodeWithText("九宫格测试书_11").assertIsDisplayed()
-        composeRule.onNodeWithText("九宫格测试书_00").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("返回书架第一页").assertIsDisplayed()
-
-        // Mid-flip interruption back to Page 1 -> interrupt -> resume cleanly
-        composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithContentDescription("返回书架第一页").performClick()
-        composeRule.mainClock.advanceTimeBy(110L)
-        composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").performClick()
-        composeRule.mainClock.autoAdvance = true
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("九宫格测试书_09").assertIsDisplayed()
-
-        // Vertical swipe downward inside grid flips cleanly back to Page 1
-        val itemBounds = composeRule.onNodeWithText("九宫格测试书_09").getUnclippedBoundsInRoot()
+        // Continuous upward scroll inside the 2-column grid reveals later books smoothly
         composeRule.onRoot().performTouchInput {
-            val startPt = Offset(centerX, itemBounds.top.toPx())
-            down(startPt)
-            moveBy(Offset(0f, 180f))
-            moveBy(Offset(0f, 180f))
-            up()
+            swipeUp(
+                startY = height * 0.78f,
+                endY = height * 0.16f,
+                durationMillis = 250L,
+            )
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("九宫格测试书_00").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").assertIsDisplayed()
+        composeRule.onRoot().performTouchInput {
+            swipeUp(
+                startY = height * 0.78f,
+                endY = height * 0.16f,
+                durationMillis = 250L,
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("九宫格测试书_11").assertIsDisplayed()
     }
 }

@@ -840,19 +840,12 @@ fun StatsScreen(
                 }
             }
 
-            // Subtle top scroll scrim under floating Liquid Glass bar so status bar stays legible while content refracts beneath
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(topInset + 64.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0.00f to colors.background.copy(alpha = if (isDark) 0.86f else 0.92f),
-                            0.55f to colors.background.copy(alpha = if (isDark) 0.44f else 0.52f),
-                            1.00f to Color.Transparent,
-                        ),
-                    ),
+            // Unified top status-bar atmospheric fade scrim matching Shelf & Settings
+            com.squartor.reader.ui.glass.Ios27UnifiedTopStatusScrim(
+                topInset = topInset,
+                palette = palette,
+                extraFadeDp = 10.dp,
+                modifier = Modifier.align(Alignment.TopCenter),
             )
 
             // Layer 2: Floating Liquid Glass Header (ONLY Liquid Glass surface on StatsScreen)
@@ -888,12 +881,31 @@ private fun StatsCleanSurface(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(22.dp)
+    val isDark = colors.background.red < 0.5f
+    val borderBrush = remember(isDark) {
+        if (isDark) {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.14f),
+                    Color.White.copy(alpha = 0.04f),
+                ),
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.95f),
+                    Color.Black.copy(alpha = 0.06f),
+                ),
+            )
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(colors.cardSurface),
+            .background(colors.cardSurface)
+            .border(0.6.dp, borderBrush, shape),
     ) {
         content()
     }
@@ -1202,7 +1214,11 @@ private fun StatsEditorialHero(
             }
             val unitFontSize = if (compactDisplay || metricParts.size > 1) 16.sp else 17.5.sp
 
-            Row(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { translationX = -2.dp.toPx() },
+            ) {
                 metricParts.forEachIndexed { idx, (numText, unitText) ->
                     if (idx > 0) {
                         Spacer(modifier = Modifier.width(10.dp))
@@ -1231,15 +1247,12 @@ private fun StatsEditorialHero(
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
-        StatsHairlineDivider(color = colors.canvasHairline)
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        // Open 3-item metric strip separated only by ultra-light 0.5dp hairlines
+        // Three structured iOS 27 tonal metric tiles replacing bare hairline columns
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StatsHeroStripCell(
@@ -1249,11 +1262,9 @@ private fun StatsEditorialHero(
                 colors = colors,
                 noPadNumStyle = noPadNumStyle,
                 noPadUnitStyle = noPadUnitStyle,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 10.dp),
+                showAccentDot = currentStreakDays > 0,
+                modifier = Modifier.weight(1f),
             )
-            StatsVerticalHairline(color = colors.canvasHairline)
             StatsHeroStripCell(
                 label = timeframe.avgLabel,
                 value = formatShortDuration(dailyAverageSeconds),
@@ -1261,11 +1272,8 @@ private fun StatsEditorialHero(
                 colors = colors,
                 noPadNumStyle = noPadNumStyle,
                 noPadUnitStyle = noPadUnitStyle,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
+                modifier = Modifier.weight(1f),
             )
-            StatsVerticalHairline(color = colors.canvasHairline)
             StatsHeroStripCell(
                 label = "已读完",
                 value = finishedCount.toString(),
@@ -1273,9 +1281,7 @@ private fun StatsEditorialHero(
                 colors = colors,
                 noPadNumStyle = noPadNumStyle,
                 noPadUnitStyle = noPadUnitStyle,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 12.dp),
+                modifier = Modifier.weight(1f),
             )
         }
     }
@@ -1290,25 +1296,56 @@ private fun StatsHeroStripCell(
     noPadNumStyle: TextStyle,
     noPadUnitStyle: TextStyle,
     modifier: Modifier = Modifier,
+    showAccentDot: Boolean = false,
 ) {
+    val tileShape = RoundedCornerShape(18.dp)
+    val isDark = colors.background.red < 0.5f
+    val tileBorder = remember(isDark) {
+        if (isDark) {
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.13f), Color.White.copy(alpha = 0.03f)),
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.94f), Color.Black.copy(alpha = 0.055f)),
+            )
+        }
+    }
     Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = modifier
+            .clip(tileShape)
+            .background(colors.cardSurface)
+            .border(0.6.dp, tileBorder, tileShape)
+            .padding(horizontal = 13.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Text(
-            text = label,
-            color = colors.secondaryText,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (showAccentDot) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent),
+                )
+            }
+            Text(
+                text = label,
+                color = colors.secondaryText,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Row {
             Text(
                 text = value,
                 color = colors.primaryText,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = noPadNumStyle,
@@ -1555,12 +1592,22 @@ private fun StatsRhythmChartSection(
                     )
 
                     clipRect(left = 0f, top = 0f, right = size.width, bottom = plotBottom) {
-                        val activeBarColor = colors.accent
-                        val restingBarColor = colors.accent.copy(alpha = if (isDark) 0.25f else 0.20f)
-                        val selectedZeroColor = colors.accent.copy(alpha = 0.55f)
+                        val activeBarBrush = Brush.verticalGradient(
+                            0.0f to colors.accent,
+                            1.0f to colors.accent.copy(alpha = if (isDark) 0.72f else 0.78f),
+                            startY = topPad,
+                            endY = plotBottom,
+                        )
+                        val restingBarBrush = Brush.verticalGradient(
+                            0.0f to colors.accent.copy(alpha = if (isDark) 0.54f else 0.48f),
+                            1.0f to colors.accent.copy(alpha = if (isDark) 0.26f else 0.24f),
+                            startY = topPad,
+                            endY = plotBottom,
+                        )
+                        val selectedZeroColor = colors.accent.copy(alpha = 0.65f)
                         val zeroTickColor = colors.divider.copy(alpha = 0.72f)
                         val futureTickColor = colors.divider.copy(alpha = 0.30f)
-                        val tickHeightPx = 2.dp.toPx()
+                        val tickHeightPx = 3.dp.toPx()
                         val tickCorner = CornerRadius(tickHeightPx * 0.5f, tickHeightPx * 0.5f)
 
                         bars.forEachIndexed { idx, bar ->
@@ -1570,18 +1617,25 @@ private fun StatsRhythmChartSection(
 
                             if (!bar.isFuture && bar.seconds > 0) {
                                 val ratio = (bar.seconds.toFloat() / maxSeconds.toFloat()).coerceIn(0f, 1f)
-                                val minBarH = max(topRadius * 1.4f, 4.dp.toPx())
+                                val minBarH = max(topRadius * 1.4f, 6.dp.toPx())
                                 val targetH = max(plotH * ratio, minBarH)
                                 val animH = (targetH * barReveal).coerceAtLeast(minBarH * 0.6f)
                                 val barTop = (plotBottom - animH).coerceAtLeast(topPad)
                                 val drawHeight = (plotBottom - barTop) + topRadius
 
                                 drawRoundRect(
-                                    color = if (isSelected) activeBarColor else restingBarColor,
+                                    brush = if (isSelected) activeBarBrush else restingBarBrush,
                                     topLeft = Offset(barLeft, barTop),
                                     size = Size(barW, drawHeight),
                                     cornerRadius = barCornerRadius,
                                 )
+                                if (isSelected) {
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = if (isDark) 0.26f else 0.38f),
+                                        radius = (barW * 0.26f).coerceAtLeast(1.5f),
+                                        center = Offset(centerX, barTop + topRadius * 0.72f),
+                                    )
+                                }
                             } else {
                                 val tickColor = when {
                                     isSelected -> selectedZeroColor
@@ -1845,17 +1899,22 @@ private fun StatsRankedBookRow(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(3.dp)
+                        .height(4.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(colors.progressTrack),
                 ) {
                     if (item.progressRatio > 0f) {
+                        val fillColor = if (isFinished) colors.finishedGreen else colors.accent
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(item.progressRatio.coerceIn(0f, 1f))
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (isFinished) colors.finishedGreen else colors.accent),
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(fillColor.copy(alpha = 0.76f), fillColor),
+                                    ),
+                                ),
                         )
                     }
                 }

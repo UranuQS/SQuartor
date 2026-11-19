@@ -381,7 +381,7 @@ internal fun SQuartorRootApp(
             retainedReaderBookId = activeReaderBookId
             readerExpandSettled = false
             val validLaunchRect = launchSourceRect?.takeIf { it.width >= 8f && it.height >= 8f }
-            val hasHeroCover = validLaunchRect != null && CoverAssetCache.getThumb(activeReaderBookId!!) != null
+            val hasHeroCover = validLaunchRect != null
             if (hasHeroCover) {
                 readerContentReveal.snapTo(0f)
                 readerExpand.animateTo(
@@ -444,7 +444,7 @@ internal fun SQuartorRootApp(
                 launchSourceRect = liveClosingRect
             }
             val validClosingRect = (liveClosingRect ?: launchSourceRect)?.takeIf { it.width >= 8f && it.height >= 8f }
-            val hasHeroCover = validClosingRect != null && closingId != null && CoverAssetCache.getThumb(closingId) != null
+            val hasHeroCover = validClosingRect != null && closingId != null
             if (readerExpand.value > 0.002f) {
                 val acceleratedSeriesClose = launchedFromSeriesSheet && selectedTabState.intValue == 1 && !shelfSeriesSheetOpen
                 if (hasHeroCover) {
@@ -830,8 +830,7 @@ internal fun SQuartorRootApp(
         { bookId: String ->
             val currentRetainedId = retainedReaderBookId
             val hasLaunchRect = launchSourceRect?.let { it.width >= 8f && it.height >= 8f } == true
-            val hasThumb = currentRetainedId != null && CoverAssetCache.getThumb(currentRetainedId) != null
-            if (currentRetainedId == null || bookId != currentRetainedId || !hasLaunchRect || !hasThumb) {
+            if (currentRetainedId == null || bookId != currentRetainedId || !hasLaunchRect) {
                 1f
             } else {
                 0f
@@ -859,6 +858,7 @@ internal fun SQuartorRootApp(
             style.copy(brightnessMode = AppBrightnessMode.system)
         }
     }
+    val sharedPagerChevronHost = remember { com.squartor.reader.ui.screens.SharedPagerChevronHost() }
     CompositionLocalProvider(
         LocalDensity provides Density(density = baseDensity.density, fontScale = 1.0f),
         LocalVitroBackdrop provides rootBackdrop,
@@ -869,6 +869,7 @@ internal fun SQuartorRootApp(
         LocalAmbientFlowSeconds provides sharedFlowSecondsState,
         LocalDockCenterIconCenterXPxState provides dockCenterIconCenterXPxState,
         LocalReadingNowRecentCoverBoundsPxState provides readingNowRecentCoverBoundsPxState,
+        com.squartor.reader.ui.screens.LocalSharedPagerChevronHost provides sharedPagerChevronHost,
         LocalGlassDarkTheme provides !isLight,
         LocalBookLaunchTracker provides stableOpenBookFromTracker,
         LocalHeroBookSlotAlpha provides heroSlotAlphaProvider,
@@ -1052,10 +1053,7 @@ internal fun SQuartorRootApp(
                 val readerFullyOpaqueState = remember {
                     derivedStateOf {
                         val hasActiveHeroCover = launchSourceRect?.let { it.width >= 8f && it.height >= 8f } == true &&
-                            retainedReaderBookId?.let {
-                                CoverAssetCache.versionTick
-                                CoverAssetCache.getThumb(it) != null
-                            } == true
+                            retainedReaderBookId != null
                         val coverOpaque = if (hasActiveHeroCover) {
                             readerExpand.value >= 0.66f
                         } else {
@@ -1083,7 +1081,7 @@ internal fun SQuartorRootApp(
                             showImportPage ||
                             activeReaderBookId != null ||
                             retainedReaderBookId != null ||
-                            (selectedTabState.intValue == 1 && (shelfSeriesSheetOpen || shelfSeriesSheetRendered)) ||
+                            (selectedTabState.intValue == 1 && shelfSeriesSheetOpen) ||
                             (selectedTabState.intValue == 3 && settingsSubPageOpen)
                     }
                 }

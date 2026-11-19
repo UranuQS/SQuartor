@@ -2259,6 +2259,7 @@ internal fun IsolatedAmbientGlassContainer(
     renderAmbientBackground: Boolean = true,
     transparentBottomOnPagerTransition: Boolean = true,
     skipCornerGlowAndIsolation: Boolean = LocalRootHandlesBottomAmbient.current,
+    fillFullHeightBackdropAlpha: () -> Float = { 0f },
     ambientBackground: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
@@ -2329,6 +2330,13 @@ internal fun IsolatedAmbientGlassContainer(
                                     brush = brush,
                                     size = Size(size.width, fadeEndY),
                                 )
+                                val fullAlpha = fillFullHeightBackdropAlpha().coerceIn(0f, 1f)
+                                if (fullAlpha > 0.004f) {
+                                    drawRect(
+                                        color = paletteBackgroundColor.copy(alpha = fullAlpha),
+                                        size = size,
+                                    )
+                                }
                             }
                         }
                     } else {

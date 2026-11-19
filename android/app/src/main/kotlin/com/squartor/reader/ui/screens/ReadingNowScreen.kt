@@ -1247,11 +1247,31 @@ fun ReadingNowScreen(
                             }
                         }
 
-                        // Isolated chevron cue (placed OUTSIDE recentCardsBackdrop so 120Hz idle bobbing
-                        // NEVER invalidates or re-blurs recentCardsBackdrop)
-                        if (totalPages > 1) {
-                            val isAtLastPage = settledPage >= totalPages - 1
-                            val cueFadeSpanPx = with(density) { 24.dp.toPx().coerceAtLeast(1f) }
+                        // Isolated chevron cue: register into shared persistent host when mounted inside MainAppShell
+                        // (zero reload across ReadingNow <-> Shelf tab switches); fallback locally for standalone tests.
+                        val sharedChevronHost = LocalSharedPagerChevronHost.current
+                        val isAtLastPage = settledPage >= totalPages - 1
+                        val cueFadeSpanPx = with(density) { 24.dp.toPx().coerceAtLeast(1f) }
+                        if (sharedChevronHost != null) {
+                            androidx.compose.runtime.SideEffect {
+                                sharedChevronHost.tab0.visible = totalPages > 1
+                                sharedChevronHost.tab0.isAtLastPage = isAtLastPage
+                                sharedChevronHost.tab0.isFlipping = transitioningFromPage != null
+                                sharedChevronHost.tab0.accentColor = heroAccent
+                                sharedChevronHost.tab0.forwardContentDescription = "上翻查看更多最近阅读"
+                                sharedChevronHost.tab0.backwardContentDescription = "返回首页最近阅读"
+                                sharedChevronHost.tab0.dragFadeProvider = {
+                                    (1f - abs(dragOffsetState.floatValue) / cueFadeSpanPx).coerceIn(0f, 1f)
+                                }
+                                sharedChevronHost.tab0.onClick = {
+                                    if (isAtLastPage) {
+                                        triggerPageFlip(targetPage = 0, direction = -1)
+                                    } else {
+                                        triggerPageFlip(targetPage = settledPage + 1, direction = +1)
+                                    }
+                                }
+                            }
+                        } else if (totalPages > 1) {
                             val dockAnchorXPxState = LocalDockCenterIconCenterXPxState.current
                             Box(
                                 modifier = Modifier

@@ -288,6 +288,8 @@ val LocalLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdropData?> { nu
 
 val LocalVitroBackdrop = compositionLocalOf<GlassBackdrop?> { null }
 
+val LocalKyantBackdrop = compositionLocalOf<com.kyant.backdrop.Backdrop?> { null }
+
 val LocalReadingStyle = compositionLocalOf { ReadingStyle() }
 
 val LocalAppBrightnessMode = compositionLocalOf<AppBrightnessMode?> { null }

@@ -265,19 +265,6 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     val addMenuPopoverItems = remember {
         listOf(
             VitroGlassPopoverItem(
-                label = "批量选择",
-                icon = Icons.Rounded.SelectAll,
-                onClick = {
-                    showStatsDetailState.value = false
-                    showImportPageState.value = false
-                    settingsSubPageOpenState.value = false
-                    shelfSeriesSheetOpenState.value = false
-                    shelfSeriesSheetRenderedState.value = false
-                    selectedTabState.intValue = 1
-                    shelfEnterBatchTokenState.intValue++
-                },
-            ),
-            VitroGlassPopoverItem(
                 label = "选择书籍导入",
                 icon = Icons.Rounded.LibraryAdd,
                 subItems = listOf(
@@ -294,12 +281,94 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 ),
             ),
             VitroGlassPopoverItem(
+                label = "批量选择",
+                icon = Icons.Rounded.SelectAll,
+                onClick = {
+                    showStatsDetailState.value = false
+                    showImportPageState.value = false
+                    settingsSubPageOpenState.value = false
+                    shelfSeriesSheetOpenState.value = false
+                    shelfSeriesSheetRenderedState.value = false
+                    selectedTabState.intValue = 1
+                    shelfEnterBatchTokenState.intValue++
+                },
+            ),
+            VitroGlassPopoverItem(
                 label = "新建书架分组",
                 icon = Icons.Rounded.BookmarkAdd,
                 onClick = { showCreateShelfFromDockState.value = true },
             ),
         )
     }
+    val sharedChevronHost = com.squartor.reader.ui.screens.LocalSharedPagerChevronHost.current
+    if (sharedChevronHost != null) {
+        val activeTab = selectedTabState.intValue
+        val activeSlot = when (activeTab) {
+            0 -> sharedChevronHost.tab0
+            1 -> sharedChevronHost.tab1
+            else -> null
+        }
+        val shouldShowChevron = activeSlot != null &&
+            activeSlot.visible &&
+            !hideDockState.value &&
+            !isShelfBatchDockActive &&
+            !showAddBookMenuState.value &&
+            !shelfSeriesSheetOpenState.value &&
+            !shelfSeriesSheetRenderedState.value
+        val chevronPresenceAlpha by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (shouldShowChevron) 1f else 0f,
+            animationSpec = androidx.compose.animation.core.tween(durationMillis = 160),
+            label = "sharedChevronPresence",
+        )
+        val activeSlotState = rememberUpdatedState(activeSlot)
+        val chevronActiveState = remember {
+            androidx.compose.runtime.derivedStateOf {
+                val tab = selectedTabState.intValue
+                (tab == 0 || tab == 1) && !hideDockState.value && !shelfSeriesSheetOpenState.value
+            }
+        }
+        val chevronVisibleState = remember {
+            androidx.compose.runtime.derivedStateOf {
+                val slot = activeSlotState.value
+                slot != null &&
+                    slot.visible &&
+                    !hideDockState.value &&
+                    !isShelfBatchDockActive &&
+                    !showAddBookMenuState.value &&
+                    !shelfSeriesSheetOpenState.value &&
+                    !shelfSeriesSheetRenderedState.value
+            }
+        }
+        if (chevronPresenceAlpha > 0.01f && activeSlot != null) {
+            val accentColor = if (activeSlot.accentColor != Color.Unspecified) {
+                activeSlot.accentColor
+            } else {
+                palette.accentText
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = dockBottom + 62.dp + 2.dp)
+                    .graphicsLayer { alpha = chevronPresenceAlpha },
+            ) {
+                com.squartor.reader.ui.screens.PagerChevronCue(
+                    accentColor = accentColor,
+                    isAtLastPage = activeSlot.isAtLastPage,
+                    isFlipping = activeSlot.isFlipping,
+                    isActiveState = chevronActiveState,
+                    isVisibleState = chevronVisibleState,
+                    pagerTransitioningState = null,
+                    forwardContentDescription = activeSlot.forwardContentDescription,
+                    backwardContentDescription = activeSlot.backwardContentDescription,
+                    anchorCenterXPxProvider = { dockCenterIconCenterXPxState.floatValue },
+                    dragFadeProvider = { activeSlot.dragFadeProvider() },
+                    onClick = { activeSlot.onClick() },
+                )
+            }
+        }
+    }
+
     FlClashNavigationDock(
         selectedIndex = 0,
         selectedIndexState = selectedTabState,
