@@ -25,6 +25,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -47,12 +48,15 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.squartor.reader.data.BookSearchAndGalleryEngine
+import com.squartor.reader.data.EpubFixedLayoutMetadata
+import com.squartor.reader.data.EpubStreamEngine
 import com.squartor.reader.data.ReaderTtsController
 import com.squartor.reader.data.TtsPlaybackState
 import com.squartor.reader.model.AnnotationStyle
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookBookmark
 import com.squartor.reader.model.BookEntry
+import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.BookExtendedMeta
 import com.squartor.reader.model.BookImageItem
 import com.squartor.reader.model.BookReadingOverride
@@ -73,7 +77,9 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -205,6 +211,42 @@ fun ReaderScreen(
     )
     val chapterCount = contentState.chapterCount
     val detectedImageBook = contentState.detectedImageBook
+
+    // 检测 EPUB 3 固定版式（pre-paginated 图文/课本/画册），保留原书底图+内嵌字体+绝对坐标排版
+    val epubArchiveSource = remember(book.id, book.sourcePath, book.sourceUri, book.bookDir) {
+        book.sourceUri?.takeIf { it.isNotBlank() } ?: book.sourcePath
+    }
+    val fixedLayoutMeta by produceState<EpubFixedLayoutMetadata?>(
+        initialValue = if (book.format == BookFormat.epub) {
+            EpubStreamEngine.getCachedFixedLayoutMetadata(epubArchiveSource, book.bookDir)
+        } else {
+            null
+        },
+        book.id,
+        epubArchiveSource,
+        book.bookDir,
+    ) {
+        if (book.format != BookFormat.epub) {
+            value = null
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            EpubStreamEngine.inspectFixedLayout(epubArchiveSource, book.bookDir)
+        }
+    }
+    val activeFixedLayoutMeta = fixedLayoutMeta?.takeIf { it.isFixedLayout && it.spineEntryHrefs.isNotEmpty() }
+    val isFixedLayoutBook = activeFixedLayoutMeta != null
+    val fixedLayoutState = if (activeFixedLayoutMeta != null) {
+        rememberFixedLayoutReaderState(
+            book = book,
+            epubArchiveSource = epubArchiveSource,
+            meta = activeFixedLayoutMeta,
+            style = style,
+            onProgressChanged = onProgressChanged,
+        )
+    } else {
+        null
+    }
 
     // "Previously On" 3-day Recap Card state
     val initialLastReadAtMillis = remember(book.id) { book.lastReadAtMillis ?: 0L }
@@ -379,8 +421,12 @@ fun ReaderScreen(
             localTtsController = localTtsController,
             loadChapterBlocks = loadChapterBlocks,
             loadImageBytes = loadImageBytes,
-            onFirstContentReady = onFirstContentReady,
-            onProgressChanged = onProgressChanged,
+            onFirstContentReady = { if (!isFixedLayoutBook) onFirstContentReady() },
+            onProgressChanged = { ch, pg, cnt, prog ->
+                if (!isFixedLayoutBook) {
+                    onProgressChanged(ch, pg, cnt, prog)
+                }
+            },
         )
 
         ReaderBookDataEffects(
@@ -535,6 +581,32 @@ fun ReaderScreen(
         }
 
         fun toggleCurrentPageBookmark() {
+            if (fixedLayoutState != null) {
+                val (fxlCh, fxlPgInCh, fxlPagesInCh) = fixedLayoutState.mappedChapterTuple
+                val existing = book.bookmarks.firstOrNull { it.chapterIndex == fxlCh && it.page == fxlPgInCh }
+                interaction.bookmarkPulseSeq += 1
+                if (existing != null) {
+                    onRemoveBookmark(existing.id)
+                } else {
+                    val snippet = fixedLayoutState.displayPageTitle
+                    if (onAddBookmark != null) {
+                        onAddBookmark(fxlCh, fxlPgInCh, fxlPagesInCh, fixedLayoutState.overallProgress, snippet, 0, "")
+                    } else {
+                        onToggleBookmark(
+                            BookBookmark(
+                                id = "${book.id}_${fxlCh}_fxl_${fixedLayoutState.currentSpineIndex}",
+                                chapterIndex = fxlCh,
+                                page = fxlPgInCh,
+                                pageCount = fxlPagesInCh,
+                                progress = fixedLayoutState.overallProgress,
+                                createdAtMillis = System.currentTimeMillis(),
+                                snippet = snippet,
+                            ),
+                        )
+                    }
+                }
+                return
+            }
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             interaction.bookmarkPulseSeq += 1
             val currentPageObj = pagination.currentActivePageObj
@@ -974,15 +1046,17 @@ fun ReaderScreen(
             mangaLoupeState = mangaLoupeState,
             interaction = interaction,
             pagination = pagination,
+            fixedLayoutState = fixedLayoutState,
         )
 
-        val readerStaticPageSig = (((((book.id.hashCode().toLong() * 31L +
-            pagination.displayChapterIndex.toLong()) * 31L +
-            pagination.currentPageIndex.toLong()) * 31L +
+        val readerStaticPageSig = ((((((book.id.hashCode().toLong() * 31L +
+            (fixedLayoutState?.displayChapterIndex ?: pagination.displayChapterIndex).toLong()) * 31L +
+            (fixedLayoutState?.currentSpineIndex ?: pagination.currentPageIndex).toLong()) * 31L +
             (if (isPaperDark) 1L else 0L)) * 31L +
             readerPaper.background.toArgb().toLong()) * 31L +
             style.hashCode().toLong()) * 31L +
-            surfaceMaterial.ordinal.toLong()
+            surfaceMaterial.ordinal.toLong()) * 31L +
+            (if (isFixedLayoutBook) 1L else 0L)
 
         CompositionLocalProvider(
             LocalGlassDarkTheme provides isPaperDark,
@@ -993,62 +1067,105 @@ fun ReaderScreen(
             LocalReadingStyle provides style,
             LocalReaderMangaMode provides detectedImageBook,
         ) {
-            // Layers 1, 1.3, 1.5, 2: Main reading viewport, gesture dispatch, Aa drag preview, Lens anchor & Paper footer
-            ReaderViewportStageLayer(
-                book = book,
-                style = style,
-                readerPaper = readerPaper,
-                effectiveGlassPalette = effectiveGlassPalette,
-                isPaperDark = isPaperDark,
-                activeReaderBackdrop = persistentReaderBackdrop,
-                immersiveReady = immersiveReady,
-                isClosing = isClosing,
-                showRecapCard = showRecapCard,
-                clockText = clockText,
-                screenWidthPx = screenWidthPx,
-                screenHeightPx = screenHeightPx,
-                navBarBottom = navBarBottom,
-                safeBottom = safeBottom,
-                effectiveTopPadding = effectiveTopPadding,
-                horizontalMarginPx = horizontalMarginPx,
-                topMarginPx = topMarginPx,
-                bottomMarginPx = bottomMarginPx,
-                contentWidthPx = contentWidthPx,
-                contentHeightPx = contentHeightPx,
-                density = density,
-                bodyPaint = bodyPaint,
-                titlePaint = titlePaint,
-                footnoteAccentArgb = footnoteAccentArgb,
-                heroHiddenCoverSrc = heroHiddenCoverSrc,
-                contentState = contentState,
-                pagination = pagination,
-                interaction = interaction,
-                typographyDragStates = typographyDragStates,
-                mangaLoupeState = mangaLoupeState,
-                ttsState = ttsState,
-                readerRootCoordsHolder = readerRootCoordsHolder,
-                view = view,
-                loadImageBytes = loadImageBytes,
-                onPostBackdropDraw = if (useReaderSharedPreBlur && hasActiveReaderGlassOverlay && persistentReaderBackdrop != null) {
-                    val readerPageStatic = !pagination.pagerState.isScrollInProgress &&
-                        !pagination.scrollListState.isScrollInProgress
-                    { scope ->
-                        with(scope) {
-                            readerPreBlur.bakeFrom(
-                                drawScope = this,
-                                sourceBackdrop = persistentReaderBackdrop,
-                                fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
-                                downsampleScale = readerPreBlurScale,
-                                sourceCoords = readerRootCoordsHolder[0],
-                                minBakeIntervalMs = if (readerPageStatic || labReaderFreezeSheet) 60_000L else 0L,
-                                contentSignature = readerStaticPageSig,
-                            )
+            if (fixedLayoutState != null) {
+                FixedLayoutEpubStageLayer(
+                    book = book,
+                    style = style,
+                    readerPaper = readerPaper,
+                    effectiveGlassPalette = effectiveGlassPalette,
+                    isPaperDark = isPaperDark,
+                    activeReaderBackdrop = persistentReaderBackdrop,
+                    immersiveReady = immersiveReady,
+                    isClosing = isClosing,
+                    clockText = clockText,
+                    screenWidthPx = screenWidthPx,
+                    screenHeightPx = screenHeightPx,
+                    navBarBottom = navBarBottom,
+                    safeTop = safeTop,
+                    safeBottom = safeBottom,
+                    density = density,
+                    view = view,
+                    interaction = interaction,
+                    fxlState = fixedLayoutState,
+                    onFirstContentReady = onFirstContentReady,
+                    onPostBackdropDraw = if (useReaderSharedPreBlur && hasActiveReaderGlassOverlay && persistentReaderBackdrop != null) {
+                        val readerPageStatic = !fixedLayoutState.pagerState.isScrollInProgress &&
+                            !fixedLayoutState.scrollListState.isScrollInProgress
+                        { scope ->
+                            with(scope) {
+                                readerPreBlur.bakeFrom(
+                                    drawScope = this,
+                                    sourceBackdrop = persistentReaderBackdrop,
+                                    fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
+                                    downsampleScale = readerPreBlurScale,
+                                    sourceCoords = readerRootCoordsHolder[0],
+                                    minBakeIntervalMs = if (readerPageStatic || labReaderFreezeSheet) 60_000L else 0L,
+                                    contentSignature = readerStaticPageSig,
+                                )
+                            }
                         }
-                    }
-                } else {
-                    null
-                },
-            )
+                    } else {
+                        null
+                    },
+                )
+            } else {
+                // Layers 1, 1.3, 1.5, 2: Main reading viewport, gesture dispatch, Aa drag preview, Lens anchor & Paper footer
+                ReaderViewportStageLayer(
+                    book = book,
+                    style = style,
+                    readerPaper = readerPaper,
+                    effectiveGlassPalette = effectiveGlassPalette,
+                    isPaperDark = isPaperDark,
+                    activeReaderBackdrop = persistentReaderBackdrop,
+                    immersiveReady = immersiveReady,
+                    isClosing = isClosing,
+                    showRecapCard = showRecapCard,
+                    clockText = clockText,
+                    screenWidthPx = screenWidthPx,
+                    screenHeightPx = screenHeightPx,
+                    navBarBottom = navBarBottom,
+                    safeBottom = safeBottom,
+                    effectiveTopPadding = effectiveTopPadding,
+                    horizontalMarginPx = horizontalMarginPx,
+                    topMarginPx = topMarginPx,
+                    bottomMarginPx = bottomMarginPx,
+                    contentWidthPx = contentWidthPx,
+                    contentHeightPx = contentHeightPx,
+                    density = density,
+                    bodyPaint = bodyPaint,
+                    titlePaint = titlePaint,
+                    footnoteAccentArgb = footnoteAccentArgb,
+                    heroHiddenCoverSrc = heroHiddenCoverSrc,
+                    contentState = contentState,
+                    pagination = pagination,
+                    interaction = interaction,
+                    typographyDragStates = typographyDragStates,
+                    mangaLoupeState = mangaLoupeState,
+                    ttsState = ttsState,
+                    readerRootCoordsHolder = readerRootCoordsHolder,
+                    view = view,
+                    loadImageBytes = loadImageBytes,
+                    onPostBackdropDraw = if (useReaderSharedPreBlur && hasActiveReaderGlassOverlay && persistentReaderBackdrop != null) {
+                        val readerPageStatic = !pagination.pagerState.isScrollInProgress &&
+                            !pagination.scrollListState.isScrollInProgress
+                        { scope ->
+                            with(scope) {
+                                readerPreBlur.bakeFrom(
+                                    drawScope = this,
+                                    sourceBackdrop = persistentReaderBackdrop,
+                                    fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
+                                    downsampleScale = readerPreBlurScale,
+                                    sourceCoords = readerRootCoordsHolder[0],
+                                    minBakeIntervalMs = if (readerPageStatic || labReaderFreezeSheet) 60_000L else 0L,
+                                    contentSignature = readerStaticPageSig,
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
 
             // Layer 1.9: Liquid Glass Manga Magnifier Loupe Overlay (tracks long-press drag above finger)
             if (detectedImageBook && style.mangaLoupeEnabled) {
@@ -1122,6 +1239,7 @@ fun ReaderScreen(
                 onStartOrToggleTts = { startOrToggleTts() },
                 onOpenListenFromStrip = { rect -> openListenPageFromStrip(rect) },
                 onCycleTtsSpeed = { cycleTtsSpeed() },
+                fixedLayoutState = fixedLayoutState,
             )
 
             // Layers 7.5 & 7.8: "Previously On" 3-day Recap Card + Text Selection / Highlights / Offline Dictionary

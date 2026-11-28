@@ -783,6 +783,21 @@ object EpubStreamEngine {
     fun readEpubImageBytes(imageUri: String): ByteArray? =
         readEpubImageBytes(imageUri, "")
 
+    fun getCachedFixedLayoutMetadata(epubPath: String, bookDirHint: String = ""): EpubFixedLayoutMetadata? =
+        EpubMediaAndResourceReader.getCachedFixedLayoutMetadata(epubPath, bookDirHint)
+
+    fun inspectFixedLayout(epubPath: String, bookDirHint: String = ""): EpubFixedLayoutMetadata? =
+        EpubMediaAndResourceReader.inspectFixedLayout(epubPath, bookDirHint)
+
+    fun readEpubEntryBytes(epubPath: String, entryHref: String, bookDirHint: String = ""): ByteArray? =
+        EpubMediaAndResourceReader.readEpubEntryBytes(epubPath, entryHref, bookDirHint)
+
+    fun resolveEpubResourceMimeType(path: String): String =
+        EpubMediaAndResourceReader.resolveEpubResourceMimeType(path)
+
+    fun parseFixedLayoutViewport(html: String): Pair<Int, Int>? =
+        EpubMediaAndResourceReader.parseFixedLayoutViewport(html)
+
     fun estimateWordCount(text: String): Int =
         EpubHtmlBlockParser.estimateWordCount(text)
 

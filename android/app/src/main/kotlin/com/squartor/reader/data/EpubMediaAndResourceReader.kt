@@ -33,16 +33,204 @@ internal class EpubZipIndex(
     val xhtmlRawNames: List<String>,
 )
 
+data class EpubFixedLayoutMetadata(
+    val isFixedLayout: Boolean,
+    val spineEntryHrefs: List<String>,
+    val pageProgressionRtl: Boolean = false,
+    val defaultViewportWidth: Int = 0,
+    val defaultViewportHeight: Int = 0,
+)
+
 internal object EpubMediaAndResourceReader {
 
     private val zipIndexLock = Any()
     private val zipIndexCache = object : LinkedHashMap<String, EpubZipIndex>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, EpubZipIndex>?): Boolean = size > 24
     }
+    private val fixedLayoutLock = Any()
+    private val fixedLayoutCache = object : LinkedHashMap<String, EpubFixedLayoutMetadata>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, EpubFixedLayoutMetadata>?): Boolean = size > 32
+    }
+
+    private val metaViewportTagRegex = Regex("""<meta\b[^>]*\bname\s*=\s*["']viewport["'][^>]*>""", RegexOption.IGNORE_CASE)
+    private val viewportWidthRegex = Regex("""\bwidth\s*=\s*(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+    private val viewportHeightRegex = Regex("""\bheight\s*=\s*(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
 
     internal fun clearZipIndexCache() {
         synchronized(zipIndexLock) {
             zipIndexCache.clear()
+        }
+        synchronized(fixedLayoutLock) {
+            fixedLayoutCache.clear()
+        }
+    }
+
+    internal fun parseFixedLayoutViewport(html: String): Pair<Int, Int>? {
+        val headLimit = html.indexOf("</head>", ignoreCase = true).let { if (it > 0) it else minOf(html.length, 4096) }
+        val headSlice = html.substring(0, headLimit)
+        val tag = metaViewportTagRegex.find(headSlice)?.value ?: return null
+        val w = viewportWidthRegex.find(tag)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.roundToInt() ?: return null
+        val h = viewportHeightRegex.find(tag)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.roundToInt() ?: return null
+        if (w !in 100..20000 || h !in 100..20000) return null
+        return w to h
+    }
+
+    internal fun resolveEpubResourceMimeType(path: String): String {
+        val clean = path.substringBefore('#').substringBefore('?').lowercase()
+        return when {
+            clean.endsWith(".xhtml") -> "application/xhtml+xml"
+            clean.endsWith(".html") || clean.endsWith(".htm") -> "text/html"
+            clean.endsWith(".css") -> "text/css"
+            clean.endsWith(".js") -> "application/javascript"
+            clean.endsWith(".svg") -> "image/svg+xml"
+            clean.endsWith(".png") -> "image/png"
+            clean.endsWith(".jpg") || clean.endsWith(".jpeg") -> "image/jpeg"
+            clean.endsWith(".webp") -> "image/webp"
+            clean.endsWith(".gif") -> "image/gif"
+            clean.endsWith(".ttf") -> "font/ttf"
+            clean.endsWith(".otf") -> "font/otf"
+            clean.endsWith(".woff") -> "font/woff"
+            clean.endsWith(".woff2") -> "font/woff2"
+            clean.endsWith(".xml") -> "application/xml"
+            else -> "application/octet-stream"
+        }
+    }
+
+    internal fun getCachedFixedLayoutMetadata(
+        epubPath: String,
+        bookDirHint: String = "",
+    ): EpubFixedLayoutMetadata? {
+        val key = "$epubPath|$bookDirHint"
+        return synchronized(fixedLayoutLock) { fixedLayoutCache[key] }
+    }
+
+    internal fun inspectFixedLayout(
+        epubPath: String,
+        bookDirHint: String = "",
+    ): EpubFixedLayoutMetadata? {
+        if (epubPath.isBlank()) return null
+        val cacheKey = "$epubPath|$bookDirHint"
+        synchronized(fixedLayoutLock) {
+            fixedLayoutCache[cacheKey]?.let { return it }
+        }
+        val resolvedSource = resolveEpubSource(epubPath, bookDirHint) ?: return null
+        val result = runCatching {
+            SafZipReader.withReader(resolvedSource) { reader ->
+                val zipIndex = getOrBuildZipIndex(reader)
+                val containerEntry = resolveZipEntryFromIndex(reader, zipIndex, "META-INF/container.xml")
+                    ?: return@withReader null
+                val containerXml = Jsoup.parse(readEntryString(reader, containerEntry), "", Parser.xmlParser())
+                val opfPath = containerXml.select("rootfile")
+                    .mapNotNull { it.attr("full-path").takeIf(String::isNotBlank) }
+                    .firstOrNull() ?: return@withReader null
+                val opfEntry = resolveZipEntryFromIndex(reader, zipIndex, opfPath) ?: return@withReader null
+                val opfXml = Jsoup.parse(readEntryString(reader, opfEntry), "", Parser.xmlParser())
+                val opfDir = posixDirname(opfPath)
+                val manifest = parseOpfManifest(opfXml, opfDir)
+
+                var declaresPrePaginated = false
+                for (meta in opfXml.getElementsByTag("meta")) {
+                    val prop = meta.attr("property").trim().lowercase()
+                    val name = meta.attr("name").trim().lowercase()
+                    val textVal = meta.text().trim().lowercase()
+                    val contentVal = meta.attr("content").trim().lowercase()
+                    if (prop == "rendition:layout" && textVal == "pre-paginated") {
+                        declaresPrePaginated = true
+                        break
+                    }
+                    if (name == "fixed-layout" && contentVal == "true") {
+                        declaresPrePaginated = true
+                        break
+                    }
+                }
+
+                val spineEl = opfXml.getElementsByTag("spine").firstOrNull()
+                val isRtl = spineEl?.attr("page-progression-direction")?.equals("rtl", ignoreCase = true) == true
+                val spineRefs = spineEl?.getElementsByTag("itemref").orEmpty()
+                val spineHrefs = ArrayList<String>(spineRefs.size)
+                var prePaginatedItemCount = 0
+                for (ref in spineRefs) {
+                    val idref = ref.attr("idref").trim()
+                    val item = manifest[idref] ?: continue
+                    val linear = !ref.attr("linear").equals("no", ignoreCase = true)
+                    if (!linear) continue
+                    val props = ref.attr("properties").lowercase()
+                    if (props.contains("rendition:layout-pre-paginated")) {
+                        prePaginatedItemCount++
+                    }
+                    spineHrefs.add(item.fullHref)
+                }
+                if (!declaresPrePaginated && spineHrefs.isNotEmpty() && prePaginatedItemCount * 2 >= spineHrefs.size) {
+                    declaresPrePaginated = true
+                }
+
+                if (!declaresPrePaginated || spineHrefs.isEmpty()) {
+                    return@withReader EpubFixedLayoutMetadata(
+                        isFixedLayout = false,
+                        spineEntryHrefs = emptyList(),
+                        pageProgressionRtl = isRtl,
+                    )
+                }
+
+                // 区分「固定版式课本/画册/图文书」与「纯图漫画 EPUB」：
+                // 纯图漫画 EPUB（仅有 img/svg 无正文文字）继续走原生 144Hz 漫画引擎，保留放大镜与画质增强。
+                val sampleIndices = LinkedHashSet<Int>()
+                val fractions = doubleArrayOf(0.08, 0.22, 0.40, 0.58, 0.76)
+                for (f in fractions) {
+                    val idx = ((spineHrefs.size - 1) * f).roundToInt().coerceIn(0, spineHrefs.lastIndex)
+                    sampleIndices.add(idx)
+                }
+                var totalSampleWords = 0
+                var maxSinglePageWords = 0
+                var viewportW = 0
+                var viewportH = 0
+                for (idx in sampleIndices) {
+                    val entry = resolveZipEntryFromIndex(reader, zipIndex, spineHrefs[idx]) ?: continue
+                    val html = readEntryString(reader, entry)
+                    if (viewportW == 0 || viewportH == 0) {
+                        parseFixedLayoutViewport(html)?.let { (w, h) ->
+                            viewportW = w
+                            viewportH = h
+                        }
+                    }
+                    val words = EpubHtmlBlockParser.estimateHtmlWordCount(html)
+                    totalSampleWords += words
+                    if (words > maxSinglePageWords) maxSinglePageWords = words
+                }
+                val hasPositionedTextContent = totalSampleWords >= 12 || maxSinglePageWords >= 6
+                EpubFixedLayoutMetadata(
+                    isFixedLayout = hasPositionedTextContent,
+                    spineEntryHrefs = if (hasPositionedTextContent) spineHrefs else emptyList(),
+                    pageProgressionRtl = isRtl,
+                    defaultViewportWidth = viewportW,
+                    defaultViewportHeight = viewportH,
+                )
+            }
+        }.getOrNull()
+
+        if (result != null) {
+            synchronized(fixedLayoutLock) {
+                fixedLayoutCache[cacheKey] = result
+            }
+        }
+        return result
+    }
+
+    internal fun readEpubEntryBytes(
+        epubPath: String,
+        entryHref: String,
+        bookDirHint: String = "",
+    ): ByteArray? {
+        if (epubPath.isBlank() || entryHref.isBlank()) return null
+        return try {
+            val epubSource = resolveEpubSource(epubPath, bookDirHint) ?: return null
+            SafZipReader.withReader(epubSource) { reader ->
+                val zipIndex = getOrBuildZipIndex(reader)
+                val target = resolveZipEntryFromIndex(reader, zipIndex, entryHref) ?: return@withReader null
+                reader.readEntryBytes(target)
+            }
+        } catch (_: Throwable) {
+            null
         }
     }
 

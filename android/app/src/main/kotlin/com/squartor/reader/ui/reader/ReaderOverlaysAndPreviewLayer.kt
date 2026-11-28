@@ -413,6 +413,7 @@ internal fun BoxScope.ReaderChromeMountHost(
     onStartOrToggleTts: () -> Unit,
     onOpenListenFromStrip: (Rect?) -> Unit,
     onCycleTtsSpeed: () -> Unit,
+    fixedLayoutState: FixedLayoutReaderState? = null,
 ) {
     // Truly lazy Reader Chrome mount: defer the entire 1,000-line HUD/Dock/Sheets tree until the user
     // actually taps to reveal Chrome OR TTS/Audiobook is active (eliminating the 24.8ms post-Hero-settle
@@ -480,26 +481,38 @@ internal fun BoxScope.ReaderChromeMountHost(
         chromeDisplaySnapshot.book = book
     }
     if (chromeLiveSyncActive) {
-        val chPages = pagination.chapterPagesMap[pagination.displayChapterIndex]
-        val hasBookmarkNow = if (book.bookmarks.isEmpty()) {
-            false
+        if (fixedLayoutState != null) {
+            val (fxlCh, fxlPgInCh, _) = fixedLayoutState.mappedChapterTuple
+            chromeDisplaySnapshot.displayChapterIndex = fxlCh
+            chromeDisplaySnapshot.displayChapterTitle = fixedLayoutState.displayPageTitle
+            chromeDisplaySnapshot.currentPageIndex = fixedLayoutState.currentSpineIndex
+            chromeDisplaySnapshot.pageCount = fixedLayoutState.totalPages
+            chromeDisplaySnapshot.overallProgress = fixedLayoutState.overallProgress
+            chromeDisplaySnapshot.hasBookmarkHere = book.bookmarks.any { it.chapterIndex == fxlCh && it.page == fxlPgInCh }
+            chromeDisplaySnapshot.returnToPositionLabel = null
+            chromeDisplaySnapshot.totalReadSeconds = totalReadSeconds
         } else {
-            findBookmarkMatchingPage(
-                bookmarks = book.bookmarks,
-                chapterIndex = pagination.displayChapterIndex,
-                pageIndex = pagination.currentPageIndex,
-                page = chPages?.getOrNull(pagination.currentPageIndex),
-                chapterPages = chPages,
-            ) != null
+            val chPages = pagination.chapterPagesMap[pagination.displayChapterIndex]
+            val hasBookmarkNow = if (book.bookmarks.isEmpty()) {
+                false
+            } else {
+                findBookmarkMatchingPage(
+                    bookmarks = book.bookmarks,
+                    chapterIndex = pagination.displayChapterIndex,
+                    pageIndex = pagination.currentPageIndex,
+                    page = chPages?.getOrNull(pagination.currentPageIndex),
+                    chapterPages = chPages,
+                ) != null
+            }
+            chromeDisplaySnapshot.displayChapterIndex = pagination.displayChapterIndex
+            chromeDisplaySnapshot.displayChapterTitle = pagination.displayChapterTitle
+            chromeDisplaySnapshot.currentPageIndex = pagination.currentPageIndex
+            chromeDisplaySnapshot.pageCount = pagination.pageCount
+            chromeDisplaySnapshot.overallProgress = pagination.overallProgress
+            chromeDisplaySnapshot.hasBookmarkHere = hasBookmarkNow
+            chromeDisplaySnapshot.returnToPositionLabel = pagination.returnToPositionLabel
+            chromeDisplaySnapshot.totalReadSeconds = totalReadSeconds
         }
-        chromeDisplaySnapshot.displayChapterIndex = pagination.displayChapterIndex
-        chromeDisplaySnapshot.displayChapterTitle = pagination.displayChapterTitle
-        chromeDisplaySnapshot.currentPageIndex = pagination.currentPageIndex
-        chromeDisplaySnapshot.pageCount = pagination.pageCount
-        chromeDisplaySnapshot.overallProgress = pagination.overallProgress
-        chromeDisplaySnapshot.hasBookmarkHere = hasBookmarkNow
-        chromeDisplaySnapshot.returnToPositionLabel = pagination.returnToPositionLabel
-        chromeDisplaySnapshot.totalReadSeconds = totalReadSeconds
     }
 
     val chromeCallbacks = remember { ReaderChromeCallbacksHolder() }
@@ -508,10 +521,20 @@ internal fun BoxScope.ReaderChromeMountHost(
         chromeCallbacks.onTocShowsBookmarksChange = { interaction.tocShowsBookmarks = it }
         chromeCallbacks.onToggleCurrentPageBookmark = { onToggleCurrentPageBookmark() }
         chromeCallbacks.onRequestExternalJump = { ch, pg ->
-            pagination.recordJumpOriginIfNeeded()
-            contentState.requestExternalJump(ch, pg)
+            if (fixedLayoutState != null) {
+                fixedLayoutState.jumpToChapter(ch, pg)
+            } else {
+                pagination.recordJumpOriginIfNeeded()
+                contentState.requestExternalJump(ch, pg)
+            }
         }
-        chromeCallbacks.onSelectBookmark = { pagination.jumpToBookmark(it) }
+        chromeCallbacks.onSelectBookmark = { bm ->
+            if (fixedLayoutState != null) {
+                fixedLayoutState.jumpToChapter(bm.chapterIndex, bm.page)
+            } else {
+                pagination.jumpToBookmark(bm)
+            }
+        }
         chromeCallbacks.onResetBookOverride = onResetBookOverride?.let { resetCb ->
             {
                 typographyDragStates.clearAll()
@@ -595,12 +618,20 @@ internal fun BoxScope.ReaderChromeMountHost(
             }
         }
         chromeCallbacks.onPageWheelJumpToPage = { targetPg ->
-            pagination.recordJumpOriginIfNeeded()
-            contentState.requestExternalJump(pagination.displayChapterIndex, targetPg)
+            if (fixedLayoutState != null) {
+                fixedLayoutState.jumpToSpinePage(targetPg, animated = false)
+            } else {
+                pagination.recordJumpOriginIfNeeded()
+                contentState.requestExternalJump(pagination.displayChapterIndex, targetPg)
+            }
         }
         chromeCallbacks.onPageWheelSelectChapter = { chIdx ->
-            pagination.recordJumpOriginIfNeeded()
-            contentState.requestExternalJump(chIdx, 0)
+            if (fixedLayoutState != null) {
+                fixedLayoutState.jumpToChapter(chIdx, 0)
+            } else {
+                pagination.recordJumpOriginIfNeeded()
+                contentState.requestExternalJump(chIdx, 0)
+            }
         }
         chromeCallbacks.onShareExcerpt = { onShareExcerpt() }
         chromeCallbacks.onSelectAnnotation = { ann ->

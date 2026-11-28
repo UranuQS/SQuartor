@@ -368,4 +368,152 @@ class EpubStreamEngineTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun inspectFixedLayout_detectsPrePaginatedGraphicBookAndReadsResources() {
+        val tempRoot = Files.createTempDirectory("epub-fxl-detect-test").toFile()
+        try {
+            val epubFile = File(tempRoot, "art-therapy-fxl.epub")
+            val imgBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+            ZipOutputStream(epubFile.outputStream()).use { zos ->
+                zos.putNextEntry(ZipEntry("META-INF/container.xml"))
+                zos.write(
+                    """
+                    <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                      <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+                    </container>
+                    """.trimIndent().toByteArray(Charsets.UTF_8),
+                )
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("OEBPS/content.opf"))
+                zos.write(
+                    """
+                    <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                        <dc:title>Mon guide d'art-thérapie</dc:title>
+                        <meta property="rendition:layout">pre-paginated</meta>
+                        <meta name="fixed-layout" content="true"/>
+                      </metadata>
+                      <manifest>
+                        <item id="p1" href="Text/page_p1.xhtml" media-type="application/xhtml+xml"/>
+                        <item id="p2" href="Text/page_p2.xhtml" media-type="application/xhtml+xml"/>
+                        <item id="css" href="Styles/content.css" media-type="text/css"/>
+                        <item id="img1" href="Images/Page_00001.jpg" media-type="image/jpeg"/>
+                      </manifest>
+                      <spine page-progression-direction="ltr">
+                        <itemref idref="p1"/>
+                        <itemref idref="p2"/>
+                      </spine>
+                    </package>
+                    """.trimIndent().toByteArray(Charsets.UTF_8),
+                )
+                zos.closeEntry()
+
+                for (i in 1..2) {
+                    zos.putNextEntry(ZipEntry("OEBPS/Text/page_p$i.xhtml"))
+                    zos.write(
+                        """
+                        <html xmlns="http://www.w3.org/1999/xhtml">
+                        <head><meta content="width=1441,height=1757" name="viewport"/><link href="../Styles/content.css" rel="stylesheet"/></head>
+                        <body><div class="image_background_0000$i"/><p>Fantaisie de la main consignes page $i parcours créatif.</p></body>
+                        </html>
+                        """.trimIndent().toByteArray(Charsets.UTF_8),
+                    )
+                    zos.closeEntry()
+                }
+                zos.putNextEntry(ZipEntry("OEBPS/Styles/content.css"))
+                zos.write("body{width:1441px;height:1757px;}".toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("OEBPS/Images/Page_00001.jpg"))
+                zos.write(imgBytes)
+                zos.closeEntry()
+            }
+
+            EpubStreamEngine.clearCache()
+            val meta = EpubStreamEngine.inspectFixedLayout(epubFile.absolutePath)
+            assertTrue("Expected pre-paginated graphic EPUB to be detected as fixed-layout", meta?.isFixedLayout == true)
+            assertEquals(listOf("OEBPS/Text/page_p1.xhtml", "OEBPS/Text/page_p2.xhtml"), meta?.spineEntryHrefs)
+            assertEquals(1441, meta?.defaultViewportWidth)
+            assertEquals(1757, meta?.defaultViewportHeight)
+            assertEquals(imgBytes.toList(), EpubStreamEngine.readEpubEntryBytes(epubFile.absolutePath, "OEBPS/Images/Page_00001.jpg")?.toList())
+            assertEquals("application/xhtml+xml", EpubStreamEngine.resolveEpubResourceMimeType("OEBPS/Text/page_p1.xhtml"))
+            assertEquals("font/ttf", EpubStreamEngine.resolveEpubResourceMimeType("OEBPS/Fonts/MPSTXJ.ttf"))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun inspectFixedLayout_keepsPureImageMangaOnNativeEngine() {
+        val tempRoot = Files.createTempDirectory("epub-fxl-manga-test").toFile()
+        try {
+            val epubFile = File(tempRoot, "pure-manga.epub")
+            ZipOutputStream(epubFile.outputStream()).use { zos ->
+                zos.putNextEntry(ZipEntry("META-INF/container.xml"))
+                zos.write(
+                    """
+                    <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                      <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+                    </container>
+                    """.trimIndent().toByteArray(Charsets.UTF_8),
+                )
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("OEBPS/content.opf"))
+                zos.write(
+                    """
+                    <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                      <metadata><meta property="rendition:layout">pre-paginated</meta></metadata>
+                      <manifest>
+                        <item id="p1" href="xhtml/p1.xhtml" media-type="application/xhtml+xml"/>
+                        <item id="p2" href="xhtml/p2.xhtml" media-type="application/xhtml+xml"/>
+                      </manifest>
+                      <spine page-progression-direction="rtl">
+                        <itemref idref="p1"/>
+                        <itemref idref="p2"/>
+                      </spine>
+                    </package>
+                    """.trimIndent().toByteArray(Charsets.UTF_8),
+                )
+                zos.closeEntry()
+
+                for (i in 1..2) {
+                    zos.putNextEntry(ZipEntry("OEBPS/xhtml/p$i.xhtml"))
+                    zos.write(
+                        """<html xmlns="http://www.w3.org/1999/xhtml"><body><svg><image href="../img/$i.jpg"/></svg></body></html>""".toByteArray(Charsets.UTF_8),
+                    )
+                    zos.closeEntry()
+                }
+            }
+
+            EpubStreamEngine.clearCache()
+            val meta = EpubStreamEngine.inspectFixedLayout(epubFile.absolutePath)
+            assertTrue("Pure-image manga must remain on native 144Hz manga engine", meta?.isFixedLayout == false)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fixedLayoutChapterMapper_andFitMarkupInjection_workAccurately() {
+        val spine = (1..20).map { "OEBPS/Text/page_p$it.xhtml" }
+        val chapters = listOf(
+            com.squartor.reader.model.ReaderChapter(title = "Cover", href = "OEBPS/Text/page_p1.xhtml", filePath = ""),
+            com.squartor.reader.model.ReaderChapter(title = "Ch 1", href = "OEBPS/Text/page_p5.xhtml", filePath = ""),
+            com.squartor.reader.model.ReaderChapter(title = "Ch 2", href = "OEBPS/Text/page_p12.xhtml", filePath = ""),
+        )
+        val mapper = com.squartor.reader.ui.reader.FixedLayoutChapterMapper(chapters, spine)
+        assertEquals(4, mapper.mapChapterToSpine(1, 0))
+        assertEquals(6, mapper.mapChapterToSpine(1, 2))
+        assertEquals(Triple(1, 2, 7), mapper.mapSpineToChapterAndPage(6))
+        assertEquals(Triple(2, 0, 9), mapper.mapSpineToChapterAndPage(11))
+
+        val xhtml = """<html xmlns="http://www.w3.org/1999/xhtml"><head><meta content="width=1441,height=1757" name="viewport"/></head><body><div class="bg"/></body></html>"""
+        val injected = com.squartor.reader.ui.reader.injectFixedLayoutFitMarkup(xhtml, 1441, 1757, isXhtml = true)
+        assertTrue(injected.contains("width=device-width"))
+        assertTrue(injected.contains("var pw=1441,ph=1757;"))
+        assertTrue(injected.contains("<![CDATA["))
+    }
 }
