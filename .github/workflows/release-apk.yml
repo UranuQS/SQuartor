@@ -53,7 +53,22 @@ jobs:
         working-directory: android
         env:
           GRADLE_OPTS: "-Xmx2560m -XX:MaxMetaspaceSize=768m"
-        run: gradle --no-daemon :app:testDebugUnitTest --console=plain
+        run: |
+          set +e
+          gradle --no-daemon :app:testDebugUnitTest --console=plain 2>&1 | tee "$RUNNER_TEMP/test.log"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # Surface the real failure as public annotations (readable without log access)
+            grep -nE "FAILED|What went wrong|^e: |Execution failed|OutOfMemory|Caused by|Exception|Could not" "$RUNNER_TEMP/test.log" | head -n 30 | while IFS= read -r line; do
+              line="${line//$'\r'/}"; line="${line//%/%25}"
+              echo "::error title=CI failure detail::${line:0:900}"
+            done
+            tail -n 15 "$RUNNER_TEMP/test.log" | while IFS= read -r line; do
+              line="${line//$'\r'/}"; line="${line//%/%25}"
+              echo "::error title=CI log tail::${line:0:900}"
+            done
+          fi
+          exit $status
 
       - name: Build Release APK
         working-directory: android
