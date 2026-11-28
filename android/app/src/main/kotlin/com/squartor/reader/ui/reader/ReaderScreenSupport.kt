@@ -190,6 +190,19 @@ internal sealed interface ScrollStreamItem {
     ) : ScrollStreamItem {
         override val key: String = "scroll-ch-$chapterIndex-p-$pageIndexInChapter"
     }
+
+    /**
+     * 漫画全书直通滚动流的轻量占位槽：key 与 PageBlock(chapterIndex, 0) 完全一致，
+     * 章节分页就绪后原地替换为真实画面，全程零索引偏移、零 scrollToItem 跳动、零闪烁。
+     */
+    data class MangaPlaceholder(
+        override val chapterIndex: Int,
+        val naturalHeightPx: Int,
+    ) : ScrollStreamItem {
+        override val key: String = "scroll-ch-$chapterIndex-p-0"
+        override val pageIndexInChapter: Int = 0
+        override val pageCountInChapter: Int = 1
+    }
 }
 
 internal enum class ReaderOverlayState {

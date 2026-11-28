@@ -1282,4 +1282,57 @@ class ReaderTypographyAndShelfTest {
             ),
         )
     }
+
+    @Test
+    fun buildDirectMangaScrollStreamItems_keepsStableFullBookIndicesWithoutShifting() {
+        fun pageFor(ch: Int) = listOf(
+            ComposedPage(
+                chapterIndex = ch,
+                chapterTitle = "第 ${ch + 1} 頁",
+                pageIndex = 0,
+                totalPagesInChapter = 1,
+                elements = listOf(
+                    PageElement.ImageSlice(
+                        imageSrc = "sq-epub://m#p$ch.jpg",
+                        yOffset = 0f,
+                        height = 1500f,
+                        startCharOffset = 0,
+                        endCharOffset = 1,
+                    ),
+                ),
+                plainSnippet = "",
+                startCharOffset = 0,
+                endCharOffset = 1,
+            ),
+        )
+        val loaded = mapOf(
+            0 to pageFor(0),
+            5 to emptyList(), // empty paginated spine wrapper
+            12 to pageFor(12),
+        )
+        val heights = HashMap<Int, Int>()
+        val items = com.squartor.reader.ui.reader.buildDirectMangaScrollStreamItems(
+            chapterCount = 20,
+            chapterPagesLookup = { loaded[it] },
+            isChapterPaginated = { loaded.containsKey(it) },
+            contentWidthPx = 1080,
+            contentHeightPx = 1980,
+            density = 3f,
+            cachedChapterHeights = heights,
+            aspectRatioProvider = { 0.72f },
+        )
+        assertEquals(20, items.size)
+        for (ch in 0 until 20) {
+            assertEquals(ch, items[ch].chapterIndex)
+            assertEquals("scroll-ch-$ch-p-0", items[ch].key)
+        }
+        assertTrue(items[0] is ScrollStreamItem.PageBlock)
+        assertEquals(1500, (items[0] as ScrollStreamItem.PageBlock).naturalHeightPx)
+        assertTrue(items[5] is ScrollStreamItem.MangaPlaceholder)
+        assertEquals(0, (items[5] as ScrollStreamItem.MangaPlaceholder).naturalHeightPx)
+        assertTrue(items[8] is ScrollStreamItem.MangaPlaceholder)
+        assertTrue((items[8] as ScrollStreamItem.MangaPlaceholder).naturalHeightPx > 0)
+        assertTrue(items[12] is ScrollStreamItem.PageBlock)
+        assertEquals(1500, heights[12])
+    }
 }

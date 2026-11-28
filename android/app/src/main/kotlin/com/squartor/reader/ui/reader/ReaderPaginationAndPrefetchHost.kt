@@ -160,6 +160,116 @@ internal fun convertReaderBlocksForScript(
     return if (anyChanged) out else blocks
 }
 
+/**
+ * 漫画全书直通滚动流：为全书 0 until chapterCount 每一页保留稳定索引（index == chapterIndex），
+ * 已分页章节直接输出等比 PageBlock，未分页章节输出同 key 占位块，已分页空白页输出 0px 占位。
+ * 彻底消除滑窗头部裁切导致的索引偏移、LazyColumn 夹紧回弹与停滑后闪烁。
+ */
+internal fun buildDirectMangaScrollStreamItems(
+    chapterCount: Int,
+    chapterPagesLookup: (Int) -> List<ComposedPage>?,
+    isChapterPaginated: (Int) -> Boolean,
+    contentWidthPx: Int,
+    contentHeightPx: Int,
+    density: Float,
+    cachedChapterHeights: MutableMap<Int, Int>? = null,
+    aspectRatioProvider: ((String) -> Float)? = null,
+): List<ScrollStreamItem> {
+    if (chapterCount <= 0) return emptyList()
+    val minHeightPx = (64f * density).roundToInt().coerceAtLeast(1)
+    var learnedAspect: Float? = null
+    if (aspectRatioProvider == null) {
+        outer@ for (ch in 0 until chapterCount) {
+            val pages = chapterPagesLookup(ch) ?: continue
+            for (p in pages) {
+                for (el in p.elements) {
+                    if (el is PageElement.ImageSlice) {
+                        val cached = NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
+                            ?: ReaderImageCache.getBitmap(el.imageSrc)?.takeIf { it.width > 0 && it.height > 0 }?.let {
+                                (it.width.toFloat() / it.height.toFloat()).coerceIn(0.25f, 4.0f)
+                            }
+                        if (cached != null) {
+                            learnedAspect = cached
+                            break@outer
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val defaultAspect = (learnedAspect ?: 0.72f).coerceIn(0.25f, 4.0f)
+    val defaultPlaceholderHeightPx = (contentWidthPx.toFloat() / defaultAspect)
+        .roundToInt()
+        .coerceAtLeast(minHeightPx)
+    val resolveAspect: (String) -> Float = aspectRatioProvider ?: { src ->
+        NativeStaticLayoutPager.getCachedAspectRatio(src)
+            ?: ReaderImageCache.getBitmap(src)?.takeIf { it.width > 0 && it.height > 0 }?.let {
+                (it.width.toFloat() / it.height.toFloat()).coerceIn(0.25f, 4.0f)
+            }
+            ?: defaultAspect
+    }
+
+    val out = ArrayList<ScrollStreamItem>(chapterCount)
+    for (ch in 0 until chapterCount) {
+        val pages = chapterPagesLookup(ch)
+        if (pages == null) {
+            out.add(
+                ScrollStreamItem.MangaPlaceholder(
+                    chapterIndex = ch,
+                    naturalHeightPx = cachedChapterHeights?.get(ch) ?: defaultPlaceholderHeightPx,
+                ),
+            )
+            continue
+        }
+        if (pages.isEmpty()) {
+            val h = if (isChapterPaginated(ch)) 0 else (cachedChapterHeights?.get(ch) ?: defaultPlaceholderHeightPx)
+            out.add(ScrollStreamItem.MangaPlaceholder(chapterIndex = ch, naturalHeightPx = h))
+            continue
+        }
+        val p = pages.first()
+        if (p.elements.isNotEmpty() && p.elements.all { it is PageElement.ImageSlice }) {
+            var cursorY = 0f
+            val stitchedElements = ArrayList<PageElement>(p.elements.size)
+            for (el in p.elements) {
+                if (el is PageElement.ImageSlice) {
+                    val aspect = resolveAspect(el.imageSrc).coerceIn(0.25f, 4.0f)
+                    val imgHeightPx = (contentWidthPx.toFloat() / aspect)
+                        .roundToInt()
+                        .coerceAtLeast(minHeightPx)
+                        .toFloat()
+                    stitchedElements.add(el.copy(yOffset = cursorY, height = imgHeightPx))
+                    cursorY += imgHeightPx
+                }
+            }
+            val naturalPx = cursorY.roundToInt().coerceAtLeast(minHeightPx)
+            cachedChapterHeights?.set(ch, naturalPx)
+            out.add(
+                ScrollStreamItem.PageBlock(
+                    chapterIndex = ch,
+                    pageIndexInChapter = 0,
+                    pageCountInChapter = 1,
+                    page = p.copy(elements = stitchedElements),
+                    naturalHeightPx = naturalPx,
+                ),
+            )
+        } else {
+            val maxBottom = p.elements.maxOfOrNull { it.yOffset + it.height } ?: contentHeightPx.toFloat()
+            val naturalPx = maxBottom.roundToInt().coerceIn(minHeightPx, contentHeightPx.coerceAtLeast(minHeightPx))
+            cachedChapterHeights?.set(ch, naturalPx)
+            out.add(
+                ScrollStreamItem.PageBlock(
+                    chapterIndex = ch,
+                    pageIndexInChapter = 0,
+                    pageCountInChapter = 1,
+                    page = p,
+                    naturalHeightPx = naturalPx,
+                ),
+            )
+        }
+    }
+    return out
+}
+
 internal fun resolveScrollWindowChapters(
     chapterCount: Int,
     windowStartChapter: Int,
@@ -796,6 +906,17 @@ internal fun rememberReaderPaginationPipeline(
     val prevChapterImgVer = chapterImageVersions[currentChapterIndex - 1] ?: 0
     val nextChapterImgVer = chapterImageVersions[currentChapterIndex + 1] ?: 0
 
+    val scrollBackBuffer = if (detectedImageBook) 4 else 1
+    var scrollWindowStartChapter by remember(book.id) {
+        mutableIntStateOf((currentChapterIndex - scrollBackBuffer).coerceAtLeast(0))
+    }
+    var scrollLookaheadAnchorChapter by remember(book.id) {
+        mutableIntStateOf(currentChapterIndex)
+    }
+    var activeScrollLockedStart by remember(book.id) {
+        mutableStateOf<Int?>(null)
+    }
+
     LaunchedEffect(
         book.id,
         currentChapterIndex,
@@ -805,8 +926,16 @@ internal fun rememberReaderPaginationPipeline(
         prevChapterImgVer,
         nextChapterImgVer,
     ) {
-        val keepRadius = if (detectedImageBook) 9 else 4
-        val distantPageKeys = chapterPagesMap.keys.filter { abs(it - currentChapterIndex) > keepRadius }
+        // 漫画保持半径必须大于前瞻偏移量（+12），否则会与预加载形成「刚加载就被淘汰再重加载」的死循环。
+        val keepRadius = if (detectedImageBook) 28 else 6
+        val keepAnchor = if (detectedImageBook && !style.readingFlow.isPaged) {
+            scrollLookaheadAnchorChapter
+        } else {
+            currentChapterIndex
+        }
+        val distantPageKeys = chapterPagesMap.keys.filter { key ->
+            abs(key - currentChapterIndex) > keepRadius && abs(key - keepAnchor) > keepRadius
+        }
         distantPageKeys.forEach { key ->
             chapterPagesMap.remove(key)
             chapterPaginatedSigMap.remove(key)
@@ -1003,17 +1132,6 @@ internal fun rememberReaderPaginationPipeline(
         }
     }
 
-    val scrollBackBuffer = if (detectedImageBook) 4 else 1
-    var scrollWindowStartChapter by remember(book.id) {
-        mutableIntStateOf((currentChapterIndex - scrollBackBuffer).coerceAtLeast(0))
-    }
-    var scrollLookaheadAnchorChapter by remember(book.id) {
-        mutableIntStateOf(currentChapterIndex)
-    }
-    var activeScrollLockedStart by remember(book.id) {
-        mutableStateOf<Int?>(null)
-    }
-
     // Persistent non-cancelling chapter + bitmap lookahead pipeline:
     // Keyed on book/style rather than currentChapterIndex so rapid manga page turns never cancel
     // in-flight ZIP reads or JPEG decodes; re-reads latestCenterChapter on every step so large
@@ -1037,7 +1155,7 @@ internal fun rememberReaderPaginationPipeline(
         snapshotFlow {
             val c = latestCenterChapter
             val scrollAnchor = if (latestIsScrollMode && latestDetectedImageBook) {
-                maxOf(c, latestScrollLookaheadAnchor)
+                latestScrollLookaheadAnchor
             } else {
                 c
             }
@@ -1055,19 +1173,19 @@ internal fun rememberReaderPaginationPipeline(
                 val isManga = latestDetectedImageBook
                 val isMangaScroll = isManga && latestIsScrollMode
                 val center = if (isMangaScroll) {
-                    maxOf(latestCenterChapter, latestScrollLookaheadAnchor)
+                    latestScrollLookaheadAnchor.coerceIn(0, (chapterCount - 1).coerceAtLeast(0))
                 } else {
                     latestCenterChapter
                 }
                 val lookaheadOffsets = when {
-                    isMangaScroll -> listOf(1, 2, 3, 4, -1, 5, 6, 7, 8, -2, 9, 10, 11, 12, -3, -4)
+                    isMangaScroll -> listOf(0, 1, 2, -1, 3, 4, -2, 5, 6, 7, 8, -3, 9, 10, 11, 12, -4)
                     isManga -> listOf(1, 2, 3, -1, 4, 5, 6, -2)
                     else -> listOf(1, -1)
                 }
                 val bitmapPrefetchSet = when {
                     isMangaScroll -> setOf(
-                        center + 1, center + 2, center + 3, center + 4,
-                        center - 1, center + 5, center + 6, center - 2,
+                        center, center + 1, center + 2, center - 1,
+                        center + 3, center + 4, center - 2, center + 5, center + 6,
                     )
                     isManga -> setOf(center + 1, center + 2, center + 3, center - 1, center + 4)
                     else -> setOf(center + 1, center - 1)
@@ -1640,22 +1758,48 @@ internal fun rememberReaderPaginationPipeline(
         }
     }
 
-    // Continuous scroll stream: 3-chapter window for novels; seamless rolling strip for manga
-    // While actively scrolling, lock the head chapter so indices never shift mid-fling while the tail grows freely.
+    // Continuous scroll stream:
+    // - Direct full-book 1:1 stream for single-page-per-chapter manga (index == chapterIndex ALWAYS;
+    //   ZERO head trimming, ZERO index shift, ZERO scrollToItem rebase, ZERO post-scroll flicker!).
+    // - Non-shrinking rolling window for novels and multi-page-per-chapter manga.
+    val useDirectMangaScrollStream = !style.readingFlow.isPaged && canUseDirectMangaStream
+    val mangaChapterHeightCache = remember(book.id, contentWidthPx) { HashMap<Int, Int>() }
     val effectiveScrollWindowStart = activeScrollLockedStart
         ?.let { maxOf(scrollWindowStartChapter, it) }
         ?: scrollWindowStartChapter
-    val scrollWindowChapters: List<Pair<Int, List<ComposedPage>>> = resolveScrollWindowChapters(
-        chapterCount = chapterCount,
-        windowStartChapter = effectiveScrollWindowStart,
-        centerChapter = currentChapterIndex,
-        furthestVisibleChapter = scrollLookaheadAnchorChapter,
-        isMangaMode = detectedImageBook,
-        chapterPagesLookup = { ch -> chapterPagesMap[ch] },
-        isChapterPaginated = { ch -> chapterPaginatedSigMap.containsKey(ch) },
-    )
-    val scrollWindowImgVersion = scrollWindowChapters.sumOf { (ch, _) -> chapterImageVersions[ch] ?: 0 }
+    val scrollWindowChapters: List<Pair<Int, List<ComposedPage>>> = if (useDirectMangaScrollStream) {
+        emptyList()
+    } else {
+        resolveScrollWindowChapters(
+            chapterCount = chapterCount,
+            windowStartChapter = effectiveScrollWindowStart,
+            centerChapter = currentChapterIndex,
+            furthestVisibleChapter = scrollLookaheadAnchorChapter,
+            isMangaMode = detectedImageBook,
+            chapterPagesLookup = { ch -> chapterPagesMap[ch] },
+            isChapterPaginated = { ch -> chapterPaginatedSigMap.containsKey(ch) },
+        )
+    }
+    val scrollWindowImgVersion = if (useDirectMangaScrollStream) {
+        chapterImageVersions.values.sum()
+    } else {
+        scrollWindowChapters.sumOf { (ch, _) -> chapterImageVersions[ch] ?: 0 }
+    }
+    val directMangaPagesSnapshot = if (useDirectMangaScrollStream) {
+        ArrayList<Pair<Int, List<ComposedPage>?>>(chapterCount).apply {
+            for (ch in 0 until chapterCount) {
+                add(ch to chapterPagesMap[ch])
+            }
+        }
+    } else {
+        emptyList()
+    }
+    val directMangaPaginatedCount = if (useDirectMangaScrollStream) chapterPaginatedSigMap.size else 0
     val scrollStreamItems = remember(
+        useDirectMangaScrollStream,
+        chapterCount,
+        directMangaPagesSnapshot,
+        directMangaPaginatedCount,
         scrollWindowChapters,
         scrollWindowImgVersion,
         contentWidthPx,
@@ -1665,15 +1809,27 @@ internal fun rememberReaderPaginationPipeline(
         detectedImageBook,
         book.chapters,
     ) {
-        buildReaderScrollStreamItems(
-            chapterPagesInOrder = scrollWindowChapters,
-            chapters = book.chapters,
-            contentWidthPx = contentWidthPx,
-            contentHeightPx = contentHeightPx,
-            paragraphSpacingPx = paragraphSpacingPx,
-            density = density,
-            isMangaMode = detectedImageBook,
-        )
+        if (useDirectMangaScrollStream) {
+            buildDirectMangaScrollStreamItems(
+                chapterCount = chapterCount,
+                chapterPagesLookup = { ch -> chapterPagesMap[ch] },
+                isChapterPaginated = { ch -> chapterPaginatedSigMap.containsKey(ch) },
+                contentWidthPx = contentWidthPx,
+                contentHeightPx = contentHeightPx,
+                density = density,
+                cachedChapterHeights = mangaChapterHeightCache,
+            )
+        } else {
+            buildReaderScrollStreamItems(
+                chapterPagesInOrder = scrollWindowChapters,
+                chapters = book.chapters,
+                contentWidthPx = contentWidthPx,
+                contentHeightPx = contentHeightPx,
+                paragraphSpacingPx = paragraphSpacingPx,
+                density = density,
+                isMangaMode = detectedImageBook,
+            )
+        }
     }
 
     val scrollStreamItemsRef = remember(book.id) { mutableStateOf(scrollStreamItems) }
@@ -1681,12 +1837,13 @@ internal fun rememberReaderPaginationPipeline(
     val scrollAnchorHolder = remember(book.id) { ScrollAnchorHolder() }
     var appliedScrollStream by remember(book.id) { mutableStateOf<List<ScrollStreamItem>>(emptyList()) }
 
-    // Live scroll progress tracker: advances manga lookahead anchor during continuous drags/flings
-    // without mutating the window head, then safely recenters the window head once scroll settles.
+    // Live scroll progress tracker: tracks visible viewport chapter during drags/flings for lookahead.
+    // Never trims head items forward when stopping scroll (prevents LazyColumn index-clamp feedback flicker).
     LaunchedEffect(
         book.id,
         style.readingFlow.isPaged,
         detectedImageBook,
+        useDirectMangaScrollStream,
     ) {
         if (style.readingFlow.isPaged) return@LaunchedEffect
         snapshotFlow {
@@ -1698,6 +1855,13 @@ internal fun rememberReaderPaginationPipeline(
             val lastCh = lastVisIdx?.let { items.getOrNull(it)?.chapterIndex }
             Triple(firstCh, lastCh, scrollListState.isScrollInProgress)
         }.distinctUntilChanged().collect { (firstCh, lastCh, scrolling) ->
+            if (useDirectMangaScrollStream) {
+                val targetAnchor = if (scrolling) (lastCh ?: firstCh) else firstCh
+                if (targetAnchor != null && targetAnchor != scrollLookaheadAnchorChapter) {
+                    scrollLookaheadAnchorChapter = targetAnchor
+                }
+                return@collect
+            }
             if (scrolling) {
                 if (activeScrollLockedStart == null) {
                     activeScrollLockedStart = appliedScrollStream.firstOrNull()?.chapterIndex
@@ -1716,11 +1880,12 @@ internal fun rememberReaderPaginationPipeline(
                     if (liveFurthest != scrollLookaheadAnchorChapter) {
                         scrollLookaheadAnchorChapter = liveFurthest
                     }
+                    // Only expand head backward when scrolling up toward the top; never shrink/trim head forward!
                     if (contentState.handledScrollJumpEpoch == contentState.externalJumpEpoch &&
                         contentState.pendingReflowTarget == null
                     ) {
                         val desiredStart = (firstCh - scrollBackBuffer).coerceAtLeast(0)
-                        if (desiredStart != scrollWindowStartChapter) {
+                        if (desiredStart < scrollWindowStartChapter) {
                             scrollWindowStartChapter = desiredStart
                         }
                     }
@@ -1734,6 +1899,7 @@ internal fun rememberReaderPaginationPipeline(
     LaunchedEffect(
         style.readingFlow,
         scrollStreamItems,
+        useDirectMangaScrollStream,
         contentState.externalJumpEpoch,
         contentState.pendingReflowTarget,
     ) {
@@ -1741,14 +1907,18 @@ internal fun rememberReaderPaginationPipeline(
 
         if (contentState.handledScrollJumpEpoch != contentState.externalJumpEpoch) {
             activeScrollLockedStart = null
-            val desiredJumpStart = (contentState.currentChapterIndex - scrollBackBuffer).coerceAtLeast(0)
+            val desiredJumpStart = if (useDirectMangaScrollStream) {
+                0
+            } else {
+                (contentState.currentChapterIndex - scrollBackBuffer).coerceAtLeast(0)
+            }
             if (scrollWindowStartChapter != desiredJumpStart) {
                 scrollWindowStartChapter = desiredJumpStart
             }
             if (scrollLookaheadAnchorChapter != contentState.currentChapterIndex) {
                 scrollLookaheadAnchorChapter = contentState.currentChapterIndex
             }
-            val currCount = composedPages.size
+            val currCount = if (useDirectMangaScrollStream) 1 else composedPages.size
             if (currCount > 0) {
                 val resolvedPage = if (contentState.pendingTargetPage >= 99999) {
                     currCount - 1
@@ -1756,7 +1926,11 @@ internal fun rememberReaderPaginationPipeline(
                     contentState.pendingTargetPage.coerceIn(0, currCount - 1)
                 }
                 val targetKey = "scroll-ch-${contentState.currentChapterIndex}-p-$resolvedPage"
-                val targetIdx = scrollStreamItems.indexOfFirst { it.key == targetKey }
+                val targetIdx = if (useDirectMangaScrollStream) {
+                    contentState.currentChapterIndex.coerceIn(0, scrollStreamItems.lastIndex)
+                } else {
+                    scrollStreamItems.indexOfFirst { it.key == targetKey }
+                }
                 if (targetIdx >= 0) {
                     scrollListState.scrollToItem(targetIdx, 0)
                     scrollAnchorHolder.key = targetKey
@@ -1786,9 +1960,11 @@ internal fun rememberReaderPaginationPipeline(
             }
         }
 
-        // Pure tail appends (e.g. loading upcoming manga pages during fling) keep all earlier item indices intact:
-        // accept immediately without waiting for scroll to stop and without calling scrollToItem!
-        if (appliedScrollStream !== scrollStreamItems) {
+        if (useDirectMangaScrollStream) {
+            // Direct 1:1 manga stream never shifts item indices (index == chapterIndex), so never call scrollToItem!
+            appliedScrollStream = scrollStreamItems
+        } else if (appliedScrollStream !== scrollStreamItems) {
+            // Pure tail appends keep all earlier item indices intact; only compensate when head prepended while idle.
             val liveIdx = scrollListState.firstVisibleItemIndex
             val liveOffset = scrollListState.firstVisibleItemScrollOffset
             val rebaseIdx = computeScrollWindowRebaseIndex(
@@ -1807,8 +1983,7 @@ internal fun rememberReaderPaginationPipeline(
         snapshotFlow { scrollListState.isScrollInProgress }.collect { scrolling ->
             if (scrolling) return@collect
 
-            // Compensate scroll index only if head items shifted while idle
-            if (appliedScrollStream !== scrollStreamItems) {
+            if (!useDirectMangaScrollStream && appliedScrollStream !== scrollStreamItems) {
                 val liveIdx = scrollListState.firstVisibleItemIndex
                 val liveOffset = scrollListState.firstVisibleItemScrollOffset
                 val rebaseIdx = computeScrollWindowRebaseIndex(
@@ -1822,7 +1997,6 @@ internal fun rememberReaderPaginationPipeline(
                 appliedScrollStream = scrollStreamItems
             }
 
-            // Re-center scroll stream anchor when user settles on a new chapter
             if (appliedScrollStream === scrollStreamItems) {
                 val visibleItem = scrollStreamItems.getOrNull(scrollListState.firstVisibleItemIndex)
                 if (visibleItem != null) {
@@ -1832,9 +2006,11 @@ internal fun rememberReaderPaginationPipeline(
                     if (visibleItem.chapterIndex != contentState.currentChapterIndex) {
                         contentState.currentChapterIndex = visibleItem.chapterIndex
                     }
-                    val desiredStart = (visibleItem.chapterIndex - scrollBackBuffer).coerceAtLeast(0)
-                    if (desiredStart != scrollWindowStartChapter) {
-                        scrollWindowStartChapter = desiredStart
+                    if (!useDirectMangaScrollStream) {
+                        val desiredStart = (visibleItem.chapterIndex - scrollBackBuffer).coerceAtLeast(0)
+                        if (desiredStart < scrollWindowStartChapter) {
+                            scrollWindowStartChapter = desiredStart
+                        }
                     }
                 }
             }

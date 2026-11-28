@@ -746,10 +746,23 @@ internal fun ReaderPageViewport(
                             when (item) {
                                 is ScrollStreamItem.ChapterDivider -> "divider"
                                 is ScrollStreamItem.PageBlock -> "page"
+                                is ScrollStreamItem.MangaPlaceholder -> "manga-placeholder"
                             }
                         },
                     ) { item ->
                         when (item) {
+                            is ScrollStreamItem.MangaPlaceholder -> {
+                                if (item.naturalHeightPx > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(with(LocalDensity.current) { item.naturalHeightPx.toDp() }),
+                                    )
+                                } else {
+                                    Box(modifier = Modifier.fillMaxWidth().height(0.dp))
+                                }
+                            }
+
                             is ScrollStreamItem.ChapterDivider -> {
                                 if (!isMangaMode) {
                                     Row(
