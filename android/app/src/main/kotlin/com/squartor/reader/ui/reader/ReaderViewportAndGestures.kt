@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -232,6 +233,23 @@ internal fun BoxScope.ReaderViewportStageLayer(
     // Track whether scroll list or pager was mid-fling at touch down so stopping a scroll doesn't pop Chrome
     var wasScrollingOnDown by remember { mutableStateOf(false) }
 
+    // 信息栏展开时，用户一旦手动滚动或左右滑动翻页，立即顺手收起信息栏，不遮挡视野
+    LaunchedEffect(style.readingFlow, pagination.useCurlStage) {
+        snapshotFlow {
+            val manualMoving = if (style.readingFlow.isPaged) {
+                (!pagination.useCurlStage && pagination.pagerState.isScrollInProgress && pagination.programmaticTurnCount == 0) ||
+                    (pagination.useCurlStage && pagination.curlController.isCurling)
+            } else {
+                pagination.scrollListState.isScrollInProgress && pagination.programmaticTurnCount == 0
+            }
+            manualMoving && interaction.overlayState == ReaderOverlayState.Chrome
+        }.collect { shouldDismissChrome ->
+            if (shouldDismissChrome) {
+                interaction.overlayState = ReaderOverlayState.None
+            }
+        }
+    }
+
     val latestTapPageTurnEnabled by rememberUpdatedState(style.tapPageTurnEnabled)
     val latestReverseTapPageTurn by rememberUpdatedState(style.reverseTapPageTurn)
     val latestIsMangaRtl by rememberUpdatedState(pagination.isMangaRtlActive)
@@ -250,10 +268,6 @@ internal fun BoxScope.ReaderViewportStageLayer(
             interaction.activeFootnote = null
             return
         }
-        if (interaction.overlayState != ReaderOverlayState.None) {
-            interaction.overlayState = ReaderOverlayState.None
-            return
-        }
         if (wasScrollingOnDown) {
             wasScrollingOnDown = false
             return
@@ -265,6 +279,16 @@ internal fun BoxScope.ReaderViewportStageLayer(
         val h = screenHeightPx.toFloat().coerceAtLeast(1f)
         val ratio = (localX / w).coerceIn(0f, 1f)
         val tapYRatio = (localY / h).coerceIn(0f, 1f)
+        // 目录/设置/搜索等浮层面板展开时，点击外侧仅负责关闭面板，不触发误翻页。
+        if (interaction.overlayState != ReaderOverlayState.None &&
+            interaction.overlayState != ReaderOverlayState.Chrome
+        ) {
+            interaction.overlayState = ReaderOverlayState.None
+            return
+        }
+        // 信息栏展开时不再吞掉整次点击：点左右翻页区照常翻页并顺手收起信息栏，
+        // 只有点中央才单纯收起信息栏。
+        val chromeWasOpen = interaction.overlayState == ReaderOverlayState.Chrome
         when (
             resolveReaderTapAction(
                 tapXRatio = ratio,
@@ -273,13 +297,25 @@ internal fun BoxScope.ReaderViewportStageLayer(
                 isMangaRtl = latestIsMangaRtl,
             )
         ) {
-            ReaderTapAction.PreviousPage -> pagination.goToPreviousPageOrChapter(tapYRatio)
-            ReaderTapAction.NextPage -> pagination.goToNextPageOrChapter(tapYRatio)
+            ReaderTapAction.PreviousPage -> {
+                if (chromeWasOpen) interaction.overlayState = ReaderOverlayState.None
+                pagination.goToPreviousPageOrChapter(tapYRatio)
+            }
+            ReaderTapAction.NextPage -> {
+                if (chromeWasOpen) interaction.overlayState = ReaderOverlayState.None
+                pagination.goToNextPageOrChapter(tapYRatio)
+            }
             ReaderTapAction.ToggleChrome -> {
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                interaction.overlayState = ReaderOverlayState.Chrome
+                interaction.overlayState = if (chromeWasOpen) {
+                    ReaderOverlayState.None
+                } else {
+                    ReaderOverlayState.Chrome
+                }
             }
-            ReaderTapAction.None -> Unit
+            ReaderTapAction.None -> {
+                if (chromeWasOpen) interaction.overlayState = ReaderOverlayState.None
+            }
         }
     }
 

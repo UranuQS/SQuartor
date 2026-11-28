@@ -489,8 +489,47 @@ class ReadingNowComposeTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("已读书籍").assertIsDisplayed()
-        composeRule.onAllNodesWithText("无职转生 完全收录版").assertCountEquals(1)
-        composeRule.onNodeWithText("不同Unread书").assertIsDisplayed()
+        composeRule.onAllNodesWithText("无职转生 完全收录版").assertCountEquals(0)
+        composeRule.onAllNodesWithText("不同Unread书").assertCountEquals(0)
+    }
+
+    @Test
+    fun readingNowScreen_allUnreadBooksShowsOnboardingAndNullHero() {
+        val sample = sampleBooks().first()
+        val unreadBooks = listOf(
+            sample.copy(id = "u1", title = "刚导入未读书1", lastReadAtMillis = null, importedAtMillis = 10_000L, progress = 0.0),
+            sample.copy(id = "u2", title = "刚导入未读书2", lastReadAtMillis = null, importedAtMillis = 20_000L, progress = 0.0),
+        )
+        org.junit.Assert.assertNull(com.squartor.reader.ui.state.AppViewModel.selectHeroBook(unreadBooks))
+
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    ReadingNowScreen(
+                        books = unreadBooks,
+                        todaySeconds = 0,
+                        weekSeconds = 0,
+                        monthSeconds = 0,
+                        weekDailySeconds = listOf(0, 0, 0, 0, 0, 0, 0),
+                        palette = palette,
+                        onOpenBook = {},
+                        onOpenShelf = {},
+                        onOpenStats = {},
+                        onToggleBrightness = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("开启你的静谧阅读时光").assertIsDisplayed()
+        composeRule.onAllNodesWithText("刚导入未读书1").assertCountEquals(0)
+        composeRule.onAllNodesWithText("刚导入未读书2").assertCountEquals(0)
     }
 
     @Test

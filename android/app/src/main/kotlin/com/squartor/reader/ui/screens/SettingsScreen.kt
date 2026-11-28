@@ -506,11 +506,15 @@ fun SettingsScreen(
     }
 
     // Publish Tab 3 (设置) callbacks & badge to the unified 4-tab SharedTopChromeHost
+    val settingsVersionContext = LocalContext.current
+    val appVersionName = remember(settingsVersionContext) {
+        com.squartor.reader.resolveAppVersionName(settingsVersionContext)
+    }
     val sharedTopChromeHost = LocalSharedTopChromeHost.current
     val latestOnToggleBrightness = rememberUpdatedState(onToggleBrightness)
     if (sharedTopChromeHost != null) {
         SideEffect {
-            sharedTopChromeHost.tab3VersionBadge = "v1.0.0"
+            sharedTopChromeHost.tab3VersionBadge = "v$appVersionName"
             sharedTopChromeHost.tab3ButtonRevealProgress = themeRevealButtonProgress
             sharedTopChromeHost.tab3OnOpenAbout = null
             sharedTopChromeHost.tab3OnToggleBrightness = { origin -> latestOnToggleBrightness.value(origin) }
@@ -1374,8 +1378,12 @@ internal fun MainSettingsCatalog(
                                         letterSpacing = (-0.9).sp,
                                         maxLines = 1,
                                     )
+                                    val heroVersionContext = LocalContext.current
+                                    val heroVersionName = remember(heroVersionContext) {
+                                        com.squartor.reader.resolveAppVersionName(heroVersionContext)
+                                    }
                                     Text(
-                                        text = "Version 1.0.0",
+                                        text = "Version $heroVersionName",
                                         color = brandVersionColor.copy(alpha = 0.92f),
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -1768,8 +1776,12 @@ internal fun MainSettingsCatalog(
                         .height(14.dp)
                         .background(palette.text.copy(alpha = 0.22f)),
                 )
+                val fallbackVersionContext = LocalContext.current
+                val fallbackVersionName = remember(fallbackVersionContext) {
+                    com.squartor.reader.resolveAppVersionName(fallbackVersionContext)
+                }
                 Text(
-                    text = "v1.0.0",
+                    text = "v$fallbackVersionName",
                     color = palette.text.copy(alpha = 0.76f),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,

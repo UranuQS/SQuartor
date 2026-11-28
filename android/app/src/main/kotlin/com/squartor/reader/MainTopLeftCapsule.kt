@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.util.lerp
 import com.squartor.reader.ui.glass.computeLightColorWashPalette
@@ -393,7 +394,9 @@ internal fun SharedTopLeftTitlePill(
         null
     }
     val tab1Badge = host.tab1ShelfLabel.takeIf { it.isNotBlank() } ?: "默认书架"
-    val tab3Badge = host.tab3VersionBadge.ifBlank { "v1.0.0" }
+    val capsuleContext = LocalContext.current
+    val defaultTab3VersionBadge = remember(capsuleContext) { "v${resolveAppVersionName(capsuleContext)}" }
+    val tab3Badge = host.tab3VersionBadge.ifBlank { defaultTab3VersionBadge }
     val sameBadge = tab0Badge != null && tab0Badge == tab1Badge
     val selectionTitle = "已选 ${host.tab1SelectedCount} 本"
     val tab2PosterLabelState = resolveTab2TopLeftLabelState(

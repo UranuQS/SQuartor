@@ -259,11 +259,15 @@ internal class SharedTopChromeHost {
     var tab2OnSelectGranularity by mutableStateOf<((StatsGranularity) -> Unit)?>(null)
 
     // Tab 3 (设置)
-    var tab3VersionBadge by mutableStateOf("v1.0.0")
+    var tab3VersionBadge by mutableStateOf("")
     var tab3ButtonRevealProgress by mutableFloatStateOf(1f)
     var tab3OnOpenAbout by mutableStateOf<(() -> Unit)?>(null)
     var tab3OnToggleBrightness by mutableStateOf<((Offset) -> Unit)?>(null)
 }
+
+internal fun resolveAppVersionName(context: android.content.Context): String = runCatching {
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName?.takeIf { it.isNotBlank() }
+}.getOrNull() ?: "1.0.1"
 
 internal val LocalSharedTopChromeHost = staticCompositionLocalOf<SharedTopChromeHost?> { null }
 

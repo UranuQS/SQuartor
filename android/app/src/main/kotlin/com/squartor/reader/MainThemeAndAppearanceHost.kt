@@ -834,11 +834,13 @@ internal fun rememberMainThemeAndAppearance(
         AppViewModel.selectHeroBook(displayTabBooks)
     }
     val ambientSecondaryBook = remember(displayTabBooks, ambientHeroBook) {
-        if (!ambientHeroBook?.coverPath.isNullOrBlank()) {
+        if (ambientHeroBook == null) {
+            null
+        } else if (!ambientHeroBook.coverPath.isNullOrBlank()) {
             ambientHeroBook
         } else {
             AppViewModel.sortRecentBooks(displayTabBooks)
-                .firstOrNull { !it.coverPath.isNullOrBlank() }
+                .firstOrNull { (it.lastReadAtMillis != null || it.progress > 0.0) && !it.coverPath.isNullOrBlank() }
                 ?: ambientHeroBook
         }
     }

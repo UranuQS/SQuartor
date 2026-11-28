@@ -980,7 +980,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val sorted = sortRecentBooks(books)
             return sorted.firstOrNull { it.lastReadAtMillis != null }
                 ?: sorted.firstOrNull { it.progress > 0.0 }
-                ?: sorted.firstOrNull()
         }
 
         fun formatDateKey(date: LocalDate): String = date.format(DATE_FORMATTER)

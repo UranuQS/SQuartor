@@ -276,31 +276,21 @@ fun ReadingNowScreen(
             if (cmp != 0) cmp else b.progress.compareTo(a.progress)
         }
         val nextReading = sortedRecent.filter { it.progress > 0.0 }
+        // 只有真正翻过（有阅读记录或进度大于 0）的书才配当「在读」主卡，
+        // 否则留空回到引导页，避免刚导入的书被想当然地当成在读。
         val nextHero = sortedRecent.firstOrNull { it.lastReadAtMillis != null }
             ?: sortedRecent.firstOrNull { it.progress > 0.0 }
-            ?: sortedRecent.firstOrNull()
         val nextGallery = if (nextHero == null) {
             emptyList()
         } else {
             val candidates = sortedRecent.filter { it.id != nextHero.id }
             val picked = ArrayList<BookEntry>(3)
-            val seenUnreadKeys = HashSet<String>()
-            // 1. Prefer books the user actually read/opened (fixed top 3 row, no vertical paging)
+            // 只收真正读过/打开过的书。以前不足 3 本会用未读的书补位，
+            // 导致刚导入的书也出现在「最近阅读」里。
             for (book in candidates) {
                 if (book.lastReadAtMillis == null && book.progress <= 0.0) continue
                 picked.add(book)
                 if (picked.size >= 3) break
-            }
-            // 2. Backfill remaining slots with unread books, deduplicating identical title/author pairs
-            if (picked.size < 3) {
-                for (book in candidates) {
-                    if (book.lastReadAtMillis != null || book.progress > 0.0) continue
-                    val dedupKey = "${cleanBookTitle(book.title).trim().lowercase()}|${book.author.trim().lowercase()}"
-                    if (seenUnreadKeys.add(dedupKey)) {
-                        picked.add(book)
-                        if (picked.size >= 3) break
-                    }
-                }
             }
             picked.ifEmpty { listOf(nextHero) }
         }

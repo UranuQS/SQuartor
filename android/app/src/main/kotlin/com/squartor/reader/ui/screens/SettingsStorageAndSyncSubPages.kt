@@ -1596,6 +1596,10 @@ internal fun AboutSubPage(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+                val aboutContext = androidx.compose.ui.platform.LocalContext.current
+                val aboutVersionName = remember(aboutContext) {
+                    com.squartor.reader.resolveAppVersionName(aboutContext)
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = "SQuartor Reader",
@@ -1604,7 +1608,7 @@ internal fun AboutSubPage(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "v1.0.0",
+                        text = "v$aboutVersionName",
                         color = palette.muted,
                         fontSize = 13.sp,
                         style = TabularNumStyle,
@@ -1614,7 +1618,11 @@ internal fun AboutSubPage(
             Spacer(modifier = Modifier.height(16.dp))
             SettingsRowDivider(palette, startIndent = 0.dp, endIndent = 0.dp)
             Spacer(modifier = Modifier.height(12.dp))
-            StorageMetricRow(label = "版本", value = "1.0.0", palette = palette)
+            StorageMetricRow(
+                label = "版本",
+                value = com.squartor.reader.resolveAppVersionName(androidx.compose.ui.platform.LocalContext.current),
+                palette = palette,
+            )
             Spacer(modifier = Modifier.height(10.dp))
             StorageMetricRow(label = "字体", value = "NotoSansSC-VF", palette = palette)
             Spacer(modifier = Modifier.height(10.dp))
