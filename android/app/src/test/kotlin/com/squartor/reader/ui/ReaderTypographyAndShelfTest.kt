@@ -1153,4 +1153,133 @@ class ReaderTypographyAndShelfTest {
         assertEquals(-1, resolveTocAnnotationFilterSlideDirection(initialOrdinal = 2, targetOrdinal = 1))
         assertEquals(-1, resolveTocAnnotationFilterSlideDirection(initialOrdinal = 3, targetOrdinal = 0))
     }
+
+    @Test
+    fun allowsReaderViewportScroll_unlocksChromeBarButLocksModalSheets() {
+        assertTrue(
+            com.squartor.reader.ui.reader.allowsReaderViewportScroll(
+                isClosing = false,
+                overlayState = com.squartor.reader.ui.reader.ReaderOverlayState.None,
+                isFootnoteOpen = false,
+                selectionLocked = false,
+                loupeActive = false,
+            ),
+        )
+        assertTrue(
+            com.squartor.reader.ui.reader.allowsReaderViewportScroll(
+                isClosing = false,
+                overlayState = com.squartor.reader.ui.reader.ReaderOverlayState.Chrome,
+                isFootnoteOpen = false,
+                selectionLocked = false,
+                loupeActive = false,
+            ),
+        )
+        for (sheet in listOf(
+            com.squartor.reader.ui.reader.ReaderOverlayState.Toc,
+            com.squartor.reader.ui.reader.ReaderOverlayState.Settings,
+            com.squartor.reader.ui.reader.ReaderOverlayState.Search,
+            com.squartor.reader.ui.reader.ReaderOverlayState.PageWheel,
+            com.squartor.reader.ui.reader.ReaderOverlayState.ImagesGallery,
+            com.squartor.reader.ui.reader.ReaderOverlayState.BookInfo,
+            com.squartor.reader.ui.reader.ReaderOverlayState.TtsSettings,
+        )) {
+            assertFalse(
+                "Overlay $sheet must keep viewport scroll locked",
+                com.squartor.reader.ui.reader.allowsReaderViewportScroll(
+                    isClosing = false,
+                    overlayState = sheet,
+                    isFootnoteOpen = false,
+                    selectionLocked = false,
+                    loupeActive = false,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun resolveScrollWindowChapters_mangaExpandsAheadAndSkipsEmptyPaginatedChapters() {
+        fun pageFor(ch: Int) = listOf(
+            ComposedPage(
+                chapterIndex = ch,
+                chapterTitle = "第 ${ch + 1} 頁",
+                pageIndex = 0,
+                totalPagesInChapter = 1,
+                elements = listOf(
+                    PageElement.ImageSlice(
+                        imageSrc = "sq-epub://m#p$ch.jpg",
+                        yOffset = 0f,
+                        height = 1500f,
+                        startCharOffset = 0,
+                        endCharOffset = 1,
+                    ),
+                ),
+                plainSnippet = "",
+                startCharOffset = 0,
+                endCharOffset = 1,
+            ),
+        )
+        val pagesMap = HashMap<Int, List<ComposedPage>>().apply {
+            for (ch in 0 until 20) {
+                // Chapter 5 is a genuinely empty paginated spine wrapper
+                put(ch, if (ch == 5) emptyList() else pageFor(ch))
+            }
+        }
+        val window = com.squartor.reader.ui.reader.resolveScrollWindowChapters(
+            chapterCount = 20,
+            windowStartChapter = 0,
+            centerChapter = 1,
+            furthestVisibleChapter = 6,
+            isMangaMode = true,
+            chapterPagesLookup = { pagesMap[it] },
+            isChapterPaginated = { pagesMap.containsKey(it) },
+            mangaForwardCount = 12,
+        )
+        val included = window.map { it.first }
+        // Must include ch0..ch18 skipping empty ch5 without deadlocking!
+        assertEquals(0, included.first())
+        assertEquals(18, included.last())
+        assertFalse(5 in included)
+        assertTrue(6 in included)
+        assertTrue(12 in included)
+    }
+
+    @Test
+    fun computeScrollWindowRebaseIndex_ignoresTailAppendsAndCompensatesHeadShifts() {
+        fun item(ch: Int) = ScrollStreamItem.PageBlock(
+            chapterIndex = ch,
+            pageIndexInChapter = 0,
+            pageCountInChapter = 1,
+            page = ComposedPage(
+                chapterIndex = ch,
+                chapterTitle = "第 ${ch + 1} 頁",
+                pageIndex = 0,
+                totalPagesInChapter = 1,
+                elements = emptyList(),
+                plainSnippet = "",
+                startCharOffset = 0,
+                endCharOffset = 1,
+            ),
+            naturalHeightPx = 1500,
+        )
+        val before = (0..4).map(::item)
+        val afterTailAppend = (0..10).map(::item)
+        // Tail append must return null so active scrolling is never interrupted
+        org.junit.Assert.assertNull(
+            com.squartor.reader.ui.reader.computeScrollWindowRebaseIndex(
+                previousStream = before,
+                nextStream = afterTailAppend,
+                currentFirstVisibleIndex = 3,
+            ),
+        )
+        // Head trim (drop ch0, ch1) shifts ch3 from index 3 -> index 1
+        val afterHeadTrim = (2..10).map(::item)
+        assertEquals(
+            1,
+            com.squartor.reader.ui.reader.computeScrollWindowRebaseIndex(
+                previousStream = before,
+                nextStream = afterHeadTrim,
+                currentFirstVisibleIndex = 3,
+            ),
+        )
+    }
 }

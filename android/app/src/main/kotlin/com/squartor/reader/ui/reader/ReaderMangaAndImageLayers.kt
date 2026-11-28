@@ -339,6 +339,44 @@ internal suspend fun decodeReaderImageBitmap(
     }
 }
 
+/**
+ * 轻量预读图片原始宽高（仅解析文件头，不分配像素内存），
+ * 让漫画滚动流中即将出现的页面提前拿到精确长宽比，避免占位高度偏差导致漏出背景色或跳动。
+ */
+internal suspend fun peekReaderImageDimensions(
+    source: String,
+    loadImageBytes: suspend (String) -> ByteArray?,
+): Boolean {
+    if (NativeStaticLayoutPager.getCachedAspectRatio(source) != null) return false
+    return withContext(Dispatchers.IO) {
+        runCatching {
+            val bytes = ReaderImageCache.getBytes(source) ?: when {
+                source.startsWith("sq-epub://") -> loadImageBytes(source)
+                source.startsWith("data:image", ignoreCase = true) -> {
+                    val comma = source.indexOf(',')
+                    if (comma > 0) Base64.decode(source.substring(comma + 1), Base64.DEFAULT) else null
+                }
+                source.startsWith("file://") -> File(source.removePrefix("file://")).takeIf { it.exists() }?.readBytes()
+                else -> File(source).takeIf { it.exists() }?.readBytes() ?: loadImageBytes(source)
+            }
+            if (bytes == null || bytes.isEmpty()) return@runCatching false
+            ReaderImageCache.putBytes(source, bytes)
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+            if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
+                NativeStaticLayoutPager.recordImageDimensions(
+                    source,
+                    boundsOpts.outWidth,
+                    boundsOpts.outHeight,
+                )
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+}
+
 @Composable
 internal fun MangaImagePageSlicesLayer(
     page: ComposedPage,

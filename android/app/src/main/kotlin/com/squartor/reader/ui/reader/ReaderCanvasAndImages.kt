@@ -69,6 +69,22 @@ internal val LocalReaderMangaMode = staticCompositionLocalOf { false }
 internal fun resolveReaderImageCornerRadiusDp(isMangaMode: Boolean): Dp =
     if (isMangaMode) 0.dp else 10.dp
 
+/**
+ * 信息栏（Chrome）展开时仍允许用户直接滑动翻页或上下滚动；
+ * 仅在目录/设置/搜索等模态面板、脚注弹层、划词、放大镜或关闭动画期间锁定视口滚动。
+ */
+internal fun allowsReaderViewportScroll(
+    isClosing: Boolean,
+    overlayState: ReaderOverlayState,
+    isFootnoteOpen: Boolean,
+    selectionLocked: Boolean,
+    loupeActive: Boolean,
+): Boolean = !isClosing &&
+    (overlayState == ReaderOverlayState.None || overlayState == ReaderOverlayState.Chrome) &&
+    !isFootnoteOpen &&
+    !selectionLocked &&
+    !loupeActive
+
 internal data class ReaderScrollContentPaddingSpec(
     val horizontalDp: Dp,
     val topDp: Dp,
@@ -355,6 +371,13 @@ internal fun ReaderPageViewport(
             val resolvedTtsChapter = if (ttsHighlightChapterIndex >= 0) ttsHighlightChapterIndex else currentChapterIndex
             val selectionLocked = activeSelectionRange != null
             val loupeActive = mangaLoupeState?.isActive == true
+            val allowsViewportScroll = allowsReaderViewportScroll(
+                isClosing = isClosing,
+                overlayState = overlayState,
+                isFootnoteOpen = isFootnoteOpen,
+                selectionLocked = selectionLocked,
+                loupeActive = loupeActive,
+            )
             val isLoupeAllowed = isMangaMode &&
                 style.mangaLoupeEnabled &&
                 overlayState == ReaderOverlayState.None &&
@@ -428,7 +451,7 @@ internal fun ReaderPageViewport(
                 if (useCurlStage && curlController != null) {
                     ReaderCurlPageStage(
                         curlController = curlController,
-                        overlayActive = isClosing || overlayState != ReaderOverlayState.None || isFootnoteOpen || selectionLocked || loupeActive,
+                        overlayActive = !allowsViewportScroll,
                         pagerState = pagerState,
                         pagerWindowState = pagerWindowState,
                         liveChapterPageLookup = liveChapterPageLookup,
@@ -493,7 +516,7 @@ internal fun ReaderPageViewport(
                     state = pagerState,
                     reverseLayout = isMangaRtl,
                     beyondViewportPageCount = if (neighborPrewarmReady) 1 else 0,
-                    userScrollEnabled = !isClosing && overlayState == ReaderOverlayState.None && !isFootnoteOpen && !selectionLocked && !loupeActive,
+                    userScrollEnabled = allowsViewportScroll,
                     modifier = Modifier.fillMaxSize(),
                 ) { windowIdx ->
                     val slot = pagerWindowState.slots.getOrNull(windowIdx)
@@ -702,14 +725,17 @@ internal fun ReaderPageViewport(
                     effectiveTopPadding = effectiveTopPadding,
                     safeBottom = safeBottom,
                 )
+                val lastStreamChapter = scrollStreamItems.lastOrNull()?.chapterIndex ?: currentChapterIndex
+                val isAtScrollBookEnd = lastStreamChapter >= chapterCount - 1
                 LazyColumn(
                     state = scrollListState,
-                    userScrollEnabled = !isClosing && overlayState == ReaderOverlayState.None && !isFootnoteOpen && !selectionLocked && !loupeActive,
+                    // 信息栏展开时仍允许继续滚动阅读；目录/设置等浮层面板、选择文字、放大镜、脚注、关闭动画期间锁定。
+                    userScrollEnabled = allowsViewportScroll,
                     contentPadding = PaddingValues(
                         start = scrollContentPadding.horizontalDp,
                         top = scrollContentPadding.topDp,
                         end = scrollContentPadding.horizontalDp,
-                        bottom = scrollContentPadding.bottomDp,
+                        bottom = if (isMangaMode && !isAtScrollBookEnd) 0.dp else scrollContentPadding.bottomDp,
                     ),
                     modifier = Modifier.fillMaxSize(),
                 ) {
@@ -834,8 +860,7 @@ internal fun ReaderPageViewport(
                         }
                     }
 
-                    val lastStreamChapter = scrollStreamItems.lastOrNull()?.chapterIndex ?: currentChapterIndex
-                    if (lastStreamChapter >= chapterCount - 1) {
+                    if (isAtScrollBookEnd) {
                         item(key = "book-scroll-end-marker") {
                             Box(
                                 contentAlignment = Alignment.Center,
