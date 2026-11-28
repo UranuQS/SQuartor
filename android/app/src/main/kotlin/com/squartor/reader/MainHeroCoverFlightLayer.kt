@@ -55,11 +55,13 @@ import androidx.compose.ui.unit.dp
 import com.squartor.reader.data.EpubStreamEngine
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
+import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.reader.PREDICTED_COVER_TARGET_SENTINEL
 import com.squartor.reader.ui.reader.ReaderImageCache
 import com.squartor.reader.ui.reader.ReaderPreloadCache
+import com.squartor.reader.ui.reader.computeFixedLayoutPagedCardRect
 import com.squartor.reader.ui.reader.computeReaderPaginationMetrics
 import com.squartor.reader.ui.reader.decodeReaderImageBitmap
 import com.squartor.reader.ui.reader.predictInitialCoverTargetForPage0
@@ -362,7 +364,46 @@ internal fun rememberHeroSeamlessCoverFlightState(
         // have different artwork & aspect ratios than the volume cover, so they use the clean centered
         // cover showcase -> crossfade trajectory instead of cropping top/bottom into coverAspect.
         if (targetCh == 0 && targetPg == 0) {
-            if (cachedPage != null) {
+            val fxlArchiveSource = if (readerBook.format == BookFormat.epub) {
+                val localExists = readerBook.sourcePath.isNotBlank() &&
+                    !readerBook.sourcePath.startsWith("content://") &&
+                    java.io.File(readerBook.sourcePath).isFile
+                if (localExists) readerBook.sourcePath else (readerBook.sourceUri?.takeIf { it.isNotBlank() } ?: readerBook.sourcePath)
+            } else {
+                ""
+            }
+            val fxlMeta = if (fxlArchiveSource.isNotBlank() && !fxlArchiveSource.startsWith("content://")) {
+                EpubStreamEngine.getCachedFixedLayoutMetadata(fxlArchiveSource, readerBook.bookDir)
+                    ?: EpubStreamEngine.inspectFixedLayout(fxlArchiveSource, readerBook.bookDir)
+            } else {
+                null
+            }
+            if (fxlMeta != null && effectiveReaderStyle.readingFlow.isPaged) {
+                val fxlHeroId = "fxl-cover-${readerBook.id}"
+                val pageW = fxlMeta.defaultViewportWidth.takeIf { it > 0 } ?: 1024
+                val pageH = fxlMeta.defaultViewportHeight.takeIf { it > 0 } ?: 1448
+                val pageAspect = (pageW.toFloat() / pageH.toFloat()).coerceIn(0.45f, 1.85f)
+                val fxlThumb = CoverAssetCache.getThumb(readerBook.id)
+                if (fxlThumb != null && ReaderImageCache.getBitmap(fxlHeroId) == null) {
+                    ReaderImageCache.putBitmap(fxlHeroId, fxlThumb)
+                }
+                if (ReaderImageCache.getBitmap(fxlHeroId) != null) {
+                    HeroCoverTarget(
+                        imageSrc = fxlHeroId,
+                        rect = computeFixedLayoutPagedCardRect(
+                            screenWidthPx = screenW.roundToInt(),
+                            screenHeightPx = screenH.roundToInt(),
+                            topPadPx = with(rootDensity) { (heroCoverSafeTopDp + 20.dp).toPx() },
+                            bottomPadPx = with(rootDensity) { (heroCoverSafeBottomDp + 28.dp).toPx() },
+                            horizontalPadPx = with(rootDensity) { 8.dp.toPx() },
+                            pageAspect = pageAspect,
+                        ),
+                        cornerRadiusDp = 3f,
+                    )
+                } else {
+                    null
+                }
+            } else if (cachedPage != null) {
                 resolveSingleCoverTargetOnPage(
                     chapterIndex = targetCh,
                     pageIndex = targetPg,

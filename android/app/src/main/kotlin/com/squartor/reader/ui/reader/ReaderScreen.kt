@@ -212,7 +212,8 @@ fun ReaderScreen(
     val chapterCount = contentState.chapterCount
     val detectedImageBook = contentState.detectedImageBook
 
-    // 检测 EPUB 3 固定版式（pre-paginated 图文/课本/画册），保留原书底图+内嵌字体+绝对坐标排版
+    // 检测 EPUB 3 固定版式（pre-paginated 图文/课本/画册），保留原书底图+内嵌字体+绝对坐标排版；
+    // 本地文件同步快速检查（<4ms，且带缓存），确保 Frame 0 即进入固定版式层，绝不先挂载流式层再半途跳变！
     val epubArchiveSource = remember(book.id, book.sourcePath, book.sourceUri, book.bookDir, book.storageMode) {
         val localSourceExists = book.sourcePath.isNotBlank() &&
             !book.sourcePath.startsWith("content://") &&
@@ -223,18 +224,30 @@ fun ReaderScreen(
             book.sourceUri?.takeIf { it.isNotBlank() } ?: book.sourcePath
         }
     }
-    val fixedLayoutMeta by produceState<EpubFixedLayoutMetadata?>(
-        initialValue = if (book.format == BookFormat.epub) {
-            EpubStreamEngine.getCachedFixedLayoutMetadata(epubArchiveSource, book.bookDir)
-        } else {
+    val initialFixedLayoutMeta = remember(book.id, epubArchiveSource, book.bookDir) {
+        if (book.format != BookFormat.epub) {
             null
-        },
+        } else {
+            EpubStreamEngine.getCachedFixedLayoutMetadata(epubArchiveSource, book.bookDir)
+                ?: if (epubArchiveSource.isNotBlank() && !epubArchiveSource.startsWith("content://")) {
+                    EpubStreamEngine.inspectFixedLayout(epubArchiveSource, book.bookDir)
+                } else {
+                    null
+                }
+        }
+    }
+    val fixedLayoutMeta by produceState<EpubFixedLayoutMetadata?>(
+        initialValue = initialFixedLayoutMeta,
         book.id,
         epubArchiveSource,
         book.bookDir,
     ) {
         if (book.format != BookFormat.epub) {
             value = null
+            return@produceState
+        }
+        if (initialFixedLayoutMeta != null) {
+            value = initialFixedLayoutMeta
             return@produceState
         }
         value = withContext(Dispatchers.IO) {
@@ -493,7 +506,7 @@ fun ReaderScreen(
         }
         val lastReportedHeroCoverRef = remember(book.id) { arrayOfNulls<Pair<String?, Rect?>>(1) }
         SideEffect {
-            if (currentCoverCheckPage != null) {
+            if (!isFixedLayoutBook && currentCoverCheckPage != null) {
                 val pair = currentResolvedCoverTarget?.imageSrc to currentResolvedCoverTarget?.rect
                 if (lastReportedHeroCoverRef[0] != pair) {
                     lastReportedHeroCoverRef[0] = pair
@@ -501,8 +514,8 @@ fun ReaderScreen(
                 }
             }
         }
-        LaunchedEffect(currentResolvedCoverTarget, currentCoverCheckPage != null) {
-            if (currentCoverCheckPage != null) {
+        LaunchedEffect(isFixedLayoutBook, currentResolvedCoverTarget, currentCoverCheckPage != null) {
+            if (!isFixedLayoutBook && currentCoverCheckPage != null) {
                 val pair = currentResolvedCoverTarget?.imageSrc to currentResolvedCoverTarget?.rect
                 if (lastReportedHeroCoverRef[0] != pair) {
                     lastReportedHeroCoverRef[0] = pair
@@ -1084,6 +1097,8 @@ fun ReaderScreen(
                     activeReaderBackdrop = persistentReaderBackdrop,
                     immersiveReady = immersiveReady,
                     isClosing = isClosing,
+                    heroHiddenCoverSrc = heroHiddenCoverSrc,
+                    onHeroCoverTargetChanged = latestOnHeroCoverTargetChanged,
                     clockText = clockText,
                     screenWidthPx = screenWidthPx,
                     screenHeightPx = screenHeightPx,
