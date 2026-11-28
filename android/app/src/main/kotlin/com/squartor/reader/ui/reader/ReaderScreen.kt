@@ -269,6 +269,7 @@ fun ReaderScreen(
         null
     }
     val isCustomPageBook = isFixedLayoutBook || isPdfBook
+    val isMangaUiMode = detectedImageBook || isPdfBook
     val fixedLayoutState = if (activeFixedLayoutMeta != null) {
         rememberFixedLayoutReaderState(
             book = book,
@@ -364,12 +365,13 @@ fun ReaderScreen(
     val mangaLoupeState = rememberMangaLoupeState()
     LaunchedEffect(
         contentState.currentChapterIndex,
+        pdfReaderState?.currentPageIndex,
         interaction.overlayState,
         isClosing,
         style.mangaLoupeEnabled,
-        detectedImageBook,
+        isMangaUiMode,
     ) {
-        if (!detectedImageBook || !style.mangaLoupeEnabled || isClosing || interaction.overlayState != ReaderOverlayState.None) {
+        if (!isMangaUiMode || !style.mangaLoupeEnabled || isClosing || interaction.overlayState != ReaderOverlayState.None) {
             mangaLoupeState.dismiss()
         }
     }
@@ -1101,7 +1103,7 @@ fun ReaderScreen(
         ReaderVolumeKeyBridgeEffect(
             style = style,
             isClosing = isClosing,
-            isMangaRtlActive = pagination.isMangaRtlActive,
+            isMangaRtlActive = if (isPdfBook) style.mangaRtlEnabled else pagination.isMangaRtlActive,
             mangaLoupeState = mangaLoupeState,
             interaction = interaction,
             pagination = pagination,
@@ -1125,7 +1127,7 @@ fun ReaderScreen(
             com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides readerPreBlurredHolders,
             LocalKyantBackdrop provides null,
             LocalReadingStyle provides style,
-            LocalReaderMangaMode provides detectedImageBook,
+            LocalReaderMangaMode provides isMangaUiMode,
         ) {
             if (pdfReaderState != null) {
                 PdfReaderStageLayer(
@@ -1148,6 +1150,8 @@ fun ReaderScreen(
                     view = view,
                     interaction = interaction,
                     pdfState = pdfReaderState,
+                    mangaLoupeState = mangaLoupeState,
+                    readerRootCoordsHolder = readerRootCoordsHolder,
                     onFirstContentReady = onFirstContentReady,
                     onPostBackdropDraw = if (useReaderSharedPreBlur && hasActiveReaderGlassOverlay && persistentReaderBackdrop != null) {
                         val readerPageStatic = !pdfReaderState.pagerState.isScrollInProgress &&
@@ -1275,7 +1279,7 @@ fun ReaderScreen(
             }
 
             // Layer 1.9: Liquid Glass Manga Magnifier Loupe Overlay (tracks long-press drag above finger)
-            if (detectedImageBook && style.mangaLoupeEnabled) {
+            if (isMangaUiMode && style.mangaLoupeEnabled) {
                 MangaLoupeLensOverlay(
                     state = mangaLoupeState,
                     paperBackground = readerPaper.background,

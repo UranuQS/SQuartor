@@ -158,6 +158,21 @@ object BookSearchAndGalleryEngine {
         if (book.format == BookFormat.mobi) {
             return MobiStreamEngine.listMobiGalleryImages(book)
         }
+        if (book.format == BookFormat.pdf) {
+            val pageCount = book.chapters.size
+            if (pageCount <= 0) return emptyList()
+            return List(pageCount) { idx ->
+                BookImageItem(
+                    index = idx,
+                    imageSrc = PdfStreamEngine.buildThumbUri(book.id, book.sourcePath, idx),
+                    chapterIndex = idx,
+                    chapterTitle = "第 ${idx + 1} 页",
+                    altText = "",
+                    estimatedCharOffset = 0,
+                    isColorPage = idx == 0,
+                )
+            }
+        }
         if (book.format != BookFormat.epub) return emptyList()
         val key = bookCacheKey(book)
         imageCache.get(key)?.let { return it }

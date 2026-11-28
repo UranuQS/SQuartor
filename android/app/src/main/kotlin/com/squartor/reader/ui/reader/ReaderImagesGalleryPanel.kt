@@ -100,6 +100,18 @@ internal object ReaderGalleryThumbCache {
             return existing
         }
         return withContext(Dispatchers.IO) {
+            if (src.startsWith("sq-pdf-thumb://", ignoreCase = true) ||
+                src.startsWith("sq-pdf://", ignoreCase = true)
+            ) {
+                val pdfBmp = com.squartor.reader.data.PdfStreamEngine.renderThumbForUri(src, targetWidthPx = 360)
+                if (pdfBmp != null) {
+                    if (pdfBmp.width > 0 && pdfBmp.height > 0) {
+                        aspectCache.put(src, (pdfBmp.width.toFloat() / pdfBmp.height.toFloat()).coerceIn(0.45f, 1.85f))
+                    }
+                    cache.put(src, pdfBmp)
+                }
+                return@withContext pdfBmp
+            }
             val bytes = ReaderImageCache.getBytes(src) ?: when {
                 src.startsWith("sq-epub://", ignoreCase = true) -> EpubStreamEngine.readEpubImageBytes(src)
                 src.startsWith("sq-cbz://", ignoreCase = true) -> com.squartor.reader.data.CbzStreamEngine.readCbzImageBytes(src)

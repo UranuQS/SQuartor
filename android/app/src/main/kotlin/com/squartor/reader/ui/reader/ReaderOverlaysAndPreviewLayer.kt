@@ -615,13 +615,17 @@ internal fun BoxScope.ReaderChromeMountHost(
         chromeCallbacks.onSelectSearchHit = { hit, idx -> onJumpToSearchHit(hit, idx, true) }
         chromeCallbacks.onStepSearchHit = { onStepSearchHit(it) }
         chromeCallbacks.resolveChapterThumbSrc = { chIdx ->
-            val existing = contentState.chapterBlocksMap[chIdx] ?: ReaderPreloadCache.getBlocks(book.id, chIdx)
-            val blocks = existing ?: withContext(Dispatchers.IO) {
-                loadChapterBlocks(book, chIdx).also { ReaderPreloadCache.putBlocks(book.id, chIdx, it) }
-            }
-            blocks.firstNotNullOfOrNull { b ->
-                b.imageSrc?.takeIf { it.isNotBlank() }
-                    ?: if (b.kind.equals("image", ignoreCase = true)) b.text.takeIf { it.isNotBlank() } else null
+            if (pdfReaderState != null) {
+                com.squartor.reader.data.PdfStreamEngine.buildThumbUri(book.id, book.sourcePath, chIdx)
+            } else {
+                val existing = contentState.chapterBlocksMap[chIdx] ?: ReaderPreloadCache.getBlocks(book.id, chIdx)
+                val blocks = existing ?: withContext(Dispatchers.IO) {
+                    loadChapterBlocks(book, chIdx).also { ReaderPreloadCache.putBlocks(book.id, chIdx, it) }
+                }
+                blocks.firstNotNullOfOrNull { b ->
+                    b.imageSrc?.takeIf { it.isNotBlank() }
+                        ?: if (b.kind.equals("image", ignoreCase = true)) b.text.takeIf { it.isNotBlank() } else null
+                }
             }
         }
         chromeCallbacks.onOpenGalleryImage = { item, idx, bounds -> interaction.openGalleryImageViewer(item, idx, bounds) }
@@ -804,7 +808,7 @@ internal fun BoxScope.ReaderChromeMountHost(
         onStepSearchHit = stableChromeOnStepSearchHit,
         bookImages = stableBookImages,
         isLoadingBookImages = interaction.isLoadingBookImages,
-        isMangaMode = detectedImageBook,
+        isMangaMode = detectedImageBook || pdfReaderState != null,
         resolveChapterThumbSrc = stableChromeResolveChapterThumbSrc,
         onOpenGalleryImage = stableChromeOnOpenGalleryImage,
         onLocateImageInText = stableChromeOnLocateImage,

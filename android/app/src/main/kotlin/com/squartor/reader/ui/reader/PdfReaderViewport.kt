@@ -65,6 +65,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -202,6 +206,7 @@ internal fun rememberPdfReaderState(
                 sourcePath = book.sourcePath,
                 bookDir = book.bookDir,
                 sourceUri = book.sourceUri,
+                bookId = book.id,
             )
         }
         if (opened != null) {
@@ -282,6 +287,8 @@ internal fun BoxScope.PdfReaderStageLayer(
     view: View,
     interaction: ReaderInteractionState,
     pdfState: PdfReaderState,
+    mangaLoupeState: MangaLoupeState,
+    readerRootCoordsHolder: Array<LayoutCoordinates?>,
     onFirstContentReady: () -> Unit,
     onPostBackdropDraw: ((DrawScope) -> Unit)? = null,
 ) {
@@ -431,6 +438,14 @@ internal fun BoxScope.PdfReaderStageLayer(
 
     val latestTapPageTurnEnabled by rememberUpdatedState(style.tapPageTurnEnabled)
     val latestReverseTapPageTurn by rememberUpdatedState(style.reverseTapPageTurn)
+    val latestMangaRtlEnabled by rememberUpdatedState(style.mangaRtlEnabled)
+    val latestLoupeEnabled by rememberUpdatedState(style.mangaLoupeEnabled)
+    val activeEnhancePreset = remember(style.mangaEnhancePreset) {
+        MangaEnhancePreset.fromStorageKey(style.mangaEnhancePreset)
+    }
+    val pdfEnhanceEnabled = activeEnhancePreset != MangaEnhancePreset.Off
+    val pageCoordsMap = remember(book.id) { HashMap<Int, LayoutCoordinates>() }
+    val stageCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
 
     fun handleTapLocalX(localX: Float) {
         if (!immersiveReady || isClosing) return
@@ -447,7 +462,7 @@ internal fun BoxScope.PdfReaderStageLayer(
                 tapXRatio = ratio,
                 tapPageTurnEnabled = latestTapPageTurnEnabled,
                 reverseTapPageTurn = latestReverseTapPageTurn,
-                isMangaRtl = false,
+                isMangaRtl = latestMangaRtlEnabled,
             )
         ) {
             ReaderTapAction.PreviousPage -> {
@@ -477,7 +492,7 @@ internal fun BoxScope.PdfReaderStageLayer(
         overlayState = interaction.overlayState,
         isFootnoteOpen = interaction.activeFootnote != null,
         selectionLocked = false,
-        loupeActive = false,
+        loupeActive = mangaLoupeState.isActive,
     )
 
     val footerAlphaState = animateFloatAsState(
@@ -527,6 +542,7 @@ internal fun BoxScope.PdfReaderStageLayer(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { stageCoordsHolder[0] = it }
             .clipToBounds()
             .then(
                 if (activeReaderBackdrop != null) {
@@ -610,46 +626,117 @@ internal fun BoxScope.PdfReaderStageLayer(
                                 }
                             }
                         }
-                        .pointerInput(style.readingFlow.isPaged, style.tapPageTurnEnabled, style.reverseTapPageTurn, screenWidthPx) {
+                        .pointerInput(style.readingFlow.isPaged, style.tapPageTurnEnabled, style.reverseTapPageTurn, style.mangaRtlEnabled, style.mangaLoupeEnabled, screenWidthPx, renderWidthPx) {
                             val touchSlop = viewConfiguration.touchSlop
-                            val longPressTimeout = viewConfiguration.longPressTimeoutMillis
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Main)
                                 val startPos = down.position
-                                val downTime = down.uptimeMillis
                                 val pointerId = down.id
-                                var cancelled = false
+                                var liftedEarly = false
+                                var aborted = false
                                 var upPos = startPos
-                                var upTime = downTime
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Main)
-                                    if (event.changes.count { it.pressed } > 1) {
-                                        cancelled = true
-                                        break
-                                    }
-                                    val change = event.changes.firstOrNull { it.id == pointerId }
-                                    if (change == null || change.isConsumed) {
-                                        cancelled = true
-                                        break
-                                    }
-                                    if (!change.pressed) {
-                                        upPos = change.position
-                                        upTime = change.uptimeMillis
-                                        break
-                                    }
-                                    if (hypot(change.position.x - startPos.x, change.position.y - startPos.y) > touchSlop) {
-                                        cancelled = true
-                                        break
+
+                                val finishedBeforeTimeout = withTimeoutOrNull(300L) {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Main)
+                                        if (event.changes.count { it.pressed } > 1) {
+                                            aborted = true
+                                            return@withTimeoutOrNull true
+                                        }
+                                        val change = event.changes.firstOrNull { it.id == pointerId }
+                                        if (change == null || change.isConsumed) {
+                                            aborted = true
+                                            return@withTimeoutOrNull true
+                                        }
+                                        if (!change.pressed) {
+                                            liftedEarly = true
+                                            upPos = change.position
+                                            return@withTimeoutOrNull true
+                                        }
+                                        if (hypot(change.position.x - startPos.x, change.position.y - startPos.y) > touchSlop) {
+                                            aborted = true
+                                            return@withTimeoutOrNull true
+                                        }
                                     }
                                 }
-                                if (!cancelled &&
-                                    upTime - downTime <= longPressTimeout &&
-                                    hypot(upPos.x - startPos.x, upPos.y - startPos.y) <= touchSlop
-                                ) {
+
+                                if (aborted) return@awaitEachGesture
+
+                                if (finishedBeforeTimeout == true && liftedEarly) {
                                     if (wasScrollingOnDown) {
                                         wasScrollingOnDown = false
                                     } else {
                                         handleTapLocalX(upPos.x)
+                                    }
+                                    return@awaitEachGesture
+                                }
+
+                                // Long-press >= 300ms: activate Liquid Glass Magnifier Loupe on the touched PDF page
+                                val canShowLoupe = finishedBeforeTimeout == null &&
+                                    latestLoupeEnabled &&
+                                    immersiveReady &&
+                                    !isClosing &&
+                                    !wasScrollingOnDown &&
+                                    zoomScaleAnim.value <= 1.02f &&
+                                    interaction.overlayState == ReaderOverlayState.None
+                                val stageCoords = stageCoordsHolder[0]?.takeIf { it.isAttached }
+                                if (canShowLoupe && stageCoords != null) {
+                                    val touchInRoot = stageCoords.localToRoot(startPos)
+                                    val rootOrigin = readerRootCoordsHolder[0]?.takeIf { it.isAttached }?.positionInRoot()
+                                        ?: Offset.Zero
+
+                                    var targetPageIdx = -1
+                                    var targetCoords: LayoutCoordinates? = null
+                                    if (style.readingFlow.isPaged) {
+                                        val curIdx = pdfState.currentPageIndex
+                                        val curCoords = pageCoordsMap[curIdx]?.takeIf { it.isAttached }
+                                        if (curCoords != null && curCoords.boundsInRoot().contains(touchInRoot)) {
+                                            targetPageIdx = curIdx
+                                            targetCoords = curCoords
+                                        }
+                                    } else {
+                                        for ((idx, coords) in pageCoordsMap) {
+                                            if (coords.isAttached && coords.boundsInRoot().contains(touchInRoot)) {
+                                                targetPageIdx = idx
+                                                targetCoords = coords
+                                                break
+                                            }
+                                        }
+                                    }
+
+                                    val bmp = if (targetPageIdx >= 0) {
+                                        PdfPageBitmapCache.getPage(book.id, renderWidthPx, targetPageIdx)
+                                            ?: if (targetPageIdx == 0) coverFallbackThumb else null
+                                    } else {
+                                        null
+                                    }
+                                    if (bmp != null && targetCoords != null) {
+                                        val imgBoundsOverlay = targetCoords.boundsInRoot().translate(-rootOrigin.x, -rootOrigin.y)
+                                        val initialTouchOverlay = touchInRoot - rootOrigin
+                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                        mangaLoupeState.show(
+                                            bitmap = bmp,
+                                            imageBounds = imgBoundsOverlay,
+                                            touchPosition = initialTouchOverlay,
+                                        )
+                                        try {
+                                            while (true) {
+                                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                                change.consume()
+                                                if (!change.pressed || event.changes.count { it.pressed } > 1) {
+                                                    break
+                                                }
+                                                val liveStage = stageCoordsHolder[0]?.takeIf { it.isAttached }
+                                                if (liveStage != null) {
+                                                    val liveOrigin = readerRootCoordsHolder[0]?.takeIf { it.isAttached }?.positionInRoot()
+                                                        ?: rootOrigin
+                                                    mangaLoupeState.move(liveStage.localToRoot(change.position) - liveOrigin)
+                                                }
+                                            }
+                                        } finally {
+                                            mangaLoupeState.dismiss()
+                                        }
                                     }
                                 }
                             }
@@ -686,6 +773,7 @@ internal fun BoxScope.PdfReaderStageLayer(
             HorizontalPager(
                 state = pdfState.pagerState,
                 beyondViewportPageCount = 1,
+                reverseLayout = style.mangaRtlEnabled,
                 userScrollEnabled = allowsViewportScroll && !isZoomed,
                 modifier = Modifier
                     .fillMaxSize()
@@ -746,12 +834,17 @@ internal fun BoxScope.PdfReaderStageLayer(
                                 width = 0.5.dp,
                                 color = if (isPaperDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f),
                                 shape = RoundedCornerShape(3.dp),
-                            ),
+                            )
+                            .onGloballyPositioned { coords ->
+                                pageCoordsMap[pageIndex] = coords
+                            },
                     ) {
                         PdfBitmapSlot(
                             bitmap = displayBmp,
                             pageIndex = pageIndex,
                             colorFilter = pageColorFilter,
+                            enhanceEnabled = pdfEnhanceEnabled,
+                            enhanceStrength = activeEnhancePreset.strength,
                             mutedColor = readerPaper.muted,
                         )
                     }
@@ -788,12 +881,17 @@ internal fun BoxScope.PdfReaderStageLayer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(itemHeightDp)
-                            .background(pageBackingColor),
+                            .background(pageBackingColor)
+                            .onGloballyPositioned { coords ->
+                                pageCoordsMap[pageIndex] = coords
+                            },
                     ) {
                         PdfBitmapSlot(
                             bitmap = displayBmp,
                             pageIndex = pageIndex,
                             colorFilter = pageColorFilter,
+                            enhanceEnabled = pdfEnhanceEnabled,
+                            enhanceStrength = activeEnhancePreset.strength,
                             mutedColor = readerPaper.muted,
                         )
                     }
@@ -846,6 +944,8 @@ private fun PdfBitmapSlot(
     bitmap: ImageBitmap?,
     pageIndex: Int,
     colorFilter: ColorFilter?,
+    enhanceEnabled: Boolean,
+    enhanceStrength: Float,
     mutedColor: Color,
 ) {
     if (bitmap != null) {
@@ -854,7 +954,12 @@ private fun PdfBitmapSlot(
             contentDescription = "第 ${pageIndex + 1} 页",
             contentScale = ContentScale.FillBounds,
             colorFilter = colorFilter,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .mangaRealtimeEnhance(
+                    enabled = enhanceEnabled,
+                    strength = enhanceStrength,
+                ),
         )
     } else {
         var showSpinner by remember(pageIndex) { mutableStateOf(false) }

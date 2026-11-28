@@ -124,6 +124,10 @@ private fun rememberHeroReaderSessionCallbacks(
                     src.startsWith("sq-mobi://", ignoreCase = true) -> {
                         com.squartor.reader.data.MobiStreamEngine.readMobiImageBytes(src)
                     }
+                    src.startsWith("sq-pdf-thumb://", ignoreCase = true) ||
+                        src.startsWith("sq-pdf://", ignoreCase = true) -> {
+                        com.squartor.reader.data.PdfStreamEngine.renderPageJpegBytesForUri(src)
+                    }
                     else -> EpubStreamEngine.readEpubImageBytes(src)
                 }
             }

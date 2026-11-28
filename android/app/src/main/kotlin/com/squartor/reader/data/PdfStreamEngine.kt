@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
@@ -44,6 +45,19 @@ internal object PdfPageBitmapCache {
         cache.put(pageKey(bookId, renderWidthPx, pageIndex), bmp)
     }
 
+    fun findAnyWidthForPage(bookId: String, pageIndex: Int): ImageBitmap? {
+        if (bookId.isBlank() || pageIndex < 0) return null
+        val prefix = "$bookId|"
+        val suffix = "|$pageIndex"
+        val snap = cache.snapshot()
+        for ((k, v) in snap) {
+            if (k.startsWith(prefix) && k.endsWith(suffix)) {
+                return v
+            }
+        }
+        return null
+    }
+
     fun clearAll() {
         cache.evictAll()
     }
@@ -55,6 +69,7 @@ internal object PdfPageBitmapCache {
  * 全部绘制在 `Dispatchers.IO` 后台执行（0ms 阻塞主线程，翻页与滚动满帧 144Hz）。
  */
 internal class PdfRenderSession private constructor(
+    private val bookIdKey: String?,
     private val pfd: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
     val pageCount: Int,
@@ -116,7 +131,36 @@ internal class PdfRenderSession private constructor(
         }
     }
 
+    suspend fun renderThumbnailBitmap(
+        pageIndex: Int,
+        targetWidthPx: Int = 360,
+    ): ImageBitmap? {
+        if (closed || pageIndex !in 0 until pageCount) return null
+        val safeTargetW = targetWidthPx.coerceIn(180, 640)
+        return withContext(Dispatchers.IO) {
+            renderMutex.withLock {
+                if (closed || pageIndex !in 0 until pageCount) return@withLock null
+                runCatching {
+                    renderer.openPage(pageIndex).use { page ->
+                        val ratio = computeSafeAspect(page.width, page.height)
+                        aspectCache[pageIndex] = ratio
+                        val outW = safeTargetW
+                        val outH = (outW.toFloat() / ratio).roundToInt().coerceIn(140, 1280)
+                        val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(AndroidColor.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bmp.prepareToDraw()
+                        bmp.asImageBitmap()
+                    }
+                }.getOrNull()
+            }
+        }
+    }
+
     suspend fun close() {
+        if (!bookIdKey.isNullOrBlank()) {
+            activeSessions.remove(bookIdKey, this)
+        }
         renderMutex.withLock {
             if (closed) return@withLock
             closed = true
@@ -126,6 +170,11 @@ internal class PdfRenderSession private constructor(
     }
 
     companion object {
+        private val activeSessions = ConcurrentHashMap<String, PdfRenderSession>()
+
+        fun getActiveSession(bookId: String): PdfRenderSession? =
+            activeSessions[bookId]?.takeIf { !it.closed }
+
         private fun computeSafeAspect(width: Int, height: Int): Float =
             if (width > 0 && height > 0) {
                 (width.toFloat() / height.toFloat()).coerceIn(0.35f, 2.6f)
@@ -137,6 +186,7 @@ internal class PdfRenderSession private constructor(
             sourcePath: String,
             bookDir: String,
             sourceUri: String?,
+            bookId: String? = null,
         ): PdfRenderSession? {
             val pfd = PdfStreamEngine.openPdfFileDescriptor(sourcePath, bookDir, sourceUri) ?: return null
             return try {
@@ -150,7 +200,17 @@ internal class PdfRenderSession private constructor(
                 val aspect0 = runCatching {
                     renderer.openPage(0).use { page -> computeSafeAspect(page.width, page.height) }
                 }.getOrDefault(0.707f)
-                PdfRenderSession(pfd = pfd, renderer = renderer, pageCount = count, defaultAspectRatio = aspect0)
+                PdfRenderSession(
+                    bookIdKey = bookId,
+                    pfd = pfd,
+                    renderer = renderer,
+                    pageCount = count,
+                    defaultAspectRatio = aspect0,
+                ).also { session ->
+                    if (!bookId.isNullOrBlank()) {
+                        activeSessions[bookId] = session
+                    }
+                }
             } catch (_: Throwable) {
                 runCatching { pfd.close() }
                 null
@@ -173,6 +233,58 @@ object PdfStreamEngine {
     }
 
     fun getCachedDefaultAspect(sourceKey: String): Float? = defaultAspectBySource[sourceKey]
+
+    fun buildThumbUri(bookId: String, sourcePath: String, pageIndex: Int): String =
+        "sq-pdf-thumb://$bookId|$sourcePath#$pageIndex"
+
+    suspend fun renderPageJpegBytesForUri(pdfUri: String, targetWidthPx: Int = 1080): ByteArray? {
+        val img = renderThumbForUri(pdfUri, targetWidthPx = targetWidthPx) ?: return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val androidBmp = img.asAndroidBitmap()
+                val out = java.io.ByteArrayOutputStream()
+                androidBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                out.toByteArray()
+            }.getOrNull()
+        }
+    }
+
+    suspend fun renderThumbForUri(pdfUri: String, targetWidthPx: Int = 360): ImageBitmap? {
+        val raw = pdfUri.trim()
+        val hashIdx = raw.lastIndexOf('#')
+        if (hashIdx <= 0) return null
+        val pageIndex = raw.substring(hashIdx + 1).toIntOrNull() ?: return null
+        if (pageIndex < 0) return null
+        val body = when {
+            raw.startsWith("sq-pdf-thumb://", ignoreCase = true) -> raw.substring("sq-pdf-thumb://".length, hashIdx)
+            raw.startsWith("sq-pdf://", ignoreCase = true) -> raw.substring("sq-pdf://".length, hashIdx)
+            else -> return null
+        }
+        val sepIdx = body.indexOf('|')
+        val bookId = if (sepIdx > 0) body.substring(0, sepIdx) else ""
+        val sourcePath = if (sepIdx > 0) body.substring(sepIdx + 1) else body
+
+        if (bookId.isNotEmpty()) {
+            PdfPageBitmapCache.findAnyWidthForPage(bookId, pageIndex)?.let { return it }
+            PdfRenderSession.getActiveSession(bookId)?.let { active ->
+                return active.renderThumbnailBitmap(pageIndex, targetWidthPx)
+            }
+        }
+        if (sourcePath.isBlank()) return null
+        return withContext(Dispatchers.IO) {
+            val transient = PdfRenderSession.open(
+                sourcePath = sourcePath,
+                bookDir = "",
+                sourceUri = sourcePath.takeIf { AppContentResolverHolder.isContentUri(it) },
+                bookId = null,
+            ) ?: return@withContext null
+            try {
+                transient.renderThumbnailBitmap(pageIndex, targetWidthPx)
+            } finally {
+                transient.close()
+            }
+        }
+    }
 
     fun hasPdfMagic(bytes: ByteArray, length: Int = bytes.size): Boolean {
         val limit = minOf(length, bytes.size, 1024)
