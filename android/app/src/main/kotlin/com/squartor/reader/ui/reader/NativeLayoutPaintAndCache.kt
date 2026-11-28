@@ -229,6 +229,7 @@ internal object ReaderPreloadCache {
             topMarginPx,
             style.firstLineIndent,
             style.dimJapaneseText,
+            style.verticalWriting,
             style.fontPath.orEmpty(),
             contentWidthPx,
             contentHeightPx,

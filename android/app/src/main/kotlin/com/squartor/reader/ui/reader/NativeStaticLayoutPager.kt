@@ -82,6 +82,7 @@ sealed interface PageElement {
         val footnotes: List<PageFootnoteHit> = emptyList(),
         val hasLeadingIndent: Boolean = false,
         val paraBaseOffset: Int = 0,
+        val verticalData: VerticalPageSliceData? = null,
     ) : PageElement
 
     data class ImageSlice(
@@ -442,6 +443,24 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                         elements = listOf(fallbackTitle),
                         plainSnippet = cleanChapterTitle,
                     )
+                )
+            }
+
+            if (style.verticalWriting) {
+                return VerticalTextLayoutEngine.paginateVerticalChapter(
+                    chapterIndex = chapterIndex,
+                    cleanChapterTitle = cleanChapterTitle,
+                    expandedBlocks = expandedBlocks,
+                    style = style,
+                    density = density,
+                    safeWidth = safeWidth,
+                    safeHeight = safeHeight,
+                    textColorArgb = textColorArgb,
+                    isPaperDark = isPaperDark,
+                    bodyPaint = bodyPaint,
+                    titlePaint = titlePaint,
+                    boldBodyTypeface = boldBodyTypeface,
+                    imageAspectRatios = imageAspectRatios,
                 )
             }
 

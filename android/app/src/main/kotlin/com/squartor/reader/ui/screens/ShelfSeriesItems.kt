@@ -391,7 +391,30 @@ internal fun SeriesVolumeGridTile(
                 }
             }
             if (book.progress > 0.0) {
-                val progressFraction = book.progress.toFloat().coerceIn(0.06f, 1f)
+                val targetProgressFraction = book.progress.toFloat().coerceIn(0.06f, 1f)
+                val animatedProgressFraction by animateFloatAsState(
+                    targetValue = targetProgressFraction,
+                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                    label = "seriesTileProgressFrac",
+                )
+                val barRevealAlpha = remember(book.id) {
+                    Animatable(if (coverAlpha >= 0.5f) 1f else 0f)
+                }
+                var wasHiddenForHero by remember(book.id) { mutableStateOf(coverAlpha < 0.5f) }
+                LaunchedEffect(coverAlpha >= 0.5f) {
+                    if (coverAlpha < 0.5f) {
+                        wasHiddenForHero = true
+                        barRevealAlpha.snapTo(0f)
+                    } else if (wasHiddenForHero) {
+                        wasHiddenForHero = false
+                        barRevealAlpha.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        )
+                    } else {
+                        barRevealAlpha.snapTo(1f)
+                    }
+                }
                 val primaryColor = palette.primary
                 Box(
                     modifier = Modifier
@@ -399,12 +422,12 @@ internal fun SeriesVolumeGridTile(
                         .fillMaxWidth()
                         .height(3.dp)
                         .drawBehind {
-                            val a = (coverAlpha * currentChromeAlphaProvider()).coerceIn(0f, 1f)
+                            val a = (coverAlpha * barRevealAlpha.value * currentChromeAlphaProvider()).coerceIn(0f, 1f)
                             if (a > 0.002f) {
                                 drawRect(color = Color.Black.copy(alpha = 0.34f * a))
                                 drawRect(
                                     color = primaryColor.copy(alpha = a),
-                                    size = Size(size.width * progressFraction, size.height),
+                                    size = Size(size.width * animatedProgressFraction, size.height),
                                 )
                             }
                         },

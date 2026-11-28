@@ -202,6 +202,7 @@ data class BookReadingOverride(
     val verticalMargin: Float,
     val firstLineIndent: Boolean,
     val dimJapaneseText: Boolean,
+    val verticalWriting: Boolean = false,
     val fontName: String,
     val fontPath: String?,
     val readingFlow: ReadingFlowMode,
@@ -220,6 +221,7 @@ data class BookReadingOverride(
         if (abs(verticalMargin - global.verticalMargin) > 0.01f) count++
         if (firstLineIndent != global.firstLineIndent) count++
         if (dimJapaneseText != global.dimJapaneseText) count++
+        if (verticalWriting != global.verticalWriting) count++
         val normFontName = fontName.trim()
         val globalFontName = global.fontName?.trim().orEmpty()
         val normFontPath = fontPath?.takeIf { it.isNotBlank() }
@@ -241,6 +243,7 @@ data class BookReadingOverride(
         put("verticalMargin", verticalMargin.toDouble())
         put("firstLineIndent", firstLineIndent)
         put("dimJapaneseText", dimJapaneseText)
+        put("verticalWriting", verticalWriting)
         put("fontName", fontName)
         put("fontPath", fontPath ?: JSONObject.NULL)
         put("readingFlow", readingFlow.name)
@@ -266,6 +269,7 @@ data class BookReadingOverride(
                 verticalMargin = json.optDouble("verticalMargin", 48.0).toFloat().coerceIn(4f, 96f),
                 firstLineIndent = json.optBoolean("firstLineIndent", true),
                 dimJapaneseText = json.optBoolean("dimJapaneseText", false),
+                verticalWriting = json.optBoolean("verticalWriting", false),
                 fontName = rawFontName,
                 fontPath = rawFontPath,
                 readingFlow = ReadingFlowMode.fromName(json.optString("readingFlow")),
@@ -617,6 +621,7 @@ data class ReadingStyle(
     val shelfBrowseMode: String = "PagedFlip",
     val firstLineIndent: Boolean = true,
     val dimJapaneseText: Boolean = false,
+    val verticalWriting: Boolean = false,
     val pageTurnAnimation: Boolean = false,
     val fontWeightValue: Int = 400,
     val fontName: String? = null,
@@ -680,6 +685,7 @@ data class ReadingStyle(
             verticalMargin = override.verticalMargin,
             firstLineIndent = override.firstLineIndent,
             dimJapaneseText = override.dimJapaneseText,
+            verticalWriting = override.verticalWriting,
             fontName = override.fontName.takeIf { it.isNotBlank() },
             fontPath = override.fontPath?.takeIf { it.isNotBlank() },
             readingFlow = override.readingFlow,
@@ -700,6 +706,7 @@ data class ReadingStyle(
         verticalMargin = verticalMargin,
         firstLineIndent = firstLineIndent,
         dimJapaneseText = dimJapaneseText,
+        verticalWriting = verticalWriting,
         fontName = fontName.orEmpty(),
         fontPath = fontPath?.takeIf { it.isNotBlank() },
         readingFlow = readingFlow,
@@ -779,6 +786,7 @@ data class ReadingStyle(
         put("shelfBrowseMode", shelfBrowseMode)
         put("firstLineIndent", firstLineIndent)
         put("dimJapaneseText", dimJapaneseText)
+        put("verticalWriting", verticalWriting)
         put("pageTurnAnimation", pageTurnAnimation)
         put("fontWeightValue", fontWeightValue)
         put("fontName", fontName ?: JSONObject.NULL)
@@ -874,6 +882,7 @@ data class ReadingStyle(
                 shelfBrowseMode = obj.optString("shelfBrowseMode").ifBlank { "PagedFlip" },
                 firstLineIndent = obj.optBoolean("firstLineIndent", true),
                 dimJapaneseText = obj.optBoolean("dimJapaneseText", false),
+                verticalWriting = obj.optBoolean("verticalWriting", false),
                 pageTurnAnimation = obj.optBoolean("pageTurnAnimation", false),
                 fontWeightValue = obj.optInt("fontWeightValue", 400).coerceIn(100, 900),
                 fontName = obj.optString("fontName").takeIf { it.isNotEmpty() && !obj.isNull("fontName") },

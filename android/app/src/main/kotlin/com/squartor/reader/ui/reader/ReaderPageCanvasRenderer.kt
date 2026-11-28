@@ -1163,21 +1163,35 @@ internal fun StaticLayoutPageCanvas(
                 val dotX = (horizontalMarginPx + contentWidthPx + 8.dp.toPx())
                     .coerceAtMost(size.width - 5.dp.toPx())
 
-                // 1. Character note subtle dotted underlines across the full book
+                val isVerticalWriting = style.verticalWriting
+
+                // 1. Character note subtle dotted underlines (right side bōsen in vertical mode)
                 if (resolvedCharacterNotes.isNotEmpty()) {
                     val charAlpha = if (isPaperDark) 0.58f else 0.48f
                     for (resolved in resolvedCharacterNotes) {
                         val c = resolved.color.copy(alpha = charAlpha)
                         for (r in resolved.rects) {
-                            val y = r.bottom + charNoteDropPx
-                            drawLine(
-                                color = c,
-                                start = Offset(r.left, y),
-                                end = Offset(r.right, y),
-                                strokeWidth = charNoteStrokePx,
-                                cap = StrokeCap.Round,
-                                pathEffect = charNoteDashEffect,
-                            )
+                            if (isVerticalWriting) {
+                                val x = r.right + charNoteDropPx
+                                drawLine(
+                                    color = c,
+                                    start = Offset(x, r.top),
+                                    end = Offset(x, r.bottom),
+                                    strokeWidth = charNoteStrokePx,
+                                    cap = StrokeCap.Round,
+                                    pathEffect = charNoteDashEffect,
+                                )
+                            } else {
+                                val y = r.bottom + charNoteDropPx
+                                drawLine(
+                                    color = c,
+                                    start = Offset(r.left, y),
+                                    end = Offset(r.right, y),
+                                    strokeWidth = charNoteStrokePx,
+                                    cap = StrokeCap.Round,
+                                    pathEffect = charNoteDashEffect,
+                                )
+                            }
                         }
                     }
                 }
@@ -1189,39 +1203,73 @@ internal fun StaticLayoutPageCanvas(
                     when (resolved.annotation.style) {
                         AnnotationStyle.underline -> {
                             for (r in resolved.rects) {
-                                val y = r.bottom + underlineDropPx
-                                drawLine(
-                                    color = c,
-                                    start = Offset(r.left, y),
-                                    end = Offset(r.right, y),
-                                    strokeWidth = underlineStrokePx,
-                                    cap = StrokeCap.Round,
-                                )
+                                if (isVerticalWriting) {
+                                    val x = r.right + underlineDropPx
+                                    drawLine(
+                                        color = c,
+                                        start = Offset(x, r.top),
+                                        end = Offset(x, r.bottom),
+                                        strokeWidth = underlineStrokePx,
+                                        cap = StrokeCap.Round,
+                                    )
+                                } else {
+                                    val y = r.bottom + underlineDropPx
+                                    drawLine(
+                                        color = c,
+                                        start = Offset(r.left, y),
+                                        end = Offset(r.right, y),
+                                        strokeWidth = underlineStrokePx,
+                                        cap = StrokeCap.Round,
+                                    )
+                                }
                             }
                         }
                         AnnotationStyle.wavy -> {
                             val twoPiOverLambda = (2.0 * PI / wavyWaveLenPx.toDouble()).toFloat()
                             for (r in resolved.rects) {
-                                if (r.width <= 2f) continue
-                                val baseY = r.bottom + wavyDropPx
-                                wavyStrokePath.rewind()
-                                var x = r.left
-                                wavyStrokePath.moveTo(x, baseY)
-                                while (x < r.right) {
-                                    x = min(x + wavyStepPx, r.right)
-                                    val phase = (x - r.left) * twoPiOverLambda
-                                    val y = baseY + sin(phase.toDouble()).toFloat() * wavyAmpPx
-                                    wavyStrokePath.lineTo(x, y)
+                                if (isVerticalWriting) {
+                                    if (r.height <= 2f) continue
+                                    val baseX = r.right + wavyDropPx
+                                    wavyStrokePath.rewind()
+                                    var y = r.top
+                                    wavyStrokePath.moveTo(baseX, y)
+                                    while (y < r.bottom) {
+                                        y = min(y + wavyStepPx, r.bottom)
+                                        val phase = (y - r.top) * twoPiOverLambda
+                                        val x = baseX + sin(phase.toDouble()).toFloat() * wavyAmpPx
+                                        wavyStrokePath.lineTo(x, y)
+                                    }
+                                    drawPath(
+                                        path = wavyStrokePath,
+                                        color = c,
+                                        style = Stroke(
+                                            width = wavyStrokePx,
+                                            cap = StrokeCap.Round,
+                                            join = StrokeJoin.Round,
+                                        ),
+                                    )
+                                } else {
+                                    if (r.width <= 2f) continue
+                                    val baseY = r.bottom + wavyDropPx
+                                    wavyStrokePath.rewind()
+                                    var x = r.left
+                                    wavyStrokePath.moveTo(x, baseY)
+                                    while (x < r.right) {
+                                        x = min(x + wavyStepPx, r.right)
+                                        val phase = (x - r.left) * twoPiOverLambda
+                                        val y = baseY + sin(phase.toDouble()).toFloat() * wavyAmpPx
+                                        wavyStrokePath.lineTo(x, y)
+                                    }
+                                    drawPath(
+                                        path = wavyStrokePath,
+                                        color = c,
+                                        style = Stroke(
+                                            width = wavyStrokePx,
+                                            cap = StrokeCap.Round,
+                                            join = StrokeJoin.Round,
+                                        ),
+                                    )
                                 }
-                                drawPath(
-                                    path = wavyStrokePath,
-                                    color = c,
-                                    style = Stroke(
-                                        width = wavyStrokePx,
-                                        cap = StrokeCap.Round,
-                                        join = StrokeJoin.Round,
-                                    ),
-                                )
                             }
                         }
                         AnnotationStyle.highlight -> Unit

@@ -1146,6 +1146,7 @@ internal fun ReaderMorphingSheetHost(
                                 activeTint = originIconColor,
                                 chapterTitleInk = previewInk,
                                 isLight = previewIsLight,
+                                isRtlProgress = style.verticalWriting || (LocalReaderMangaMode.current && style.mangaRtlEnabled),
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }

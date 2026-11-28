@@ -249,7 +249,7 @@ internal fun ReaderSettingsLayoutTab(
             },
         )
 
-        // 1.6 Side-by-side borderless toggles: 首行缩进 + 淡化假名
+        // 1.6 Side-by-side borderless toggles: 首行缩进 + 淡化假名 + 文字竖排
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -275,6 +275,17 @@ internal fun ReaderSettingsLayoutTab(
                 enabled = isInteractive,
                 onCheckedChange = { checked ->
                     updateOverridableStyle { it.copy(dimJapaneseText = checked) }
+                },
+                modifier = Modifier.weight(1f),
+            )
+            ReaderMiniToggleChip(
+                title = "文字竖排",
+                checked = effectiveStyle.verticalWriting,
+                palette = palette,
+                glass = glass,
+                enabled = isInteractive,
+                onCheckedChange = { checked ->
+                    updateOverridableStyle { it.copy(verticalWriting = checked) }
                 },
                 modifier = Modifier.weight(1f),
             )

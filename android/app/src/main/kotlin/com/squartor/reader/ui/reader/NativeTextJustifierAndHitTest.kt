@@ -71,6 +71,18 @@ internal object NativeTextJustifierAndHitTest {
         hiddenFootnoteCenterY: Float = Float.NaN,
     ) {
         if (slice.text.isEmpty() || contentWidthPx <= 0) return
+        val vData = slice.verticalData
+        if (vData != null) {
+            VerticalTextLayoutEngine.drawVerticalSlice(
+                canvas = canvas,
+                data = vData,
+                xOffset = xOffset,
+                yShift = yShift + slice.yOffset,
+                bodyPaint = bodyPaint,
+                titlePaint = titlePaint,
+            )
+            return
+        }
         val paint = if (slice.isTitle) titlePaint else bodyPaint
         val insetPx = if (slice.isQuote) slice.quoteInsetPx else 0f
         val effectiveWidth = (contentWidthPx - insetPx.roundToInt()).coerceAtLeast(64)
@@ -449,6 +461,17 @@ internal object NativeTextJustifierAndHitTest {
             }
         }
         val slice = bestSlice ?: return null
+        val vData = slice.verticalData
+        if (vData != null) {
+            return VerticalTextLayoutEngine.hitTestVerticalSlice(
+                sliceIndex = bestSliceIdx,
+                data = vData,
+                touchX = touchX,
+                touchY = touchY,
+                horizontalMarginPx = horizontalMarginPx,
+                topMarginPx = topMarginPx + slice.yOffset,
+            )
+        }
         val sliceTop = topMarginPx + slice.yOffset
         val textX = horizontalMarginPx + (if (slice.isQuote) slice.quoteInsetPx else 0f)
         val relX = touchX - textX
@@ -767,6 +790,19 @@ internal object NativeTextJustifierAndHitTest {
             if (segEnd <= segStart) continue
 
             val sliceTop = topMarginPx + el.yOffset
+            val vData = el.verticalData
+            if (vData != null) {
+                out.addAll(
+                    VerticalTextLayoutEngine.resolveVerticalRangeRects(
+                        data = vData,
+                        startOffset = segStart,
+                        endOffset = segEnd,
+                        horizontalMarginPx = horizontalMarginPx,
+                        topMarginPx = sliceTop,
+                    ),
+                )
+                continue
+            }
             val textX = horizontalMarginPx + (if (el.isQuote) el.quoteInsetPx else 0f)
             val master = el.masterLayout
             val paint = resolveSlicePaint(el, bodyPaint, titlePaint)

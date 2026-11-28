@@ -1128,6 +1128,7 @@ private fun ReaderAppleMusicBookCapsule(
                     intensity = 0.80f,
                 ),
         ) {
+            val isRtlProgress = style.verticalWriting || (LocalReaderMangaMode.current && style.mangaRtlEnabled)
             ReaderBookCapsuleInterior(
                 book = book,
                 bookTitle = bookTitle,
@@ -1139,6 +1140,7 @@ private fun ReaderAppleMusicBookCapsule(
                 chapterTitleInk = chapterTitleInk,
                 isLight = isLight,
                 isMarqueeActive = dockInteractive && !hideCapsuleGlass,
+                isRtlProgress = isRtlProgress,
             )
         }
     }
@@ -1156,6 +1158,7 @@ internal fun ReaderBookCapsuleInterior(
     chapterTitleInk: Color,
     isLight: Boolean,
     isMarqueeActive: Boolean = true,
+    isRtlProgress: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val fillStartColor = activeTint.copy(alpha = if (isLight) 0.13f else 0.22f)
@@ -1172,7 +1175,7 @@ internal fun ReaderBookCapsuleInterior(
                     onDrawBehind {}
                 } else if (safeProg >= 0.992f) {
                     val fullBrush = Brush.horizontalGradient(
-                        colors = listOf(fillStartColor, fillEndColor),
+                        colors = if (isRtlProgress) listOf(fillEndColor, fillStartColor) else listOf(fillStartColor, fillEndColor),
                         startX = 0f,
                         endX = size.width.coerceAtLeast(1f),
                     )
@@ -1181,6 +1184,29 @@ internal fun ReaderBookCapsuleInterior(
                             brush = fullBrush,
                             topLeft = Offset.Zero,
                             size = size,
+                        )
+                    }
+                } else if (isRtlProgress) {
+                    val featherPx = minOf(22.dp.toPx(), size.width * 0.16f).coerceAtLeast(1f)
+                    val featherSpan = (fillW + featherPx * 0.45f).coerceAtMost(size.width).coerceAtLeast(1f)
+                    val rectLeft = (size.width - featherSpan).coerceAtLeast(0f)
+                    val solidSpan = (fillW - featherPx * 0.55f).coerceAtLeast(0f)
+                    val solidStop = (1f - solidSpan / featherSpan).coerceIn(0.03f, 1f)
+                    val midStop = (1f - fillW / featherSpan).coerceIn(0.01f, (solidStop - 0.005f).coerceAtLeast(0.01f))
+                    val partialBrush = Brush.horizontalGradient(
+                        0f to Color.Transparent,
+                        midStop to fillEndColor.copy(alpha = fillEndColor.alpha * 0.32f),
+                        solidStop to fillEndColor,
+                        1f to fillStartColor,
+                        startX = rectLeft,
+                        endX = size.width,
+                    )
+                    val rectSize = Size(featherSpan, size.height)
+                    onDrawBehind {
+                        drawRect(
+                            brush = partialBrush,
+                            topLeft = Offset(rectLeft, 0f),
+                            size = rectSize,
                         )
                     }
                 } else {

@@ -848,6 +848,7 @@ internal fun rememberReaderPaginationPipeline(
         topMarginPx,
         style.firstLineIndent,
         style.dimJapaneseText,
+        style.verticalWriting,
         style.fontPath,
         contentWidthPx,
         contentHeightPx,
@@ -1330,7 +1331,8 @@ internal fun rememberReaderPaginationPipeline(
     val canUseDirectMangaStream = detectedImageBook &&
         chapterCount >= 8 &&
         chapterPagesMap.values.none { it.size > 1 }
-    val isMangaRtlActive = detectedImageBook && style.mangaRtlEnabled
+    val isVerticalTextActive = !detectedImageBook && style.verticalWriting
+    val isMangaRtlActive = (detectedImageBook && style.mangaRtlEnabled) || isVerticalTextActive
     val isLandscapeScreen = screenWidthPx > screenHeightPx
     val isMangaLandscapeDualPageActive = canUseDirectMangaStream &&
         style.mangaDoublePageLandscape &&
@@ -2236,7 +2238,7 @@ internal fun rememberReaderPaginationPipeline(
             curlController.animateTurn(forward = false, tapYRatio = tapYRatio)
             return
         }
-        if (style.readingFlow.isPaged) {
+        if (style.readingFlow.isPaged || isVerticalTextActive) {
             val baseSlot = if (programmaticTurnCountState.intValue > 0 && activeTurnTargetSlot >= 0) {
                 activeTurnTargetSlot
             } else {
@@ -2291,7 +2293,7 @@ internal fun rememberReaderPaginationPipeline(
             curlController.animateTurn(forward = true, tapYRatio = tapYRatio)
             return
         }
-        if (style.readingFlow.isPaged) {
+        if (style.readingFlow.isPaged || isVerticalTextActive) {
             val totalWindowSlots = pagerWindowState.slots.size
             val baseSlot = if (programmaticTurnCountState.intValue > 0 && activeTurnTargetSlot >= 0) {
                 activeTurnTargetSlot

@@ -444,7 +444,8 @@ internal fun ReaderPageViewport(
                             },
                         ),
                 ) {
-                if (style.readingFlow.isPaged) {
+                val isPagedViewport = style.readingFlow.isPaged || (!isMangaMode && style.verticalWriting)
+                if (isPagedViewport) {
                 val useCurlStage = style.readingFlow == ReadingFlowMode.curl &&
                     !isMangaRtl &&
                     mangaSpreadSlots.isEmpty()
