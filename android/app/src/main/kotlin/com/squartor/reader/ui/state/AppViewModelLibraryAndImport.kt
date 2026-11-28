@@ -1,0 +1,1134 @@
+package com.squartor.reader.ui.state
+
+import android.net.Uri
+import androidx.lifecycle.viewModelScope
+import com.squartor.reader.data.AppContentResolverHolder
+import com.squartor.reader.data.BookRepository
+import com.squartor.reader.model.BookBookmark
+import com.squartor.reader.model.BookEntry
+import com.squartor.reader.model.BookExtendedMeta
+import com.squartor.reader.model.BookStorageMode
+import com.squartor.reader.model.DEFAULT_SHELF_NAME
+import com.squartor.reader.model.StorageStats
+import com.squartor.reader.ui.screens.cleanFolderSeriesName
+import com.squartor.reader.ui.screens.normalizeSeriesBaseTitle
+import com.squartor.reader.ui.screens.normalizeSeriesKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.io.File
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.exp
+
+internal fun AppViewModel.runStartupBookRepairAndMigrationV2Impl(
+    initialBooks: List<BookEntry>,
+    loadSucceeded: Boolean,
+    booksPrefValid: Boolean,
+) {
+    AppViewModel._managedCopyStatsFlow.value = runCatching {
+        repository.countManagedCopiesOnDisk(initialBooks)
+    }.getOrDefault(0 to 0L)
+    val initialBooksById = initialBooks.associateBy { it.id }
+    var workingBooks = initialBooks
+    var repairChanged = false
+    if (booksPrefValid && workingBooks.isNotEmpty()) {
+        val repaired = runCatching {
+            repository.repairBookPathsIfNeeded(workingBooks, persistIfChanged = false)
+        }.getOrNull()
+        if (repaired != null && repaired != workingBooks) {
+            workingBooks = repaired
+            repairChanged = true
+        }
+    }
+    if (loadSucceeded && booksPrefValid) {
+        runCatching { repository.cleanupTransientPickerCaches(maxAgeMillis = 10 * 60 * 1000L) }
+        val migration = runCatching {
+            repository.runStorageMigrationV2IfNeeded(workingBooks, commitInPlace = false)
+        }.getOrNull()
+        val sourceForMerge = migration?.updatedBooks ?: workingBooks
+        val needsBookMerge = repairChanged || (migration?.booksChanged == true)
+        if (needsBookMerge) {
+            val sourceById = sourceForMerge.associateBy { it.id }
+            val verifiedOldCovers = mutableListOf<File>()
+            val mergedBooks = synchronized(patchLock) {
+                val patchedCurrent = consumePendingPatchesLocked(_books.value)
+                patchedCurrent.map { current ->
+                    val updated = sourceById[current.id] ?: return@map current
+                    val initialCover = initialBooksById[current.id]?.coverPath
+                    val userChangedCoverDuringStartup = current.coverPath != initialCover
+                    val nextCoverPath = if (userChangedCoverDuringStartup) {
+                        current.coverPath
+                    } else {
+                        updated.coverPath
+                    }
+                    if (!userChangedCoverDuringStartup &&
+                        migration != null &&
+                        !initialCover.isNullOrBlank() &&
+                        nextCoverPath != initialCover
+                    ) {
+                        val oldFile = File(initialCover)
+                        if (oldFile in migration.oldCoversToDelete) {
+                            verifiedOldCovers.add(oldFile)
+                        }
+                    }
+                    current.copy(
+                        sourcePath = if (current.sourcePath.isBlank() || !File(current.sourcePath).exists()) {
+                            updated.sourcePath
+                        } else {
+                            current.sourcePath
+                        },
+                        storageMode = if (current.sourcePath.isBlank() || !File(current.sourcePath).exists()) {
+                            updated.storageMode
+                        } else {
+                            current.storageMode
+                        },
+                        coverPath = nextCoverPath,
+                        fileSizeBytes = if (current.fileSizeBytes > 0L) current.fileSizeBytes else updated.fileSizeBytes,
+                    )
+                }.also { _books.value = it }
+            }
+            booksSaveJob?.cancel()
+            pendingBooksToSave = null
+            val saved = repository.saveBooksSync(mergedBooks)
+            if (saved && migration != null) {
+                repository.finalizeStorageMigrationV2(verifiedOldCovers)
+            }
+        } else if (migration != null) {
+            repository.finalizeStorageMigrationV2(emptyList())
+        }
+    }
+    val storage = runCatching { repository.calculateStorageStats(_books.value) }.getOrNull()
+    if (storage != null) {
+        _storageStats.value = storage
+    }
+}
+
+internal fun AppViewModel.updateBookRatingAndFavoriteImpl(
+    bookId: String,
+    rating: Float?,
+    isFavorite: Boolean?,
+) {
+    if (bookId.isBlank()) return
+    if (rating == null && isFavorite == null) return
+    val nextBooks = synchronized(patchLock) {
+        val currentBooks = consumePendingPatchesLocked(_books.value)
+        val index = currentBooks.indexOfFirst { it.id == bookId }
+        if (index < 0) return
+        val stored = currentBooks[index]
+        val nextRating = rating?.coerceIn(0f, 5f) ?: stored.rating
+        val nextFavorite = isFavorite ?: stored.isFavorite
+        if (nextRating == stored.rating && nextFavorite == stored.isFavorite) return
+        val updatedBook = stored.copy(rating = nextRating, isFavorite = nextFavorite)
+        currentBooks.toMutableList().apply { this[index] = updatedBook }.also { _books.value = it }
+    }
+    persistBooksAsync(nextBooks)
+}
+
+internal fun AppViewModel.cacheBookExtendedMetaImpl(bookId: String, meta: BookExtendedMeta) {
+    if (bookId.isBlank()) return
+    val nextBooks = synchronized(patchLock) {
+        val currentBooks = consumePendingPatchesLocked(_books.value)
+        val index = currentBooks.indexOfFirst { it.id == bookId }
+        if (index < 0) return
+        val stored = currentBooks[index]
+        val nextSynopsis = meta.synopsis ?: stored.synopsis
+        val nextPublisher = meta.publisher ?: stored.publisher
+        val nextPublishDate = meta.publishDate ?: stored.publishDate
+        val nextLanguage = meta.language ?: stored.language
+        val nextTags = if (meta.tags.isNotEmpty()) meta.tags else stored.tags
+        val nextWordCount = if (meta.totalCharCount > 0) meta.totalCharCount else stored.wordCount
+        val nextPureCount = if (meta.pureTextCharCount > 0) meta.pureTextCharCount else stored.pureTextCharCount
+        if (nextSynopsis == stored.synopsis &&
+            nextPublisher == stored.publisher &&
+            nextPublishDate == stored.publishDate &&
+            nextLanguage == stored.language &&
+            nextTags == stored.tags &&
+            nextWordCount == stored.wordCount &&
+            nextPureCount == stored.pureTextCharCount
+        ) {
+            return
+        }
+        val updatedBook = stored.copy(
+            synopsis = nextSynopsis,
+            publisher = nextPublisher,
+            publishDate = nextPublishDate,
+            language = nextLanguage,
+            tags = nextTags,
+            wordCount = nextWordCount,
+            pureTextCharCount = nextPureCount,
+        )
+        currentBooks.toMutableList().apply { this[index] = updatedBook }.also { _books.value = it }
+    }
+    persistBooksDebounced(nextBooks)
+}
+
+internal fun AppViewModel.importFolderImpl(directory: File) {
+    if (!directory.exists() || !directory.isDirectory) return
+    val collected = directory.walkTopDown().maxDepth(6)
+        .filter { file ->
+            val lower = file.name.lowercase()
+            file.isFile && file.length() > 0L && (lower.endsWith(".epub") || lower.endsWith(".txt"))
+        }
+        .map { it.absolutePath }
+        .toList()
+    importFiles(collected, sourceFolderName = directory.name)
+}
+
+internal fun AppViewModel.notifyPreparingImportImpl(detail: String) {
+    importClearJob?.cancel()
+    importSessionSeq.incrementAndGet()
+    _importJustCompleted.value = false
+    _importInProgress.value = true
+    _importProgress.value = 0.04f
+    _importActivity.value = ImportActivity(
+        title = "正在导入",
+        detail = detail,
+        active = true,
+        failed = false,
+        current = 0,
+        total = 0,
+        smoothProgress = 0.04f,
+    )
+}
+
+internal fun AppViewModel.cancelPreparingImportImpl() {
+    if (importJob?.isActive == true) return
+    importClearJob?.cancel()
+    _importInProgress.value = false
+    _importJustCompleted.value = false
+    _importProgress.value = 0f
+    _importActivity.value = null
+}
+
+internal fun AppViewModel.importFilesImpl(
+    paths: List<String>,
+    sourceFolderName: String?,
+    sourceUrisByPath: Map<String, String>,
+    displayNamesByPath: Map<String, String>,
+    forceManagedCopyPaths: Set<String>,
+) {
+    val validSources = mutableListOf<String>()
+    val rejectedLocalFiles = mutableListOf<File>()
+    for (rawPath in paths) {
+        val trimmed = rawPath.trim()
+        if (trimmed.isEmpty()) continue
+        if (AppContentResolverHolder.isContentUri(trimmed)) {
+            validSources.add(trimmed)
+        } else {
+            val file = File(trimmed)
+            val lower = file.name.lowercase()
+            if (file.exists() && file.isFile && (lower.endsWith(".epub") || lower.endsWith(".txt"))) {
+                validSources.add(file.absolutePath)
+            } else {
+                rejectedLocalFiles.add(file)
+            }
+        }
+    }
+    if (validSources.isEmpty()) {
+        for (f in rejectedLocalFiles) {
+            if (repository.isTransientPickerCacheFile(f)) {
+                runCatching {
+                    f.delete()
+                    f.parentFile?.takeIf { it.isDirectory && it.listFiles()?.isEmpty() == true }?.delete()
+                }
+            }
+        }
+        cancelPreparingImport()
+        if (paths.isNotEmpty()) {
+            _errorMessage.value = "未找到可导入的 EPUB 或 TXT 书籍文件"
+        }
+        return
+    }
+
+    val preferredStorageMode = _style.value.defaultBookStorageMode
+    val previousImportJob = importJob
+    importClearJob?.cancel()
+    val sessionToken = importSessionSeq.incrementAndGet()
+    val total = validSources.size
+    val firstDisplayName = displayNamesByPath[validSources.first()]
+        ?: if (AppContentResolverHolder.isContentUri(validSources.first())) {
+            Uri.parse(validSources.first()).lastPathSegment ?: "所选书籍"
+        } else {
+            File(validSources.first()).name
+        }
+    _importJustCompleted.value = false
+    _importInProgress.value = true
+    _importProgress.value = 0.05f
+    _importActivity.value = ImportActivity(
+        title = "正在导入 (0/$total)",
+        detail = firstDisplayName,
+        active = true,
+        failed = false,
+        current = 0,
+        total = total,
+        smoothProgress = 0.05f,
+    )
+
+    importJob = viewModelScope.launch(Dispatchers.IO) {
+        previousImportJob?.join()
+        if (importSessionSeq.get() != sessionToken) return@launch
+        val importedCount = AtomicInteger(0)
+        val completedFiles = AtomicInteger(0)
+        val batchExpectedMs = (420.0 + total * 240.0).coerceIn(480.0, 4200.0)
+        val batchStartNs = System.nanoTime()
+        val progressTickerJob = launch(Dispatchers.Default) {
+            while (isActive && importSessionSeq.get() == sessionToken) {
+                delay(45L)
+                val done = completedFiles.get()
+                val floor = 0.06f + (done.toFloat() / total.toFloat()) * 0.86f
+                val nextCap = (0.06f + ((done + 1).coerceAtMost(total).toFloat() / total.toFloat()) * 0.86f)
+                    .coerceAtMost(0.94f)
+                val elapsedMs = (System.nanoTime() - batchStartNs) / 1_000_000.0
+                val curve = (1.0 - exp(-elapsedMs / batchExpectedMs)).toFloat().coerceIn(0f, 0.96f)
+                val smoothTarget = (floor + (nextCap - floor) * curve).coerceIn(0.06f, 0.94f)
+                if (smoothTarget > _importProgress.value) {
+                    _importProgress.value = smoothTarget
+                    _importActivity.value = _importActivity.value?.copy(smoothProgress = smoothTarget)
+                }
+            }
+        }
+        try {
+            val gate = Semaphore(3)
+            val parsedBooks = Collections.synchronizedList(mutableListOf<BookEntry>())
+            coroutineScope {
+                validSources.map { source ->
+                    async(Dispatchers.IO) {
+                        gate.withPermit {
+                            val isContentUri = AppContentResolverHolder.isContentUri(source)
+                            val localFile = if (isContentUri) null else File(source)
+                            val effectiveMode = if (source in forceManagedCopyPaths) {
+                                BookStorageMode.MANAGED_COPY
+                            } else {
+                                preferredStorageMode
+                            }
+                            val displayName = displayNamesByPath[source]
+                                ?: localFile?.name
+                                ?: Uri.parse(source).lastPathSegment
+                                ?: "书籍"
+                            val importedBook = try {
+                                repository.importBookSource(
+                                    sourcePathOrUri = source,
+                                    storageMode = effectiveMode,
+                                    sourceUri = sourceUrisByPath[source] ?: if (isContentUri) source else null,
+                                    displayName = displayName,
+                                )
+                            } finally {
+                                if (localFile != null && repository.isTransientPickerCacheFile(localFile)) {
+                                    try {
+                                        localFile.delete()
+                                        localFile.parentFile?.takeIf {
+                                            it.isDirectory && it.listFiles()?.isEmpty() == true
+                                        }?.delete()
+                                    } catch (_: Throwable) {
+                                    }
+                                }
+                            }
+                            if (importedBook != null) {
+                                parsedBooks.add(importedBook)
+                            }
+                            val done = completedFiles.incrementAndGet()
+                            val progress = (0.08f + (done.toFloat() / total.toFloat()) * 0.88f).coerceIn(0.08f, 0.96f)
+                            if (progress > _importProgress.value) {
+                                _importProgress.value = progress
+                            }
+                            _importActivity.value = ImportActivity(
+                                title = "正在导入 ($done/$total)",
+                                detail = displayName,
+                                active = true,
+                                failed = false,
+                                current = done,
+                                total = total,
+                                smoothProgress = maxOf(progress, _importProgress.value),
+                            )
+                        }
+                    }
+                }.awaitAll()
+            }
+            progressTickerJob.cancel()
+            val accepted = storeImportedBooksBatchImpl(
+                books = parsedBooks,
+                sessionToken = sessionToken,
+                sourceFolderName = sourceFolderName,
+            )
+            val finalAdded = accepted.size
+            importedCount.set(finalAdded)
+            if (finalAdded > 0) {
+                val snapshotToSave = synchronized(patchLock) {
+                    consumePendingPatchesLocked(_books.value)
+                }
+                booksSaveJob?.cancel()
+                pendingBooksToSave = null
+                repository.saveBooks(snapshotToSave)
+            }
+            runCatching { repository.cleanupTransientPickerCaches(maxAgeMillis = 0L) }
+            val latestBooks = _books.value
+            _storageStats.value = repository.calculateStorageStats(latestBooks)
+            AppViewModel._managedCopyStatsFlow.value = repository.countManagedCopiesOnDisk(latestBooks)
+            val detailMsg = if (finalAdded == 0) {
+                "所选书籍已存在"
+            } else {
+                "已导入 $finalAdded 本书"
+            }
+            finishImportBannerImpl(detailMsg, failed = false, total = total, sessionToken = sessionToken)
+        } catch (t: Throwable) {
+            progressTickerJob.cancel()
+            finishImportBannerImpl("导入失败", failed = true, total = total, sessionToken = sessionToken)
+            _errorMessage.value = "导入书籍失败：${t.message ?: "未知错误"}"
+        }
+    }
+}
+
+internal fun AppViewModel.deleteBooksImpl(ids: Set<String>) {
+    if (ids.isEmpty()) return
+    lateinit var remainingBooks: List<BookEntry>
+    lateinit var toDelete: List<BookEntry>
+    synchronized(patchLock) {
+        for (id in ids) {
+            pendingBookPatches.remove(id)
+        }
+        val currentBooks = consumePendingPatchesLocked(_books.value)
+        toDelete = currentBooks.filter { it.id in ids }
+        if (toDelete.isEmpty()) return
+        remainingBooks = currentBooks.filterNot { it.id in ids }
+        _books.value = remainingBooks
+    }
+
+    val nextStats = LinkedHashMap<String, Map<String, Int>>(_readingStats.value)
+    var statsChanged = false
+    for (id in ids) {
+        if (nextStats.remove(id) != null) {
+            statsChanged = true
+        }
+    }
+    if (statsChanged) {
+        _readingStats.value = nextStats
+        _dailyReadingTotals.value = AppViewModel.computeDailyTotals(nextStats)
+    }
+
+    booksSaveJob?.cancel()
+    pendingBooksToSave = null
+    val remainingDirs = remainingBooks.mapNotNullTo(HashSet()) { b ->
+        b.bookDir.takeIf { it.isNotBlank() }?.let { runCatching { File(it).canonicalPath }.getOrNull() }
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+        repository.saveBooks(remainingBooks)
+        if (statsChanged) {
+            repository.saveReadingStats(nextStats)
+        }
+        for (book in toDelete) {
+            val dirCanon = book.bookDir.takeIf { it.isNotBlank() }?.let {
+                runCatching { File(it).canonicalPath }.getOrNull()
+            }
+            if (dirCanon == null || dirCanon !in remainingDirs) {
+                repository.deleteBookFiles(book)
+            }
+        }
+        _storageStats.value = repository.calculateStorageStats(remainingBooks)
+        AppViewModel._managedCopyStatsFlow.value = repository.countManagedCopiesOnDisk(remainingBooks)
+    }
+}
+
+internal fun AppViewModel.addShelfImpl(name: String) {
+    val trimmed = name.trim()
+    if (trimmed.isEmpty() || trimmed == DEFAULT_SHELF_NAME) return
+    val current = _shelves.value
+    if (current.contains(trimmed)) return
+
+    val next = current + trimmed
+    _shelves.value = next
+    viewModelScope.launch(Dispatchers.IO) {
+        repository.saveShelves(next)
+    }
+}
+
+internal fun AppViewModel.deleteShelfImpl(name: String) {
+    val trimmed = name.trim()
+    val currentShelves = _shelves.value
+    if (trimmed.isEmpty() || !currentShelves.contains(trimmed)) return
+
+    val nextShelves = currentShelves.filterNot { it == trimmed }
+    _shelves.value = nextShelves
+
+    val nextBooks = synchronized(patchLock) {
+        val currentBooks = consumePendingPatchesLocked(_books.value)
+        currentBooks.map { book ->
+            if (book.shelfName == trimmed) book.copy(shelfName = null) else book
+        }.also { _books.value = it }
+    }
+
+    booksSaveJob?.cancel()
+    pendingBooksToSave = null
+    viewModelScope.launch(Dispatchers.IO) {
+        repository.saveShelves(nextShelves)
+        repository.saveBooks(nextBooks)
+    }
+}
+
+internal fun AppViewModel.moveBooksToShelfImpl(ids: Set<String>, shelfName: String?) {
+    if (ids.isEmpty()) return
+    val normalizedShelf = shelfName?.trim()?.takeIf {
+        it.isNotEmpty() && it != DEFAULT_SHELF_NAME
+    }
+    val nextBooks = synchronized(patchLock) {
+        consumePendingPatchesLocked(_books.value).map { book ->
+            if (book.id in ids) book.copy(shelfName = normalizedShelf) else book
+        }.also { _books.value = it }
+    }
+    persistBooksAsync(nextBooks)
+}
+
+internal fun AppViewModel.groupBooksAsSeriesImpl(ids: Set<String>, seriesName: String) {
+    if (ids.isEmpty()) return
+    val trimmed = seriesName.trim().takeIf { it.isNotEmpty() }
+    val nextBooks = synchronized(patchLock) {
+        consumePendingPatchesLocked(_books.value).map { book ->
+            if (book.id in ids) {
+                book.copy(seriesOverride = trimmed)
+            } else {
+                book
+            }
+        }.also { _books.value = it }
+    }
+    persistBooksAsync(nextBooks)
+}
+
+internal fun AppViewModel.removeBookFromSeriesImpl(bookId: String) {
+    if (bookId.isBlank()) return
+    val nextBooks = synchronized(patchLock) {
+        consumePendingPatchesLocked(_books.value).map { book ->
+            if (book.id == bookId) {
+                book.copy(
+                    seriesOverride = com.squartor.reader.model.SERIES_OVERRIDE_UNGROUPED,
+                    seriesOrder = null,
+                )
+            } else {
+                book
+            }
+        }.also { _books.value = it }
+    }
+    persistBooksAsync(nextBooks)
+}
+
+internal fun AppViewModel.reorderSeriesBooksImpl(orderedIds: List<String>) {
+    if (orderedIds.isEmpty()) return
+    val orderMap = orderedIds.withIndex().associate { (index, id) -> id to index }
+    val nextBooks = synchronized(patchLock) {
+        consumePendingPatchesLocked(_books.value).map { book ->
+            val newOrder = orderMap[book.id]
+            if (newOrder != null) book.copy(seriesOrder = newOrder) else book
+        }.also { _books.value = it }
+    }
+    persistBooksAsync(nextBooks)
+}
+
+internal fun AppViewModel.updateBookMetaImpl(
+    bookId: String,
+    title: String,
+    author: String,
+    coverFile: File?,
+) {
+    val trimmedTitle = title.trim()
+    if (trimmedTitle.isEmpty()) return
+    val trimmedAuthor = author.trim().ifEmpty { "未知作者" }
+
+    viewModelScope.launch(Dispatchers.IO) {
+        val currentBooks = _books.value
+        val index = currentBooks.indexOfFirst { it.id == bookId }
+        if (index < 0) return@launch
+        val stored = currentBooks[index]
+
+        val newCoverPath = if (coverFile != null && coverFile.exists()) {
+            repository.saveCustomCover(stored.bookDir, coverFile) ?: stored.coverPath
+        } else {
+            stored.coverPath
+        }
+
+        val nextBooksToSave = synchronized(patchLock) {
+            val baseBooks = consumePendingPatchesLocked(_books.value).toMutableList()
+            val targetIdx = baseBooks.indexOfFirst { it.id == bookId }
+            if (targetIdx >= 0) {
+                baseBooks[targetIdx] = baseBooks[targetIdx].copy(
+                    title = trimmedTitle,
+                    author = trimmedAuthor,
+                    coverPath = newCoverPath,
+                )
+                _books.value = baseBooks
+                baseBooks
+            } else {
+                null
+            }
+        }
+        if (nextBooksToSave != null) {
+            booksSaveJob?.cancel()
+            pendingBooksToSave = null
+            repository.saveBooks(nextBooksToSave)
+        }
+    }
+}
+
+internal fun AppViewModel.syncToCloudImpl() {
+    if (_isSyncing.value) return
+    val settings = _cloudSyncSettings.value
+    if (!settings.configured) {
+        _errorMessage.value = "请先填写 WebDAV 地址、账号和密码"
+        return
+    }
+    _isSyncing.value = true
+    _syncFeedbackMessage.value = null
+    viewModelScope.launch(Dispatchers.IO) {
+        try {
+            val styleSnapshot = _style.value
+            pendingStyleToSave = null
+            styleSaveJob?.cancel()
+
+            val booksSnapshot = synchronized(patchLock) {
+                consumePendingPatchesLocked(_books.value).also { _books.value = it }
+            }
+            booksSaveJob?.cancel()
+            pendingBooksToSave = null
+
+            repository.saveStyle(styleSnapshot)
+            repository.saveBooks(booksSnapshot)
+            repository.saveReadingStats(_readingStats.value)
+            repository.saveShelves(_shelves.value)
+
+            repository.uploadCloudSync(
+                settings = settings,
+                books = booksSnapshot,
+                shelves = _shelves.value,
+                readingStats = _readingStats.value,
+            )
+            val updatedSettings = settings.copy(
+                enabled = true,
+                lastUploadAtMillis = System.currentTimeMillis(),
+            )
+            _cloudSyncSettings.value = updatedSettings
+            repository.saveCloudSyncSettings(updatedSettings)
+            _errorMessage.value = null
+            _syncFeedbackMessage.value = "已成功上传同步数据至云端"
+        } catch (t: Throwable) {
+            _errorMessage.value = t.message ?: "上传同步数据失败"
+        } finally {
+            _isSyncing.value = false
+        }
+    }
+}
+
+internal fun AppViewModel.syncFromCloudImpl() {
+    if (_isSyncing.value) return
+    val settings = _cloudSyncSettings.value
+    if (!settings.configured) {
+        _errorMessage.value = "请先填写 WebDAV 地址、账号和密码"
+        return
+    }
+    _isSyncing.value = true
+    _syncFeedbackMessage.value = null
+    viewModelScope.launch(Dispatchers.IO) {
+        try {
+            val payload = repository.downloadCloudSync(settings)
+            val localBooks = consumePendingPatchesInto(_books.value)
+            val mergeResult = repository.mergeCloudSyncPayload(
+                payload = payload,
+                localBooks = localBooks,
+                localShelves = _shelves.value,
+                localReadingStats = _readingStats.value,
+            )
+            if (mergeResult.shelvesChanged) {
+                _shelves.value = mergeResult.shelves
+                repository.saveShelves(mergeResult.shelves)
+            }
+            if (mergeResult.booksChanged) {
+                booksSaveJob?.cancel()
+                pendingBooksToSave = null
+                _books.value = mergeResult.books
+                repository.saveBooks(mergeResult.books)
+            }
+            if (mergeResult.readingStatsChanged) {
+                _readingStats.value = mergeResult.readingStats
+                _dailyReadingTotals.value = AppViewModel.computeDailyTotals(mergeResult.readingStats)
+                repository.saveReadingStats(mergeResult.readingStats)
+            }
+            val updatedSettings = _cloudSyncSettings.value.copy(
+                enabled = true,
+                lastDownloadAtMillis = System.currentTimeMillis(),
+            )
+            _cloudSyncSettings.value = updatedSettings
+            repository.saveCloudSyncSettings(updatedSettings)
+            _errorMessage.value = null
+            _syncFeedbackMessage.value = "已从云端同步并合并最新阅读数据"
+        } catch (t: Throwable) {
+            _errorMessage.value = t.message ?: "下载同步数据失败"
+        } finally {
+            _isSyncing.value = false
+        }
+    }
+}
+
+internal fun AppViewModel.clearCacheImpl() {
+    viewModelScope.launch(Dispatchers.IO) {
+        try {
+            val safeBooks = _books.value
+            val allowOrphanCleanup = !_loading.value && booksIndexValid && _errorMessage.value == null
+            repository.clearCache(
+                validBooks = safeBooks,
+                allowOrphanCleanup = allowOrphanCleanup,
+                preservePickerCaches = _importInProgress.value,
+            )
+            val latestBooks = _books.value
+            _storageStats.value = repository.calculateStorageStats(latestBooks)
+            AppViewModel._managedCopyStatsFlow.value = repository.countManagedCopiesOnDisk(latestBooks)
+            _errorMessage.value = null
+            _storageFeedbackMessage.value = "缓存已清理"
+        } catch (t: Throwable) {
+            _errorMessage.value = "清理缓存失败：${t.message ?: "未知错误"}"
+        }
+    }
+}
+
+internal fun AppViewModel.relinkManagedCopiesFromSafTreeImpl(treeUri: Uri) {
+    if (AppViewModel._relinkInProgressFlow.value) return
+    AppViewModel._relinkInProgressFlow.value = true
+    AppViewModel._relinkProgressTextFlow.value = "正在扫描所选文件夹…"
+    _storageFeedbackMessage.value = null
+    viewModelScope.launch(Dispatchers.IO) {
+        try {
+            var snapshotChanged = false
+            val snapshot = synchronized(patchLock) {
+                val current = _books.value
+                val patched = consumePendingPatchesLocked(current)
+                if (patched !== current) {
+                    _books.value = patched
+                    snapshotChanged = true
+                }
+                patched
+            }
+            val result = repository.relinkManagedCopiesFromSafTree(
+                books = snapshot,
+                treeUri = treeUri,
+                onProgress = { msg -> AppViewModel._relinkProgressTextFlow.value = msg },
+            )
+            if (result.matchedCount > 0) {
+                val updatedById = result.updatedBooks.associateBy { it.id }
+                val merged = synchronized(patchLock) {
+                    val latestPatched = consumePendingPatchesLocked(_books.value)
+                    latestPatched.map { current ->
+                        val updated = updatedById[current.id] ?: return@map current
+                        val mergedChapters = if (current.chapters.size == updated.chapters.size) {
+                            updated.chapters.mapIndexed { idx, ch ->
+                                ch.copy(cachedPageCount = current.chapters[idx].cachedPageCount)
+                            }
+                        } else {
+                            updated.chapters
+                        }
+                        current.copy(
+                            sourcePath = updated.sourcePath,
+                            sourceUri = updated.sourceUri,
+                            storageMode = updated.storageMode,
+                            fileSizeBytes = updated.fileSizeBytes,
+                            chapters = mergedChapters,
+                        )
+                    }.also { _books.value = it }
+                }
+                booksSaveJob?.cancel()
+                pendingBooksToSave = null
+                val committed = repository.commitReclaimedCopiesAndDeleteFiles(
+                    booksToSave = merged,
+                    localCopiesToDelete = result.localCopiesToDelete,
+                )
+                if (committed) {
+                    _storageFeedbackMessage.value =
+                        "已关联 ${result.matchedCount} 本书，释放 ${StorageStats.formatBytes(result.reclaimedBytes)} 空间；未匹配 ${result.unmatchedCount} 本"
+                    _errorMessage.value = null
+                } else {
+                    _errorMessage.value = "保存书籍索引失败，已保留内部副本"
+                }
+            } else {
+                if (snapshotChanged) {
+                    persistBooksAsync(snapshot)
+                }
+                _storageFeedbackMessage.value = if (result.totalManagedTargets == 0) {
+                    "当前没有需要释放的内部书籍副本"
+                } else {
+                    "所选文件夹中未匹配到内部副本（待关联 ${result.totalManagedTargets} 本），请确认选择了原书所在目录"
+                }
+                _errorMessage.value = null
+            }
+            val latestBooks = _books.value
+            _storageStats.value = repository.calculateStorageStats(latestBooks)
+            AppViewModel._managedCopyStatsFlow.value = repository.countManagedCopiesOnDisk(latestBooks)
+        } catch (t: Throwable) {
+            _errorMessage.value = "关联书库文件夹失败：${t.message ?: "未知错误"}"
+        } finally {
+            AppViewModel._relinkInProgressFlow.value = false
+            AppViewModel._relinkProgressTextFlow.value = null
+        }
+    }
+}
+
+internal fun AppViewModel.reclaimRedundantManagedCopiesImpl() {
+    viewModelScope.launch(Dispatchers.IO) {
+        try {
+            var snapshotChanged = false
+            val snapshot = synchronized(patchLock) {
+                val current = _books.value
+                val patched = consumePendingPatchesLocked(current)
+                if (patched !== current) {
+                    _books.value = patched
+                    snapshotChanged = true
+                }
+                patched
+            }
+            val result = repository.reclaimRedundantManagedCopies(snapshot, commitInPlace = false)
+            if (result.reclaimedBookCount > 0) {
+                val updatedById = result.updatedBooks.associateBy { it.id }
+                val merged = synchronized(patchLock) {
+                    val latestPatched = consumePendingPatchesLocked(_books.value)
+                    latestPatched.map { current ->
+                        val updated = updatedById[current.id] ?: return@map current
+                        val mergedChapters = if (current.chapters.size == updated.chapters.size) {
+                            updated.chapters.mapIndexed { idx, ch ->
+                                ch.copy(cachedPageCount = current.chapters[idx].cachedPageCount)
+                            }
+                        } else {
+                            updated.chapters
+                        }
+                        current.copy(
+                            sourcePath = updated.sourcePath,
+                            sourceUri = updated.sourceUri,
+                            storageMode = updated.storageMode,
+                            fileSizeBytes = updated.fileSizeBytes,
+                            chapters = mergedChapters,
+                        )
+                    }.also { _books.value = it }
+                }
+                booksSaveJob?.cancel()
+                pendingBooksToSave = null
+                val committed = repository.commitReclaimedCopiesAndDeleteFiles(
+                    booksToSave = merged,
+                    localCopiesToDelete = result.localCopiesToDelete,
+                )
+                if (committed) {
+                    _storageFeedbackMessage.value =
+                        "已释放 ${result.reclaimedBookCount} 本冗余副本（${StorageStats.formatBytes(result.reclaimedBytes)}）"
+                    _errorMessage.value = null
+                } else {
+                    _errorMessage.value = "保存书籍索引失败，已保留本地副本"
+                }
+            } else {
+                if (snapshotChanged) {
+                    persistBooksAsync(snapshot)
+                }
+                _storageFeedbackMessage.value = "未发现可直接释放的冗余副本，可使用上方「关联本地书库文件夹」批量释放"
+                _errorMessage.value = null
+            }
+            val latestBooks = _books.value
+            _storageStats.value = repository.calculateStorageStats(latestBooks)
+            AppViewModel._managedCopyStatsFlow.value = repository.countManagedCopiesOnDisk(latestBooks)
+        } catch (t: Throwable) {
+            _errorMessage.value = "释放冗余副本失败：${t.message ?: "未知错误"}"
+        }
+    }
+}
+
+private fun resolveCohesiveFolderSeriesOverride(
+    books: List<BookEntry>,
+    sourceFolderName: String?,
+): String? {
+    if (books.size < 2) return null
+    val rawFolder = sourceFolderName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val lowerFolder = rawFolder.lowercase()
+    val genericNames = setOf(
+        "小说", "轻小说", "电子书", "书库", "书架", "书籍", "文档", "下载", "临时", "新建文件夹",
+        "books", "book", "novel", "novels", "lightnovel", "lightnovels",
+        "download", "downloads", "documents", "document", "epub", "txt",
+        "files", "1", "所选文件夹", "sq_folder_preview",
+    )
+    if (lowerFolder in genericNames) return null
+    val cleanedFolder = cleanFolderSeriesName(rawFolder)
+    val folderKey = normalizeSeriesKey(cleanedFolder)
+    if (folderKey.length < 2) return null
+
+    val titleCounts = HashMap<String, Int>()
+    val titleLabels = HashMap<String, String>()
+    val authorCounts = HashMap<String, Int>()
+    val folderPrefix = folderKey.take(4)
+    var folderPrefixMatches = 0
+
+    fun normalizeAuthorKey(raw: String): String =
+        raw.lowercase()
+            .replace("見", "见")
+            .replace("書", "书")
+            .replace("東", "东")
+            .replace("國", "国")
+            .replace(Regex("""[\s·・,，.。()（）\[\]【】]+"""), "")
+
+    for (b in books) {
+        val base = normalizeSeriesBaseTitle(b.title)
+        val key = normalizeSeriesKey(base)
+        if (key.isNotEmpty()) {
+            titleCounts[key] = (titleCounts[key] ?: 0) + 1
+            titleLabels.putIfAbsent(key, base)
+            if (folderPrefix.length >= 2 && key.startsWith(folderPrefix)) {
+                folderPrefixMatches++
+            }
+        }
+        val aKey = normalizeAuthorKey(b.author)
+        if (aKey.isNotEmpty() && aKey != "未知作者" && aKey != "佚名") {
+            authorCounts[aKey] = (authorCounts[aKey] ?: 0) + 1
+        }
+    }
+
+    val topTitleEntry = titleCounts.maxByOrNull { it.value }
+    val topTitleCount = topTitleEntry?.value ?: 0
+    val topAuthorCount = authorCounts.maxOfOrNull { it.value } ?: 0
+
+    val isCohesive = (topTitleCount * 2 >= books.size) ||
+        (topAuthorCount * 5 >= books.size * 3) ||
+        (folderPrefixMatches * 2 >= books.size)
+    if (!isCohesive) return null
+
+    val candidateLabel = topTitleEntry?.key?.let { titleLabels[it] }
+    return if (topTitleCount >= 2 && !candidateLabel.isNullOrBlank()) {
+        candidateLabel
+    } else {
+        cleanedFolder
+    }
+}
+
+private fun AppViewModel.storeImportedBooksBatchImpl(
+    books: List<BookEntry>,
+    sessionToken: Int,
+    sourceFolderName: String? = null,
+): List<BookEntry> {
+    if (books.isEmpty()) return emptyList()
+    val acceptedRaw = mutableListOf<BookEntry>()
+    val skippedDups = mutableListOf<BookEntry>()
+    synchronized(patchLock) {
+        val currentBooks = consumePendingPatchesLocked(_books.value)
+        val existingKeys = currentBooks.mapTo(HashSet()) { BookRepository.duplicateKey(it) }
+        for (book in books) {
+            val key = BookRepository.duplicateKey(book)
+            if (existingKeys.add(key)) {
+                acceptedRaw.add(book)
+            } else {
+                skippedDups.add(book)
+            }
+        }
+    }
+    val keptDirs = synchronized(patchLock) {
+        consumePendingPatchesLocked(_books.value).mapNotNullTo(HashSet()) { b ->
+            b.bookDir.takeIf { it.isNotBlank() }?.let { runCatching { File(it).canonicalPath }.getOrNull() }
+        }
+    }
+    for (dup in skippedDups) {
+        val dupDir = dup.bookDir.takeIf { it.isNotBlank() }?.let { runCatching { File(it).canonicalPath }.getOrNull() }
+        if (dupDir == null || dupDir !in keptDirs) {
+            repository.deleteBookFiles(dup)
+        }
+    }
+    if (acceptedRaw.isEmpty()) return emptyList()
+
+    val cohesiveSeries = resolveCohesiveFolderSeriesOverride(acceptedRaw, sourceFolderName)
+    val accepted = if (cohesiveSeries != null) {
+        acceptedRaw.map { b ->
+            if (b.seriesOverride.isNullOrBlank()) b.copy(seriesOverride = cohesiveSeries) else b
+        }
+    } else {
+        acceptedRaw
+    }
+
+    synchronized(patchLock) {
+        val currentBooks = consumePendingPatchesLocked(_books.value)
+        val arrSeq = importArrivalSeq.incrementAndGet()
+        _recentImportArrival.value = BookImportArrival(
+            seq = arrSeq,
+            bookIds = accepted.mapTo(HashSet()) { it.id },
+        )
+        _books.value = accepted + currentBooks
+    }
+    arrivalClearJob?.cancel()
+    val clearSeq = _recentImportArrival.value.seq
+    arrivalClearJob = viewModelScope.launch {
+        delay(1800L)
+        if (_recentImportArrival.value.seq == clearSeq && importSessionSeq.get() == sessionToken) {
+            _recentImportArrival.value = BookImportArrival()
+        }
+    }
+    return accepted
+}
+
+internal fun AppViewModel.deduplicateBooksWithStatsImpl(
+    books: List<BookEntry>,
+    readingStats: Map<String, Map<String, Int>>,
+): Pair<List<BookEntry>, Map<String, Map<String, Int>>> {
+    if (books.size <= 1) return books to readingStats
+    val groupedIndices = LinkedHashMap<String, MutableList<Int>>()
+    for (i in books.indices) {
+        val key = BookRepository.duplicateKey(books[i])
+        groupedIndices.getOrPut(key) { mutableListOf() }.add(i)
+    }
+    if (groupedIndices.size == books.size) {
+        return books to readingStats
+    }
+
+    fun bookKeepScore(book: BookEntry): Long {
+        var score = 0L
+        val sourceReadable = book.sourcePath.isNotBlank() && File(book.sourcePath).let { it.exists() && it.canRead() }
+        if (sourceReadable) score += 1_000_000_000L
+        if (!book.coverPath.isNullOrBlank() && File(book.coverPath).exists()) {
+            score += if (book.coverPath.contains("custom_cover")) 200_000_000L else 50_000_000L
+        }
+        if (book.storageMode == BookStorageMode.MANAGED_COPY) score += 10_000_000L
+        if (book.lastReadAtMillis != null) score += 5_000_000L
+        score += (book.progress * 1_000_000.0).toLong()
+        score += book.bookmarks.size * 10_000L
+        return score
+    }
+
+    val result = mutableListOf<BookEntry>()
+    val dropped = mutableListOf<BookEntry>()
+    val nextStats = LinkedHashMap<String, Map<String, Int>>(readingStats)
+    var statsChanged = false
+
+    for ((_, indices) in groupedIndices) {
+        if (indices.size == 1) {
+            result.add(books[indices[0]])
+            continue
+        }
+        val group = indices.map { books[it] }
+        val winner = group.maxWithOrNull(
+            compareBy<BookEntry> { bookKeepScore(it) }
+                .thenBy { it.lastReadAtMillis ?: 0L }
+                .thenBy { it.progress },
+        ) ?: group.first()
+
+        val progressDonor = group.maxWithOrNull(
+            compareBy<BookEntry> { it.progress }
+                .thenBy { it.lastReadAtMillis ?: 0L },
+        ) ?: winner
+
+        val mergedBookmarks = LinkedHashMap<String, BookBookmark>()
+        for (b in group) {
+            for (bm in b.bookmarks) {
+                if (bm.id.isNotEmpty()) mergedBookmarks[bm.id] = bm
+            }
+        }
+        val resolvedCover = group.firstOrNull {
+            !it.coverPath.isNullOrBlank() && it.coverPath.contains("custom_cover") && File(it.coverPath).exists()
+        }?.coverPath ?: winner.coverPath ?: group.firstNotNullOfOrNull { b ->
+            b.coverPath?.takeIf { File(it).exists() }
+        }
+        val resolvedShelf = winner.shelfName ?: group.firstNotNullOfOrNull { it.shelfName }
+        val resolvedSeries = winner.seriesOverride ?: group.firstNotNullOfOrNull { it.seriesOverride }
+        val resolvedSeriesOrder = winner.seriesOrder ?: group.firstNotNullOfOrNull { it.seriesOrder }
+        val resolvedLastRead = group.mapNotNull { it.lastReadAtMillis }.maxOrNull()
+
+        val mergedWinner = winner.copy(
+            coverPath = resolvedCover,
+            currentChapterIndex = progressDonor.currentChapterIndex,
+            currentPage = progressDonor.currentPage,
+            pageCount = progressDonor.pageCount,
+            progress = progressDonor.progress,
+            lastReadAtMillis = resolvedLastRead,
+            shelfName = resolvedShelf,
+            seriesOverride = resolvedSeries,
+            seriesOrder = resolvedSeriesOrder,
+            bookmarks = mergedBookmarks.values.sortedByDescending { it.createdAtMillis },
+        )
+        result.add(mergedWinner)
+
+        val winnerDayStats = LinkedHashMap<String, Int>(nextStats[mergedWinner.id] ?: emptyMap())
+        for (b in group) {
+            if (b.id != mergedWinner.id) {
+                dropped.add(b)
+                val dupDayStats = nextStats.remove(b.id)
+                if (dupDayStats != null) {
+                    for ((day, sec) in dupDayStats) {
+                        winnerDayStats[day] = maxOf(winnerDayStats[day] ?: 0, sec)
+                    }
+                    statsChanged = true
+                }
+            }
+        }
+        if (winnerDayStats.isNotEmpty()) {
+            nextStats[mergedWinner.id] = winnerDayStats
+        }
+    }
+
+    if (dropped.isNotEmpty()) {
+        val keptDirs = result.mapNotNullTo(HashSet()) { b ->
+            b.bookDir.takeIf { it.isNotBlank() }?.let { runCatching { File(it).canonicalPath }.getOrNull() }
+        }
+        repository.saveBooksSync(result)
+        if (statsChanged) {
+            repository.saveReadingStats(nextStats)
+        }
+        for (dup in dropped) {
+            val dupDir = dup.bookDir.takeIf { it.isNotBlank() }?.let { runCatching { File(it).canonicalPath }.getOrNull() }
+            if (dupDir != null && dupDir !in keptDirs) {
+                repository.deleteBookFiles(dup)
+            }
+        }
+    }
+    return result to nextStats
+}
+
+private fun AppViewModel.finishImportBannerImpl(
+    detail: String,
+    failed: Boolean,
+    total: Int,
+    sessionToken: Int,
+) {
+    if (importSessionSeq.get() != sessionToken) return
+    importClearJob?.cancel()
+    if (failed) {
+        _importInProgress.value = false
+        _importJustCompleted.value = false
+        _importProgress.value = 0f
+        _importActivity.value = ImportActivity(
+            title = "导入失败",
+            detail = detail,
+            active = false,
+            failed = true,
+            current = total,
+            total = total,
+            smoothProgress = 0f,
+        )
+        importClearJob = viewModelScope.launch {
+            delay(1800L)
+            if (importSessionSeq.get() == sessionToken) {
+                _importActivity.value = null
+            }
+        }
+    } else {
+        _importProgress.value = 1.0f
+        _importActivity.value = ImportActivity(
+            title = "导入完成",
+            detail = detail,
+            active = false,
+            failed = false,
+            current = total,
+            total = total,
+            smoothProgress = 1.0f,
+        )
+        importClearJob = viewModelScope.launch {
+            delay(120L)
+            if (importSessionSeq.get() != sessionToken) return@launch
+            _importInProgress.value = false
+            _importJustCompleted.value = true
+            delay(1500L)
+            if (importSessionSeq.get() == sessionToken) {
+                _importJustCompleted.value = false
+                _importProgress.value = 0f
+                _importActivity.value = null
+            }
+        }
+    }
+}

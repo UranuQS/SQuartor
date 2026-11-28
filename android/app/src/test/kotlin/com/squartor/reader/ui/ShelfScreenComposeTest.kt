@@ -38,9 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -53,6 +56,7 @@ import androidx.compose.ui.test.moveBy
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -80,7 +84,6 @@ import com.squartor.reader.model.StorageStats
 import com.squartor.reader.model.buildPaletteFromSeed
 import com.squartor.reader.model.darkAppPalettes
 import com.squartor.reader.ui.glass.DockContextualAction
-import com.squartor.reader.ui.glass.FlClashNavigationDock
 import com.squartor.reader.ui.glass.GeminiCornerGlowBrushCache
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalAmbientGlowColors
@@ -107,10 +110,14 @@ import com.squartor.reader.ui.reader.ComposedPage
 import com.squartor.reader.ui.reader.ReaderBlockItem
 import com.squartor.reader.ui.reader.ReaderPreloadCache
 import com.squartor.reader.ui.reader.ReaderScreen
+import com.squartor.reader.ui.screens.DynamicSeriesModalMorphCornerShape
 import com.squartor.reader.ui.screens.ImportBooksScreen
 import com.squartor.reader.ui.screens.ReadingNowScreen
+import com.squartor.reader.ui.screens.SeriesModalPanelGeometry
 import com.squartor.reader.ui.screens.SettingsScreen
 import com.squartor.reader.ui.screens.ShelfScreen
+import com.squartor.reader.ui.screens.ShelfTabSwitchKey
+import com.squartor.reader.ui.screens.ShelfViewMode
 import com.squartor.reader.ui.screens.StatsScreen
 import com.squartor.reader.ui.screens.deriveHeroActionPalette
 import com.squartor.reader.ui.state.ImportActivity
@@ -273,8 +280,102 @@ class ShelfScreenComposeTest {
         composeRule.onNodeWithContentDescription("更多操作").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("批量选择").assertDoesNotExist()
-        composeRule.onNodeWithText("双列网格").assertIsDisplayed()
+        composeRule.onNodeWithText("视图样式").assertIsDisplayed()
+        composeRule.onNodeWithText("浏览方式").assertIsDisplayed()
+        composeRule.onNodeWithText("视图样式").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("九宫格").assertIsDisplayed()
         composeRule.onNodeWithText("列表视图").assertIsDisplayed()
+    }
+
+    @Test
+    fun shelfSeriesUngroupedSentinel_detachesBookFromAutoAndSameTitleMergedSeries() {
+        val template = sampleBooks().first()
+        val baseBook = template.copy(
+            id = "b_main",
+            title = "《娛樂春秋》經典書籍",
+            author = "姬叉",
+            seriesOverride = com.squartor.reader.model.SERIES_OVERRIDE_UNGROUPED,
+        )
+        val mergedVol1 = template.copy(
+            id = "b_v1",
+            title = "玩乐关系 第一卷",
+            author = "葵せきな",
+            seriesOverride = "《娛樂春秋》經典書籍",
+        )
+        val mergedVol2 = template.copy(
+            id = "b_v2",
+            title = "玩乐关系 2",
+            author = "葵せきな",
+            seriesOverride = "《娛樂春秋》經典書籍",
+        )
+        val blocks = com.squartor.reader.ui.screens.buildShelfBookBlocks(listOf(baseBook, mergedVol1, mergedVol2))
+        assertEquals(2, blocks.size)
+        val singleBlock = blocks.firstOrNull { it.key == "single::b_main" }
+        assertTrue(singleBlock != null && singleBlock.books.size == 1)
+        val seriesBlock = blocks.firstOrNull { it.books.size == 2 }
+        assertTrue(seriesBlock != null && seriesBlock.books.map { it.id }.toSet() == setOf("b_v1", "b_v2"))
+
+        val (statsKey, statsTitle) = com.squartor.reader.ui.screens.resolveSeriesGroupKeyAndTitle(baseBook)
+        assertEquals("book:b_main", statsKey)
+        assertTrue(!statsTitle.contains("__ungrouped__"))
+    }
+
+    @Test
+    fun shelfMoreMenu_deleteCustomShelfTransitionsInPlaceAndDeletesOnSecondTap() {
+        val palette = darkAppPalettes[AppThemeId.wine]!!
+        var deletedShelf: String? = null
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val popoverHost = rememberVitroPopoverHostState()
+            Box(modifier = Modifier.size(412.dp, 880.dp)) {
+                CompositionLocalProvider(
+                    LocalReadingStyle provides ReadingStyle(),
+                    LocalVitroBackdrop provides backdrop,
+                    LocalVitroPopoverHost provides popoverHost,
+                ) {
+                    ShelfScreen(
+                        books = sampleBooks(),
+                        shelves = listOf("test"),
+                        palette = palette,
+                        onOpenBook = {},
+                        onImportFilesClick = {},
+                        onImportFolderClick = {},
+                        onDeleteBooks = {},
+                        onMoveBooksToShelf = { _, _ -> },
+                        onGroupSeries = { _, _ -> },
+                        onRemoveFromSeries = {},
+                        onUpdateBookMeta = { _, _, _ -> },
+                        onAddShelf = {},
+                        onDeleteShelf = { deletedShelf = it },
+                    )
+                }
+                VitroPopoverOverlayHost(hostState = popoverHost, fallbackBackdrop = backdrop)
+            }
+        }
+        composeRule.waitForIdle()
+        // Switch to custom shelf "test"
+        composeRule.onNodeWithContentDescription("切换书架").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("test").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+        // Open More menu
+        composeRule.onNodeWithContentDescription("更多操作").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+        // First tap: arms inline confirmation without closing popover or opening modal
+        composeRule.onNodeWithText("删除「test」").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("删除书架分类").assertCountEquals(0)
+        composeRule.onNodeWithText("确认删除「test」").assertIsDisplayed()
+        assertEquals(null, deletedShelf)
+        // Second tap: executes deletion and dismisses popover
+        composeRule.onNodeWithText("确认删除「test」").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        assertEquals("test", deletedShelf)
     }
 
     @Test
@@ -309,6 +410,8 @@ class ShelfScreenComposeTest {
             }
         }
 
+        composeRule.onAllNodesWithText("共 2 卷").assertCountEquals(0)
+        composeRule.onNodeWithText("已读 2/2 卷", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("魔女之旅").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
@@ -360,7 +463,7 @@ class ShelfScreenComposeTest {
 
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("2 卷").assertCountEquals(0)
-        composeRule.onNodeWithText("共 2 卷 · 17%").assertIsDisplayed()
+        composeRule.onAllNodesWithText("共 2 卷 · 17%").assertCountEquals(0)
 
         // Open series drawer in Normal mode -> renders SeriesVolumeGridTile without sheetBackdrop
         composeRule.onAllNodesWithText("魔女之旅").onFirst().performClick()
@@ -976,7 +1079,8 @@ class ShelfScreenComposeTest {
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("导入你的第一本书").assertCountEquals(0)
-        composeRule.onNodeWithText("2 本").assertIsDisplayed()
+        composeRule.onNodeWithText("默认书架").assertIsDisplayed()
+        composeRule.onNodeWithText("全部 2").assertIsDisplayed()
     }
 
     @Test
@@ -1018,7 +1122,8 @@ class ShelfScreenComposeTest {
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("导入你的第一本书").assertCountEquals(0)
-        composeRule.onNodeWithText("2 本").assertExists()
+        composeRule.onNodeWithText("默认书架").assertExists()
+        composeRule.onNodeWithText("全部 2").assertExists()
     }
 
     @Test
@@ -1039,14 +1144,16 @@ class ShelfScreenComposeTest {
         val sharedRecentBounds = mutableStateOf(Offset.Unspecified)
         composeRule.setContent {
             val backdrop = rememberGlassBackdrop()
+            val popoverHost = rememberVitroPopoverHostState()
             val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
-            CompositionLocalProvider(
-                LocalPowerSaveMode provides true,
-                LocalReadingStyle provides ReadingStyle(),
-                LocalVitroBackdrop provides backdrop,
-                LocalReadingNowRecentCoverBoundsPxState provides sharedRecentBounds,
-            ) {
-                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+            Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides true,
+                    LocalReadingStyle provides ReadingStyle(),
+                    LocalVitroBackdrop provides backdrop,
+                    LocalVitroPopoverHost provides popoverHost,
+                    LocalReadingNowRecentCoverBoundsPxState provides sharedRecentBounds,
+                ) {
                     if (!showShelf) {
                         ReadingNowScreen(
                             books = books,
@@ -1079,6 +1186,7 @@ class ShelfScreenComposeTest {
                         )
                     }
                 }
+                VitroPopoverOverlayHost(hostState = popoverHost, fallbackBackdrop = backdrop)
             }
         }
         composeRule.waitForIdle()
@@ -1088,39 +1196,712 @@ class ShelfScreenComposeTest {
         showShelf = true
         composeRule.waitForIdle()
 
-        // Continuous Apple-style 2-column vertical scroll grid (no bottom flip chevron on Shelf)
+        // Default single-column list mode renders 3 generously spaced rows per page with vertical pagination
+        composeRule.onNodeWithText("默认书架").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_00").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_01").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_02").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").assertDoesNotExist()
+        val listCoverRect = boundsResolver?.invoke("grid_0")
+        assertTrue("Expected default list card cover bounds to be registered", listCoverRect != null)
+        val densityPx = composeRule.density.density
+        assertTrue(
+            "Expected Hero-sized list card cover height (>= 140dp), got ${listCoverRect!!.height / densityPx}dp",
+            listCoverRect.height >= 140f * densityPx,
+        )
+
+        // Vertical swipe up flips single-column list pager from Page 0 (0..2) -> Page 1 (3..5)
+        composeRule.onRoot().performTouchInput {
+            swipeUp(
+                startY = height * 0.72f,
+                endY = height * 0.24f,
+                durationMillis = 220L,
+            )
+        }
+        composeRule.mainClock.advanceTimeBy(480L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("九宫格测试书_03").assertIsDisplayed()
+        composeRule.onNodeWithText("九宫格测试书_05").assertIsDisplayed()
+
+        // Switch to 9-grid mode via More -> 视图样式 -> 九宫格 and verify 3-column layout + paged vertical swipe
+        composeRule.onNodeWithContentDescription("更多操作").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("视图样式").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("九宫格").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(480L)
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithText("九宫格测试书_00").assertIsDisplayed()
         composeRule.onNodeWithText("九宫格测试书_01").assertIsDisplayed()
         composeRule.onNodeWithText("九宫格测试书_02").assertIsDisplayed()
         composeRule.onNodeWithText("九宫格测试书_03").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("上翻查看更多书架书籍").assertDoesNotExist()
 
-        // 2-column semi-glass book cards use generous cover width (>= 120dp) and register live bounds
-        val row2CoverRect = boundsResolver?.invoke("grid_2")
-        assertTrue("Expected Row 2 book cover bounds to be registered", row2CoverRect != null)
-        val densityPx = composeRule.density.density
+        val row2CoverRect = boundsResolver.invoke("grid_2")
+        assertTrue("Expected Row 1 book cover bounds to be registered", row2CoverRect != null)
         assertTrue(
-            "Expected generous 2-column Shelf cover width (>= 120dp), got ${row2CoverRect!!.width / densityPx}dp",
-            row2CoverRect.width >= 120f * densityPx,
+            "Expected 3-column Shelf cover width (>= 90dp), got ${row2CoverRect!!.width / densityPx}dp",
+            row2CoverRect.width >= 90f * densityPx,
         )
 
-        // Continuous upward scroll inside the 2-column grid reveals later books smoothly
+        // Paged upward swipe flips cleanly across unified 9-book big semi-glass cards (Page 0 -> Page 1)
         composeRule.onRoot().performTouchInput {
             swipeUp(
-                startY = height * 0.78f,
-                endY = height * 0.16f,
-                durationMillis = 250L,
+                startY = height * 0.72f,
+                endY = height * 0.24f,
+                durationMillis = 220L,
             )
         }
-        composeRule.waitForIdle()
-        composeRule.onRoot().performTouchInput {
-            swipeUp(
-                startY = height * 0.78f,
-                endY = height * 0.16f,
-                durationMillis = 250L,
-            )
-        }
+        composeRule.mainClock.advanceTimeBy(480L)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("九宫格测试书_11").assertIsDisplayed()
+    }
+
+    @Test
+    fun shelfScreen_topLeftShelfSwitcherDropdownAndScopedCountsWork() {
+        val base = sampleBooks().first()
+        val books = listOf(
+            base.copy(id = "d1", title = "默认书A", seriesOverride = "__ungrouped__", progress = 0.0, shelfName = null),
+            base.copy(id = "d2", title = "默认书B", seriesOverride = "__ungrouped__", progress = 0.4, shelfName = null),
+            base.copy(id = "c1", title = "科幻书1", seriesOverride = "__ungrouped__", progress = 0.3, shelfName = "科幻"),
+            base.copy(id = "c2", title = "科幻书2", seriesOverride = "__ungrouped__", progress = 0.0, shelfName = "科幻"),
+            base.copy(id = "c3", title = "科幻书3", seriesOverride = "__ungrouped__", progress = 0.0, shelfName = "科幻"),
+        )
+        val palette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = true)
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val popoverHost = rememberVitroPopoverHostState()
+            Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides true,
+                    LocalReadingStyle provides ReadingStyle(),
+                    LocalVitroBackdrop provides backdrop,
+                    LocalVitroPopoverHost provides popoverHost,
+                ) {
+                    ShelfScreen(
+                        books = books,
+                        shelves = listOf("科幻"),
+                        palette = palette,
+                        onOpenBook = {},
+                        onImportFilesClick = {},
+                        onImportFolderClick = {},
+                        onDeleteBooks = {},
+                        onMoveBooksToShelf = { _, _ -> },
+                        onGroupSeries = { _, _ -> },
+                        onRemoveFromSeries = {},
+                        onUpdateBookMeta = { _, _, _ -> },
+                        onAddShelf = {},
+                        onDeleteShelf = {},
+                    )
+                }
+                VitroPopoverOverlayHost(hostState = popoverHost, fallbackBackdrop = backdrop)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Default shelf shows all 5 books: 全部 5 / 在读 2 / 未读 3
+        composeRule.onNodeWithText("默认书架").assertIsDisplayed()
+        composeRule.onNodeWithText("全部 5").assertIsDisplayed()
+        composeRule.onNodeWithText("在读 2").assertIsDisplayed()
+        composeRule.onNodeWithText("未读 3").assertIsDisplayed()
+
+        // Tap top-left capsule to open shelf switcher dropdown
+        composeRule.onNodeWithText("默认书架").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("新建书架").assertIsDisplayed()
+        composeRule.onNodeWithText("科幻").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(480L)
+        composeRule.waitForIdle()
+
+        // Filter bar counts immediately scope to "科幻" shelf: 全部 3 / 在读 1 / 未读 2
+        composeRule.onNodeWithText("全部 3").assertIsDisplayed()
+        composeRule.onNodeWithText("在读 1").assertIsDisplayed()
+        composeRule.onNodeWithText("未读 2").assertIsDisplayed()
+        composeRule.onNodeWithText("科幻书1").assertIsDisplayed()
+    }
+
+    @Test
+    fun shelfTabSwitchKey_excludesSortModeForInPlaceReorder() {
+        val keyA = ShelfTabSwitchKey(
+            tabIndex = 0,
+            selectedTab = "全部",
+            viewMode = ShelfViewMode.ListView,
+        )
+        val keyB = ShelfTabSwitchKey(
+            tabIndex = 0,
+            selectedTab = "全部",
+            viewMode = ShelfViewMode.ListView,
+        )
+        val keyDifferentView = keyA.copy(viewMode = ShelfViewMode.Grid3)
+        assertEquals(keyA, keyB)
+        assertTrue(keyA != keyDifferentView)
+    }
+
+    @Test
+    fun dynamicSeriesModalMorphCornerShape_handlesBoundariesAndUniformCircularCorners() {
+        val geom = SeriesModalPanelGeometry().apply {
+            overlayW = 1080f
+            overlayH = 2400f
+            startW = 240f
+            startH = 340f
+            endW = 960f
+            endH = 1440f
+        }
+        val rawW = mutableFloatStateOf(0f)
+        val rawH = mutableFloatStateOf(0f)
+        val shape = DynamicSeriesModalMorphCornerShape(
+            originTopCornerPx = 18f,
+            originBottomCornerPx = 18f,
+            targetCornerPx = 72f,
+            panelGeometry = geom,
+            rawWidthTState = rawW,
+            rawHeightTState = rawH,
+        )
+        val density = Density(3f)
+        val samples = listOf(
+            Triple(-0.5f, -0.5f, Size(960f, 1440f)),
+            Triple(0f, 0f, Size(960f, 1440f)),
+            Triple(0.5f, 0.35f, Size(960f, 1440f)),
+            Triple(1f, 1f, Size(960f, 1440f)),
+            Triple(1.5f, 1.4f, Size(960f, 1440f)),
+            Triple(0.5f, 0.5f, Size.Zero),
+            Triple(0.5f, 0.5f, Size(2f, 2f)),
+        )
+        for ((wT, hT, sz) in samples) {
+            rawW.floatValue = wT
+            rawH.floatValue = hT
+            val outline = shape.createOutline(sz, LayoutDirection.Ltr, density)
+            assertTrue(outline is Outline.Rounded)
+            val rr = (outline as Outline.Rounded).roundRect
+            val maxR = minOf(sz.width, sz.height) * 0.5f
+            // Must produce uniform circular corners (rx == ry) within [0, maxR] for fast analytic Skia clip
+            assertEquals(rr.topLeftCornerRadius.x, rr.topLeftCornerRadius.y, 1e-4f)
+            assertEquals(rr.bottomLeftCornerRadius.x, rr.bottomLeftCornerRadius.y, 1e-4f)
+            assertTrue(rr.topLeftCornerRadius.x.isFinite() && rr.topLeftCornerRadius.x in 0f..maxR + 1e-4f)
+            assertTrue(rr.bottomLeftCornerRadius.x.isFinite() && rr.bottomLeftCornerRadius.x in 0f..maxR + 1e-4f)
+        }
+    }
+
+    @Test
+    fun shelfScreen_inPlaceSortChangePreservesUniqueItemsAndUpdatesOrder() {
+        val base = sampleBooks().first()
+        val books = listOf(
+            base.copy(
+                id = "b_beta",
+                title = "Beta 书",
+                seriesOverride = "__ungrouped__",
+                lastReadAtMillis = 3_000L,
+                importedAtMillis = 1_000L,
+                progress = 0.20,
+            ),
+            base.copy(
+                id = "b_gamma",
+                title = "Gamma 书",
+                seriesOverride = "__ungrouped__",
+                lastReadAtMillis = 2_000L,
+                importedAtMillis = 3_000L,
+                progress = 0.90,
+            ),
+            base.copy(
+                id = "b_alpha",
+                title = "Alpha 书",
+                seriesOverride = "__ungrouped__",
+                lastReadAtMillis = 1_000L,
+                importedAtMillis = 2_000L,
+                progress = 0.50,
+            ),
+        )
+        val palette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = true)
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val popoverHost = rememberVitroPopoverHostState()
+            Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides true,
+                    LocalReadingStyle provides ReadingStyle(),
+                    LocalVitroBackdrop provides backdrop,
+                    LocalVitroPopoverHost provides popoverHost,
+                ) {
+                    ShelfScreen(
+                        books = books,
+                        shelves = emptyList(),
+                        palette = palette,
+                        onOpenBook = {},
+                        onImportFilesClick = {},
+                        onImportFolderClick = {},
+                        onDeleteBooks = {},
+                        onMoveBooksToShelf = { _, _ -> },
+                        onGroupSeries = { _, _ -> },
+                        onRemoveFromSeries = {},
+                        onUpdateBookMeta = { _, _, _ -> },
+                        onAddShelf = {},
+                        onDeleteShelf = {},
+                    )
+                }
+                VitroPopoverOverlayHost(hostState = popoverHost, fallbackBackdrop = backdrop)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Default Recent sort: Beta (3000) -> Gamma (2000) -> Alpha (1000)
+        val recentBetaTop = composeRule.onAllNodesWithText("Beta 书").onFirst().getUnclippedBoundsInRoot().top
+        val recentGammaTop = composeRule.onAllNodesWithText("Gamma 书").onFirst().getUnclippedBoundsInRoot().top
+        val recentAlphaTop = composeRule.onAllNodesWithText("Alpha 书").onFirst().getUnclippedBoundsInRoot().top
+        assertTrue("Expected Beta above Gamma in Recent sort", recentBetaTop < recentGammaTop)
+        assertTrue("Expected Gamma above Alpha in Recent sort", recentGammaTop < recentAlphaTop)
+
+        // Switch to Title sort IN-PLACE (no AnimatedContent teardown/duplication)
+        composeRule.onNodeWithContentDescription("排序方式").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("按书名排序").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+
+        val titleAlphaTop = composeRule.onAllNodesWithText("Alpha 书").onFirst().getUnclippedBoundsInRoot().top
+        val titleBetaTop = composeRule.onAllNodesWithText("Beta 书").onFirst().getUnclippedBoundsInRoot().top
+        val titleGammaTop = composeRule.onAllNodesWithText("Gamma 书").onFirst().getUnclippedBoundsInRoot().top
+        assertTrue("Expected Alpha above Beta in Title sort", titleAlphaTop < titleBetaTop)
+        assertTrue("Expected Beta above Gamma in Title sort", titleBetaTop < titleGammaTop)
+
+        // Switch to Progress sort: Gamma (90%) -> Alpha (50%) -> Beta (20%)
+        composeRule.onNodeWithContentDescription("排序方式").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("按阅读进度").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+
+        val progGammaTop = composeRule.onAllNodesWithText("Gamma 书").onFirst().getUnclippedBoundsInRoot().top
+        val progAlphaTop = composeRule.onAllNodesWithText("Alpha 书").onFirst().getUnclippedBoundsInRoot().top
+        val progBetaTop = composeRule.onAllNodesWithText("Beta 书").onFirst().getUnclippedBoundsInRoot().top
+        assertTrue("Expected Gamma above Alpha in Progress sort", progGammaTop < progAlphaTop)
+        assertTrue("Expected Alpha above Beta in Progress sort", progAlphaTop < progBetaTop)
+    }
+
+    @Test
+    fun seriesModal_dragReorderInListModeResistsStaleExternalSnapshot() {
+        val base = sampleBooks().first()
+        val initialSeries = listOf(
+            base.copy(id = "sv1", title = "星尘物语 01", seriesOverride = "星尘物语", seriesOrder = 1, lastReadAtMillis = 3_000L),
+            base.copy(id = "sv2", title = "星尘物语 02", seriesOverride = "星尘物语", seriesOrder = 2, lastReadAtMillis = 2_000L),
+            base.copy(id = "sv3", title = "星尘物语 03", seriesOverride = "星尘物语", seriesOrder = 3, lastReadAtMillis = 1_000L),
+        )
+        var booksState by mutableStateOf(initialSeries)
+        var staleTrigger by mutableIntStateOf(0)
+        var committedOrder: List<String>? = null
+        val palette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = true)
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val popoverHost = rememberVitroPopoverHostState()
+            val readTrigger = staleTrigger
+            Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides true,
+                    LocalReadingStyle provides ReadingStyle(),
+                    LocalVitroBackdrop provides backdrop,
+                    LocalVitroPopoverHost provides popoverHost,
+                ) {
+                    ShelfScreen(
+                        books = if (readTrigger >= 0) booksState else booksState,
+                        shelves = emptyList(),
+                        palette = palette,
+                        onOpenBook = {},
+                        onImportFilesClick = {},
+                        onImportFolderClick = {},
+                        onDeleteBooks = {},
+                        onMoveBooksToShelf = { _, _ -> },
+                        onGroupSeries = { _, _ -> },
+                        onReorderSeriesBooks = { orderedIds ->
+                            // Intentionally delay applying to booksState to simulate async DB write
+                            committedOrder = orderedIds
+                        },
+                        onRemoveFromSeries = {},
+                        onUpdateBookMeta = { _, _, _ -> },
+                        onAddShelf = {},
+                        onDeleteShelf = {},
+                    )
+                }
+                VitroPopoverOverlayHost(hostState = popoverHost, fallbackBackdrop = backdrop)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Open Series modal and switch to List view + Reorder mode
+        composeRule.onNodeWithText("星尘物语").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("切换列表视图").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("调整分卷排序").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        fun modalRowTop(title: String): androidx.compose.ui.unit.Dp {
+            val nodes = composeRule.onAllNodesWithText(title).fetchSemanticsNodes()
+            // Modal list row sits inside the centered series drawer (below y = 260dp), excluding background shelf & hidden hero overlay
+            val modalNodes = nodes.filter { with(composeRule.density) { it.boundsInRoot.top.toDp() } > 260.dp }
+            return with(composeRule.density) { modalNodes.minOf { it.boundsInRoot.top }.toDp() }
+        }
+        val row1BeforeTop = modalRowTop("星尘物语 01")
+        val row2BeforeTop = modalRowTop("星尘物语 02")
+        assertTrue("Expected vol 1 above vol 2 before drag", row1BeforeTop < row2BeforeTop)
+
+        // Pause autoAdvance so waitForIdle() doesn't fast-forward past the 700ms stale-commit guard
+        composeRule.mainClock.autoAdvance = false
+        try {
+            // Drag row 1's drag handle down past row 2 (using incremental moveBy steps like real touch input)
+            val deltaY = with(composeRule.density) { (row2BeforeTop - row1BeforeTop + 28.dp).toPx() }
+            composeRule.onAllNodesWithContentDescription("拖动调整顺序").onFirst().performTouchInput {
+                down(center)
+                val steps = 8
+                for (s in 1..steps) {
+                    moveBy(Offset(0f, deltaY / steps), delayMillis = 24L)
+                }
+                up()
+            }
+            composeRule.waitForIdle()
+            repeat(12) { composeRule.mainClock.advanceTimeByFrame() }
+
+            // Force a stale parent recomposition while booksState still holds old order [sv1, sv2, sv3]
+            staleTrigger++
+            composeRule.waitForIdle()
+            repeat(12) { composeRule.mainClock.advanceTimeByFrame() }
+
+            val captured = committedOrder
+            assertTrue("Expected onReorderSeriesBooks callback to fire with reordered IDs", captured != null && captured.first() != "sv1")
+
+            // UI must NOT flash back to stale [sv1, sv2, sv3] order before async commit arrives (< 700ms)
+            val row1Pending = modalRowTop("星尘物语 01")
+            val row2Pending = modalRowTop("星尘物语 02")
+            assertTrue("Stale snapshot must not revert vol 2 below vol 1", row2Pending < row1Pending)
+
+            // Now deliver the async committed order from ViewModel/DB and verify order stays settled
+            val byId = initialSeries.associateBy { it.id }
+            booksState = captured!!.mapIndexed { idx, id -> byId.getValue(id).copy(seriesOrder = idx + 1) }
+            repeat(20) { composeRule.mainClock.advanceTimeByFrame() }
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.waitForIdle()
+
+        val row1Final = modalRowTop("星尘物语 01")
+        val row2Final = modalRowTop("星尘物语 02")
+        assertTrue("Expected vol 2 above vol 1 after async commit settles", row2Final < row1Final)
+    }
+
+    @Test
+    fun folderImportSelectionModal_preselectsNewBooksAllowsToggleAndConfirmsSelected() {
+        val existingBooks = listOf(
+            sampleBooks().first().copy(title = "已有轻小说 第一卷"),
+        )
+        val preview = com.squartor.reader.ui.state.FolderScanPreviewState(
+            folderName = "下载目录",
+            isScanning = false,
+            candidates = listOf(
+                com.squartor.reader.ui.state.FolderScanCandidate(
+                    id = "c1",
+                    fileName = "已有轻小说 第一卷.epub",
+                    displayTitle = "已有轻小说 第一卷",
+                    format = "epub",
+                    sizeBytes = 204800L,
+                ),
+                com.squartor.reader.ui.state.FolderScanCandidate(
+                    id = "c2",
+                    fileName = "新发现物语.epub",
+                    displayTitle = "新发现物语",
+                    format = "epub",
+                    sizeBytes = 512000L,
+                ),
+                com.squartor.reader.ui.state.FolderScanCandidate(
+                    id = "c3",
+                    fileName = "短篇合集.txt",
+                    displayTitle = "短篇合集",
+                    format = "txt",
+                    sizeBytes = 32768L,
+                ),
+            ),
+        )
+        var confirmed: List<com.squartor.reader.ui.state.FolderScanCandidate>? = null
+        val palette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = true)
+
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides true,
+                    LocalReadingStyle provides ReadingStyle(),
+                    LocalVitroBackdrop provides backdrop,
+                ) {
+                    com.squartor.reader.ui.screens.FolderImportSelectionModal(
+                        previewState = preview,
+                        existingBooks = existingBooks,
+                        anchorBoundsInRoot = androidx.compose.ui.geometry.Rect(340f, 820f, 398f, 878f),
+                        palette = palette,
+                        style = ReadingStyle(),
+                        backdrop = backdrop,
+                        onPresentingChanged = {},
+                        onDismiss = {},
+                        onConfirmImport = { confirmed = it },
+                    )
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+
+        // Default selection skips "已有轻小说 第一卷" (2 new books selected)
+        composeRule.onNodeWithText("已在书架").assertIsDisplayed()
+        composeRule.onNodeWithText("导入所选 (2)").assertIsDisplayed()
+
+        // Toggle c3 off -> 1 selected, then confirm
+        composeRule.onNodeWithText("短篇合集").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("导入所选 (1)").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("c2"), confirmed?.map { it.id })
+    }
+
+    @Test
+    fun seriesVolumeOrbPressAndClickShowsTwoItemPopoverWithoutCrash() {
+        val books = listOf(
+            BookEntry(
+                id = "sv1",
+                title = "星尘物语 第一卷",
+                author = "作者甲",
+                format = BookFormat.epub,
+                bookDir = "/tmp/sv1",
+                sourcePath = "/tmp/sv1.epub",
+                importedAtMillis = 1_700_000_000_000L,
+                seriesOverride = "星尘物语",
+                seriesOrder = 1,
+                chapters = listOf(ReaderChapter(title = "第一章", href = "c1.xhtml", filePath = "c1.xhtml")),
+            ),
+            BookEntry(
+                id = "sv2",
+                title = "星尘物语 第二卷",
+                author = "作者甲",
+                format = BookFormat.epub,
+                bookDir = "/tmp/sv2",
+                sourcePath = "/tmp/sv2.epub",
+                importedAtMillis = 1_700_000_000_000L,
+                seriesOverride = "星尘物语",
+                seriesOrder = 2,
+                chapters = listOf(ReaderChapter(title = "第一章", href = "c1.xhtml", filePath = "c1.xhtml")),
+            ),
+        )
+        val palette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = false)
+
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val popoverHost = remember { com.squartor.reader.ui.glass.VitroPopoverHostState() }
+            Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides true,
+                    LocalReadingStyle provides ReadingStyle(),
+                    LocalVitroBackdrop provides backdrop,
+                    LocalVitroPopoverHost provides popoverHost,
+                ) {
+                    ShelfScreen(
+                        books = books,
+                        shelves = emptyList(),
+                        palette = palette,
+                        onOpenBook = {},
+                        onImportFilesClick = {},
+                        onImportFolderClick = {},
+                        onDeleteBooks = {},
+                        onMoveBooksToShelf = { _, _ -> },
+                        onGroupSeries = { _, _ -> },
+                        onReorderSeriesBooks = {},
+                        onRemoveFromSeries = {},
+                        onUpdateBookMeta = { _, _, _ -> },
+                        onAddShelf = {},
+                        onDeleteShelf = {},
+                    )
+                }
+                com.squartor.reader.ui.glass.VitroPopoverOverlayHost(hostState = popoverHost, fallbackBackdrop = backdrop)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("星尘物语").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+
+        val orbNode = composeRule.onAllNodesWithContentDescription("分卷操作").onFirst()
+        // Press down long enough so vitroFingerSpotlight's glowAnim ramps > 0 and triggers small-orb maxRadiusDp guard
+        orbNode.performTouchInput { down(center) }
+        composeRule.mainClock.advanceTimeBy(90L)
+        orbNode.performTouchInput { up() }
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("编辑书籍信息").assertIsDisplayed()
+        composeRule.onNodeWithText("移出当前系列").assertIsDisplayed()
+        composeRule.onAllNodesWithText("开始阅读").assertCountEquals(0)
+        composeRule.onAllNodesWithText("继续阅读").assertCountEquals(0)
+    }
+
+    @Test
+    fun shelfScreen_mergeSeriesBatchButtonOpensDialogImmediatelyWithSharedChromeHost() {
+        val palette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = true)
+        var batchActions: com.squartor.reader.ui.screens.ShelfBatchActions? = null
+        val sharedHost = com.squartor.reader.SharedTopChromeHost()
+        var mergedIds: Set<String> = emptySet()
+        var mergedName = ""
+
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val rootModalHost = com.squartor.reader.ui.glass.rememberRootModalHostState()
+            CompositionLocalProvider(
+                LocalPowerSaveMode provides true,
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+                com.squartor.reader.LocalSharedTopChromeHost provides sharedHost,
+                com.squartor.reader.ui.glass.LocalRootModalHost provides rootModalHost,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 880.dp)) {
+                    ShelfScreen(
+                        books = sampleBooks(),
+                        shelves = listOf("轻小说"),
+                        palette = palette,
+                        onOpenBook = {},
+                        onImportFilesClick = {},
+                        onImportFolderClick = {},
+                        onDeleteBooks = {},
+                        onMoveBooksToShelf = { _, _ -> },
+                        onGroupSeries = { ids, name ->
+                            mergedIds = ids
+                            mergedName = name
+                        },
+                        onRemoveFromSeries = {},
+                        onUpdateBookMeta = { _, _, _ -> },
+                        onAddShelf = {},
+                        onDeleteShelf = {},
+                        onRegisterBatchActions = { batchActions = it },
+                    )
+                    if (sharedHost.tab1HasActiveDialog) {
+                        sharedHost.tab1DialogsContent?.invoke()
+                    }
+                    com.squartor.reader.ui.glass.RootModalOverlayHost(hostState = rootModalHost)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Enter batch selection and select all books
+        composeRule.runOnIdle { batchActions?.onSelectAll?.invoke() }
+        composeRule.waitForIdle()
+        assertFalse(sharedHost.tab1HasActiveDialog)
+
+        // Tap Merge Series directly — MUST immediately publish tab1HasActiveDialog = true & display dialog
+        // without requiring an unrelated state change (like tapping Delete) to force recomposition!
+        composeRule.runOnIdle { batchActions?.onMergeSeries?.invoke() }
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        assertTrue("onMergeSeries must immediately flip tab1HasActiveDialog", sharedHost.tab1HasActiveDialog)
+        composeRule.onNodeWithText("合并为系列").assertIsDisplayed()
+
+        // Confirm merge dispatches onGroupSeries with both selected book IDs
+        composeRule.onNodeWithText("合并").performClick()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        assertEquals(setOf("b1", "b2"), mergedIds)
+        assertTrue(mergedName.isNotBlank())
+        assertFalse(sharedHost.tab1HasActiveDialog)
+    }
+
+    @Test
+    fun dockSlideFreezeGuard_neverFreezesSlideInOrSinglePassGlass() {
+        // Waking up / sliding back in after book or series exit must NEVER freeze an off-screen snapshot
+        assertFalse(
+            com.squartor.reader.ui.glass.shouldFreezeDockDuringSlide(
+                isRobolectric = false,
+                powerSave = false,
+                effectiveHidden = false,
+                clampedSlide = 0.92f,
+                usesFastSinglePassGlass = false,
+            ),
+        )
+        // Single-pass AGSL / native frosted Dock stays live across both slide-in and slide-out
+        assertFalse(
+            com.squartor.reader.ui.glass.shouldFreezeDockDuringSlide(
+                isRobolectric = false,
+                powerSave = false,
+                effectiveHidden = true,
+                clampedSlide = 0.45f,
+                usesFastSinglePassGlass = true,
+            ),
+        )
+        // Legacy multi-pass Vitro slide-out still freezes mid-flight
+        assertTrue(
+            com.squartor.reader.ui.glass.shouldFreezeDockDuringSlide(
+                isRobolectric = false,
+                powerSave = false,
+                effectiveHidden = true,
+                clampedSlide = 0.45f,
+                usesFastSinglePassGlass = false,
+            ),
+        )
+    }
+
+    @Test
+    fun dockBackdropSampleOrigin_clampsOffscreenBottomSlideInsideViewport() {
+        val clamped = com.squartor.reader.ui.glass.computeClampedBackdropSampleOrigin(
+            rawSampleX = 48f,
+            rawSampleY = 2520f, // +120px past bottom of 2400px backdrop during slide-in
+            boxW = 960,
+            boxH = 190,
+            backdropW = 1080f,
+            backdropH = 2400f,
+        )
+        assertEquals(48f, clamped.x, 0.01f)
+        assertEquals(2210f, clamped.y, 0.01f)
+
+        val clampedNeg = com.squartor.reader.ui.glass.computeClampedBackdropSampleOrigin(
+            rawSampleX = -24f,
+            rawSampleY = -12f,
+            boxW = 960,
+            boxH = 190,
+            backdropW = 1080f,
+            backdropH = 2400f,
+        )
+        assertEquals(0f, clampedNeg.x, 0.01f)
+        assertEquals(0f, clampedNeg.y, 0.01f)
+    }
+
+    @Test
+    fun folderImportCoverVisualState_separatesLoadingSkeletonFromCoverlessFallback() {
+        assertEquals(
+            com.squartor.reader.ui.screens.FolderCoverVisualState.Loading,
+            com.squartor.reader.ui.screens.resolveFolderCoverVisualState(
+                isEpub = true,
+                hasBitmap = false,
+                hasAttemptedDecode = false,
+            ),
+        )
+        assertEquals(
+            com.squartor.reader.ui.screens.FolderCoverVisualState.Ready,
+            com.squartor.reader.ui.screens.resolveFolderCoverVisualState(
+                isEpub = true,
+                hasBitmap = true,
+                hasAttemptedDecode = true,
+            ),
+        )
+        assertEquals(
+            com.squartor.reader.ui.screens.FolderCoverVisualState.NoCover,
+            com.squartor.reader.ui.screens.resolveFolderCoverVisualState(
+                isEpub = true,
+                hasBitmap = false,
+                hasAttemptedDecode = true,
+            ),
+        )
+        assertEquals(
+            com.squartor.reader.ui.screens.FolderCoverVisualState.NoCover,
+            com.squartor.reader.ui.screens.resolveFolderCoverVisualState(
+                isEpub = false,
+                hasBitmap = false,
+                hasAttemptedDecode = false,
+            ),
+        )
     }
 }

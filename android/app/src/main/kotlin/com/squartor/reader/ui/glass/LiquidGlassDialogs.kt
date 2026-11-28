@@ -9,33 +9,66 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader as AndroidShader
 import android.os.Build
 import android.view.Choreographer
+import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,20 +100,29 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.model.SurfaceMaterialMode
+import kotlinx.coroutines.launch
 import kotlin.math.sqrt
 import io.github.itshedimisawi.vitro.Glass
 import io.github.itshedimisawi.vitro.GlassBackdrop
@@ -289,6 +331,35 @@ internal fun DrawScope.drawIos27DockOuterShadows(
     val rimStrokePx = 0.65.dp.toPx()
     cache.updateGeometry(shape, size, layoutDirection, this, rimStrokePx)
 
+    val resolvedOutline = cache.outline
+    if (resolvedOutline is Outline.Rounded) {
+        val rr = resolvedOutline.roundRect
+        val tlx = rr.topLeftCornerRadius.x
+        val sameRadii = tlx == rr.topLeftCornerRadius.y &&
+            tlx == rr.topRightCornerRadius.x &&
+            tlx == rr.topRightCornerRadius.y &&
+            tlx == rr.bottomLeftCornerRadius.x &&
+            tlx == rr.bottomLeftCornerRadius.y &&
+            tlx == rr.bottomRightCornerRadius.x &&
+            tlx == rr.bottomRightCornerRadius.y
+        if (sameRadii) {
+            val spreadPx = (if (isDark) 15.dp else 17.dp).toPx() * scale.coerceAtMost(1.25f)
+            val prebakedAlpha = (if (isDark) 0.24f else 0.085f) * scale
+            PrebakedOuterShadow.draw(
+                scope = this,
+                left = rr.left,
+                top = rr.top,
+                width = (rr.right - rr.left).coerceAtLeast(1f),
+                height = (rr.bottom - rr.top).coerceAtLeast(1f),
+                spreadPx = spreadPx,
+                tint = Color.Black,
+                alpha = prebakedAlpha,
+                cornerRadiusPx = tlx,
+            )
+            return
+        }
+    }
+
     val ambientBlurPx = (if (isDark) 12.dp else 14.dp).toPx()
     val spotBlurPx = (if (isDark) 4.dp else 5.dp).toPx()
     val ambientPaint = cache.ensureAmbientPaint(ambientBlurPx)
@@ -355,6 +426,22 @@ private fun DrawScope.drawIos27InnerPillRestingShadow(
     if (!nativeCanvas.isHardwareAccelerated) return
 
     cache.updateGeometry(shape, size, layoutDirection, this, 0f)
+    val resolvedOutline = cache.outline
+    if (resolvedOutline is Outline.Rounded) {
+        val rr = resolvedOutline.roundRect
+        PrebakedOuterShadow.draw(
+            scope = this,
+            left = rr.left,
+            top = rr.top + 1.dp.toPx(),
+            width = (rr.right - rr.left).coerceAtLeast(1f),
+            height = (rr.bottom - rr.top).coerceAtLeast(1f),
+            spreadPx = 5.dp.toPx() * scale.coerceAtMost(1.25f),
+            tint = Color.Black,
+            alpha = (if (isDark) 0.16f else 0.045f) * scale,
+            cornerRadiusPx = rr.topLeftCornerRadius.x,
+        )
+        return
+    }
     val paint = cache.ensureInnerPillPaint(3.5.dp.toPx())
     val restAlpha = (if (isDark) 0.18f else 0.055f) * scale
     paint.color = android.graphics.Color.argb((restAlpha * 255).toInt().coerceIn(0, 255), 0, 0, 0)
@@ -368,7 +455,7 @@ private fun DrawScope.drawIos27InnerPillRestingShadow(
 }
 
 /**
- * Resolves the milky frosted surface tint shared with `FlClashNavigationDock`
+ * Resolves the milky frosted surface tint shared with `LiquidNavigationDock`
  * (`0xFFECEDF3` clarity-modulated frost in Light Mode, deep specular `ios27ChromeTint` in Dark Mode).
  */
 @Composable
@@ -378,34 +465,182 @@ fun ios27DockMilkyTintColor(
 ): Color {
     val isDark = LocalGlassDarkTheme.current ?: !palette.isLight
     val blur = style.glassBlurLevel.coerceIn(0f, 1f)
+    val ease = 0.25f * blur + 0.75f * blur * blur
     return if (!isDark) {
-        Color(0xFFECEDF3).copy(alpha = (0.64f + blur * 0.28f).coerceIn(0.62f, 0.94f))
+        Color(0xFFF9FAFC).copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f))
     } else {
-        val baseTintAlpha = ios27BaseTintAlpha(blur, isDark = true)
-        ios27ChromeTint(baseTintAlpha, isDark = true)
+        Color.Black.copy(alpha = (ease * 0.28f).coerceIn(0f, 0.30f))
     }
 }
 
 /**
- * Resolves the lifted resting inner capsule color shared with `FlClashNavigationDock`'s
- * selected lens (`Color.White` milky capsule in Light Mode, luminous ice frost in Dark Mode).
+ * Single source of truth for the resting selected pill fill shared by Main Dock,
+ * Stats Mini-Dock (`周/月/年/全部`), and Settings Dock preview.
+ * Light Mode uses a clean flat theme-tinted pastel capsule (zero 3D white drop shadow);
+ * Dark Mode (including Stats photo-wall smoked glass) uses a unified luminous theme-whisper frost.
  */
+fun ios27DockRestingPillColorFor(
+    palette: AppPalette,
+    blurLevel: Float,
+    isDark: Boolean,
+    isPhotoWall: Boolean = false,
+): Color {
+    val blur = blurLevel.coerceIn(0f, 1f)
+    return if (!isDark) {
+        val lightEase = 0.12f * blur + 0.28f * blur * blur + 0.60f * blur * blur * blur
+        val pastel = androidx.compose.ui.graphics.lerp(palette.primarySoft, palette.primary, 0.14f)
+        pastel.copy(alpha = (0.30f + lightEase * 0.12f).coerceIn(0.28f, 0.44f))
+    } else if (isPhotoWall) {
+        val frost = androidx.compose.ui.graphics.lerp(Color(0xFFF0F2FA), palette.primarySoft, 0.40f)
+        frost.copy(alpha = (0.24f + blur * 0.10f).coerceIn(0.24f, 0.36f))
+    } else {
+        val frost = androidx.compose.ui.graphics.lerp(Color(0xFFF0F2FA), palette.primarySoft, 0.36f)
+        frost.copy(alpha = (0.17f + blur * 0.13f).coerceIn(0.17f, 0.32f))
+    }
+}
+
+/**
+ * Borderless resting selected pill policy shared by Main Dock, Stats Mini-Dock, and Settings preview:
+ * returns [Color.Transparent] so the selected pill remains strictly borderless without an outline ring.
+ */
+fun ios27DockRestingPillStrokeColorFor(
+    palette: AppPalette,
+    isDark: Boolean,
+    isPhotoWall: Boolean = false,
+): Color = Color.Transparent
+
 @Composable
 fun ios27DockRestingPillColor(
     palette: AppPalette,
     style: ReadingStyle = LocalReadingStyle.current,
 ): Color {
     val isDark = LocalGlassDarkTheme.current ?: !palette.isLight
-    val blur = style.glassBlurLevel.coerceIn(0f, 1f)
-    return if (!isDark) {
-        Color.White.copy(alpha = (0.80f + blur * 0.16f).coerceIn(0.80f, 0.96f))
+    return ios27DockRestingPillColorFor(
+        palette = palette,
+        blurLevel = style.glassBlurLevel,
+        isDark = isDark,
+        isPhotoWall = false,
+    )
+}
+
+/**
+ * Unified Apple liquid-droplet segmented pill control shared by Reader (`字体 | 版式 | 翻页`)
+ * and Stats Dashboard quick period selector (`本周 | 上周 | 11/9 | 11/2`, `本月 | 上月 | ...`).
+ */
+@Composable
+fun <T> Ios27LiquidSegmentedPill(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    palette: AppPalette,
+    isDarkSurface: Boolean,
+    enabled: Boolean = true,
+    height: Dp = 36.dp,
+    modifier: Modifier = Modifier,
+) {
+    val view = LocalView.current
+    val powerSave = LocalPowerSaveMode.current
+    val count = options.size.coerceAtLeast(1)
+    val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    val trackBg = if (isDarkSurface) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.055f)
+    val activePillFill = if (isDarkSurface) Color(0xFFF0F2FA).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.90f)
+    val selectedLabelColor = if (isDarkSurface) {
+        androidx.compose.ui.graphics.lerp(palette.primarySoft, Color.White, 0.20f)
     } else {
-        Color(0xFFF0F2FA).copy(alpha = (0.12f + blur * 0.24f).coerceIn(0.12f, 0.38f))
+        palette.accentText
+    }
+    val unselectedLabelColor = if (isDarkSurface) Color(0xFFE6E8F2) else Color(0xFF44424A)
+
+    val stretchAnim = remember { Animatable(0f) }
+    var lastSelectedIdx by remember { mutableIntStateOf(selectedIndex) }
+    LaunchedEffect(selectedIndex, powerSave) {
+        if (selectedIndex != lastSelectedIdx && !powerSave) {
+            stretchAnim.snapTo(0.14f)
+            stretchAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
+            )
+        }
+        lastSelectedIdx = selectedIndex
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .height(height)
+            .clip(CircleShape)
+            .background(trackBg)
+            .padding(3.dp),
+    ) {
+        val segmentWidth = maxWidth / count
+        val indicatorOffset by animateDpAsState(
+            targetValue = segmentWidth * selectedIndex,
+            animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
+            label = "ios27SegmentedIndicatorOffset",
+        )
+
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    val s = stretchAnim.value
+                    scaleX = 1f + s
+                    scaleY = 1f - s * 0.38f
+                }
+                .clip(CircleShape)
+                .background(activePillFill),
+        )
+
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            options.forEach { (option, label) ->
+                val isSelected = option == selected
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .glassPressable(
+                            onClick = {
+                                if (!isSelected) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    onSelect(option)
+                                }
+                            },
+                            shape = CircleShape,
+                            tier = GlassPressTier.CapsuleItem,
+                            enabled = enabled,
+                            haptic = null,
+                            isDarkSurface = isDarkSurface,
+                            contentDescription = label,
+                        )
+                        .vitroFingerSpotlight(
+                            shape = CircleShape,
+                            accentColor = palette.accentText,
+                            isDarkSurface = isDarkSurface,
+                            maxRadiusDp = 50.dp,
+                            intensity = 0.85f,
+                        ),
+                ) {
+                    Text(
+                        text = label,
+                        color = if (isSelected) selectedLabelColor else unselectedLabelColor,
+                        fontSize = if (count >= 5) 11.sp else 12.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
     }
 }
 
 /**
- * Reusable 3D frosted Dock-style card/container surface replicating `FlClashNavigationDock`:
+ * Reusable 3D frosted Dock-style card/container surface replicating `LiquidNavigationDock`:
  * milky `0xFFECEDF3` frost + `ClipOp.Difference` two-tier ambient & spot outer shadows +
  * `0.65.dp` top-bright vertical optical rim in Light Mode, and deep specular frost in Dark Mode.
  */
@@ -423,9 +658,15 @@ fun Modifier.ios27ElevatedDockSurface(
 ): Modifier {
     val isDark = LocalGlassDarkTheme.current ?: !palette.isLight
     val powerSave = LocalPowerSaveMode.current
-    val effectiveBackdrop = if (powerSave) null else backdrop
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val effectiveBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop) null else backdrop
     val blur = style.glassBlurLevel.coerceIn(0f, 1f)
     val effectiveTint = when {
+        !surfaceMaterial.usesRealtimeBackdrop -> if (isDark) {
+            Color(0xFF1E2028).copy(alpha = 0.95f)
+        } else {
+            Color(0xFFFAFBFD).copy(alpha = 0.97f)
+        }
         tintOverride.isSpecified -> tintOverride
         effectiveBackdrop != null -> ios27DockMilkyTintColor(palette = palette, style = style)
         isDark -> Color(0xFF262832).copy(alpha = (0.78f + blur * 0.14f).coerceIn(0.76f, 0.92f))
@@ -447,17 +688,25 @@ fun Modifier.ios27ElevatedDockSurface(
         Modifier
     }
 
+    val useLiveVitroSingleLayer = effectiveBackdrop != null &&
+        surfaceMaterial.usesOpticalRefraction &&
+        !powerSave
+
     return this
-        .drawBehind {
-            if (!powerSave && shadowScale > 0.004f) {
-                drawIos27DockOuterShadows(
-                    cache = shadowCache,
-                    shape = shape,
-                    isDark = isDark,
-                    shadowScale = shadowScale,
-                )
-            }
-        }
+        .then(
+            if (!useLiveVitroSingleLayer && !powerSave && shadowScale > 0.004f) {
+                Modifier.drawBehind {
+                    drawIos27DockOuterShadows(
+                        cache = shadowCache,
+                        shape = shape,
+                        isDark = isDark,
+                        shadowScale = shadowScale,
+                    )
+                }
+            } else {
+                Modifier
+            },
+        )
         .ios27GlassSurface(
             shape = glassShape,
             palette = palette,
@@ -465,25 +714,33 @@ fun Modifier.ios27ElevatedDockSurface(
             variant = Ios27GlassVariant.Chrome,
             backdrop = effectiveBackdrop,
             tintOverride = effectiveTint,
-            isInteractive = isInteractive,
+            // Live Vitro Liquid Glass renders shadow + specular rim + interactive jelly stretch
+            // atomically in ONE single SDF layer (zero external shadow/rim shell to ever detach).
+            isInteractive = useLiveVitroSingleLayer && isInteractive,
             interactionSource = interactionSource,
             showContrastBorder = false,
-            shadowScale = 0f,
+            shadowScale = if (useLiveVitroSingleLayer) shadowScale else 0f,
             showFingerHighlight = false,
         )
-        .drawBehind {
-            drawIos27DockOpticalRim(
-                cache = rimCache,
-                shape = shape,
-                rimBrush = rimBrush,
-                rimAlpha = 1f,
-            )
-        }
+        .then(
+            if (!useLiveVitroSingleLayer) {
+                Modifier.drawBehind {
+                    drawIos27DockOpticalRim(
+                        cache = rimCache,
+                        shape = shape,
+                        rimBrush = rimBrush,
+                        rimAlpha = 1f,
+                    )
+                }
+            } else {
+                Modifier
+            },
+        )
         .then(spotlightModifier)
 }
 
 /**
- * Lifted inner active capsule matching `FlClashNavigationDock`'s selected pill:
+ * Lifted inner active capsule matching `LiquidNavigationDock`'s selected pill:
  * resting outer `ClipOp.Difference` drop shadow, bright `Color.White` / dark frost fill, and hairline edge.
  */
 @Composable
@@ -504,11 +761,6 @@ fun Modifier.ios27LiftedInnerPillSurface(
     } else {
         ios27DockRestingPillColor(palette = palette, style = style)
     }
-    val edgeColor = if (isDark) {
-        Color.White.copy(alpha = 0.18f)
-    } else {
-        Color.White.copy(alpha = 0.85f)
-    }
     val shadowCache = remember { Ios27DockElevationRenderCache() }
     return this
         .drawBehind {
@@ -523,11 +775,10 @@ fun Modifier.ios27LiftedInnerPillSurface(
         }
         .clip(shape)
         .background(color = fillColor, shape = shape)
-        .border(width = 0.5.dp, color = edgeColor, shape = shape)
 }
 
 /**
- * Android 13+ 原版 FlClash `liquid_glass.frag` 屏幕级双纹理球面折射与中心漫射着色器：
+ * Android 13+ 液态玻璃 `liquid_glass.frag` 屏幕级双纹理球面折射与中心漫射着色器：
  * - 采样与屏幕坐标 1:1 对齐的 `uSharp` 与 `uHaze`，绝无任何图像拉伸或边缘钳制紫框；
  * - 中心区域（inset > uBevel）：融合统一的 `uTint` 与 `uHaze`，保证 5 大组件背景色调完全统一、文字极高可读性；
  * - 四周曲面倒角（0 < inset <= uBevel）：按球面透镜曲率 `depth = uRefraction * (1 - sqrt(1 - rise^2))`
@@ -635,7 +886,7 @@ half4 main(float2 fragCoord) {
     float2 normal = roundedBoxNormal(centered, halfSize, max(radius, bevel * 1.05));
     float rise = 1.0 - clamp(inset / bevel, 0.0, 1.0);
 
-    // 1. 1:1 FlClash liquid_glass.frag 球面透镜边缘折射（严格限制在 bevel <= 0.92 * radius 内，彻底消除 45° 对角线跳变与内框断层）
+    // 1. 1:1 液态玻璃 球面透镜边缘折射（严格限制在 bevel <= 0.92 * radius 内，彻底消除 45° 对角线跳变与内框断层）
     float depth = min(uRefraction, halfMinor) * (1.0 - sqrt(max(1.0 - rise * rise, 0.0)));
     float2 shift = -normal * depth;
 
@@ -705,7 +956,7 @@ half4 main(float2 fragCoord) {
         coverage = float(uTint.a);
     }
 
-    // 2. FlClash LiquidGlassStyle.pill 上下边缘镜面高光折射带（仅限 1.6px 窄带，不向卡片内部扩散白光）
+    // 2. 液态玻璃胶囊 上下边缘镜面高光折射带（仅限 1.6px 窄带，不向卡片内部扩散白光）
     float facing = normal.y * normal.y;
     float rimBand = clamp(1.0 - max(inset - 0.67, 0.0) / 1.6, 0.0, 1.0);
     float shine = min(uRimStrength * facing * rimBand * 0.36, 1.0);
@@ -731,7 +982,7 @@ half4 main(float2 fragCoord) {
 """
 
 /**
- * 1:1 对应 FlClash `LiquidGlassStyle.pill` 的基底色（Light: 0x93F4F4F4 = 57.6% alpha, Dark: 48% alpha）：
+ * 1:1 对应液态玻璃胶囊 的基底色（Light: 0x93F4F4F4 = 57.6% alpha, Dark: 48% alpha）：
  * 配合 shader 内部的 5 点自适应对比度（clash）与 2.1x 饱和度漫射，既通透折射又保证文字清晰！
  */
 fun unifiedLiquidGlassTint(isLight: Boolean, alphaOverride: Float? = null): Color {
@@ -753,7 +1004,7 @@ private val dummy1x1Shader: BitmapShader by lazy {
 }
 
 /**
- * 1:1 屏幕坐标对齐的 iOS 26 / FlClash 双区光学液态玻璃卡片修饰符：
+ * 1:1 屏幕坐标对齐的 iOS 26 双区光学液态玻璃卡片修饰符：
  * - 自动读取 `LocalLiquidGlassBackdrop` 中与屏幕 1:1 对齐的合成背景双纹理（直接复用缓存的 BitmapShader，零对象分配）；
  * - 中心阅读区保持丝滑高对比度磨砂，外圈 24dp 曲面倒角实时折射流转正下方的冷暖色带光影；
  * - 边框与底部 Dock 完全统一为全周均匀的 1.15px 亚像素微细玻璃边！
@@ -1165,7 +1416,7 @@ fun Modifier.liquidGlassInteractiveCard(
             val normX = abs(signedX)
             val normY = abs(signedY)
 
-            // 动态反向锚点（复刻 FlClash _PressTransform：拉向右侧时左侧锚定，水滴向右侧延展）
+            // 动态反向锚点（反向锚点按压形变：拉向右侧时左侧锚定，水滴向右侧延展）
             transformOrigin = TransformOrigin(
                 pivotFractionX = (0.5f - signedX * 0.26f).coerceIn(0.18f, 0.82f),
                 pivotFractionY = (0.5f - signedY * 0.26f).coerceIn(0.18f, 0.82f),
@@ -1313,6 +1564,615 @@ fun LiquidGlassDialog(
                 contentAlignment = Alignment.Center,
                 content = content,
             )
+        }
+    }
+}
+
+@Stable
+internal class RootModalEntry(
+    val token: Any,
+    zIndex: Float,
+    readingStyle: ReadingStyle,
+    surfaceMaterial: SurfaceMaterialMode,
+    powerSave: Boolean,
+    glassDarkTheme: Boolean?,
+    content: @Composable () -> Unit,
+) {
+    var zIndex by mutableFloatStateOf(zIndex)
+    var readingStyle by mutableStateOf(readingStyle)
+    var surfaceMaterial by mutableStateOf(surfaceMaterial)
+    var powerSave by mutableStateOf(powerSave)
+    var glassDarkTheme by mutableStateOf(glassDarkTheme)
+    var content by mutableStateOf(content)
+}
+
+/**
+ * 根级窗内 Modal / BottomSheet 托举宿主状态：
+ * 将嵌套在各 Tab / 子页中的 `InWindowVitroModal` 与 `InWindowVitroBottomSheet`
+ * 统一托举至 `MainAppShell` 根层（严格位于主 Dock 之上），彻底杜绝底部操作按钮被主 Dock 遮挡。
+ */
+@Stable
+class RootModalHostState internal constructor() {
+    internal val entries = mutableStateListOf<RootModalEntry>()
+
+    internal fun upsert(
+        token: Any,
+        zIndex: Float,
+        readingStyle: ReadingStyle,
+        surfaceMaterial: SurfaceMaterialMode,
+        powerSave: Boolean,
+        glassDarkTheme: Boolean?,
+        content: @Composable () -> Unit,
+    ) {
+        val existing = entries.firstOrNull { it.token === token }
+        if (existing != null) {
+            existing.zIndex = zIndex
+            existing.readingStyle = readingStyle
+            existing.surfaceMaterial = surfaceMaterial
+            existing.powerSave = powerSave
+            existing.glassDarkTheme = glassDarkTheme
+            existing.content = content
+        } else {
+            entries.add(
+                RootModalEntry(
+                    token = token,
+                    zIndex = zIndex,
+                    readingStyle = readingStyle,
+                    surfaceMaterial = surfaceMaterial,
+                    powerSave = powerSave,
+                    glassDarkTheme = glassDarkTheme,
+                    content = content,
+                ),
+            )
+        }
+    }
+
+    internal fun remove(token: Any) {
+        entries.removeAll { it.token === token }
+    }
+}
+
+@Composable
+fun rememberRootModalHostState(): RootModalHostState =
+    remember { RootModalHostState() }
+
+val LocalRootModalHost = staticCompositionLocalOf<RootModalHostState?> { null }
+
+/**
+ * 根级 Modal / BottomSheet 叠加宿主：挂载在 `MainAppShell` 顶层（高于主 Dock `zIndex 72f`）。
+ */
+@Composable
+fun RootModalOverlayHost(
+    hostState: RootModalHostState,
+    modifier: Modifier = Modifier,
+) {
+    val entries = hostState.entries
+    if (entries.isEmpty()) return
+
+    Box(modifier = modifier.fillMaxSize()) {
+        for (entry in entries) {
+            key(entry.token) {
+                CompositionLocalProvider(
+                    LocalReadingStyle provides entry.readingStyle,
+                    LocalSurfaceMaterialMode provides entry.surfaceMaterial,
+                    LocalPowerSaveMode provides entry.powerSave,
+                    LocalGlassDarkTheme provides entry.glassDarkTheme,
+                ) {
+                    Box(modifier = Modifier.fillMaxSize().zIndex(entry.zIndex)) {
+                        entry.content()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 窗内无界 Vitro 液态玻璃居中弹窗：
+ * 替代跨 Window `Dialog`，保留实时 Backdrop 折射与暗霜质感，零外框线、零独立 Window 黑闪。
+ * 当 `LocalRootModalHost.current != null` 时自动托举至根级 `RootModalOverlayHost`，确保始终浮于主 Dock 之上。
+ */
+@Composable
+fun InWindowVitroModal(
+    visible: Boolean,
+    onDismissRequest: () -> Unit,
+    palette: AppPalette,
+    backdrop: GlassBackdrop?,
+    zIndex: Float = 50f,
+    cornerRadius: Dp = 28.dp,
+    maxWidth: Dp = 360.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val visibleState = remember { MutableTransitionState(false) }
+    visibleState.targetState = visible
+    val isRendered = visibleState.currentState || visibleState.targetState
+
+    val host = LocalRootModalHost.current
+    if (host != null) {
+        val token = remember { Any() }
+        val readingStyle = LocalReadingStyle.current
+        val surfaceMaterial = LocalSurfaceMaterialMode.current
+        val powerSave = LocalPowerSaveMode.current
+        val glassDarkTheme = LocalGlassDarkTheme.current
+        SideEffect {
+            if (isRendered) {
+                host.upsert(
+                    token = token,
+                    zIndex = zIndex,
+                    readingStyle = readingStyle,
+                    surfaceMaterial = surfaceMaterial,
+                    powerSave = powerSave,
+                    glassDarkTheme = glassDarkTheme,
+                ) {
+                    InWindowVitroModalCore(
+                        visibleState = visibleState,
+                        visible = visible,
+                        onDismissRequest = onDismissRequest,
+                        palette = palette,
+                        backdrop = backdrop,
+                        zIndex = zIndex,
+                        cornerRadius = cornerRadius,
+                        maxWidth = maxWidth,
+                        content = content,
+                    )
+                }
+            } else {
+                host.remove(token)
+            }
+        }
+        DisposableEffect(host, token) {
+            onDispose { host.remove(token) }
+        }
+        return
+    }
+
+    if (!isRendered) return
+    InWindowVitroModalCore(
+        visibleState = visibleState,
+        visible = visible,
+        onDismissRequest = onDismissRequest,
+        palette = palette,
+        backdrop = backdrop,
+        zIndex = zIndex,
+        cornerRadius = cornerRadius,
+        maxWidth = maxWidth,
+        content = content,
+    )
+}
+
+@Composable
+private fun InWindowVitroModalCore(
+    visibleState: MutableTransitionState<Boolean>,
+    visible: Boolean,
+    onDismissRequest: () -> Unit,
+    palette: AppPalette,
+    backdrop: GlassBackdrop?,
+    zIndex: Float,
+    cornerRadius: Dp,
+    maxWidth: Dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    BackHandler(enabled = visible, onBack = onDismissRequest)
+
+    val transition = updateTransition(
+        transitionState = visibleState,
+        label = "inWindowVitroModalTransition",
+    )
+    val scaleProgress by transition.animateFloat(
+        transitionSpec = {
+            if (targetState) {
+                spring(dampingRatio = 0.78f, stiffness = 440f)
+            } else {
+                spring(dampingRatio = 0.96f, stiffness = 560f)
+            }
+        },
+        label = "inWindowVitroModalScale",
+    ) { shown -> if (shown) 1f else 0f }
+    val alphaProgress by transition.animateFloat(
+        transitionSpec = {
+            tween(durationMillis = if (targetState) 180 else 140)
+        },
+        label = "inWindowVitroModalAlpha",
+    ) { shown -> if (shown) 1f else 0f }
+
+    val readingStyle = LocalReadingStyle.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val isCleanMinimal = surfaceMaterial == SurfaceMaterialMode.cleanMinimal
+    val isolatedBackdrop = if (isCleanMinimal) null else rememberIsolatedVitroBackdrop(backdrop)
+    val sheetTint = remember(palette.isLight, readingStyle.glassBlurLevel, isCleanMinimal) {
+        if (isCleanMinimal) {
+            if (palette.isLight) Color(0xFFFFFFFF) else Color(0xFF1C1C1E)
+        } else {
+            val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
+            if (!palette.isLight) {
+                Color(0xFF1E2028).copy(alpha = (0.80f + blur * 0.12f).coerceIn(0.78f, 0.94f))
+            } else {
+                Color(0xFFF6F7FB).copy(alpha = (0.84f + blur * 0.10f).coerceIn(0.82f, 0.95f))
+            }
+        }
+    }
+    val modalShape = RoundedCornerShape(cornerRadius)
+    val scrimInteraction = remember { MutableInteractionSource() }
+    val cardInteraction = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(zIndex)
+            .background(
+                Color.Black.copy(alpha = (if (palette.isLight) 0.28f else 0.48f) * alphaProgress.coerceIn(0f, 1f)),
+            )
+            .clickable(
+                interactionSource = scrimInteraction,
+                indication = null,
+                onClick = onDismissRequest,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .imePadding()
+                .widthIn(max = maxWidth)
+                .fillMaxWidth()
+                .then(
+                    if (!isCleanMinimal && isolatedBackdrop != null) {
+                        Modifier.drawBehind {
+                            syncVitroBackdropCoordinates(from = backdrop, to = isolatedBackdrop)
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .graphicsLayer {
+                    val s = 0.88f + 0.12f * scaleProgress
+                    scaleX = s
+                    scaleY = s
+                    alpha = alphaProgress.coerceIn(0f, 1f)
+                }
+                .clickable(
+                    interactionSource = cardInteraction,
+                    indication = null,
+                ) {}
+                .then(
+                    if (isCleanMinimal) {
+                        Modifier
+                            .clip(modalShape)
+                            .background(sheetTint, modalShape)
+                            .border(
+                                width = 0.6.dp,
+                                color = if (palette.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f),
+                                shape = modalShape,
+                            )
+                    } else {
+                        Modifier.ios27GlassSurface(
+                            shape = modalShape,
+                            palette = palette,
+                            style = readingStyle,
+                            variant = Ios27GlassVariant.ReaderSheet,
+                            backdrop = isolatedBackdrop,
+                            tintOverride = sheetTint,
+                            isInteractive = false,
+                            state = null,
+                            showContrastBorder = false,
+                            darkPaperOverride = !palette.isLight,
+                            showFingerHighlight = false,
+                        )
+                    },
+                )
+                .padding(horizontal = 22.dp, vertical = 20.dp),
+        ) {
+            CompositionLocalProvider(
+                LocalVitroBackdrop provides null,
+                LocalLiquidGlassBackdrop provides null,
+                LocalGlassDarkTheme provides !palette.isLight,
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    content = content,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 窗内悬浮式无界 Vitro 液态玻璃底部面板：
+ * 替代 Material3 `ModalBottomSheet`，消除原生边框与深色泛白断层；
+ * 当 `LocalRootModalHost.current != null` 时自动托举至根级 `RootModalOverlayHost`，浮于主 Dock 之上，
+ * 并在 `纯净质感` 下呈现正统 Apple iOS 分组卡片底色与下滑关闭手势。
+ */
+@Composable
+fun InWindowVitroBottomSheet(
+    visible: Boolean,
+    onDismissRequest: () -> Unit,
+    palette: AppPalette,
+    backdrop: GlassBackdrop?,
+    zIndex: Float = 50f,
+    bottomPadding: Dp = 20.dp,
+    showGrabber: Boolean = true,
+    horizontalPadding: Dp = 20.dp,
+    verticalPadding: Dp = 16.dp,
+    preferOpaqueIosSheet: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val visibleState = remember { MutableTransitionState(false) }
+    visibleState.targetState = visible
+    val isRendered = visibleState.currentState || visibleState.targetState
+
+    val host = LocalRootModalHost.current
+    if (host != null) {
+        val token = remember { Any() }
+        val readingStyle = LocalReadingStyle.current
+        val surfaceMaterial = LocalSurfaceMaterialMode.current
+        val powerSave = LocalPowerSaveMode.current
+        val glassDarkTheme = LocalGlassDarkTheme.current
+        SideEffect {
+            if (isRendered) {
+                host.upsert(
+                    token = token,
+                    zIndex = zIndex,
+                    readingStyle = readingStyle,
+                    surfaceMaterial = surfaceMaterial,
+                    powerSave = powerSave,
+                    glassDarkTheme = glassDarkTheme,
+                ) {
+                    InWindowVitroBottomSheetCore(
+                        visibleState = visibleState,
+                        visible = visible,
+                        onDismissRequest = onDismissRequest,
+                        palette = palette,
+                        backdrop = backdrop,
+                        zIndex = zIndex,
+                        bottomPadding = bottomPadding,
+                        showGrabber = showGrabber,
+                        horizontalPadding = horizontalPadding,
+                        verticalPadding = verticalPadding,
+                        preferOpaqueIosSheet = preferOpaqueIosSheet,
+                        content = content,
+                    )
+                }
+            } else {
+                host.remove(token)
+            }
+        }
+        DisposableEffect(host, token) {
+            onDispose { host.remove(token) }
+        }
+        return
+    }
+
+    if (!isRendered) return
+    InWindowVitroBottomSheetCore(
+        visibleState = visibleState,
+        visible = visible,
+        onDismissRequest = onDismissRequest,
+        palette = palette,
+        backdrop = backdrop,
+        zIndex = zIndex,
+        bottomPadding = bottomPadding,
+        showGrabber = showGrabber,
+        horizontalPadding = horizontalPadding,
+        verticalPadding = verticalPadding,
+        preferOpaqueIosSheet = preferOpaqueIosSheet,
+        content = content,
+    )
+}
+
+@Composable
+private fun InWindowVitroBottomSheetCore(
+    visibleState: MutableTransitionState<Boolean>,
+    visible: Boolean,
+    onDismissRequest: () -> Unit,
+    palette: AppPalette,
+    backdrop: GlassBackdrop?,
+    zIndex: Float,
+    bottomPadding: Dp,
+    showGrabber: Boolean,
+    horizontalPadding: Dp,
+    verticalPadding: Dp,
+    preferOpaqueIosSheet: Boolean,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    BackHandler(enabled = visible, onBack = onDismissRequest)
+
+    val transition = updateTransition(
+        transitionState = visibleState,
+        label = "inWindowVitroBottomSheetTransition",
+    )
+    val slideProgress by transition.animateFloat(
+        transitionSpec = {
+            if (targetState) {
+                // Apple iOS 26 nonlinear bottom sheet spring: brisk launch from below screen edge
+                // followed by long silky deceleration into place.
+                spring(dampingRatio = 0.80f, stiffness = 360f, visibilityThreshold = 0.001f)
+            } else {
+                spring(dampingRatio = 0.94f, stiffness = 520f, visibilityThreshold = 0.001f)
+            }
+        },
+        label = "inWindowVitroBottomSheetSlide",
+    ) { shown -> if (shown) 1f else 0f }
+    val alphaProgress by transition.animateFloat(
+        transitionSpec = {
+            tween(durationMillis = if (targetState) 115 else 130)
+        },
+        label = "inWindowVitroBottomSheetAlpha",
+    ) { shown -> if (shown) 1f else 0f }
+
+    val density = LocalDensity.current
+    val readingStyle = LocalReadingStyle.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val isCleanMinimal = surfaceMaterial == SurfaceMaterialMode.cleanMinimal
+    val useOpaqueIosSurface = isCleanMinimal || preferOpaqueIosSheet
+    val isolatedBackdrop = if (useOpaqueIosSurface) null else rememberIsolatedVitroBackdrop(backdrop)
+    val sheetTint = remember(palette.isLight, readingStyle.glassBlurLevel, useOpaqueIosSurface) {
+        if (useOpaqueIosSurface) {
+            if (palette.isLight) Color(0xFFF2F2F7) else Color(0xFF1C1C1E)
+        } else {
+            val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
+            if (!palette.isLight) {
+                Color(0xFF1A1C24).copy(alpha = (0.78f + blur * 0.14f).coerceIn(0.76f, 0.92f))
+            } else {
+                Color(0xFFF7F8FC).copy(alpha = (0.78f + blur * 0.14f).coerceIn(0.76f, 0.92f))
+            }
+        }
+    }
+    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    val bottomTravelPx = with(density) { (bottomPadding + 72.dp).toPx() }
+    val dismissThresholdPx = with(density) { 84.dp.toPx() }
+    val dragOffsetAnim = remember { Animatable(0f) }
+    val dragScope = rememberCoroutineScope()
+    val latestOnDismiss by rememberUpdatedState(onDismissRequest)
+    LaunchedEffect(visible) {
+        if (visible && dragOffsetAnim.value != 0f) {
+            dragOffsetAnim.snapTo(0f)
+        }
+    }
+
+    val sheetShape = RoundedCornerShape(30.dp)
+    val scrimInteraction = remember { MutableInteractionSource() }
+    val cardInteraction = remember { MutableInteractionSource() }
+    val cleanBorderBrush = remember(palette.isLight) {
+        if (palette.isLight) {
+            Brush.verticalGradient(
+                0f to Color.White.copy(alpha = 0.92f),
+                0.28f to Color.Black.copy(alpha = 0.055f),
+                1f to Color.Black.copy(alpha = 0.085f),
+            )
+        } else {
+            Brush.verticalGradient(
+                0f to Color.White.copy(alpha = 0.24f),
+                0.35f to Color.White.copy(alpha = 0.08f),
+                1f to Color.White.copy(alpha = 0.10f),
+            )
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(zIndex)
+            .background(
+                Color.Black.copy(
+                    alpha = (if (palette.isLight) 0.28f else 0.48f) *
+                        alphaProgress.coerceIn(0f, 1f) *
+                        (1f - (dragOffsetAnim.value / (dismissThresholdPx * 2.6f)).coerceIn(0f, 0.65f)),
+                ),
+            )
+            .clickable(
+                interactionSource = scrimInteraction,
+                indication = null,
+                onClick = onDismissRequest,
+            ),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Box(
+            modifier = Modifier
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(start = 12.dp, end = 12.dp, bottom = bottomPadding)
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .onSizeChanged { sz ->
+                    if (sz.height > 0) sheetHeightPx = sz.height.toFloat()
+                }
+                .then(
+                    if (!useOpaqueIosSurface && isolatedBackdrop != null) {
+                        Modifier.drawBehind {
+                            syncVitroBackdropCoordinates(from = backdrop, to = isolatedBackdrop)
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .graphicsLayer {
+                    val travel = (sheetHeightPx.coerceAtLeast(320f) + bottomTravelPx)
+                    val p = slideProgress.coerceIn(0f, 1.04f)
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                    scaleX = 0.95f + 0.05f * p
+                    scaleY = 0.96f + 0.04f * p
+                    translationY = (1f - slideProgress) * travel + dragOffsetAnim.value.coerceAtLeast(0f)
+                    alpha = alphaProgress.coerceIn(0f, 1f)
+                }
+                .pointerInput(visible) {
+                    if (!visible) return@pointerInput
+                    detectVerticalDragGestures(
+                        onVerticalDrag = { change, dragAmount ->
+                            val next = (dragOffsetAnim.value + dragAmount).coerceAtLeast(0f)
+                            if (dragAmount > 0f || dragOffsetAnim.value > 0f) {
+                                change.consume()
+                                dragScope.launch { dragOffsetAnim.snapTo(next) }
+                            }
+                        },
+                        onDragEnd = {
+                            if (dragOffsetAnim.value >= dismissThresholdPx) {
+                                latestOnDismiss()
+                            } else {
+                                dragScope.launch {
+                                    dragOffsetAnim.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 460f))
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            dragScope.launch {
+                                dragOffsetAnim.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 460f))
+                            }
+                        },
+                    )
+                }
+                .clickable(
+                    interactionSource = cardInteraction,
+                    indication = null,
+                ) {}
+                .then(
+                    if (useOpaqueIosSurface) {
+                        Modifier
+                            .clip(sheetShape)
+                            .background(sheetTint, sheetShape)
+                            .border(width = 0.75.dp, brush = cleanBorderBrush, shape = sheetShape)
+                    } else {
+                        Modifier.ios27GlassSurface(
+                            shape = sheetShape,
+                            palette = palette,
+                            style = readingStyle,
+                            variant = Ios27GlassVariant.ReaderSheet,
+                            backdrop = isolatedBackdrop,
+                            tintOverride = sheetTint,
+                            isInteractive = false,
+                            state = null,
+                            showContrastBorder = false,
+                            darkPaperOverride = !palette.isLight,
+                            showFingerHighlight = false,
+                        )
+                            .border(width = 0.7.dp, brush = cleanBorderBrush, shape = sheetShape)
+                    },
+                )
+                .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+        ) {
+            CompositionLocalProvider(
+                LocalVitroBackdrop provides null,
+                LocalLiquidGlassBackdrop provides null,
+                LocalGlassDarkTheme provides !palette.isLight,
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (showGrabber) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .width(36.dp)
+                                .height(5.dp)
+                                .clip(CircleShape)
+                                .background(palette.text.copy(alpha = if (palette.isLight) 0.18f else 0.24f)),
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                    }
+                    content()
+                }
+            }
         }
     }
 }

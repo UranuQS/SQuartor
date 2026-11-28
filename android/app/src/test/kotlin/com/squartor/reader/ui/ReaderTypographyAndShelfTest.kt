@@ -1,5 +1,8 @@
 package com.squartor.reader.ui
 
+import androidx.compose.ui.unit.dp
+import com.squartor.reader.data.BookMangaDetector
+import com.squartor.reader.data.ChineseScriptConversionMode
 import com.squartor.reader.data.InlineStyleKind
 import com.squartor.reader.data.InlineStyleSpan
 import com.squartor.reader.model.BookEntry
@@ -8,13 +11,41 @@ import com.squartor.reader.model.ReaderChapter
 import com.squartor.reader.model.resolveWeightedProgressPosition
 import com.squartor.reader.ui.glass.SimpleSpring
 import com.squartor.reader.ui.reader.ComposedPage
+import com.squartor.reader.ui.reader.JustifiedDrawRun
+import com.squartor.reader.ui.reader.JustifiedLineData
+import com.squartor.reader.ui.reader.JustifiedSliceData
+import com.squartor.reader.ui.reader.MangaEnhancePreset
 import com.squartor.reader.ui.reader.NativeStaticLayoutPager
+import com.squartor.reader.ui.reader.PageElement
+import com.squartor.reader.ui.reader.ReaderBlockItem
+import com.squartor.reader.ui.reader.ReaderSearchHighlightState
+import com.squartor.reader.ui.reader.ReaderTapAction
+import com.squartor.reader.ui.reader.ScrollStreamItem
+import com.squartor.reader.ui.reader.buildMangaSpreadSlots
+import com.squartor.reader.ui.reader.buildReaderScrollStreamItems
 import com.squartor.reader.ui.reader.computeOverallReaderProgress
+import com.squartor.reader.ui.reader.computeSearchHighlightRects
+import com.squartor.reader.ui.reader.convertReaderBlocksForScript
+import com.squartor.reader.ui.reader.findSpreadSlotIndexForPage
+import com.squartor.reader.ui.reader.formatMangaBookmarkSubtitle
+import com.squartor.reader.ui.reader.resolveReaderHorizontalMarginPx
+import com.squartor.reader.ui.reader.resolveReaderImageCornerRadiusDp
+import com.squartor.reader.ui.reader.resolveReaderScrollContentPadding
+import com.squartor.reader.ui.reader.resolveReaderScrollFooterFadeSpec
+import com.squartor.reader.ui.reader.resolveReaderTapAction
+import com.squartor.reader.ui.reader.resolveTocAnnotationFilterSlideDirection
+import com.squartor.reader.ui.reader.resolveInitialScrollPreloadChapters
+import com.squartor.reader.ui.reader.resolveVolumeKeyAdvancesNext
 import com.squartor.reader.ui.screens.buildShelfBookBlocks
+import com.squartor.reader.ui.screens.cleanFolderSeriesName
+import com.squartor.reader.ui.screens.normalizeSeriesBaseTitle
+import com.squartor.reader.ui.screens.normalizeSeriesKey
 import com.squartor.reader.ui.screens.parseChineseInt
 import com.squartor.reader.ui.screens.refreshShelfBlocksIfStructureUnchanged
+import com.squartor.reader.ui.screens.selectWaterfallBookIds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -350,6 +381,108 @@ class ReaderTypographyAndShelfTest {
     }
 
     @Test
+    fun buildShelfBookBlocks_groupsAndSortsLightNovelsWithDecimalsFullwidthAndIfVolumes() {
+        fun novel(id: String, title: String) = BookEntry(
+            id = id,
+            title = title,
+            author = "伏見つかさ",
+            format = BookFormat.epub,
+            bookDir = "/tmp/$id",
+            sourcePath = "/tmp/$id.epub",
+            importedAtMillis = 1000L,
+            chapters = emptyList(),
+        )
+
+        val makeine = listOf(
+            novel("mk85", "败北女角太多了！8.5卷（贴吧搬运版）"),
+            novel("mk9", "败北女角太多了！ 9"),
+            novel("mk8", "败北女角太多了！ 8"),
+            novel("mk1", "败北女角太多了！ 1"),
+        )
+        val mkBlocks = buildShelfBookBlocks(makeine)
+        assertEquals(1, mkBlocks.size)
+        assertEquals(listOf("mk1", "mk8", "mk85", "mk9"), mkBlocks.first().books.map { it.id })
+
+        val oreimo = listOf(
+            novel("o17", "我的妹妹哪有这么可爱！17 加奈子if"),
+            novel("o13", "我的妹妹哪有这么可爱！13 绫濑if　上"),
+            novel("o02", "我的妹妹哪有这么可爱！02"),
+            novel("o01", "我的妹妹哪有这么可爱！01"),
+        )
+        val oBlocks = buildShelfBookBlocks(oreimo)
+        assertEquals(1, oBlocks.size)
+        assertEquals(listOf("o01", "o02", "o13", "o17"), oBlocks.first().books.map { it.id })
+
+        val jpFullwidth = listOf(
+            novel("j7", "わたし、二番目の彼女でいいから。７"),
+            novel("j8", "わたし、二番目の彼女でいいから。８"),
+            novel("a1", "あそびのかんけい"),
+            novel("a2", "あそびのかんけい２"),
+        )
+        val jpBlocks = buildShelfBookBlocks(jpFullwidth)
+        assertEquals(2, jpBlocks.size)
+        assertEquals(listOf("j7", "j8"), jpBlocks[0].books.map { it.id })
+        assertEquals(listOf("a1", "a2"), jpBlocks[1].books.map { it.id })
+
+        assertEquals(
+            "我的妹妹哪有这么可爱！",
+            cleanFolderSeriesName("我的妹妹哪有这么可爱！1-12+if13-17"),
+        )
+        assertEquals(
+            normalizeSeriesKey("我的妹妹哪有这么可爱！"),
+            normalizeSeriesKey(normalizeSeriesBaseTitle("我的妹妹哪有这么可爱！01")),
+        )
+    }
+
+    @Test
+    fun selectWaterfallBookIds_includesUnreadAndReadingAcrossDistinctSeries() {
+        fun coveredBook(
+            id: String,
+            title: String,
+            importedAt: Long,
+            lastRead: Long? = null,
+            progress: Double = 0.0,
+        ) = BookEntry(
+            id = id,
+            title = title,
+            author = "作者",
+            format = BookFormat.epub,
+            bookDir = "/tmp/$id",
+            sourcePath = "/tmp/$id.epub",
+            coverPath = "/tmp/$id/cover.jpg",
+            importedAtMillis = importedAt,
+            lastReadAtMillis = lastRead,
+            progress = progress,
+            chapters = emptyList(),
+        )
+
+        val books = buildList {
+            // 10 volumes of one active series
+            for (v in 1..10) {
+                add(coveredBook("ore$v", "我的妹妹哪有这么可爱！$v", importedAt = 1000L + v, lastRead = 9000L - v, progress = 0.2))
+            }
+            // Active single book
+            add(coveredBook("mk1", "败北女角太多了！ 1", importedAt = 2000L, lastRead = 9500L, progress = 0.5))
+            // Unread books from distinct series
+            add(coveredBook("majo1", "魔女之旅 第一卷", importedAt = 3000L))
+            add(coveredBook("majo2", "魔女之旅 第二卷", importedAt = 3001L))
+            add(coveredBook("kusuriya1", "药师少女的独语 第一卷", importedAt = 4000L))
+            // Book without cover must be skipped
+            add(
+                coveredBook("nocover", "无封面样本", importedAt = 5000L, lastRead = 9999L).copy(coverPath = null),
+            )
+        }
+
+        val picked = selectWaterfallBookIds(books, maxCount = 6)
+        assertEquals(6, picked.size)
+        assertFalse("Coverless books should not be picked", "nocover" in picked)
+        assertTrue("Active book should be represented", "mk1" in picked)
+        assertTrue("Active series lead should be represented", picked.any { it.startsWith("ore") })
+        assertTrue("Unread series majo1 should be represented", "majo1" in picked)
+        assertTrue("Unread series kusuriya1 should be represented", "kusuriya1" in picked)
+    }
+
+    @Test
     fun readerProgress_weightsByWordCountSoFrontMatterDoesNotInflateFirstChapter() {
         fun ch(title: String, words: Int?) = ReaderChapter(
             title = title,
@@ -412,5 +545,612 @@ class ReaderTypographyAndShelfTest {
         )
         assertEquals(1, scrubCh)
         assertEquals(0.5f, scrubFrac, 0.001f)
+    }
+
+    @Test
+    fun autoNightPaper_mapsPureWhiteToPureBlackAndPaperToWarm() {
+        val darkPalette = com.squartor.reader.model.darkAppPalettes[com.squartor.reader.model.AppThemeId.wine]!!
+        val lightPalette = darkPalette.copy(background = androidx.compose.ui.graphics.Color.White)
+
+        val pureWhiteStyle = com.squartor.reader.model.ReadingStyle(
+            readerBackground = com.squartor.reader.model.ReaderBackgroundId.green,
+            autoNightPaper = true,
+        )
+        assertEquals(
+            com.squartor.reader.model.ReaderBackgroundId.black,
+            com.squartor.reader.ui.reader.resolveEffectiveReaderPalette(pureWhiteStyle, darkPalette).id,
+        )
+        assertEquals(
+            com.squartor.reader.model.ReaderBackgroundId.green,
+            com.squartor.reader.ui.reader.resolveEffectiveReaderPalette(pureWhiteStyle, lightPalette).id,
+        )
+
+        val warmPaperStyle = com.squartor.reader.model.ReadingStyle(
+            readerBackground = com.squartor.reader.model.ReaderBackgroundId.paper,
+            autoNightPaper = true,
+        )
+        assertEquals(
+            com.squartor.reader.model.ReaderBackgroundId.warm,
+            com.squartor.reader.ui.reader.resolveEffectiveReaderPalette(warmPaperStyle, darkPalette).id,
+        )
+    }
+
+    @Test
+    fun readerTypographyPresets_applyAndMatchWithoutAlteringFontOrPaper() {
+        val base = com.squartor.reader.model.ReadingStyle(
+            fontSize = 21f,
+            fontWeightValue = 500,
+            readerBackground = com.squartor.reader.model.ReaderBackgroundId.warm,
+            firstLineIndent = false,
+            dimJapaneseText = true,
+        )
+        for (preset in com.squartor.reader.ui.reader.ReaderTypographyPreset.entries) {
+            val applied = preset.applyTo(base)
+            assertTrue("Preset ${preset.label} should match after applyTo", preset.matches(applied))
+            assertEquals(21f, applied.fontSize, 0.001f)
+            assertEquals(500, applied.fontWeightValue)
+            assertEquals(com.squartor.reader.model.ReaderBackgroundId.warm, applied.readerBackground)
+            assertFalse(applied.firstLineIndent)
+            assertTrue(applied.dimJapaneseText)
+            for (other in com.squartor.reader.ui.reader.ReaderTypographyPreset.entries) {
+                if (other != preset) {
+                    assertFalse("Preset ${other.label} must not collide with ${preset.label}", other.matches(applied))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun computeSearchHighlightRects_alignsPixelAccuratelyToJustifiedCjkGlyphX() {
+        val wj = NativeStaticLayoutPager.WORD_JOINER
+        val logicalLine = "今天的主角正是伊蕾娜。"
+        val sliceStartOffset = 10
+        val indentPx = 120f
+        val charAdvance = 60f
+        val justifiedGap = 8f
+        val runs = logicalLine.mapIndexed { idx, ch ->
+            JustifiedDrawRun(
+                text = ch.toString(),
+                x = indentPx + idx * (charAdvance + justifiedGap),
+                styleBits = 0,
+                alphaFactor = 1f,
+                startLogicalOffset = sliceStartOffset + idx,
+                endLogicalOffset = sliceStartOffset + idx + 1,
+                advanceWidth = charAdvance,
+            )
+        }
+        val lineData = JustifiedLineData(
+            lineIndex = 0,
+            baselineOffsetPx = 54f,
+            runs = runs,
+        )
+        // Expected justified X span for "伊蕾娜" (indices 7..9 -> offsets 17..20)
+        val expectedLeftInSlice = indentPx + 7 * (charAdvance + justifiedGap) // 596f (unjustified would be 540f on '是')
+        val expectedRightInSlice = indentPx + 9 * (charAdvance + justifiedGap) + charAdvance // 792f
+
+        val directRange = NativeStaticLayoutPager.resolveJustifiedLineRangeX(
+            lineData = lineData,
+            startLogicalOffset = 17,
+            endLogicalOffset = 20,
+        )
+        check(directRange != null)
+        assertEquals(expectedLeftInSlice, directRange.first, 0.01f)
+        assertEquals(expectedRightInSlice, directRange.second, 0.01f)
+
+        val slice = PageElement.TextSlice(
+            text = "\u3000\u3000今天的主角正是伊蕾娜${wj}。",
+            isTitle = false,
+            yOffset = 40f,
+            height = 72f,
+            masterLayout = null,
+            startLine = 0,
+            endLine = 0,
+            cachedWidthPx = 948,
+            startCharOffset = sliceStartOffset,
+            endCharOffset = sliceStartOffset + logicalLine.length,
+            justifiedData = JustifiedSliceData(lines = listOf(lineData), boldTypeface = null),
+            hasLeadingIndent = true,
+            paraBaseOffset = sliceStartOffset,
+        )
+        val page = ComposedPage(
+            chapterIndex = 2,
+            chapterTitle = "第二章",
+            pageIndex = 0,
+            totalPagesInChapter = 4,
+            elements = listOf(slice),
+            plainSnippet = logicalLine,
+            startCharOffset = sliceStartOffset,
+            endCharOffset = sliceStartOffset + logicalLine.length,
+        )
+
+        val hMargin = 66
+        val topMargin = 120
+        val densityPx = 3f
+        val padX = 3.5f * densityPx
+
+        // Exact charOffset match
+        val rects = computeSearchHighlightRects(
+            page = page,
+            highlight = ReaderSearchHighlightState(
+                chapterIndex = 2,
+                charOffset = 17,
+                matchLength = 3,
+                matchText = "伊蕾娜",
+                triggerSeq = 1,
+            ),
+            horizontalMarginPx = hMargin,
+            topMarginPx = topMargin,
+            contentWidthPx = 948,
+            densityPx = densityPx,
+        )
+        assertEquals(1, rects.size)
+        assertEquals(hMargin + expectedLeftInSlice - padX, rects[0].left, 0.01f)
+        assertEquals(hMargin + expectedRightInSlice + padX, rects[0].right, 0.01f)
+        // Must not drift left onto preceding character '是' (x = 528f)
+        assertTrue(rects[0].left > hMargin + indentPx + 6 * (charAdvance + justifiedGap) + charAdvance * 0.5f)
+
+        // Slightly drifted charOffset still re-anchors cleanly via matchText in logical plain text
+        val driftedRects = computeSearchHighlightRects(
+            page = page,
+            highlight = ReaderSearchHighlightState(
+                chapterIndex = 2,
+                charOffset = 15,
+                matchLength = 3,
+                matchText = "伊蕾娜",
+                triggerSeq = 2,
+            ),
+            horizontalMarginPx = hMargin,
+            topMarginPx = topMargin,
+            contentWidthPx = 948,
+            densityPx = densityPx,
+        )
+        assertEquals(1, driftedRects.size)
+        assertEquals(rects[0].left, driftedRects[0].left, 0.01f)
+        assertEquals(rects[0].right, driftedRects[0].right, 0.01f)
+
+        // Partial substring inside a merged multi-char justified run interpolates accurately
+        val mergedLine = JustifiedLineData(
+            lineIndex = 0,
+            baselineOffsetPx = 54f,
+            runs = listOf(
+                JustifiedDrawRun(
+                    text = "Elaina",
+                    x = 100f,
+                    styleBits = 0,
+                    alphaFactor = 1f,
+                    startLogicalOffset = 0,
+                    endLogicalOffset = 6,
+                    advanceWidth = 120f,
+                ),
+            ),
+        )
+        val subRange = NativeStaticLayoutPager.resolveJustifiedLineRangeX(
+            lineData = mergedLine,
+            startLogicalOffset = 1,
+            endLogicalOffset = 4,
+        )
+        check(subRange != null)
+        assertEquals(120f, subRange.first, 0.01f)
+        assertEquals(180f, subRange.second, 0.01f)
+    }
+
+    @Test
+    fun mangaMode_forcesZeroHorizontalMarginZeroCornersAndSeamlessScrollStitching() {
+        assertEquals(0, resolveReaderHorizontalMarginPx(pageMarginDp = 22f, density = 3f, isMangaMode = true))
+        assertEquals(66, resolveReaderHorizontalMarginPx(pageMarginDp = 22f, density = 3f, isMangaMode = false))
+        assertEquals(0.dp, resolveReaderImageCornerRadiusDp(isMangaMode = true))
+        assertEquals(10.dp, resolveReaderImageCornerRadiusDp(isMangaMode = false))
+
+        fun mangaPage(chIdx: Int): ComposedPage = ComposedPage(
+            chapterIndex = chIdx,
+            chapterTitle = "第 ${chIdx + 1} 頁",
+            pageIndex = 0,
+            totalPagesInChapter = 1,
+            elements = listOf(
+                PageElement.ImageSlice(
+                    imageSrc = "sq-epub://manga/page_$chIdx.jpg",
+                    yOffset = 210f, // Paged-mode vertical centering offset must be stripped in scroll mode
+                    height = 1500f,
+                    startCharOffset = 0,
+                    endCharOffset = 1,
+                ),
+            ),
+            plainSnippet = "第 ${chIdx + 1} 頁",
+            startCharOffset = 0,
+            endCharOffset = 1,
+        )
+
+        val chapters = (0..50).map { idx ->
+            ReaderChapter(title = "第 ${idx + 1} 頁", href = "p$idx.xhtml", filePath = "/tmp/p$idx")
+        }
+        val windowPages = listOf(
+            48 to listOf(mangaPage(48)),
+            49 to listOf(mangaPage(49)),
+            50 to listOf(mangaPage(50)),
+        )
+
+        val mangaStream = buildReaderScrollStreamItems(
+            chapterPagesInOrder = windowPages,
+            chapters = chapters,
+            contentWidthPx = 1080,
+            contentHeightPx = 1980,
+            paragraphSpacingPx = 36,
+            density = 3f,
+            isMangaMode = true,
+            aspectRatioProvider = { src ->
+                if (src.endsWith("49.jpg")) 0.50f else 0.72f
+            },
+        )
+
+        // Zero "第 XX 章" dividers in manga scroll mode
+        assertTrue(
+            "Manga scroll stream must omit ChapterDivider headers",
+            mangaStream.none { it is ScrollStreamItem.ChapterDivider },
+        )
+        assertEquals(3, mangaStream.size)
+
+        val p48 = mangaStream[0] as ScrollStreamItem.PageBlock
+        val p49 = mangaStream[1] as ScrollStreamItem.PageBlock
+        val p50 = mangaStream[2] as ScrollStreamItem.PageBlock
+
+        // Full-width aspect-fit heights with zero paragraphSpacingPx and zero top yOffset gap
+        assertEquals(1500, p48.naturalHeightPx)
+        assertEquals(0f, (p48.page.elements[0] as PageElement.ImageSlice).yOffset, 0.001f)
+        assertEquals(1500f, (p48.page.elements[0] as PageElement.ImageSlice).height, 0.001f)
+
+        // Tall strip page (aspect 0.50 -> 2160px > viewport 1980px) keeps exact full-width height seamlessly
+        assertEquals(2160, p49.naturalHeightPx)
+        assertEquals(0f, (p49.page.elements[0] as PageElement.ImageSlice).yOffset, 0.001f)
+        assertEquals(2160f, (p49.page.elements[0] as PageElement.ImageSlice).height, 0.001f)
+
+        assertEquals(1500, p50.naturalHeightPx)
+        assertEquals(0f, (p50.page.elements[0] as PageElement.ImageSlice).yOffset, 0.001f)
+
+        // Novel scroll mode still preserves ChapterDivider headers and paragraph spacing
+        val novelStream = buildReaderScrollStreamItems(
+            chapterPagesInOrder = windowPages,
+            chapters = chapters,
+            contentWidthPx = 948,
+            contentHeightPx = 1980,
+            paragraphSpacingPx = 36,
+            density = 3f,
+            isMangaMode = false,
+        )
+        assertEquals(3, novelStream.count { it is ScrollStreamItem.ChapterDivider })
+        assertEquals(6, novelStream.size)
+        val novelBlock = novelStream[1] as ScrollStreamItem.PageBlock
+        assertEquals(1746, novelBlock.naturalHeightPx) // 210 + 1500 + 36
+    }
+
+    @Test
+    fun formatMangaBookmarkSubtitle_avoidsDuplicatePageTitleText() {
+        assertEquals(
+            "第 48 / 220 页",
+            formatMangaBookmarkSubtitle(chapterIndex = 47, totalChapters = 220, displayTitle = "第 048 頁"),
+        )
+        assertEquals(
+            "",
+            formatMangaBookmarkSubtitle(chapterIndex = 47, totalChapters = 220, displayTitle = "第 48 / 220 页"),
+        )
+        assertEquals(
+            "第 48 页",
+            formatMangaBookmarkSubtitle(chapterIndex = 47, totalChapters = 0, displayTitle = "名场面"),
+        )
+    }
+
+    @Test
+    fun mangaRtlTapAndVolumeKeyMapping_reversesDirectionCleanlyAndKeepsCenterHud() {
+        // Default LTR
+        assertEquals(
+            ReaderTapAction.PreviousPage,
+            resolveReaderTapAction(tapXRatio = 0.15f, tapPageTurnEnabled = true, reverseTapPageTurn = false, isMangaRtl = false),
+        )
+        assertEquals(
+            ReaderTapAction.NextPage,
+            resolveReaderTapAction(tapXRatio = 0.85f, tapPageTurnEnabled = true, reverseTapPageTurn = false, isMangaRtl = false),
+        )
+        assertEquals(
+            ReaderTapAction.ToggleChrome,
+            resolveReaderTapAction(tapXRatio = 0.50f, tapPageTurnEnabled = true, reverseTapPageTurn = false, isMangaRtl = false),
+        )
+
+        // Manga RTL: left edge advances to NEXT page, right edge goes to PREVIOUS page
+        assertEquals(
+            ReaderTapAction.NextPage,
+            resolveReaderTapAction(tapXRatio = 0.15f, tapPageTurnEnabled = true, reverseTapPageTurn = false, isMangaRtl = true),
+        )
+        assertEquals(
+            ReaderTapAction.PreviousPage,
+            resolveReaderTapAction(tapXRatio = 0.85f, tapPageTurnEnabled = true, reverseTapPageTurn = false, isMangaRtl = true),
+        )
+        assertEquals(
+            ReaderTapAction.ToggleChrome,
+            resolveReaderTapAction(tapXRatio = 0.50f, tapPageTurnEnabled = false, reverseTapPageTurn = false, isMangaRtl = true),
+        )
+        assertEquals(
+            ReaderTapAction.None,
+            resolveReaderTapAction(tapXRatio = 0.15f, tapPageTurnEnabled = false, reverseTapPageTurn = false, isMangaRtl = true),
+        )
+
+        // Volume keys respect LTR vs Manga RTL cleanly
+        assertTrue(resolveVolumeKeyAdvancesNext(isVolumeUp = false, reverseVolumeKeyPageTurn = false, isMangaRtl = false))
+        assertFalse(resolveVolumeKeyAdvancesNext(isVolumeUp = true, reverseVolumeKeyPageTurn = false, isMangaRtl = false))
+        assertTrue(resolveVolumeKeyAdvancesNext(isVolumeUp = true, reverseVolumeKeyPageTurn = false, isMangaRtl = true))
+        assertFalse(resolveVolumeKeyAdvancesNext(isVolumeUp = false, reverseVolumeKeyPageTurn = false, isMangaRtl = true))
+    }
+
+    @Test
+    fun buildMangaSpreadSlots_handlesCoverWideSpreadsAndRtlVsLtrPairing() {
+        // Page 0: cover (portrait)
+        // Page 1, 2: portrait pair
+        // Page 3: solo portrait immediately before wide spread
+        // Page 4: native wide double-page spread (aspect 1.48 > 1.15)
+        // Page 5, 6: portrait pair
+        // Page 7: trailing odd portrait
+        val aspects = listOf(0.70f, 0.70f, 0.72f, 0.70f, 1.48f, 0.70f, 0.71f, 0.70f)
+
+        val rtlSlots = buildMangaSpreadSlots(pageAspectRatios = aspects, rtl = true)
+        assertEquals(6, rtlSlots.size)
+
+        // Slot 0: Cover page 0 solo
+        assertTrue(rtlSlots[0].isSingleCover)
+        assertFalse(rtlSlots[0].isPaired)
+        assertEquals(listOf(0), rtlSlots[0].pageIndices)
+
+        // Slot 1: Portrait pair [1, 2] ordered right-to-left (right = 1, left = 2)
+        assertTrue(rtlSlots[1].isPaired)
+        assertEquals(listOf(1, 2), rtlSlots[1].pageIndices)
+        assertEquals(2, rtlSlots[1].leftPageIndex)
+        assertEquals(1, rtlSlots[1].rightPageIndex)
+
+        // Slot 2: Page 3 stays solo because Page 4 is a wide double-page spread
+        assertFalse(rtlSlots[2].isPaired)
+        assertFalse(rtlSlots[2].isWideSpread)
+        assertEquals(listOf(3), rtlSlots[2].pageIndices)
+
+        // Slot 3: Page 4 wide double-page spread NEVER split or paired
+        assertTrue(rtlSlots[3].isWideSpread)
+        assertFalse(rtlSlots[3].isPaired)
+        assertEquals(listOf(4), rtlSlots[3].pageIndices)
+
+        // Slot 4: Portrait pair [5, 6] ordered RTL (right = 5, left = 6)
+        assertTrue(rtlSlots[4].isPaired)
+        assertEquals(6, rtlSlots[4].leftPageIndex)
+        assertEquals(5, rtlSlots[4].rightPageIndex)
+
+        // Slot 5: Trailing solo page [7]
+        assertFalse(rtlSlots[5].isPaired)
+        assertEquals(listOf(7), rtlSlots[5].pageIndices)
+
+        // Lookup maps every logical page index (both halves of paired spreads!) cleanly
+        assertEquals(0, findSpreadSlotIndexForPage(rtlSlots, 0))
+        assertEquals(1, findSpreadSlotIndexForPage(rtlSlots, 1))
+        assertEquals(1, findSpreadSlotIndexForPage(rtlSlots, 2))
+        assertEquals(2, findSpreadSlotIndexForPage(rtlSlots, 3))
+        assertEquals(3, findSpreadSlotIndexForPage(rtlSlots, 4))
+        assertEquals(4, findSpreadSlotIndexForPage(rtlSlots, 5))
+        assertEquals(4, findSpreadSlotIndexForPage(rtlSlots, 6))
+        assertEquals(5, findSpreadSlotIndexForPage(rtlSlots, 7))
+
+        // LTR ordering flips left/right halves cleanly
+        val ltrSlots = buildMangaSpreadSlots(pageAspectRatios = aspects, rtl = false)
+        assertEquals(1, ltrSlots[1].leftPageIndex)
+        assertEquals(2, ltrSlots[1].rightPageIndex)
+        assertEquals(5, ltrSlots[4].leftPageIndex)
+        assertEquals(6, ltrSlots[4].rightPageIndex)
+    }
+
+    @Test
+    fun convertReaderBlocksForScript_convertsNovelTextAndFootnotesWhileSkippingImages() {
+        val originalBlocks = listOf(
+            ReaderBlockItem(
+                kind = "p",
+                text = "銀髮魔女打開了書籤與註釋。",
+                inlineSpans = listOf(
+                    InlineStyleSpan(
+                        start = 7,
+                        end = 9,
+                        kind = InlineStyleKind.FOOTNOTE_REF,
+                        noteLabel = "註1",
+                        noteContent = "臺灣輕小說原著註解。",
+                    ),
+                ),
+            ),
+            ReaderBlockItem(
+                kind = "image",
+                text = "",
+                imageSrc = "sq-epub://book/images/illust_01.jpg",
+            ),
+        )
+
+        // Original mode returns exact reference without allocation
+        assertSame(
+            originalBlocks,
+            convertReaderBlocksForScript(originalBlocks, ChineseScriptConversionMode.Original),
+        )
+
+        val simplified = convertReaderBlocksForScript(originalBlocks, ChineseScriptConversionMode.ToSimplified)
+        assertEquals("银发魔女打开了书签与注释。", simplified[0].text)
+        assertEquals(7, simplified[0].inlineSpans[0].start)
+        assertEquals(9, simplified[0].inlineSpans[0].end)
+        assertEquals("注1", simplified[0].inlineSpans[0].noteLabel)
+        assertEquals("台湾轻小说原著注解。", simplified[0].inlineSpans[0].noteContent)
+        // Image block stays untouched
+        assertSame(originalBlocks[1], simplified[1])
+
+        // Preset storage key lookup
+        assertEquals(MangaEnhancePreset.Off, MangaEnhancePreset.fromStorageKey("off"))
+        assertEquals(MangaEnhancePreset.Subtle, MangaEnhancePreset.fromStorageKey("subtle"))
+        assertEquals(MangaEnhancePreset.Standard, MangaEnhancePreset.fromStorageKey("unknown"))
+        assertEquals(MangaEnhancePreset.Crisp, MangaEnhancePreset.fromStorageKey("CRISP"))
+    }
+
+    @Test
+    fun mangaScrollFrame0Preload_resolvesFollowUpChaptersAndRespectsBounds() {
+        // Manga scroll mode with normal page (~70% viewport height): always preloads N+1 + N+2
+        assertEquals(
+            listOf(53, 54),
+            resolveInitialScrollPreloadChapters(
+                currentChapterIndex = 52,
+                chapterCount = 220,
+                isMangaMode = true,
+                isScrollMode = true,
+                firstPageHeightPx = 1520,
+                screenHeightPx = 2400,
+            ),
+        )
+        // Tall strip page (>= 72% viewport height): preloads N+1 without over-fetching N+2
+        assertEquals(
+            listOf(53),
+            resolveInitialScrollPreloadChapters(
+                currentChapterIndex = 52,
+                chapterCount = 220,
+                isMangaMode = true,
+                isScrollMode = true,
+                firstPageHeightPx = 1900,
+                screenHeightPx = 2400,
+            ),
+        )
+        // Second-to-last & last chapter clamp cleanly
+        assertEquals(
+            listOf(219),
+            resolveInitialScrollPreloadChapters(
+                currentChapterIndex = 218,
+                chapterCount = 220,
+                isMangaMode = true,
+                isScrollMode = true,
+            ),
+        )
+        assertTrue(
+            resolveInitialScrollPreloadChapters(
+                currentChapterIndex = 219,
+                chapterCount = 220,
+                isMangaMode = true,
+                isScrollMode = true,
+            ).isEmpty(),
+        )
+        // Novel mode & Paged mode do not trigger manga scroll follow-up preload
+        assertTrue(
+            resolveInitialScrollPreloadChapters(
+                currentChapterIndex = 5,
+                chapterCount = 50,
+                isMangaMode = false,
+                isScrollMode = true,
+            ).isEmpty(),
+        )
+        assertTrue(
+            resolveInitialScrollPreloadChapters(
+                currentChapterIndex = 5,
+                chapterCount = 50,
+                isMangaMode = true,
+                isScrollMode = false,
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun mangaScrollFooterFadeSpec_minimizesFogOnMangaWhileLeavingNovelsUntouched() {
+        // Novel scroll mode remains 100% untouched
+        val novelLight = resolveReaderScrollFooterFadeSpec(isScrollMode = true, isMangaMode = false, isPaperDark = false)
+        assertTrue(novelLight.hasBackdrop)
+        assertEquals(12f, novelLight.topFadePaddingDp, 0.001f)
+        assertEquals(0.88f, novelLight.midStopAlpha, 0.001f)
+        assertEquals(1.0f, novelLight.bottomStopAlpha, 0.001f)
+        assertFalse(novelLight.useLegibleTextShadow)
+
+        // Manga scroll mode uses whisper-thin low-alpha edge feather + legible text shadow
+        val mangaLight = resolveReaderScrollFooterFadeSpec(isScrollMode = true, isMangaMode = true, isPaperDark = false)
+        assertTrue(mangaLight.hasBackdrop)
+        assertTrue(mangaLight.topFadePaddingDp <= 8f)
+        assertTrue(mangaLight.bottomStopAlpha <= 0.30f)
+        assertTrue(mangaLight.midStopAlpha < mangaLight.bottomStopAlpha)
+        assertTrue(mangaLight.useLegibleTextShadow)
+
+        val mangaDark = resolveReaderScrollFooterFadeSpec(isScrollMode = true, isMangaMode = true, isPaperDark = true)
+        assertTrue(mangaDark.hasBackdrop)
+        assertTrue(mangaDark.topFadePaddingDp <= 8f)
+        assertTrue(mangaDark.bottomStopAlpha <= 0.40f)
+        assertTrue(mangaDark.midStopAlpha < mangaDark.bottomStopAlpha)
+        assertTrue(mangaDark.useLegibleTextShadow)
+
+        // Paged mode disables scroll footer fade completely
+        val pagedManga = resolveReaderScrollFooterFadeSpec(isScrollMode = false, isMangaMode = true, isPaperDark = true)
+        assertFalse(pagedManga.hasBackdrop)
+        assertFalse(pagedManga.useLegibleTextShadow)
+    }
+
+    @Test
+    fun lightNovelCoverDoesNotCollapseMarginsAndMangaPreservesFullWidthZeroCorners() {
+        val lightNovel = BookEntry(
+            id = "ln-cover-regression",
+            title = "轻小说：从封面翻到正文",
+            author = "作者",
+            format = BookFormat.epub,
+            bookDir = "/tmp/ln",
+            sourcePath = "/tmp/ln/book.epub",
+            importedAtMillis = 1000L,
+            chapters = List(10) { idx ->
+                ReaderChapter(
+                    title = if (idx < 3) "彩插 $idx" else "第 ${idx - 2} 章",
+                    href = "c$idx.xhtml",
+                    filePath = "sq-epub://ln#c$idx.xhtml",
+                )
+            },
+            wordCount = null,
+            pureTextCharCount = null,
+        )
+        val coverSignals = mapOf(
+            0 to BookMangaDetector.ChapterContentSignal.ImageOnly,
+            1 to BookMangaDetector.ChapterContentSignal.ImageOnly,
+            2 to BookMangaDetector.ChapterContentSignal.ImageOnly,
+        )
+        val novelMangaMode = BookMangaDetector.resolveRuntimeMangaMode(lightNovel, coverSignals)
+        assertFalse("Light novel cover/color inserts must not enter Manga Mode", novelMangaMode)
+
+        // Novel keeps full horizontal margins, top safe padding, bottom status-bar clearance, and rounded image corners
+        assertEquals(66, resolveReaderHorizontalMarginPx(pageMarginDp = 22f, density = 3f, isMangaMode = novelMangaMode))
+        assertEquals(10.dp, resolveReaderImageCornerRadiusDp(isMangaMode = novelMangaMode))
+        val novelScrollPad = resolveReaderScrollContentPadding(
+            isMangaMode = novelMangaMode,
+            pageMarginDp = 22.dp,
+            effectiveTopPadding = 64.dp,
+            safeBottom = 16.dp,
+        )
+        assertEquals(22.dp, novelScrollPad.horizontalDp)
+        assertEquals(64.dp, novelScrollPad.topDp)
+        assertEquals(92.dp, novelScrollPad.bottomDp)
+
+        // True manga keeps 0dp margins, 0dp corners, and edge-to-edge scroll padding
+        val trueManga = lightNovel.copy(
+            id = "true-manga",
+            chapters = List(20) { idx ->
+                ReaderChapter(title = "第 ${"%03d".format(idx + 1)} 頁", href = "p$idx.xhtml", filePath = "sq-epub://m#p$idx.xhtml")
+            },
+        )
+        val mangaMode = BookMangaDetector.resolveRuntimeMangaMode(trueManga, emptyMap())
+        assertTrue(mangaMode)
+        assertEquals(0, resolveReaderHorizontalMarginPx(pageMarginDp = 22f, density = 3f, isMangaMode = mangaMode))
+        assertEquals(0.dp, resolveReaderImageCornerRadiusDp(isMangaMode = mangaMode))
+        val mangaScrollPad = resolveReaderScrollContentPadding(
+            isMangaMode = mangaMode,
+            pageMarginDp = 22.dp,
+            effectiveTopPadding = 64.dp,
+            safeBottom = 16.dp,
+        )
+        assertEquals(0.dp, mangaScrollPad.horizontalDp)
+        assertEquals(0.dp, mangaScrollPad.topDp)
+        assertEquals(56.dp, mangaScrollPad.bottomDp)
+    }
+
+    @Test
+    fun tocAnnotationFilterSlideDirection_tracksTabOrdinalForwardAndBackward() {
+        // Moving right: All(0) -> Bookmarks(1) -> Highlights(2) -> Notes(3) slides in from right (+1)
+        assertEquals(1, resolveTocAnnotationFilterSlideDirection(initialOrdinal = 0, targetOrdinal = 1))
+        assertEquals(1, resolveTocAnnotationFilterSlideDirection(initialOrdinal = 1, targetOrdinal = 2))
+        assertEquals(1, resolveTocAnnotationFilterSlideDirection(initialOrdinal = 0, targetOrdinal = 3))
+        // Moving left: Notes(3) -> Highlights(2) -> Bookmarks(1) -> All(0) slides in from left (-1)
+        assertEquals(-1, resolveTocAnnotationFilterSlideDirection(initialOrdinal = 3, targetOrdinal = 2))
+        assertEquals(-1, resolveTocAnnotationFilterSlideDirection(initialOrdinal = 2, targetOrdinal = 1))
+        assertEquals(-1, resolveTocAnnotationFilterSlideDirection(initialOrdinal = 3, targetOrdinal = 0))
     }
 }

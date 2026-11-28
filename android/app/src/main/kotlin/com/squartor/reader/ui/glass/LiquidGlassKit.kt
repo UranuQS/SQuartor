@@ -4,85 +4,50 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Shader as AndroidShader
 import android.os.Build
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.FloatState
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.lerp as lerpColor
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppBrightnessMode
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
-import kotlin.math.sqrt
+import com.squartor.reader.model.SurfaceMaterialMode
 import io.github.itshedimisawi.vitro.Glass
 import io.github.itshedimisawi.vitro.GlassAppearance
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.GlassEffectState
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
 import io.github.itshedimisawi.vitro.glassEffect
-import io.github.itshedimisawi.vitro.rememberGlassEffectState
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.min
-import kotlin.math.sin
-import kotlin.math.tanh
-import android.graphics.BlurMaskFilter
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.nativeCanvas
 
 /**
  * 液态玻璃核心视觉调优配置（支持一键开启/关闭磨砂，支持随时无缝回退）：
@@ -117,127 +82,6 @@ object LiquidGlassConfig {
     val lightCoverSolid: Float
         get() = if (ENABLE_LIGHT_MODE_FROST) LIGHT_COVER_SOLID_FROST else LIGHT_COVER_SOLID_SHARP
 }
-
-/**
- * iOS 26 / Squircle 连续曲率平滑圆角（基于 Apple HIG Continuous Curvature 样条曲线）：
- * 彻底消除标准圆角矩形直弧连接处的曲率二阶导数跳变（C2 不连续），呈现真正的超椭圆温润微质感。
- */
-class SquircleShape(val cornerRadius: Dp) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density,
-    ): Outline {
-        val rPx = with(density) { cornerRadius.toPx() }
-        val w = size.width
-        val h = size.height
-        val maxL = min(w, h) * 0.5f
-        if (rPx <= 0f || maxL <= 0f) {
-            return Outline.Rectangle(Rect(Offset.Zero, size))
-        }
-
-        val baseL = rPx * 1.528665f
-        val scale = if (baseL > maxL) maxL / baseL else 1f
-        val r = rPx * scale
-        val l = r * 1.528665f
-
-        val path = Path().apply {
-            moveTo(w - l, 0f)
-
-            // Top-right corner
-            cubicTo(
-                w - l + 0.192170f * r, 0f,
-                w - l + 0.376825f * r, 0.052945f * r,
-                w - l + 0.528665f * r, 0.131550f * r,
-            )
-            cubicTo(
-                w - l + 0.716175f * r, 0.254925f * r,
-                w - l + 0.921260f * r, 0.441408f * r,
-                w - l + 1.087257f * r, 0.607405f * r,
-            )
-            cubicTo(
-                w - l + 1.273740f * r, 0.812490f * r,
-                w - l + 1.397115f * r, 1.000000f * r,
-                w, l,
-            )
-
-            // Right edge down
-            lineTo(w, h - l)
-
-            // Bottom-right corner
-            cubicTo(
-                w, h - l + 0.192170f * r,
-                w - 0.052945f * r, h - l + 0.376825f * r,
-                w - 0.131550f * r, h - l + 0.528665f * r,
-            )
-            cubicTo(
-                w - 0.254925f * r, h - l + 0.716175f * r,
-                w - 0.441408f * r, h - l + 0.921260f * r,
-                w - 0.607405f * r, h - l + 1.087257f * r,
-            )
-            cubicTo(
-                w - 0.812490f * r, h - l + 1.273740f * r,
-                w - 1.000000f * r, h - l + 1.397115f * r,
-                w - l, h,
-            )
-
-            // Bottom edge left
-            lineTo(l, h)
-
-            // Bottom-left corner
-            cubicTo(
-                l - 0.192170f * r, h,
-                l - 0.376825f * r, h - 0.052945f * r,
-                l - 0.528665f * r, h - 0.131550f * r,
-            )
-            cubicTo(
-                l - 0.716175f * r, h - 0.254925f * r,
-                l - 0.921260f * r, h - 0.441408f * r,
-                l - 1.087257f * r, h - 0.607405f * r,
-            )
-            cubicTo(
-                l - 1.273740f * r, h - 0.812490f * r,
-                l - 1.397115f * r, h - 1.000000f * r,
-                0f, h - l,
-            )
-
-            // Left edge up
-            lineTo(0f, l)
-
-            // Top-left corner
-            cubicTo(
-                0f, l - 0.192170f * r,
-                0.052945f * r, l - 0.376825f * r,
-                0.131550f * r, l - 0.528665f * r,
-            )
-            cubicTo(
-                0.254925f * r, l - 0.716175f * r,
-                0.441408f * r, l - 0.921260f * r,
-                0.607405f * r, l - 1.087257f * r,
-            )
-            cubicTo(
-                0.812490f * r, l - 1.273740f * r,
-                1.000000f * r, l - 1.397115f * r,
-                l, 0f,
-            )
-
-            close()
-        }
-        return Outline.Generic(path)
-    }
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is SquircleShape) return false
-        return cornerRadius == other.cornerRadius
-    }
-
-    override fun hashCode(): Int = cornerRadius.hashCode()
-
-    override fun toString(): String = "SquircleShape(cornerRadius=$cornerRadius)"
-}
-
-fun squircleShape(radius: Dp): Shape = SquircleShape(radius)
 
 /**
  * 绘制阶段实时供应的单帧液态玻璃动态背景快照（包含预先绑定好 FILTER_MODE_LINEAR 的 BitmapShader），
@@ -310,11 +154,38 @@ val LocalPagerTransitioning = compositionLocalOf { false }
 
 val LocalPagerTransitioningState = staticCompositionLocalOf<State<Boolean>?> { null }
 
+val LocalTabOvershootFractionState = staticCompositionLocalOf<State<Float>?> { null }
+
 val LocalRootHandlesBottomAmbient = staticCompositionLocalOf { false }
 
-val LocalBookLaunchTracker = compositionLocalOf<((BookEntry, Rect?) -> Unit)?> { null }
+val LocalRootHandlesTopWaterfall = staticCompositionLocalOf { false }
+
+val LocalSharedWaterfallKyantBackdrop = compositionLocalOf<com.kyant.backdrop.Backdrop?> { null }
+
+val LocalSharedWaterfallVitroBackdrop = compositionLocalOf<GlassBackdrop?> { null }
+
+enum class HeroLandingSlotKind {
+    ReadingNowHero,
+    ReadingNowRecent,
+    ShelfList,
+    ShelfGrid3,
+    SeriesGrid,
+    SeriesList,
+    StatsPosterTile,
+    AnnotationCard,
+    Other,
+}
+
+val LocalBookLaunchTracker = compositionLocalOf<((BookEntry, Rect?, HeroLandingSlotKind) -> Unit)?> { null }
 
 val LocalPowerSaveMode = compositionLocalOf { false }
+
+/**
+ * Active runtime surface material tier resolved from user preference, Android SDK capability, and
+ * OS power-save state. Controls realtime backdrop capture, optical refraction, and droplet shaders
+ * uniformly without breaking spring morph animations in [SurfaceMaterialMode.cleanMinimal].
+ */
+val LocalSurfaceMaterialMode = compositionLocalOf { SurfaceMaterialMode.liquidGlass }
 
 enum class Ios27GlassVariant {
     Chrome,
@@ -326,48 +197,87 @@ enum class Ios27GlassVariant {
     ReaderSheet,
 }
 
+/**
+ * iOS 26 `Clear ↔ Balanced ↔ Soft` optical blur calibration for Vitro 0.1.0:
+ * - Authentic iOS 26 `Regular` Liquid Glass pairs Vitro's nonlinear `pale`/`deep` tone curve with a
+ *   controlled optical micro-blur (`0.dp` at 0% Clear -> `~2.4.dp` at 50% Regular default, matching
+ *   Vitro's stock `Glass.Regular = 2.5.dp` -> `~5.6.dp` at 100% Soft), melting harsh high-frequency
+ *   manga/text lines behind the Dock into luminous color clouds without turning into heavy plastic.
+ * - `SharedPreBlurredBackdrop` stays bypassed (`0f`) in LiquidGlass so Vitro samples 100% full-res
+ *   pixels for razor-sharp edge refraction and executes its own clean GPU separable blur.
+ * - `FrostedGlass` retains its silky frosted blur floor (`42%..100%`) across the full slider range.
+ */
+internal fun computeOptimizedVitroBlurDp(
+    blurLevel: Float,
+    variant: Ios27GlassVariant,
+    density: Float,
+    powerSave: Boolean = false,
+    material: SurfaceMaterialMode = SurfaceMaterialMode.liquidGlass,
+): Dp {
+    if (powerSave || !material.usesRealtimeBackdrop) return 0.dp
+    val blur = blurLevel.coerceIn(0f, 1f)
+    if (material == SurfaceMaterialMode.liquidGlass) {
+        if (blur <= 0.001f) return 0.dp
+        // Smooth C¹ curve calibrated to hit Vitro Glass.Regular (~2.4dp) at 50% and smooth 5.6dp at 100%.
+        val liquidCurve = 0.72f * blur + 0.28f * blur * blur
+        val maxLiquidBlurDp = when (variant) {
+            Ios27GlassVariant.Card,
+            Ios27GlassVariant.FusibleCard -> 4.2f
+            Ios27GlassVariant.Chrome,
+            Ios27GlassVariant.SubtlePill,
+            Ios27GlassVariant.AccentPill,
+            Ios27GlassVariant.ReaderControl -> 5.6f
+            Ios27GlassVariant.ReaderSheet -> 6.4f
+        }
+        return (maxLiquidBlurDp * liquidCurve).dp
+    }
+    val rawCurve = 0.32f * blur + 0.68f * blur * blur
+    // Frosted Glass keeps a lush silky frosted sheen across the full slider range (no refractive warp)
+    val curve = (0.42f + 0.58f * rawCurve).coerceIn(0.42f, 1f)
+    val maxBlurDp = when (variant) {
+        Ios27GlassVariant.Card,
+        Ios27GlassVariant.FusibleCard -> 2.4f
+        Ios27GlassVariant.Chrome,
+        Ios27GlassVariant.SubtlePill,
+        Ios27GlassVariant.AccentPill,
+        Ios27GlassVariant.ReaderControl -> 3.2f
+        Ios27GlassVariant.ReaderSheet -> 4.0f
+    }
+    return (maxBlurDp * curve).dp
+}
+
 private fun optimizeIos27GlassForRuntime(
     glass: Glass,
     blurLevel: Float,
     variant: Ios27GlassVariant,
     density: Float,
     powerSave: Boolean = false,
+    material: SurfaceMaterialMode = SurfaceMaterialMode.liquidGlass,
 ): Glass {
-    // Keep blurPx compact so Vitro runs its 2-FBO AGSL `across` + `seen()` BlurTaps pipeline
-    // cleanly within 144Hz budgets while scaling continuously from 0% crisp glass to 100% frosted blur.
-    val safeDensity = density.coerceAtLeast(1f)
-    val maxFastBlurPx = 5.6f
-    val blur = blurLevel.coerceIn(0f, 1f)
-    val blurCurve = sqrt(blur)
-    val blurPx = when (variant) {
-        Ios27GlassVariant.Card,
-        Ios27GlassVariant.FusibleCard -> (blurCurve * 3.1f).coerceIn(0f, maxFastBlurPx)
-        Ios27GlassVariant.ReaderSheet -> (blurCurve * 5.6f).coerceIn(0f, maxFastBlurPx)
-        else -> (blurCurve * 5.2f).coerceIn(0f, maxFastBlurPx)
-    }
-    val fastBlurDp = (blurPx / safeDensity).dp
+    val fastBlurDp = computeOptimizedVitroBlurDp(
+        blurLevel = blurLevel,
+        variant = variant,
+        density = density,
+        powerSave = powerSave,
+        material = material,
+    )
+    val useRefraction = !powerSave && material.usesOpticalRefraction
     // Zero resting dispersion eliminates 3x R/G/B `seen()` shader sampling (99-132 taps/px).
+    // Preserve Vitro's lightweight analytical SDF shadow (`GlassShaders.Shadow`: pure math smoothstep,
+    // 0 blur passes) and native `isInteractive` jelly stretch on floating Chrome/ReaderControl/ReaderSheet
+    // surfaces so shadow, refraction, specular rim, and stretch deform in ONE single unified layer
+    // (scrolling Card/FusibleCard/SubtlePill/AccentPill already have shadowRadius=0.dp/shadowOpacity=0f).
     val fastDispersion = 0f
-    // Inline cards and pills skip Vitro's extra SDF shadow pass (`drawShadow`) and unify all
-    // 11 GlassMaterial fields across Card/FusibleCard so GlassContainerNode merges them into 1 GlassGroup.
-    val (fastShadowRadius, fastShadowOffset, fastShadowOpacity) = if (powerSave) {
-        Triple(0.dp, 0.dp, 0f)
-    } else {
-        // All variants (including ReaderSheet, Card, Chrome) rely on frosted contrast + specular
-        // hairline rims and skip Vitro's extra offscreen AGSL SDF shadow pass (`drawShadow`) so
-        // rapid modal open/close transitions never trigger mid-animation SkSL shadow shader compilation or extra FBOs.
-        Triple(0.dp, 0.dp, 0f)
-    }
     return glass.copy(
         blurRadius = fastBlurDp,
         dispersion = fastDispersion,
-        refractionHeight = if (powerSave) 0.dp else glass.refractionHeight,
-        refractionAmount = if (powerSave) 0.dp else glass.refractionAmount,
-        magnification = if (powerSave) 1f else glass.magnification,
-        shadowRadius = fastShadowRadius,
-        shadowOffset = fastShadowOffset,
-        shadowOpacity = fastShadowOpacity,
-        isInteractive = if (powerSave) false else glass.isInteractive,
+        refractionHeight = if (useRefraction) glass.refractionHeight else 0.dp,
+        refractionAmount = if (useRefraction) glass.refractionAmount else 0.dp,
+        magnification = if (useRefraction) glass.magnification else 1f,
+        shadowRadius = if (useRefraction) glass.shadowRadius else 0.dp,
+        shadowOffset = if (useRefraction) glass.shadowOffset else 0.dp,
+        shadowOpacity = if (useRefraction) glass.shadowOpacity else 0f,
+        isInteractive = if (useRefraction) glass.isInteractive else false,
     )
 }
 
@@ -379,11 +289,13 @@ fun rememberIos27Glass(
     tintOverride: Color = Color.Unspecified,
     isInteractive: Boolean = false,
     appearanceOverride: GlassAppearance = GlassAppearance.Automatic,
+    saturationOverride: Float = Float.NaN,
 ): Glass {
     // Resolve Automatic to an explicit Dark/Light appearance so Vitro does not spawn per-frame
     // ToneReader + ImageReader GPU->CPU readbacks for known app themes.
     val envDarkTheme = LocalGlassDarkTheme.current
     val powerSave = LocalPowerSaveMode.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val density = LocalDensity.current.density.coerceAtLeast(1f)
     val resolvedAppearance = when (appearanceOverride) {
         GlassAppearance.Dark, GlassAppearance.Light -> appearanceOverride
@@ -396,15 +308,17 @@ fun rememberIos27Glass(
         tintOverride = tintOverride,
         isInteractive = isInteractive,
         appearanceOverride = resolvedAppearance,
+        saturationOverride = saturationOverride,
     )
     val blurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
-    return remember(raw, blurLevel, variant, density, powerSave) {
+    return remember(raw, blurLevel, variant, density, powerSave, surfaceMaterial) {
         optimizeIos27GlassForRuntime(
             glass = raw,
             blurLevel = blurLevel,
             variant = variant,
             density = density,
             powerSave = powerSave,
+            material = surfaceMaterial,
         )
     }
 }
@@ -417,6 +331,7 @@ private fun rememberRawIos27Glass(
     tintOverride: Color = Color.Unspecified,
     isInteractive: Boolean = false,
     appearanceOverride: GlassAppearance = GlassAppearance.Automatic,
+    saturationOverride: Float = Float.NaN,
 ): Glass {
     val envDarkTheme = LocalGlassDarkTheme.current
     val isDark = when (appearanceOverride) {
@@ -436,55 +351,62 @@ private fun rememberRawIos27Glass(
         tintOverride,
         isInteractive,
         appearanceOverride,
+        saturationOverride,
     ) {
-        val basePreset = if (blur < 0.35f) Glass.Clear else Glass.Regular
+        // Always base on Glass.Regular so sliding across 35% never triggers a hidden preset jump.
+        val basePreset = Glass.Regular
 
-        // Calibrate Light & Dark Mode strictly against Vitro's GlassShaders AGSL math:
-        // Keep dark-mode brightness >= 0.38 so specular rim lighting stays vivid against #000000.
+        // Calibrate Light & Dark Mode directly to Vitro's iOS 26 nonlinear AGSL tone pipeline:
+        // In GlassShaders.Material, `pale`/`deep` (driven by `brightness`) and the specular rim (`edge`)
+        // run BEFORE `mix(color, tint.rgb, tint.a)`. Letting Vitro's nonlinear `brightness` curve lift
+        // harsh dark ink in Light Mode (`0.06 -> 0.32 -> 0.58`) and deepen bright content in Dark Mode
+        // (`0.36 -> 0.50 -> 0.64`) while keeping outer flat `tint` light (`0% -> 24%/28%`) ensures crisp
+        // foreground legibility WITHOUT smothering edge refraction or specular rim highlights.
         val baseBrightness = if (isDark) {
-            0.38f + blur * 0.48f
+            0.36f + blur * 0.28f
         } else {
-            0.015f + blur * 0.065f
+            0.06f + blur * 0.52f
         }
-        val baseDimming = if (!isDark && blur > 0.65f) {
-            (blur - 0.65f) * 0.06f
-        } else {
+        val baseDimming = if (isDark) {
             0f
+        } else {
+            0.014f + blur * 0.010f
         }
-        val baseSaturation = (if (isDark) 1.05f else 1.04f) + distortion * 0.14f
-        val baseHighlight = (if (isDark) 0.55f else 0.52f) + distortion * 0.28f
+        val baseSaturation = when {
+            saturationOverride.isFinite() -> saturationOverride
+            isDark -> 1.12f
+            else -> 1.24f + blur * 0.14f
+        }
+        val baseHighlight = if (isDark) {
+            0.94f + blur * 0.14f
+        } else {
+            0.98f + blur * 0.14f
+        }
         val baseTintAlpha = ios27BaseTintAlpha(blur = blur, isDark = isDark)
 
-        // Unify all 11 GlassMaterial fields across Card/FusibleCard so GlassContainerNode merges them cleanly.
+        // Lock physical glass refraction 1:1 to Apple iOS 26 `Glass.Regular` geometry:
+        // 12.dp perimeter bevel, 26.dp refraction depth, 1.0f zero-warp resting magnification
+        // (slightly deeper 14.dp / 28.dp on large ReaderSheet panes).
         val refractionHeightDp = when (variant) {
-            Ios27GlassVariant.Card,
-            Ios27GlassVariant.FusibleCard -> (8f + distortion * 14f).dp
-            Ios27GlassVariant.ReaderSheet -> (10f + distortion * 20f).dp
-            else -> (6f + distortion * 16f).dp
+            Ios27GlassVariant.ReaderSheet -> 14.dp
+            else -> 12.dp
         }
         val refractionAmountDp = when (variant) {
-            Ios27GlassVariant.Card,
-            Ios27GlassVariant.FusibleCard -> (6f + distortion * 38f).dp
-            Ios27GlassVariant.ReaderSheet -> (8f + distortion * 52f).dp
-            else -> (4f + distortion * 38f).dp
+            Ios27GlassVariant.ReaderSheet -> 28.dp
+            else -> 26.dp
         }
-        val magnification = when (variant) {
-            Ios27GlassVariant.Card,
-            Ios27GlassVariant.FusibleCard -> 1f + distortion * 0.06f
-            Ios27GlassVariant.ReaderSheet -> 1f + distortion * 0.08f
-            else -> 1f + distortion * 0.06f
-        }
+        val magnification = 1.0f
         val highlight = baseHighlight
         val brightness = when (variant) {
             Ios27GlassVariant.ReaderSheet -> if (isDark) {
-                (baseBrightness + 0.08f).coerceAtMost(0.95f)
+                (baseBrightness + 0.06f).coerceAtMost(0.70f)
             } else {
-                (baseBrightness + 0.010f).coerceAtMost(0.095f)
+                (baseBrightness + 0.08f).coerceAtMost(0.68f)
             }
             Ios27GlassVariant.AccentPill -> if (isDark) {
-                (baseBrightness * 0.82f).coerceIn(0.36f, 0.74f)
+                (baseBrightness * 0.94f).coerceIn(0.36f, 0.60f)
             } else {
-                baseBrightness
+                (baseBrightness * 0.72f).coerceIn(0.04f, 0.44f)
             }
             else -> baseBrightness
         }
@@ -509,29 +431,35 @@ private fun rememberRawIos27Glass(
                 isDark = isDark,
             )
         }
+        // iOS 26 zero-heavy-shadow Fresnel calibration:
+        // - Dark floating controls: 0.dp / 0f shadow (pure bright specular rim over deep crystal tint).
+        // - Light floating controls: razor-tight 2.4.dp / 0.6.dp / 0.095f Fresnel contact edge
+        //   (peak ~5.5% right at the contour, vanishes within 2.4dp -> clean droplet edge on #FFFFFF
+        //   paper with ZERO wide muddy grey shadow halo, still 100% synced inside Vitro SDF stretch/fusion).
+        // - ReaderSheet: clean restrained modal elevation.
         val shadowRadiusDp = when (variant) {
             Ios27GlassVariant.Card,
             Ios27GlassVariant.FusibleCard,
             Ios27GlassVariant.SubtlePill,
             Ios27GlassVariant.AccentPill -> 0.dp
-            Ios27GlassVariant.ReaderSheet -> 16.dp
-            else -> 14.dp
+            Ios27GlassVariant.ReaderSheet -> 12.dp
+            else -> if (isDark) 0.dp else 2.4.dp
         }
         val shadowOffsetDp = when (variant) {
             Ios27GlassVariant.Card,
             Ios27GlassVariant.FusibleCard,
             Ios27GlassVariant.SubtlePill,
             Ios27GlassVariant.AccentPill -> 0.dp
-            Ios27GlassVariant.ReaderSheet -> 6.dp
-            else -> 4.dp
+            Ios27GlassVariant.ReaderSheet -> 2.dp
+            else -> if (isDark) 0.dp else 0.6.dp
         }
         val shadowOpacity = when (variant) {
             Ios27GlassVariant.Card,
             Ios27GlassVariant.FusibleCard,
             Ios27GlassVariant.SubtlePill,
             Ios27GlassVariant.AccentPill -> 0f
-            Ios27GlassVariant.ReaderSheet -> if (isDark) 0.34f else 0.14f
-            else -> if (isDark) 0.26f else 0.10f
+            Ios27GlassVariant.ReaderSheet -> if (isDark) 0.22f else 0.07f
+            else -> if (isDark) 0f else 0.095f
         }
 
         basePreset.copy(
@@ -573,27 +501,45 @@ fun ios27ContrastBorderColor(
 internal fun ios27BaseTintAlpha(
     blur: Float,
     isDark: Boolean,
-): Float = if (isDark) {
-    0.02f + blur.coerceIn(0f, 1f) * 0.44f
-} else {
-    0.12f + blur.coerceIn(0f, 1f) * 0.56f
+): Float {
+    val b = blur.coerceIn(0f, 1f)
+    // Light auxiliary outer tint (0% -> 24% Light / 28% Dark): Vitro's nonlinear `pale`/`deep`
+    // brightness curve & optical micro-blur handle readability BEFORE the specular rim, so flat tint
+    // stays restrained and never buries edge refraction or bright rim highlights.
+    val ease = 0.25f * b + 0.75f * b * b
+    return if (isDark) {
+        ease * 0.28f
+    } else {
+        ease * 0.24f
+    }
 }
 
 internal fun ios27ChromeTint(baseTintAlpha: Float, isDark: Boolean): Color {
-    val baseColor = if (isDark) Color(0xFF2B2D38) else Color(0xFFFAFAFC)
+    // Pure black / pure luminous white auxiliary translucency — zero muddy grey haze.
+    val baseColor = if (isDark) Color.Black else Color(0xFFFAFAFC)
     return baseColor.copy(
-        alpha = baseTintAlpha.coerceIn(if (isDark) 0.02f else 0.12f, if (isDark) 0.54f else 0.78f),
+        alpha = baseTintAlpha.coerceIn(0f, if (isDark) 0.30f else 0.26f),
     )
 }
 
 internal fun ios27ReaderSheetTint(baseTintAlpha: Float, isDark: Boolean): Color {
-    val baseColor = if (isDark) Color(0xFF23252E) else Color(0xFFF8F9FC)
+    val baseColor = if (isDark) Color.Black else Color(0xFFFDFDFF)
     val sheetAlpha = if (isDark) {
-        (baseTintAlpha + 0.22f).coerceIn(0.30f, 0.68f)
+        (baseTintAlpha + 0.32f).coerceIn(0.32f, 0.66f)
     } else {
-        (baseTintAlpha + 0.30f).coerceIn(0.45f, 0.86f)
+        (baseTintAlpha + 0.24f).coerceIn(0.24f, 0.56f)
     }
     return baseColor.copy(alpha = sheetAlpha)
+}
+
+/**
+ * Unified theme-color indicator dot shared identically by `• 在读`, `• 最近阅读`, `• 书架`, and light `• 统计`
+ * top-bar capsules so switching tabs never shifts dot hue or relies on per-book cover accents.
+ */
+fun ios27TopBarIndicatorDotColor(palette: AppPalette): Color = if (palette.isLight) {
+    lerpColor(palette.accentText, Color.Black, 0.18f)
+} else {
+    lerpColor(palette.accentText, Color.White, 0.10f)
 }
 
 private fun ios27AccentPillTint(
@@ -627,291 +573,292 @@ fun ios27FilterPillTints(
 }
 
 /**
- * Guards Vitro [GlassEffectState] against getting stuck enlarged (`scale > 1.0x`) when:
- * 1. An interactive glass surface detaches mid-press (e.g. `hidden = true`, menu/sheet swap, tab hide)
- *    before the release spring completes and re-attaches later with stale `hold > 0`.
- * 2. A pointer interaction cancels or gets stolen by a parent scroll/overlay without resetting `hold`.
+ * Apple iPadOS/iOS「水洗色（Color Wash）」统一色彩系统（用于浅色模式「在读」页瀑布流 + 纯透液态玻璃 + 柔白/浅主题白字）。
+ * 基于 OKLCH 感知均匀空间从任意主题色自动推导暗部、高光、底幕、晶透玻璃染层与高对比柔白字色，
+ * 保证绿/蓝/珊瑚/紫/金/中性灰任意主题色均呈现通透明快的浅色水洗质感，且 0 乳白雾、零黑字撞黑字。
  */
-@Composable
-fun rememberSafeGlassEffectState(
-    interactionSource: InteractionSource? = null,
-    active: Boolean = true,
-    resetKey: Any? = Unit,
-): GlassEffectState {
-    var resetEpoch by remember(resetKey) { mutableIntStateOf(0) }
-    var wasActive by remember(resetKey) { mutableStateOf(active) }
-    if (wasActive != active) {
-        wasActive = active
-        resetEpoch++
-    }
-
-    val state = key(resetEpoch, resetKey) {
-        rememberGlassEffectState()
-    }
-
-    var isInteractionPressed by remember(resetEpoch, resetKey) { mutableStateOf(false) }
-    LaunchedEffect(interactionSource, active, resetEpoch, resetKey) {
-        isInteractionPressed = false
-        if (!active || interactionSource == null) return@LaunchedEffect
-        var activePress: PressInteraction.Press? = null
-        interactionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is PressInteraction.Press -> {
-                    activePress = interaction
-                    isInteractionPressed = true
-                }
-                is PressInteraction.Release -> {
-                    if (activePress == null || interaction.press == activePress) {
-                        activePress = null
-                        isInteractionPressed = false
-                    }
-                }
-                is PressInteraction.Cancel -> {
-                    if (activePress == null || interaction.press == activePress) {
-                        activePress = null
-                        isInteractionPressed = false
-                    }
-                }
-            }
+@androidx.compose.runtime.Immutable
+data class LightColorWashPalette(
+    val shadow: Color,
+    val highlight: Color,
+    val backdropTop: Color,
+    val backdropMid: Color,
+    val backdropBottom: Color,
+    val dissolveBridge: Color,
+    val glassTintBase: Color,
+    val inkPrimary: Color,
+    val inkSecondary: Color,
+    val accentHighlight: Color,
+    val ctaInk: Color,
+    val duotoneShadow: Color,
+    val duotoneMid: Color,
+    val duotoneHighlight: Color,
+    val tritoneShadow: Color,
+    val tritoneMid: Color,
+    val tritoneHighlight: Color,
+    val cinemaVeil: Color,
+    val auroraOrb1: Color,
+    val auroraOrb2: Color,
+    val auroraOrb3: Color,
+) {
+    /**
+     * 浅色在读舞台上的纯透液态玻璃染层：随 iOS 27 `Clear ↔ Tinted` 滑块从极清透水滴 (`13%`)
+     * 平滑过渡到饱满水晶磨砂 (`48%`)，绝不发白泛灰，全程保持柔白文字高对比度与白色镜面高光边。
+     */
+    fun glassTintForBlur(
+        blurLevel: Float,
+        filter: com.squartor.reader.model.LightWaterfallFilter = com.squartor.reader.model.LightWaterfallFilter.duotone,
+    ): Color {
+        val b = blurLevel.coerceIn(0f, 1f)
+        val ease = 0.24f * b + 0.76f * b * b
+        val baseFloor = when (filter) {
+            com.squartor.reader.model.LightWaterfallFilter.cinema -> 0.16f
+            com.squartor.reader.model.LightWaterfallFilter.aurora -> 0.14f
+            else -> 0.13f
         }
+        val alpha = (baseFloor + ease * 0.34f).coerceIn(0.12f, 0.49f)
+        return glassTintBase.copy(alpha = alpha)
     }
-
-    LaunchedEffect(active, interactionSource, isInteractionPressed, state) {
-        if (!active || interactionSource == null) {
-            isInteractionPressed = false
-            return@LaunchedEffect
-        }
-        // 仅在手指已完全离开(isInteractionPressed == false)却因取消事件丢失导致 Vitro 永久卡在 isHeld==true
-        // 超过 2.4s 时才执行兜底重置；通过 snapshotFlow 观察 state.isHeld，不在组合阶段读取动画状态。
-        if (!isInteractionPressed) {
-            snapshotFlow { state.isHeld }.collectLatest { held ->
-                if (held) {
-                    delay(2400L)
-                    if (state.isHeld && !isInteractionPressed) {
-                        resetEpoch++
-                    }
-                }
-            }
-        }
-    }
-
-    return state
 }
 
-private class VitroSpotlightRenderCache {
-    var cachedShape: Shape? = null
-    var cachedSize: Size = Size.Unspecified
-    var cachedLayoutDirection: LayoutDirection? = null
-    var cachedDensity: Float = -1f
-    val outlinePath: Path = Path()
-    val rimPath: Path = Path()
-    var cachedRadiusPx: Float = -1f
-    var cachedAccentColor: Color = Color.Unspecified
-    var bloom1Brush: Brush? = null
-    var bloom2Brush: Brush? = null
-    var rimBrush: Brush? = null
+fun computeLightColorWashPalette(seedColor: Color): LightColorWashPalette {
+    val (l0, c0, h0) = OklabSpace.colorToOklch(seedColor)
+    if (c0 < 0.025) {
+        val ink = Color(0xFFF8FAFC)
+        return LightColorWashPalette(
+            shadow = Color(0xFF475569),
+            highlight = Color(0xFFCCD8E6),
+            backdropTop = Color(0xFF7B8FA6),
+            backdropMid = Color(0xFF8EA3BA),
+            backdropBottom = Color(0xFFA7BACE),
+            dissolveBridge = Color(0xFFEAF2FA),
+            glassTintBase = Color(0xFF2F3643),
+            inkPrimary = ink,
+            inkSecondary = ink.copy(alpha = 0.85f),
+            accentHighlight = Color(0xFFE2E8F0),
+            ctaInk = Color(0xFF2B3544),
+            duotoneShadow = Color(0xFF465973),
+            duotoneMid = Color(0xFF8199B5),
+            duotoneHighlight = Color(0xFFF5E6D3),
+            tritoneShadow = Color(0xFF3E526E),
+            tritoneMid = Color(0xFF7797BC),
+            tritoneHighlight = Color(0xFFF7ECE0),
+            cinemaVeil = Color(0xFF283240),
+            auroraOrb1 = Color(0xFF7090B5),
+            auroraOrb2 = Color(0xFFE0BA9C),
+            auroraOrb3 = Color(0xFF8BB2D2),
+        )
+    }
+    val refinedHue = when {
+        h0 in 82.0..118.0 && l0 >= 0.70 -> 70.0
+        h0 in 118.0..132.0 && l0 >= 0.80 -> (h0 + 12.0).coerceAtLeast(134.0)
+        l0 >= 0.76 && h0 in 315.0..352.0 -> 352.0
+        else -> h0
+    }
+    // Sunlit Clear Airy Pastel (iPadOS / Makoto Shinkai translucent aesthetic):
+    // Keeps high lightness floor (L >= 0.50 shadow, L >= 0.70 mid) so colors NEVER turn dark/heavy/bloody,
+    // while lifting chroma cleanly out of dusty Morandi grey (C = 0.092..0.128) so dissolving into pure #FFFFFF
+    // passes through sparkling sunlit ice-pastel (`dissolveBridge`) with ZERO dirty grey smog!
+    val rawHueDiff = kotlin.math.abs(refinedHue - 348.0) % 360.0
+    val redMagentaDist = minOf(rawHueDiff, 360.0 - rawHueDiff)
+    val redMagentaWeight = (1.0 - redMagentaDist / 48.0).coerceIn(0.0, 1.0)
+    val clearCScale = 1.0 - 0.12 * redMagentaWeight
+    val clearLLift = 0.025 * redMagentaWeight
+
+    val warmHighHue = if (refinedHue in 15.0..85.0) 58.0 else 72.0
+    val shadow = OklabSpace.oklchToColor(
+        (0.50 + clearLLift).coerceAtMost(0.54),
+        (c0 * 0.96).coerceIn(0.092, 0.118) * clearCScale,
+        refinedHue,
+    )
+    val highlight = OklabSpace.oklchToColor(
+        0.86,
+        (c0 * 0.58).coerceIn(0.044, 0.064) * clearCScale,
+        refinedHue,
+    )
+    val backdropTop = OklabSpace.oklchToColor(
+        (0.66 + clearLLift).coerceAtMost(0.70),
+        (c0 * 0.98).coerceIn(0.095, 0.122) * clearCScale,
+        refinedHue,
+    )
+    val backdropMid = OklabSpace.oklchToColor(
+        (0.70 + clearLLift).coerceAtMost(0.74),
+        (c0 * 1.02).coerceIn(0.098, 0.128) * clearCScale,
+        refinedHue,
+    )
+    val backdropBottom = OklabSpace.oklchToColor(
+        (0.76 + clearLLift * 0.5).coerceAtMost(0.79),
+        (c0 * 0.88).coerceIn(0.082, 0.106) * clearCScale,
+        refinedHue,
+    )
+    // Sparkling sunlit high-key pastel bridge (L=0.935, clean C=0.046..0.064) so dissolving into #FFFFFF
+    // glides through sky-ice / sakura-snow / spring-dew / cream-sunlight instead of desaturated grey smog.
+    val dissolveBridge = OklabSpace.oklchToColor(
+        0.935,
+        (c0 * 0.52).coerceIn(0.046, 0.064) * clearCScale,
+        refinedHue,
+    )
+    // Crisp low-chroma smoky crystal tint (L=0.32, C=0.030): grounds luminous white text cleanly over bright
+    // sunlit pastels without injecting heavy neon pigment inside glass cards.
+    val glassTintBase = OklabSpace.oklchToColor(0.32, 0.030, refinedHue)
+    val inkPrimary = OklabSpace.oklchToColor(0.990, 0.008, refinedHue)
+    val accentHighlight = OklabSpace.oklchToColor(0.94, 0.038, refinedHue)
+    val ctaInk = OklabSpace.oklchToColor(0.38, (c0 * 1.08).coerceIn(0.095, 0.135), refinedHue)
+
+    val duotoneShadow = OklabSpace.oklchToColor(
+        (0.50 + clearLLift).coerceAtMost(0.54),
+        (c0 * 0.96).coerceIn(0.092, 0.118) * clearCScale,
+        (refinedHue + 5.0) % 360.0,
+    )
+    val duotoneMid = OklabSpace.oklchToColor(
+        (0.70 + clearLLift).coerceAtMost(0.74),
+        (c0 * 1.02).coerceIn(0.098, 0.128) * clearCScale,
+        refinedHue,
+    )
+    val duotoneHighlight = OklabSpace.oklchToColor(0.92, 0.044, warmHighHue)
+
+    val tritoneShadow = OklabSpace.oklchToColor(
+        (0.46 + clearLLift).coerceAtMost(0.50),
+        (c0 * 1.00).coerceIn(0.096, 0.124) * clearCScale,
+        (refinedHue + 10.0) % 360.0,
+    )
+    val tritoneMid = OklabSpace.oklchToColor(
+        (0.71 + clearLLift).coerceAtMost(0.75),
+        (c0 * 1.08).coerceIn(0.104, 0.136) * clearCScale,
+        (refinedHue - 10.0 + 360.0) % 360.0,
+    )
+    val tritoneHighlight = OklabSpace.oklchToColor(0.93, 0.036, 76.0)
+
+    val cinemaVeil = OklabSpace.oklchToColor(
+        (0.32 + clearLLift * 0.5).coerceAtMost(0.36),
+        (c0 * 0.56).coerceIn(0.042, 0.068) * clearCScale,
+        refinedHue,
+    )
+    val auroraOrb1 = OklabSpace.oklchToColor(
+        (0.68 + clearLLift * 0.6).coerceAtMost(0.72),
+        (c0 * 1.06).coerceIn(0.098, 0.132) * clearCScale,
+        refinedHue,
+    )
+    val auroraOrb2 = OklabSpace.oklchToColor(0.74, 0.112 * clearCScale, (refinedHue + 46.0) % 360.0)
+    val auroraOrb3 = OklabSpace.oklchToColor(0.75, 0.104 * clearCScale, (refinedHue - 34.0 + 360.0) % 360.0)
+
+    return LightColorWashPalette(
+        shadow = shadow,
+        highlight = highlight,
+        backdropTop = backdropTop,
+        backdropMid = backdropMid,
+        backdropBottom = backdropBottom,
+        dissolveBridge = dissolveBridge,
+        glassTintBase = glassTintBase,
+        inkPrimary = inkPrimary,
+        inkSecondary = inkPrimary.copy(alpha = 0.85f),
+        accentHighlight = accentHighlight,
+        ctaInk = ctaInk,
+        duotoneShadow = duotoneShadow,
+        duotoneMid = duotoneMid,
+        duotoneHighlight = duotoneHighlight,
+        tritoneShadow = tritoneShadow,
+        tritoneMid = tritoneMid,
+        tritoneHighlight = tritoneHighlight,
+        cinemaVeil = cinemaVeil,
+        auroraOrb1 = auroraOrb1,
+        auroraOrb2 = auroraOrb2,
+        auroraOrb3 = auroraOrb3,
+    )
 }
+
+/**
+ * Dark Mode OLED Jewel OKLCH palette powering all 6 waterfall filters (`duotone`, `tritone`,
+ * `tinted`, `split`, `cinema`, `aurora`) and flowing organic dissolve curtains into pure `#000000`.
+ */
+fun computeDarkColorWashPalette(seedColor: Color): LightColorWashPalette {
+    val (l0, c0, h0) = OklabSpace.colorToOklch(seedColor)
+    val ink = Color(0xFFF5F5F7)
+    if (c0 < 0.025) {
+        return LightColorWashPalette(
+            shadow = Color(0xFF141821),
+            highlight = Color(0xFF8C9BB0),
+            backdropTop = Color(0xFF1A202C),
+            backdropMid = Color(0xFF2B3548),
+            backdropBottom = Color(0xFF181E2A),
+            dissolveBridge = Color(0xFF1C2434),
+            glassTintBase = Color(0xFF161922),
+            inkPrimary = ink,
+            inkSecondary = ink.copy(alpha = 0.82f),
+            accentHighlight = Color(0xFFCBD5E1),
+            ctaInk = ink,
+            duotoneShadow = Color(0xFF12161F),
+            duotoneMid = Color(0xFF344157),
+            duotoneHighlight = Color(0xFFC2B7A8),
+            tritoneShadow = Color(0xFF0E131C),
+            tritoneMid = Color(0xFF3E526E),
+            tritoneHighlight = Color(0xFFD4C8B8),
+            cinemaVeil = Color(0xFF0B0E14),
+            auroraOrb1 = Color(0xFF3E5573),
+            auroraOrb2 = Color(0xFF6B5342),
+            auroraOrb3 = Color(0xFF355C66),
+        )
+    }
+    val refinedHue = when {
+        h0 in 82.0..118.0 && l0 >= 0.70 -> 70.0
+        h0 in 118.0..132.0 && l0 >= 0.80 -> (h0 + 12.0).coerceAtLeast(134.0)
+        l0 >= 0.76 && h0 in 315.0..352.0 -> 352.0
+        else -> h0
+    }
+    val warmHighHue = if (refinedHue in 15.0..85.0) 58.0 else 72.0
+
+    val shadow = OklabSpace.oklchToColor(0.18, (c0 * 0.85).coerceIn(0.052, 0.092), refinedHue)
+    val highlight = OklabSpace.oklchToColor(0.66, (c0 * 0.65).coerceIn(0.048, 0.074), refinedHue)
+    val backdropTop = OklabSpace.oklchToColor(0.20, (c0 * 0.85).coerceIn(0.055, 0.092), refinedHue)
+    val backdropMid = OklabSpace.oklchToColor(0.32, (c0 * 0.98).coerceIn(0.080, 0.122), refinedHue)
+    val backdropBottom = OklabSpace.oklchToColor(0.22, (c0 * 0.82).coerceIn(0.056, 0.090), refinedHue)
+    // Deep luminous midnight-jewel mist bridge right before dissolving cleanly to pure OLED #000000
+    val dissolveBridge = OklabSpace.oklchToColor(0.34, (c0 * 1.08).coerceIn(0.095, 0.138), refinedHue)
+    val glassTintBase = OklabSpace.oklchToColor(0.18, 0.024, refinedHue)
+    val accentHighlight = OklabSpace.oklchToColor(0.84, 0.062, refinedHue)
+
+    val duotoneShadow = OklabSpace.oklchToColor(0.14, (c0 * 0.86).coerceIn(0.054, 0.092), (refinedHue + 6.0) % 360.0)
+    val duotoneMid = OklabSpace.oklchToColor(0.36, (c0 * 1.06).coerceIn(0.092, 0.132), refinedHue)
+    val duotoneHighlight = OklabSpace.oklchToColor(0.76, 0.050, warmHighHue)
+
+    val tritoneShadow = OklabSpace.oklchToColor(0.12, (c0 * 0.88).coerceIn(0.058, 0.096), (refinedHue + 12.0) % 360.0)
+    val tritoneMid = OklabSpace.oklchToColor(0.41, (c0 * 1.12).coerceIn(0.104, 0.146), (refinedHue - 10.0 + 360.0) % 360.0)
+    val tritoneHighlight = OklabSpace.oklchToColor(0.80, 0.044, 76.0)
+
+    val cinemaVeil = OklabSpace.oklchToColor(0.10, (c0 * 0.48).coerceIn(0.024, 0.046), refinedHue)
+    val auroraOrb1 = OklabSpace.oklchToColor(0.42, (c0 * 1.10).coerceIn(0.095, 0.138), refinedHue)
+    val auroraOrb2 = OklabSpace.oklchToColor(0.46, 0.122, (refinedHue + 48.0) % 360.0)
+    val auroraOrb3 = OklabSpace.oklchToColor(0.44, 0.114, (refinedHue - 36.0 + 360.0) % 360.0)
+
+    return LightColorWashPalette(
+        shadow = shadow,
+        highlight = highlight,
+        backdropTop = backdropTop,
+        backdropMid = backdropMid,
+        backdropBottom = backdropBottom,
+        dissolveBridge = dissolveBridge,
+        glassTintBase = glassTintBase,
+        inkPrimary = ink,
+        inkSecondary = ink.copy(alpha = 0.82f),
+        accentHighlight = accentHighlight,
+        ctaInk = ink,
+        duotoneShadow = duotoneShadow,
+        duotoneMid = duotoneMid,
+        duotoneHighlight = duotoneHighlight,
+        tritoneShadow = tritoneShadow,
+        tritoneMid = tritoneMid,
+        tritoneHighlight = tritoneHighlight,
+        cinemaVeil = cinemaVeil,
+        auroraOrb1 = auroraOrb1,
+        auroraOrb2 = auroraOrb2,
+        auroraOrb3 = auroraOrb3,
+    )
+}
+
+fun computeWaterfallColorWashPalette(seedColor: Color, isLight: Boolean): LightColorWashPalette =
+    if (isLight) computeLightColorWashPalette(seedColor) else computeDarkColorWashPalette(seedColor)
 
 val LocalHeroBookSlotAlpha = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Float> { { 1f } }
-
-@Composable
-fun Modifier.vitroFingerSpotlight(
-    shape: Shape = RoundedCornerShape(24.dp),
-    accentColor: Color,
-    isDarkSurface: Boolean,
-    enabled: Boolean = true,
-    pointerOverride: Offset? = null,
-    pressedOverride: Boolean = false,
-    externalPointer: Boolean = false,
-    maxRadiusDp: Dp = 76.dp,
-    intensity: Float = 1f,
-    pointerProvider: (() -> Offset)? = null,
-): Modifier {
-    val currentEnabled by rememberUpdatedState(enabled)
-    var pointerPos by remember { mutableStateOf(Offset.Unspecified) }
-    var pointerActive by remember { mutableStateOf(false) }
-    val glowAnim = remember { Animatable(0f) }
-    val maxAlpha = intensity.coerceIn(0f, 1.35f)
-    val renderCache = remember(isDarkSurface, maxAlpha) {
-        VitroSpotlightRenderCache()
-    }
-
-    LaunchedEffect(enabled) {
-        if (!enabled) {
-            pointerActive = false
-        }
-    }
-
-    val effectivePressed = enabled && if (externalPointer) pressedOverride else pointerActive
-    LaunchedEffect(effectivePressed) {
-        if (effectivePressed) {
-            glowAnim.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 55),
-            )
-        } else {
-            glowAnim.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = 190),
-            )
-        }
-    }
-
-    val trackingModifier = if (externalPointer) {
-        Modifier
-    } else {
-        Modifier.pointerInput(Unit) {
-            val marginPx = 28.dp.toPx()
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    if (!currentEnabled) {
-                        if (pointerActive) pointerActive = false
-                        continue
-                    }
-                    val active = event.changes.firstOrNull { it.pressed }
-                    if (active != null) {
-                        val p = active.position
-                        val inside = p.x >= -marginPx && p.x <= size.width + marginPx &&
-                            p.y >= -marginPx && p.y <= size.height + marginPx
-                        if (inside || pointerActive) {
-                            pointerPos = p
-                            pointerActive = inside
-                        }
-                    } else if (pointerActive) {
-                        pointerActive = false
-                    }
-                }
-            }
-        }
-    }
-
-    return this
-        .then(trackingModifier)
-        .drawWithContent {
-            drawContent()
-            val rawGlow = glowAnim.value
-            val alpha = (rawGlow * intensity).coerceIn(0f, 1.35f)
-            val pos = if (externalPointer) {
-                pointerProvider?.invoke() ?: pointerOverride ?: Offset.Unspecified
-            } else {
-                pointerPos
-            }
-            if (alpha <= 0.004f || pos == Offset.Unspecified || size.minDimension <= 1f) {
-                return@drawWithContent
-            }
-
-            val minDim = size.minDimension
-            val radiusPx = (minDim * 0.72f).coerceIn(38.dp.toPx(), maxRadiusDp.toPx())
-            val rimRadiusPx = radiusPx * 1.10f
-            val tintAccent = if (accentColor.isSpecified && accentColor != Color.White) {
-                accentColor
-            } else {
-                Color(0xFF7B93C4)
-            }
-            if (renderCache.cachedSize != size ||
-                renderCache.cachedLayoutDirection != layoutDirection ||
-                renderCache.cachedDensity != density ||
-                renderCache.cachedShape != shape
-            ) {
-                val outline = shape.createOutline(size, layoutDirection, this)
-                renderCache.outlinePath.rewind()
-                renderCache.outlinePath.addOutline(outline)
-                renderCache.cachedSize = size
-                renderCache.cachedLayoutDirection = layoutDirection
-                renderCache.cachedDensity = density
-                renderCache.cachedShape = shape
-            }
-            if (renderCache.cachedRadiusPx != radiusPx ||
-                renderCache.cachedAccentColor != tintAccent ||
-                renderCache.bloom1Brush == null
-            ) {
-                renderCache.cachedRadiusPx = radiusPx
-                renderCache.cachedAccentColor = tintAccent
-                if (isDarkSurface) {
-                    renderCache.bloom1Brush = Brush.radialGradient(
-                        0.0f to lerpColor(Color.White, tintAccent, 0.16f).copy(alpha = (0.40f * maxAlpha).coerceAtMost(0.54f)),
-                        0.42f to lerpColor(Color.White, tintAccent, 0.22f).copy(alpha = (0.16f * maxAlpha).coerceAtMost(0.24f)),
-                        1.0f to Color.Transparent,
-                        center = Offset.Zero,
-                        radius = radiusPx,
-                    )
-                    renderCache.bloom2Brush = Brush.radialGradient(
-                        0.0f to Color.White.copy(alpha = (0.52f * maxAlpha).coerceAtMost(0.68f)),
-                        0.52f to Color.White.copy(alpha = (0.16f * maxAlpha).coerceAtMost(0.24f)),
-                        1.0f to Color.Transparent,
-                        center = Offset.Zero,
-                        radius = radiusPx * 0.56f,
-                    )
-                    renderCache.rimBrush = Brush.radialGradient(
-                        0.0f to Color.White.copy(alpha = (0.82f * maxAlpha).coerceAtMost(0.95f)),
-                        0.52f to lerpColor(Color.White, tintAccent, 0.22f).copy(alpha = (0.34f * maxAlpha).coerceAtMost(0.46f)),
-                        1.0f to Color.Transparent,
-                        center = Offset.Zero,
-                        radius = rimRadiusPx,
-                    )
-                } else {
-                    renderCache.bloom1Brush = Brush.radialGradient(
-                        0.0f to Color.White.copy(alpha = (0.76f * maxAlpha).coerceAtMost(0.90f)),
-                        0.34f to lerpColor(Color.White, tintAccent, 0.26f).copy(alpha = (0.28f * maxAlpha).coerceAtMost(0.40f)),
-                        0.70f to lerpColor(Color(0xFFDCE2EE), tintAccent, 0.22f).copy(alpha = (0.14f * maxAlpha).coerceAtMost(0.22f)),
-                        1.0f to Color.Transparent,
-                        center = Offset.Zero,
-                        radius = radiusPx,
-                    )
-                    renderCache.bloom2Brush = Brush.radialGradient(
-                        0.0f to Color.White.copy(alpha = (0.88f * maxAlpha).coerceAtMost(0.96f)),
-                        0.55f to Color.White.copy(alpha = (0.26f * maxAlpha).coerceAtMost(0.38f)),
-                        1.0f to Color.Transparent,
-                        center = Offset.Zero,
-                        radius = radiusPx * 0.50f,
-                    )
-                    renderCache.rimBrush = Brush.radialGradient(
-                        0.0f to Color.White.copy(alpha = (0.90f * maxAlpha).coerceAtMost(0.98f)),
-                        0.45f to lerpColor(Color(0xFFC8D0E0), tintAccent, 0.34f).copy(alpha = (0.42f * maxAlpha).coerceAtMost(0.56f)),
-                        1.0f to Color.Transparent,
-                        center = Offset.Zero,
-                        radius = rimRadiusPx,
-                    )
-                }
-            }
-
-            val glowT = rawGlow.coerceIn(0f, 1f)
-            val outlinePath = renderCache.outlinePath
-            val rimPath = renderCache.rimPath
-            rimPath.rewind()
-            rimPath.addPath(outlinePath, Offset(-pos.x, -pos.y))
-
-            clipPath(outlinePath) {
-                withTransform({ translate(left = pos.x, top = pos.y) }) {
-                    renderCache.bloom1Brush?.let { bloom1 ->
-                        drawCircle(
-                            brush = bloom1,
-                            radius = radiusPx,
-                            center = Offset.Zero,
-                            alpha = glowT,
-                        )
-                    }
-                    renderCache.bloom2Brush?.let { bloom2 ->
-                        drawCircle(
-                            brush = bloom2,
-                            radius = radiusPx * (if (isDarkSurface) 0.56f else 0.50f),
-                            center = Offset.Zero,
-                            alpha = glowT,
-                        )
-                    }
-                    renderCache.rimBrush?.let { rim ->
-                        drawPath(
-                            path = rimPath,
-                            brush = rim,
-                            alpha = glowT,
-                            style = Stroke(width = (if (isDarkSurface) 1.65.dp else 1.75.dp).toPx()),
-                        )
-                    }
-                }
-            }
-        }
-}
 
 @Composable
 fun Modifier.ios27GlassSurface(
@@ -931,22 +878,43 @@ fun Modifier.ios27GlassSurface(
     suspendVitroBlur: Boolean = false,
     disableAcrossBlur: Boolean = false,
     showFingerHighlight: Boolean = isInteractive,
+    fingerHighlightIntensity: Float = 1f,
     fingerPointerOverride: Offset? = null,
     fingerPressedOverride: Boolean = false,
     externalFingerControlled: Boolean = false,
     fingerPointerProvider: (() -> Offset)? = null,
+    glassOverride: Glass? = null,
+    saturationOverride: Float = Float.NaN,
+    forceNativeFrostedBlit: Boolean = false,
+    visibleWidthPxProvider: (() -> Float)? = null,
+    backdropSampleRectProvider: ((LayoutCoordinates) -> Rect)? = null,
 ): Modifier {
     val isDark = darkPaperOverride ?: (LocalGlassDarkTheme.current ?: !palette.isLight)
     val powerSave = LocalPowerSaveMode.current
-    val effectiveBackdrop = if (powerSave) null else backdrop
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val labHeroCardMode = RenderPerfLabState.heroCardMode
+    val labWaterfallVisible = RenderPerfLabState.waterfallMode != LabWaterfallMode.Off
+    val labCleanMinimalPolish = RenderPerfLabState.cleanMinimalCardPolish
+    val labFastModalSheetBlit = RenderPerfLabState.fastModalSheetBlit
+    val forceHeroTintedTranslucent = variant == Ios27GlassVariant.Card &&
+        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
+        labHeroCardMode == LabHeroCardRenderMode.TintedTranslucent
+    val forceHeroFastFrostedBlit = variant == Ios27GlassVariant.Card &&
+        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
+        labHeroCardMode == LabHeroCardRenderMode.FastFrostedBlit
+    val forceModalSheetFastBlit = variant == Ios27GlassVariant.ReaderSheet &&
+        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
+        labFastModalSheetBlit
+    val effectiveBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop || forceHeroTintedTranslucent) null else backdrop
     val appearanceOverride = if (isDark) GlassAppearance.Dark else GlassAppearance.Light
-    val glass = rememberIos27Glass(
+    val glass = glassOverride ?: rememberIos27Glass(
         style = style,
         palette = palette,
         variant = variant,
         tintOverride = tintOverride,
         isInteractive = isInteractive,
         appearanceOverride = appearanceOverride,
+        saturationOverride = saturationOverride,
     )
     val resolvedIsDarkSurface = darkPaperOverride ?: !palette.isLight
     val spotlightModifier = if (showFingerHighlight && !powerSave) {
@@ -959,17 +927,18 @@ fun Modifier.ios27GlassSurface(
             pressedOverride = fingerPressedOverride,
             externalPointer = externalFingerControlled,
             pointerProvider = fingerPointerProvider,
+            intensity = fingerHighlightIntensity,
         )
     } else {
         Modifier
     }
     val needFallbackVisual = effectiveBackdrop == null || (suspendVitroBlur && !isHidden)
+    val isBorderlessPillVariant = variant == Ios27GlassVariant.SubtlePill ||
+        variant == Ios27GlassVariant.AccentPill
     val needFallbackHairline = showContrastBorder ||
         variant == Ios27GlassVariant.Card ||
         variant == Ios27GlassVariant.FusibleCard ||
-        variant == Ios27GlassVariant.ReaderSheet ||
-        variant == Ios27GlassVariant.SubtlePill ||
-        variant == Ios27GlassVariant.AccentPill
+        variant == Ios27GlassVariant.ReaderSheet
     val contrastBorder = ios27ContrastBorderColor(
         palette = palette,
         isSelected = variant == Ios27GlassVariant.AccentPill,
@@ -995,8 +964,46 @@ fun Modifier.ios27GlassSurface(
         null
     }
     val blur = style.glassBlurLevel.coerceIn(0f, 1f)
-    val fallbackAlpha = (0.52f + blur * 0.42f).coerceIn(0.45f, 0.96f)
+    val isCleanMinimal = !surfaceMaterial.usesRealtimeBackdrop
+    val isPolishedCleanCard = isCleanMinimal &&
+        labCleanMinimalPolish &&
+        (variant == Ios27GlassVariant.Card || variant == Ios27GlassVariant.FusibleCard)
+    val fallbackAlpha = when {
+        forceHeroTintedTranslucent -> if (labWaterfallVisible) 0.82f else 0.94f
+        isPolishedCleanCard && labWaterfallVisible -> 0.84f
+        isCleanMinimal -> if (isDark) 0.95f else 0.97f
+        else -> (0.52f + blur * 0.42f).coerceIn(0.45f, 0.96f)
+    }
     val fallbackColor = when {
+        forceHeroTintedTranslucent -> if (isDark) {
+            lerpColor(Color(0xFF171A24), palette.primary, 0.14f).copy(alpha = fallbackAlpha)
+        } else if (labWaterfallVisible) {
+            lerpColor(Color.White, palette.primarySoft, 0.18f).copy(alpha = fallbackAlpha)
+        } else {
+            lerpColor(Color(0xFFFCFCFE), palette.primarySoft, 0.08f).copy(alpha = fallbackAlpha)
+        }
+        isPolishedCleanCard -> if (isDark) {
+            lerpColor(Color(0xFF1A1D27), palette.primary, if (labWaterfallVisible) 0.12f else 0.06f)
+                .copy(alpha = fallbackAlpha)
+        } else {
+            lerpColor(Color.White, palette.primarySoft, if (labWaterfallVisible) 0.16f else 0.08f)
+                .copy(alpha = fallbackAlpha)
+        }
+        isCleanMinimal && variant == Ios27GlassVariant.AccentPill -> if (isDark) {
+            lerpColor(Color(0xFF222530), palette.primarySoft, 0.28f).copy(alpha = 0.94f)
+        } else {
+            lerpColor(Color(0xFFFAFBFD), palette.primary, 0.16f).copy(alpha = 0.96f)
+        }
+        isCleanMinimal && variant == Ios27GlassVariant.ReaderSheet -> if (isDark) {
+            Color(0xFF1D1F27).copy(alpha = (0.94f + style.readerOverlayOpacity * 0.06f).coerceIn(0.94f, 1f))
+        } else {
+            Color(0xFFFAFBFD).copy(alpha = (0.95f + style.readerOverlayOpacity * 0.05f).coerceIn(0.95f, 1f))
+        }
+        isCleanMinimal -> if (isDark) {
+            lerpColor(Color(0xFF1E2028), palette.primary, 0.04f).copy(alpha = fallbackAlpha)
+        } else {
+            lerpColor(Color(0xFFFCFCFE), palette.primarySoft, 0.035f).copy(alpha = fallbackAlpha)
+        }
         tintOverride.isSpecified && tintOverride.alpha > 0.05f -> tintOverride
         variant == Ios27GlassVariant.AccentPill -> if (isDark) {
             lerpColor(palette.primary, palette.primarySoft, 0.28f).copy(alpha = 0.34f + blur * 0.16f)
@@ -1006,11 +1013,31 @@ fun Modifier.ios27GlassSurface(
         isDark -> Color(0xFF262832).copy(alpha = fallbackAlpha)
         else -> Color(0xFFFDFDFF).copy(alpha = fallbackAlpha)
     }
+    val effectiveNeedFallbackHairline = needFallbackHairline || (isCleanMinimal && !isBorderlessPillVariant)
+    val effectiveRimBrush = if (effectiveNeedFallbackHairline) {
+        rimBrush ?: remember(isDark, contrastBorder) {
+            if (isDark) {
+                Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = 0.13f),
+                    0.45f to Color.White.copy(alpha = 0.06f),
+                    1.0f to Color.White.copy(alpha = 0.04f),
+                )
+            } else {
+                Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = 0.80f),
+                    0.40f to Color(0xFF1D1D1F).copy(alpha = 0.07f),
+                    1.0f to Color(0xFF1D1D1F).copy(alpha = 0.09f),
+                )
+            }
+        }
+    } else {
+        null
+    }
     if (effectiveBackdrop == null) {
-        val borderMod = if (rimBrush != null) {
+        val borderMod = if (effectiveRimBrush != null) {
             Modifier.border(
-                width = 0.5.dp,
-                brush = rimBrush,
+                width = 0.55.dp,
+                brush = effectiveRimBrush,
                 shape = shape,
             )
         } else {
@@ -1075,18 +1102,112 @@ fun Modifier.ios27GlassSurface(
         }
     }
 
-    val resolvedState = state ?: if (isInteractive && !powerSave) {
+    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
+    val preBlurredHolder = remember(effectiveBackdrop, preBlurredBackdrops) {
+        findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops)
+    }
+    val useSinglePassAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
+        RenderPerfLabState.singlePassAgslGlass &&
+        !forceHeroFastFrostedBlit &&
+        !forceModalSheetFastBlit &&
+        !forceNativeFrostedBlit &&
+        preBlurredHolder != null &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    if (useSinglePassAgslLiquid) {
+        val holder = preBlurredHolder
+        return this
+            .trueRefractionAgslLiquidGlass(
+                shape = shape,
+                holder = holder,
+                glass = glass,
+                isDarkSurface = isDark,
+                shadowScale = shadowScale,
+                fallbackColorProvider = { fallbackColor },
+                visibleWidthPxProvider = visibleWidthPxProvider,
+                suspended = suspendVitroBlur,
+                hidden = isHidden,
+                backdropSampleRectProvider = backdropSampleRectProvider,
+            )
+            .then(spotlightModifier)
+    }
+    val useNativeFrostedBlit = (
+        surfaceMaterial == SurfaceMaterialMode.frostedGlass ||
+            forceHeroFastFrostedBlit ||
+            forceModalSheetFastBlit ||
+            forceNativeFrostedBlit
+        ) &&
+        preBlurredHolder != null &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    if (useNativeFrostedBlit) {
+        val holder = preBlurredHolder
+        val explicitTransparentTint = tintOverride.isSpecified && tintOverride.alpha <= 0.001f
+        val frostedVeilColor = when {
+            tintOverride.isSpecified -> tintOverride
+            else -> glass.tint
+        }
+        val frostedLiftColor = when {
+            explicitTransparentTint -> Color.Transparent
+            variant == Ios27GlassVariant.AccentPill -> if (isDark) {
+                Color.White.copy(alpha = 0.05f + blur * 0.03f)
+            } else {
+                Color.White.copy(alpha = 0.10f + blur * 0.12f)
+            }
+            isDark -> Color.White.copy(alpha = 0.045f + blur * 0.035f)
+            else -> Color.White.copy(alpha = 0.16f + blur * 0.18f)
+        }
+        val frostedRimBrush = if (explicitTransparentTint && !showContrastBorder) {
+            null
+        } else {
+            remember(isDark, contrastBorder, variant) {
+                if (isDark) {
+                    Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = if (variant == Ios27GlassVariant.AccentPill) 0.34f else 0.26f),
+                        0.38f to Color.White.copy(alpha = 0.08f),
+                        1.0f to Color.White.copy(alpha = 0.15f),
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = 0.78f),
+                        0.40f to Color(0xFF0E1117).copy(alpha = 0.055f),
+                        1.0f to Color(0xFF0E1117).copy(alpha = 0.095f),
+                    )
+                }
+            }
+        }
+        return this
+            .nativePreBlurredFrostedSurface(
+                shape = shape,
+                holder = holder,
+                veilColor = frostedVeilColor,
+                luminanceLiftColor = frostedLiftColor,
+                rimBrush = frostedRimBrush,
+                fallbackColor = fallbackColor,
+                suspended = suspendVitroBlur,
+                hidden = isHidden,
+                rimWidthDp = 0.7.dp,
+                backdropSampleRectProvider = backdropSampleRectProvider,
+            )
+            .then(spotlightModifier)
+    }
+
+    val resolvedState = state ?: if (isInteractive && !powerSave && surfaceMaterial.usesOpticalRefraction) {
         rememberSafeGlassEffectState(
             interactionSource = interactionSource,
-            active = true,
+            active = !isHidden && !suspendVitroBlur,
         )
     } else {
         null
     }
 
+    val preBlurredLayers = LocalPreBlurredVitroLayers.current
+    val backdropPreBlurred = remember(effectiveBackdrop, preBlurredLayers, preBlurredHolder) {
+        preBlurredHolder != null || isBackdropLayerPreBlurred(effectiveBackdrop, preBlurredLayers)
+    }
+    val skipVitroBlurPass = disableAcrossBlur || backdropPreBlurred
+
     val effectiveGlass = when {
         isHidden || suspendVitroBlur -> Glass.Identity
-        disableAcrossBlur && shadowScale < 0.999f -> {
+        skipVitroBlurPass && shadowScale < 0.999f -> {
             val clampedShadow = shadowScale.coerceIn(0f, 1f)
             glass.copy(
                 blurRadius = 0.dp,
@@ -1095,7 +1216,7 @@ fun Modifier.ios27GlassSurface(
                 shadowOpacity = glass.shadowOpacity * clampedShadow,
             )
         }
-        disableAcrossBlur -> glass.copy(blurRadius = 0.dp)
+        skipVitroBlurPass -> glass.copy(blurRadius = 0.dp)
         shadowScale < 0.999f -> {
             val clampedShadow = shadowScale.coerceIn(0f, 1f)
             glass.copy(
@@ -1115,296 +1236,9 @@ fun Modifier.ios27GlassSurface(
             state = resolvedState,
             interactionSource = interactionSource,
         )
+        .layout { measurable, constraints ->
+            val p = measurable.measure(constraints)
+            layout(p.width, p.height) { p.place(0, 0) }
+        }
         .then(spotlightModifier)
-}
-
-/**
- * iOS 26 / Flutter SpringSimulation 闭式解析解阻尼谐振子（Closed-Form Analytical Damped Harmonic Oscillator）：
- * - 直接对真实流逝时间求解二阶常微分方程的解析解（欠阻尼、临界阻尼、过阻尼），
- *   杜绝显式欧拉迭代的能量发散、高频抖动与不同刷新率（60Hz/120Hz/144Hz）下的步进漂移；
- * - 保持与现有调用点 100% 兼容的 springTo(newTarget, durationMs, bounce) API 签名；
- * - 动画停止条件收敛到亚像素阈值，并在静止时自动挂起，消除空转开销。
- */
-internal class SimpleSpring(initial: Float) {
-    var value by mutableFloatStateOf(initial)
-        private set
-    var target: Float = initial
-        private set
-    var velocity: Float = 0f
-        private set
-    var isActive: Boolean = false
-        private set
-
-    private var stiffness: Double = 400.0
-    private var dampingRatio: Double = 0.82
-    private var damping: Double = 28.0
-
-    private var startOffset: Double = 0.0
-    private var startVelocity: Double = 0.0
-    private var elapsedSec: Double = 0.0
-
-    fun springTo(
-        newTarget: Float,
-        durationMs: Int = 320,
-        bounce: Double = 0.18,
-        velocityOverride: Float? = null,
-    ) {
-        val effectiveVel = velocityOverride ?: velocity
-        if (isActive &&
-            abs(newTarget - target) < 1e-5f &&
-            velocityOverride == null
-        ) {
-            return
-        }
-        val dist = abs(newTarget - value)
-        if (dist < 0.0005f && abs(effectiveVel) < 0.005f) {
-            value = newTarget
-            target = newTarget
-            velocity = 0f
-            isActive = false
-            return
-        }
-
-        val durSec = (durationMs / 1000.0).coerceAtLeast(0.02)
-        val wn = 2.0 * PI / durSec
-        stiffness = wn * wn
-        dampingRatio = if (bounce >= 0.0) (1.0 - bounce).coerceIn(0.05, 1.0) else 1.0
-        damping = 2.0 * dampingRatio * wn
-
-        startOffset = (value - newTarget).toDouble()
-        startVelocity = effectiveVel.toDouble()
-        velocity = effectiveVel
-        target = newTarget
-        elapsedSec = 0.0
-        isActive = true
-    }
-
-    fun jumpTo(newValue: Float) {
-        value = newValue
-        target = newValue
-        velocity = 0f
-        startOffset = 0.0
-        startVelocity = 0.0
-        elapsedSec = 0.0
-        isActive = false
-    }
-
-    fun step(dtSeconds: Float): Boolean {
-        if (!isActive) return false
-        val dt = dtSeconds.coerceIn(0.0005f, 0.12f).toDouble()
-        elapsedSec += dt
-        val t = elapsedSec
-
-        val k = stiffness
-        val zeta = dampingRatio
-        val wn = sqrt(k)
-
-        val x0 = startOffset
-        val v0 = startVelocity
-
-        val disp: Double
-        val vel: Double
-
-        if (zeta < 0.9999) {
-            // 欠阻尼 (Underdamped): e^(-zeta * wn * t) * (c1 * cos(wd * t) + c2 * sin(wd * t))
-            val wd = wn * sqrt(1.0 - zeta * zeta)
-            val a = zeta * wn
-            val c1 = x0
-            val c2 = (v0 + a * x0) / wd
-            val env = exp(-a * t)
-            val cosWt = cos(wd * t)
-            val sinWt = sin(wd * t)
-            disp = env * (c1 * cosWt + c2 * sinWt)
-            vel = env * ((c2 * wd - c1 * a) * cosWt - (c1 * wd + c2 * a) * sinWt)
-        } else if (zeta <= 1.0001) {
-            // 临界阻尼 (Critically Damped): (c1 + c2 * t) * e^(-wn * t)
-            val r = -wn
-            val c1 = x0
-            val c2 = v0 - r * x0
-            val env = exp(r * t)
-            disp = (c1 + c2 * t) * env
-            vel = (c2 + r * (c1 + c2 * t)) * env
-        } else {
-            // 过阻尼 (Overdamped): c1 * e^(r1 * t) + c2 * e^(r2 * t)
-            val root = sqrt(zeta * zeta - 1.0)
-            val r1 = -wn * (zeta - root)
-            val r2 = -wn * (zeta + root)
-            val c2 = (v0 - r1 * x0) / (r2 - r1)
-            val c1 = x0 - c2
-            val e1 = exp(r1 * t)
-            val e2 = exp(r2 * t)
-            disp = c1 * e1 + c2 * e2
-            vel = c1 * r1 * e1 + c2 * r2 * e2
-        }
-
-        val x = target.toDouble() + disp
-        value = x.toFloat()
-        velocity = vel.toFloat()
-
-        if (abs(disp) < 0.0008 && abs(vel) < 0.008) {
-            value = target
-            velocity = 0f
-            isActive = false
-            return false
-        }
-        return true
-    }
-}
-
-internal const val RUBBER_BAND_RESISTANCE_FACTOR = 1.35f
-
-internal fun rubberBand2D(overshoot: Float, limit: Float): Float {
-    if (limit <= 0f) return 0f
-    val resistance = (limit * RUBBER_BAND_RESISTANCE_FACTOR).coerceAtLeast(1f)
-    return limit * tanh((overshoot / resistance).toDouble()).toFloat()
-}
-
-internal fun lerpFloat(start: Float, stop: Float, fraction: Float): Float =
-    start + (stop - start) * fraction
-
-@Composable
-internal fun Modifier.ios27FloatingCapsuleOuterShadow(
-    shape: Shape,
-    isLight: Boolean,
-): Modifier {
-    val ambientPaint = remember(isLight) {
-        android.graphics.Paint().apply {
-            isAntiAlias = true
-            color = android.graphics.Color.argb(
-                if (isLight) 24 else 82,
-                0,
-                if (isLight) 8 else 0,
-                if (isLight) 20 else 0,
-            )
-        }
-    }
-    val spotPaint = remember(isLight) {
-        android.graphics.Paint().apply {
-            isAntiAlias = true
-            color = android.graphics.Color.argb(
-                if (isLight) 22 else 74,
-                0,
-                if (isLight) 8 else 0,
-                if (isLight) 20 else 0,
-            )
-        }
-    }
-    return this.drawWithCache {
-        val outline = shape.createOutline(size, layoutDirection, this)
-        val clipPath = Path().apply { addOutline(outline) }
-        val bounds = when (outline) {
-            is Outline.Rounded -> outline.roundRect.let {
-                Rect(it.left, it.top, it.right, it.bottom)
-            }
-            else -> Rect(0f, 0f, size.width, size.height)
-        }
-        val cornerRadiusPx = when (outline) {
-            is Outline.Rounded -> minOf(
-                outline.roundRect.topLeftCornerRadius.x,
-                size.minDimension * 0.5f,
-            )
-            else -> size.minDimension * 0.5f
-        }
-        val ambientBlurPx = 11.dp.toPx().coerceAtLeast(1f)
-        val spotBlurPx = 5.dp.toPx().coerceAtLeast(1f)
-        val spotOffsetYPx = 2.5.dp.toPx()
-        ambientPaint.maskFilter = android.graphics.BlurMaskFilter(
-            ambientBlurPx,
-            android.graphics.BlurMaskFilter.Blur.NORMAL,
-        )
-        spotPaint.maskFilter = android.graphics.BlurMaskFilter(
-            spotBlurPx,
-            android.graphics.BlurMaskFilter.Blur.NORMAL,
-        )
-        onDrawWithContent {
-            val nativeCanvas = drawContext.canvas.nativeCanvas
-            val hw = nativeCanvas.isHardwareAccelerated
-            if (hw) {
-                drawContext.canvas.save()
-                drawContext.canvas.clipPath(clipPath, ClipOp.Difference)
-                nativeCanvas.drawRoundRect(
-                    bounds.left,
-                    bounds.top,
-                    bounds.right,
-                    bounds.bottom,
-                    cornerRadiusPx,
-                    cornerRadiusPx,
-                    ambientPaint,
-                )
-                nativeCanvas.drawRoundRect(
-                    bounds.left,
-                    bounds.top + spotOffsetYPx,
-                    bounds.right,
-                    bounds.bottom + spotOffsetYPx,
-                    cornerRadiusPx,
-                    cornerRadiusPx,
-                    spotPaint,
-                )
-                drawContext.canvas.restore()
-            }
-            drawContent()
-        }
-    }
-}
-
-@Composable
-internal fun Modifier.ios27FloatingCapsuleMilkyRim(
-    shape: Shape,
-    isLight: Boolean,
-): Modifier = this.drawWithCache {
-    val outline = shape.createOutline(size, layoutDirection, this)
-    val fillBrush = if (isLight) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFFFFFFFF).copy(alpha = 0.24f),
-                Color(0xFFECEFF6).copy(alpha = 0.46f),
-                Color(0xFFE3E7F2).copy(alpha = 0.38f),
-            ),
-            startY = 0f,
-            endY = size.height,
-        )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF42485B).copy(alpha = 0.26f),
-                Color(0xFF282C38).copy(alpha = 0.34f),
-            ),
-            startY = 0f,
-            endY = size.height,
-        )
-    }
-    val outerContourColor = if (isLight) {
-        Color(0xFF141D2E).copy(alpha = 0.12f)
-    } else {
-        Color.White.copy(alpha = 0.14f)
-    }
-    val rimBrush = if (isLight) {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.96f),
-                Color(0xFFD2DBE9).copy(alpha = 0.36f),
-                Color.White.copy(alpha = 0.76f),
-            ),
-            start = Offset.Zero,
-            end = Offset(size.width, size.height),
-        )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.44f),
-                Color.White.copy(alpha = 0.14f),
-                Color.White.copy(alpha = 0.28f),
-            ),
-            start = Offset.Zero,
-            end = Offset(size.width, size.height),
-        )
-    }
-    val outerStroke = Stroke(width = 0.65.dp.toPx().coerceAtLeast(1f))
-    val rimStroke = Stroke(width = 1.15.dp.toPx().coerceAtLeast(1.2f))
-    onDrawWithContent {
-        drawOutline(outline = outline, brush = fillBrush)
-        drawOutline(outline = outline, color = outerContourColor, style = outerStroke)
-        drawOutline(outline = outline, brush = rimBrush, style = rimStroke)
-        drawContent()
-    }
 }

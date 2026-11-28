@@ -1,71 +1,51 @@
-# Miscellaneous
-*.class
-*.log
-*.pyc
-*.swp
-.DS_Store
-.atom/
-.build/
-.buildlog/
-.history
-.svn/
-.swiftpm/
-migrate_working_dir/
+# Local build & signing secrets
+/local.properties
+**/local.properties
+key.properties
+**/*.keystore
+**/*.jks
+**/*.p12
+.env
+.env.*
+*.apk
+*.aab
 
-# IntelliJ related
+# Gradle & Android Studio
+.gradle/
+/android/.gradle/
+/android/build/
+/android/.kotlin/
+/build/
+/coverage/
+/captures/
+.cxx/
 *.iml
 *.ipr
 *.iws
 .idea/
+.vscode/
 
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
+# Misc & OS files
+*.class
+*.log
+*.pyc
+*.swp
+*.patch
+.DS_Store
+Thumbs.db
 
-# Flutter/Dart/Pub related
-**/doc/api/
-**/ios/Flutter/.last_build_id
-.dart_tool/
-.flutter-plugins-dependencies
-.pub-cache/
-.pub/
-/build/
-/coverage/
-
-# Symbolication related
-app.*.symbols
-
-# Obfuscation related
-app.*.map.json
-
-# Android Studio will place build artifacts here
-/android/app/debug
-/android/app/profile
-/android/app/release
-
-# Local verification artifacts
+# Local AI assistant & scratch files
+/.agents/
+/AGENTS.md
+/.claude/
+/.codex/
 /.workbuddy/
 /artifacts/
 /design_previews/
-/build-log*.txt
 /design-preview.html
-/mumu-*.png
-/reader-*.png
-/squartor_*.png
-/squartor-*.png
-
-# Local scratch / extraction tooling (not part of the build)
-/extract.py
-/decode_unicode.py
-/orig_settings*.txt
-/extracted_settings*.dart
-/transcript_context*.txt
+/frames/
+/design/
+/build-log*.txt
 /patch.diff
-*.patch
-/.claude/
-
-# Stray Android Gradle reports (regenerated each build)
-/android/build/
-/android/.gradle/
+*.bak
 

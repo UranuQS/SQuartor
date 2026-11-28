@@ -1,44 +1,68 @@
 package com.squartor.reader.ui.state
 
 import android.app.Application
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.SystemClock
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.squartor.reader.data.AudiobookPlaybackState
+import com.squartor.reader.data.AudiobookPlayerManager
 import com.squartor.reader.data.BookRepository
+import com.squartor.reader.data.TtsSettings
 import com.squartor.reader.model.AppBrightnessMode
+import com.squartor.reader.model.AppThemeId
+import com.squartor.reader.model.AppearanceOverride
 import com.squartor.reader.model.BookBookmark
 import com.squartor.reader.model.BookEntry
+import com.squartor.reader.model.BookExtendedMeta
+import com.squartor.reader.model.BookReadingOverride
+import com.squartor.reader.model.BookStorageMode
+import com.squartor.reader.model.CharacterNote
 import com.squartor.reader.model.CloudSyncSettings
-import com.squartor.reader.model.DEFAULT_SHELF_NAME
 import com.squartor.reader.model.ImportedFont
+import com.squartor.reader.model.LightWaterfallFilter
+import com.squartor.reader.model.LightWaterfallTransitionStyle
+import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.ReaderChapter
+import com.squartor.reader.model.ReadingSession
+import com.squartor.reader.model.ReadingSessionSource
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.model.ReadingTimerPolicy
 import com.squartor.reader.model.StorageStats
+import com.squartor.reader.model.ThemeColorSource
+import com.squartor.reader.model.buildPaletteFromSeed
 import com.squartor.reader.model.computeWeightedReadingProgress
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.screens.selectWaterfallBookIds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.abs
-import kotlin.math.exp
+import java.util.concurrent.atomic.AtomicLong
+
+data class BookImportArrival(
+    val seq: Long = 0L,
+    val bookIds: Set<String> = emptySet(),
+)
 
 data class ImportActivity(
     val title: String,
@@ -54,87 +78,180 @@ data class ImportActivity(
             .coerceIn(0f, 1f)
 }
 
+data class FolderScanCandidate(
+    val id: String,
+    val fileName: String,
+    val displayTitle: String,
+    val format: String,
+    val sizeBytes: Long,
+    val relativePath: String = "",
+    val localPath: String? = null,
+    val documentUri: String? = null,
+)
+
+data class FolderScanPreviewState(
+    val folderName: String,
+    val isScanning: Boolean,
+    val candidates: List<FolderScanCandidate>,
+)
+
+internal data class PendingBookProgress(
+    val chapterIndex: Int,
+    val page: Int,
+    val pageCount: Int,
+    val progress: Double,
+    val lastReadAtMillis: Long?,
+    val chapterPageCounts: Map<Int, Int> = emptyMap(),
+)
+
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val repository: BookRepository = BookRepository(application.applicationContext)
 
-    private val _books = MutableStateFlow<List<BookEntry>>(emptyList())
+    internal val _books = MutableStateFlow<List<BookEntry>>(emptyList())
     val books: StateFlow<List<BookEntry>> = _books.asStateFlow()
 
-    private val _shelves = MutableStateFlow<List<String>>(emptyList())
+    internal val _shelves = MutableStateFlow<List<String>>(emptyList())
     val shelves: StateFlow<List<String>> = _shelves.asStateFlow()
 
-    private val _style = MutableStateFlow(ReadingStyle())
+    internal val _style = MutableStateFlow(ReadingStyle())
     val style: StateFlow<ReadingStyle> = _style.asStateFlow()
 
-    private val _fonts = MutableStateFlow<List<ImportedFont>>(emptyList())
+    internal val _temporaryAppearanceOverride = MutableStateFlow(AppearanceOverride.none)
+    val temporaryAppearanceOverride: StateFlow<AppearanceOverride> = _temporaryAppearanceOverride.asStateFlow()
+
+    internal val _fonts = MutableStateFlow<List<ImportedFont>>(emptyList())
     val fonts: StateFlow<List<ImportedFont>> = _fonts.asStateFlow()
 
-    private val _readingStats = MutableStateFlow<Map<String, Map<String, Int>>>(emptyMap())
+    internal val _readingStats = MutableStateFlow<Map<String, Map<String, Int>>>(emptyMap())
     val readingStats: StateFlow<Map<String, Map<String, Int>>> = _readingStats.asStateFlow()
 
-    private val _dailyReadingTotals = MutableStateFlow<Map<String, Int>>(emptyMap())
+    internal val _dailyReadingTotals = MutableStateFlow<Map<String, Int>>(emptyMap())
     val dailyReadingTotals: StateFlow<Map<String, Int>> = _dailyReadingTotals.asStateFlow()
 
-    private val _cloudSyncSettings = MutableStateFlow(CloudSyncSettings())
+    internal val _readingSessions = MutableStateFlow<List<ReadingSession>>(emptyList())
+    val readingSessions: StateFlow<List<ReadingSession>> = _readingSessions.asStateFlow()
+
+    internal val _ttsSettings = MutableStateFlow(TtsSettings())
+    val ttsSettings: StateFlow<TtsSettings> = _ttsSettings.asStateFlow()
+
+    internal val _audiobookPlayerExpanded = MutableStateFlow(false)
+    val audiobookPlayerExpanded: StateFlow<Boolean> = _audiobookPlayerExpanded.asStateFlow()
+
+    internal val _audiobookMorphAnchorRect = MutableStateFlow<Rect?>(null)
+    val audiobookMorphAnchorRect: StateFlow<Rect?> = _audiobookMorphAnchorRect.asStateFlow()
+
+    val audiobookManager: AudiobookPlayerManager = AudiobookPlayerManager(
+        context = application.applicationContext,
+        onRecordListeningSlice = { bookId, startMs, endMs, durationSec ->
+            recordReadingSessionSlice(
+                bookId = bookId,
+                startEpochMs = startMs,
+                endEpochMs = endMs,
+                durationSec = durationSec,
+                source = ReadingSessionSource.LISTEN,
+            )
+        },
+        onChapterProgressChanged = { bookId, chIdx ->
+            val target = _books.value.firstOrNull { it.id == bookId } ?: return@AudiobookPlayerManager
+            if (_activeBookId.value != bookId && target.currentChapterIndex != chIdx) {
+                updateBookProgress(
+                    bookId = bookId,
+                    chapterIndex = chIdx,
+                    page = 0,
+                    pageCount = target.chapters.getOrNull(chIdx)?.cachedPageCount ?: 1,
+                )
+            }
+        },
+    )
+
+    val audiobookState: StateFlow<AudiobookPlaybackState> = audiobookManager.state
+
+    internal val lastReaderActivityElapsedMs = AtomicLong(0L)
+
+    internal val _cloudSyncSettings = MutableStateFlow(CloudSyncSettings())
     val cloudSyncSettings: StateFlow<CloudSyncSettings> = _cloudSyncSettings.asStateFlow()
 
-    private val _storageStats = MutableStateFlow(StorageStats(booksBytes = 0L, cacheBytes = 0L))
+    internal val _storageStats = MutableStateFlow(StorageStats(booksBytes = 0L, cacheBytes = 0L))
     val storageStats: StateFlow<StorageStats> = _storageStats.asStateFlow()
 
-    private val _loading = MutableStateFlow(true)
+    internal val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
-    private val _startupPrewarmReady = MutableStateFlow(false)
+    internal val _startupPrewarmReady = MutableStateFlow(false)
     val startupPrewarmReady: StateFlow<Boolean> = _startupPrewarmReady.asStateFlow()
 
-    private val _errorMessage = MutableStateFlow<String?>(null)
+    internal val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
-    private val _importActivity = MutableStateFlow<ImportActivity?>(null)
+    internal val _importActivity = MutableStateFlow<ImportActivity?>(null)
     val importActivity: StateFlow<ImportActivity?> = _importActivity.asStateFlow()
 
-    private val _importInProgress = MutableStateFlow(false)
+    internal val _importInProgress = MutableStateFlow(false)
     val importInProgress: StateFlow<Boolean> = _importInProgress.asStateFlow()
     val isImporting: StateFlow<Boolean> = importInProgress
 
-    private val _importProgress = MutableStateFlow(0f)
+    internal val _importProgress = MutableStateFlow(0f)
     val importProgress: StateFlow<Float> = _importProgress.asStateFlow()
 
-    private val _importJustCompleted = MutableStateFlow(false)
+    internal val _importJustCompleted = MutableStateFlow(false)
     val importJustCompleted: StateFlow<Boolean> = _importJustCompleted.asStateFlow()
 
-    private val _activeBookId = MutableStateFlow<String?>(null)
+    internal val _activeBookId = MutableStateFlow<String?>(null)
     val activeBookId: StateFlow<String?> = _activeBookId.asStateFlow()
 
-    private val _isSyncing = MutableStateFlow(false)
+    internal val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
-    private val _syncFeedbackMessage = MutableStateFlow<String?>(null)
+    internal val _syncFeedbackMessage = MutableStateFlow<String?>(null)
     val syncFeedbackMessage: StateFlow<String?> = _syncFeedbackMessage.asStateFlow()
 
-    private data class PendingBookProgress(
-        val chapterIndex: Int,
-        val page: Int,
-        val pageCount: Int,
-        val progress: Double,
-        val lastReadAtMillis: Long,
-        val chapterPageCounts: Map<Int, Int> = emptyMap(),
-    )
+    internal val _storageFeedbackMessage = MutableStateFlow<String?>(null)
+    val storageFeedbackMessage: StateFlow<String?> = _storageFeedbackMessage.asStateFlow()
 
-    private var importJob: Job? = null
-    private var importClearJob: Job? = null
-    private val importSessionSeq = AtomicInteger(0)
-    private var styleSaveJob: Job? = null
-    private var pendingStyleToSave: ReadingStyle? = null
-    private var progressCommitJob: Job? = null
-    private var booksSaveJob: Job? = null
-    private var pendingBooksToSave: List<BookEntry>? = null
-    private var lastClosedBookId: String? = null
-    private var lastBookCloseNanoMs: Long = 0L
-    private val patchLock = Any()
-    private val pendingBookPatches = LinkedHashMap<String, PendingBookProgress>()
-    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val _folderScanPreview = MutableStateFlow<FolderScanPreviewState?>(null)
+    val folderScanPreview: StateFlow<FolderScanPreviewState?> = _folderScanPreview.asStateFlow()
+
+    internal val importArrivalSeq = AtomicLong(0L)
+    internal val _recentImportArrival = MutableStateFlow(BookImportArrival())
+    val recentImportArrival: StateFlow<BookImportArrival> = _recentImportArrival.asStateFlow()
+    internal var arrivalClearJob: Job? = null
+
+    internal var importJob: Job? = null
+    internal var importClearJob: Job? = null
+    internal val importSessionSeq = AtomicInteger(0)
+    internal var styleSaveJob: Job? = null
+    internal var pendingStyleToSave: ReadingStyle? = null
+    internal var progressCommitJob: Job? = null
+    internal var misclickDwellCommitJob: Job? = null
+    internal var booksSaveJob: Job? = null
+    internal var pendingBooksToSave: List<BookEntry>? = null
+    internal var lastClosedBookId: String? = null
+    internal var lastBookCloseNanoMs: Long = 0L
+    @Volatile
+    internal var activeBookOpenedAtElapsedMs: Long = 0L
+    @Volatile
+    internal var activeBookPageTurnCount: Int = 0
+    @Volatile
+    internal var activeBookLastReadEarned: Boolean = false
+    @Volatile
+    internal var deferredReorderBusy: Boolean = false
+    @Volatile
+    internal var lastUiInteractionElapsedMs: Long = 0L
+    internal val patchLock = Any()
+    internal val pendingBookPatches = LinkedHashMap<String, PendingBookProgress>()
+    internal val readingStatsLock = Any()
+    internal val activeReadingTracker = ActiveReadingSessionTracker()
+    internal val pendingDeferredSessionSlices = ArrayList<ReadingSession>()
+    @Volatile
+    internal var pendingStatsDirty = false
+    internal val annotationsLock = Any()
+    internal val annotationsByBook = HashMap<String, List<ReaderAnnotation>>()
+    internal val characterNotesByBook = HashMap<String, List<CharacterNote>>()
+    internal var colorSemanticsCache: Map<Int, String>? = null
+    internal val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    internal var booksIndexValid = false
 
     init {
         loadInitialState()
@@ -144,6 +261,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             _loading.value = true
             var initialBooks: List<BookEntry> = emptyList()
+            var loadSucceeded = false
+            var booksPrefValid = false
             try {
                 coroutineScope {
                     val prefsSnapshot = repository.prefsSnapshot()
@@ -151,25 +270,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     val fontsDef = async { repository.loadFonts(prefsSnapshot) }
                     val shelvesDef = async { repository.loadShelves(prefsSnapshot) }
                     val statsDef = async { repository.loadReadingStats(prefsSnapshot) }
+                    val sessionsDef = async { repository.loadReadingSessions() }
+                    val ttsSettingsDef = async { repository.loadTtsSettings(prefsSnapshot) }
                     val cloudDef = async { repository.loadCloudSyncSettings(prefsSnapshot) }
-                    val booksDef = async { deduplicateBooks(repository.loadBooksFast(prefsSnapshot)) }
+                    val booksDef = async { repository.loadBooksWithStatus(prefsSnapshot) }
 
                     val loadedStyle = styleDef.await()
                     val loadedFonts = fontsDef.await()
                     val loadedShelves = shelvesDef.await()
-                    val loadedStats = statsDef.await()
+                    var loadedStats = statsDef.await()
+                    val loadedSessions = sessionsDef.await()
+                    val loadedTtsSettings = ttsSettingsDef.await()
                     val loadedCloud = cloudDef.await()
-                    val loadedBooks = booksDef.await()
-                    initialBooks = loadedBooks
+                    val (rawBooks, rawPrefValid) = booksDef.await()
+                    booksPrefValid = rawPrefValid
+                    booksIndexValid = rawPrefValid
+                    val (dedupedBooks, mergedStats) = if (rawPrefValid) {
+                        deduplicateBooksWithStatsImpl(rawBooks, loadedStats)
+                    } else {
+                        rawBooks to loadedStats
+                    }
+                    loadedStats = mergedStats
+                    initialBooks = dedupedBooks
+                    loadSucceeded = true
 
                     _style.value = loadedStyle
                     _fonts.value = loadedFonts
                     _shelves.value = loadedShelves
                     _readingStats.value = loadedStats
                     _dailyReadingTotals.value = computeDailyTotals(loadedStats)
+                    _readingSessions.value = loadedSessions
+                    _ttsSettings.value = loadedTtsSettings
+                    audiobookManager.applySettings(loadedTtsSettings)
                     _cloudSyncSettings.value = loadedCloud
-                    _books.value = loadedBooks
-                    _errorMessage.value = null
+                    _books.value = dedupedBooks
+                    _errorMessage.value = if (rawPrefValid) null else "书籍索引格式异常，已跳过自动清理以保护数据"
                 }
             } catch (t: Throwable) {
                 _errorMessage.value = "加载数据失败：${t.message ?: "未知错误"}"
@@ -183,22 +318,56 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .take(23)
                 .toList()
             val visibleRecentTargets = recentCovers.take(6)
+            val booksByIdForPrewarm = initialBooks.associateBy { it.id }
+            val waterfallIds = selectWaterfallBookIds(initialBooks, maxCount = 24)
             val waterfallTargets = buildList {
-                if (heroTarget != null && !heroTarget.coverPath.isNullOrBlank()) {
+                val seen = HashSet<String>(32)
+                if (heroTarget != null && !heroTarget.coverPath.isNullOrBlank() && seen.add(heroTarget.id)) {
                     add(heroTarget)
                 }
-                addAll(recentCovers.take(15))
+                for (id in waterfallIds) {
+                    val b = booksByIdForPrewarm[id]
+                    if (b != null && !b.coverPath.isNullOrBlank() && seen.add(b.id)) {
+                        add(b)
+                    }
+                }
             }
-            if (waterfallTargets.isEmpty()) {
+            if (waterfallTargets.isEmpty() && visibleRecentTargets.isEmpty()) {
                 _startupPrewarmReady.value = true
             } else {
-                withTimeoutOrNull(900L) {
+                withTimeoutOrNull(1100L) {
                     runCatching {
                         CoverAssetCache.preloadStartupStage1(
                             heroBook = heroTarget,
                             visibleRecentBooks = visibleRecentTargets,
                             waterfallBooks = waterfallTargets,
                         )
+                        val startupStyle = _style.value
+                        val sysDark = (getApplication<Application>().resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                        val initLight = startupStyle.isEffectiveLight(sysDark)
+                        val initFilter = startupStyle.activeWaterfallFilter(initLight)
+                        val initSeed = when (startupStyle.themeColorSource) {
+                            ThemeColorSource.bookCover ->
+                                CoverAssetCache.getExtractedCoverColor(heroTarget) ?: AppThemeId.wallpaper.seedColor
+                            ThemeColorSource.custom ->
+                                startupStyle.customThemeColorValue?.let { Color(it) } ?: AppThemeId.wine.seedColor
+                            ThemeColorSource.wallpaper -> AppThemeId.wallpaper.seedColor
+                        }
+                        val initPrimary = buildPaletteFromSeed(
+                            seed = initSeed,
+                            isLight = initLight,
+                            label = startupStyle.themeColorSource.label,
+                            id = if (startupStyle.themeColorSource == ThemeColorSource.custom) AppThemeId.wine else AppThemeId.wallpaper,
+                        ).primary
+                        CoverAssetCache.setActiveWaterfallGradientTarget(initPrimary, initFilter, initLight)
+                        if (initFilter == LightWaterfallFilter.duotone || initFilter == LightWaterfallFilter.tritone) {
+                            CoverAssetCache.prewarmWaterfallGradientTiles(
+                                bookIds = waterfallIds,
+                                washSeedColor = initPrimary,
+                                filterMode = initFilter,
+                                isLight = initLight,
+                            )
+                        }
                     }
                 }
                 _startupPrewarmReady.value = true
@@ -216,83 +385,138 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            if (initialBooks.isNotEmpty()) {
-                val repaired = runCatching {
-                    deduplicateBooks(repository.repairBookPathsIfNeeded(initialBooks))
-                }.getOrNull()
-                if (repaired != null && repaired != initialBooks && _books.value == initialBooks) {
-                    _books.value = repaired
-                }
-            }
-            val storage = runCatching { repository.calculateStorageStats() }.getOrNull()
-            if (storage != null) {
-                _storageStats.value = storage
-            }
+            runStartupBookRepairAndMigrationV2Impl(
+                initialBooks = initialBooks,
+                loadSucceeded = loadSucceeded,
+                booksPrefValid = booksPrefValid,
+            )
         }
     }
 
-    fun toggleDayNight(isSystemDark: Boolean = false) {
+    // ── Appearance, Layout Overrides & Reading Style ──────────────────────────
+
+    fun toggleDayNight(isSystemDark: Boolean = false) = toggleDayNightImpl(isSystemDark)
+
+    fun cycleQuickAppearanceOverride(currentlyDark: Boolean) = cycleQuickAppearanceOverrideImpl(currentlyDark)
+
+    fun clearTemporaryAppearanceOverride() {
+        _temporaryAppearanceOverride.value = AppearanceOverride.none
+    }
+
+    fun setBrightnessPolicy(mode: AppBrightnessMode) {
+        _temporaryAppearanceOverride.value = AppearanceOverride.none
         val current = _style.value
-        val nextMode = current.nextCycleBrightnessMode(isSystemDark)
-        updateStyle(current.copy(brightnessMode = nextMode))
-    }
-
-    fun updateStyle(newStyle: ReadingStyle) {
-        val previous = _style.value
-        if (previous == newStyle) return
-
-        val paginationChanged =
-            previous.fontSize != newStyle.fontSize ||
-                previous.fontWeightValue != newStyle.fontWeightValue ||
-                previous.lineHeight != newStyle.lineHeight ||
-                previous.paragraphSpacing != newStyle.paragraphSpacing ||
-                previous.letterSpacing != newStyle.letterSpacing ||
-                previous.pageMargin != newStyle.pageMargin ||
-                previous.verticalMargin != newStyle.verticalMargin ||
-                previous.firstLineIndent != newStyle.firstLineIndent ||
-                previous.fontPath != newStyle.fontPath
-
-        _style.value = newStyle
-        pendingStyleToSave = newStyle
-        styleSaveJob?.cancel()
-        styleSaveJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(150L)
-            val snapshot = pendingStyleToSave ?: return@launch
-            pendingStyleToSave = null
-            repository.saveStyle(snapshot)
-        }
-
-        if (paginationChanged && _books.value.isNotEmpty()) {
-            val baseBooks = consumePendingPatchesInto(_books.value)
-            val resetBooks = baseBooks.map { book ->
-                book.copy(
-                    chapters = book.chapters.map { ch -> ch.copy(cachedPageCount = null) }
-                )
-            }
-            _books.value = resetBooks
-            persistBooksDebounced(resetBooks)
+        if (current.brightnessMode != mode) {
+            updateStyle(current.copy(brightnessMode = mode))
         }
     }
+
+    fun setThemeColorSource(source: ThemeColorSource) = setThemeColorSourceImpl(source)
+
+    fun setCustomThemeColor(argb: Int) = setCustomThemeColorImpl(argb)
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        val current = _style.value
+        if (current.keepScreenOn != enabled) {
+            updateStyle(current.copy(keepScreenOn = enabled))
+        }
+    }
+
+    fun setTrackReadingStats(enabled: Boolean) {
+        val current = _style.value
+        if (current.trackReadingStats != enabled) {
+            updateStyle(current.copy(trackReadingStats = enabled))
+        }
+    }
+
+    fun setDefaultBookStorageMode(mode: BookStorageMode) {
+        val current = _style.value
+        if (current.defaultBookStorageMode != mode) {
+            updateStyle(current.copy(defaultBookStorageMode = mode))
+        }
+    }
+
+    fun enableBookLayoutOverride(bookId: String) = enableBookLayoutOverrideImpl(bookId)
+
+    fun updateBookLayoutOverride(
+        bookId: String,
+        transform: (BookReadingOverride) -> BookReadingOverride,
+    ) = updateBookLayoutOverrideImpl(bookId, transform)
+
+    fun resetBookLayoutOverrideToGlobal(bookId: String) = resetBookLayoutOverrideToGlobalImpl(bookId)
+
+    fun promoteBookLayoutOverrideToGlobal(bookId: String) = promoteBookLayoutOverrideToGlobalImpl(bookId)
+
+    fun updateShelfViewMode(modeName: String) {
+        val current = _style.value
+        if (current.shelfViewMode != modeName) {
+            updateStyle(current.copy(shelfViewMode = modeName))
+        }
+    }
+
+    fun updateShelfBrowseMode(modeName: String) {
+        val current = _style.value
+        if (current.shelfBrowseMode != modeName) {
+            updateStyle(current.copy(shelfBrowseMode = modeName))
+        }
+    }
+
+    fun updateWaterfallFilter(isLight: Boolean, filter: LightWaterfallFilter) {
+        val current = _style.value
+        if (current.activeWaterfallFilter(isLight) != filter) {
+            updateStyle(current.withActiveWaterfallFilter(isLight, filter))
+        }
+    }
+
+    fun updateWaterfallTransitionStyle(isLight: Boolean, transitionStyle: LightWaterfallTransitionStyle) {
+        val current = _style.value
+        if (current.activeWaterfallTransitionStyle(isLight) != transitionStyle) {
+            updateStyle(current.withActiveWaterfallTransitionStyle(isLight, transitionStyle))
+        }
+    }
+
+    fun updateStyle(newStyle: ReadingStyle) = updateStyleImpl(newStyle)
+
+    // ── Reading Stats, Sessions & Progress ────────────────────────────────────
 
     fun recordReadingDuration(
         bookId: String,
         seconds: Int,
         dateKey: String = todayKey(),
-    ) {
-        if (seconds <= 0 || bookId.isBlank()) return
-        val currentStats = _readingStats.value
-        val bookMap = LinkedHashMap<String, Int>(currentStats[bookId] ?: emptyMap())
-        bookMap[dateKey] = (bookMap[dateKey] ?: 0) + seconds
+    ) = recordReadingDurationImpl(bookId, seconds, dateKey)
 
-        val nextStats = LinkedHashMap<String, Map<String, Int>>(currentStats)
-        nextStats[bookId] = bookMap
-        _readingStats.value = nextStats
-        _dailyReadingTotals.value = computeDailyTotals(nextStats)
-
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.saveReadingStats(nextStats)
-        }
+    fun notifyReaderUserActivity(elapsedMs: Long = SystemClock.elapsedRealtime()) {
+        lastReaderActivityElapsedMs.set(elapsedMs)
     }
+
+    fun isReaderUserActive(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean =
+        ReadingTimerPolicy.isActiveAt(nowElapsedMs, lastReaderActivityElapsedMs.get())
+
+    fun beginActiveReadingSession(
+        bookId: String,
+        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ) = beginActiveReadingSessionImpl(bookId, nowElapsedMs, nowEpochMs)
+
+    fun tickActiveReadingSession(
+        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ) = tickActiveReadingSessionImpl(nowElapsedMs, nowEpochMs)
+
+    fun flushActiveReadingSessionIfAny(
+        endSession: Boolean = false,
+        synchronousDiskWrite: Boolean = false,
+        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ) = flushActiveReadingSessionIfAnyImpl(endSession, synchronousDiskWrite, nowElapsedMs, nowEpochMs)
+
+    fun recordReadingSessionSlice(
+        bookId: String,
+        startEpochMs: Long,
+        endEpochMs: Long,
+        durationSec: Int,
+        source: ReadingSessionSource = ReadingSessionSource.READ,
+    ) = recordReadingSessionSliceImpl(bookId, startEpochMs, endEpochMs, durationSec, source)
 
     fun addReadingSeconds(seconds: Int, bookId: String) {
         recordReadingDuration(bookId = bookId, seconds = seconds)
@@ -309,66 +533,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return _readingStats.value[bookId]?.get(key) ?: 0
     }
 
-    fun readingSecondsForBook(bookId: String): Int {
-        return _readingStats.value[bookId]?.values?.sum() ?: 0
+    fun readingSecondsForBook(bookId: String): Long {
+        return _readingStats.value[bookId]?.values?.sumOf { it.toLong() } ?: 0L
     }
 
     fun openBook(book: BookEntry) {
         openBook(book.id)
     }
 
-    fun openBook(bookId: String) {
-        if (bookId.isBlank()) return
-        _activeBookId.value = bookId
-        val nowMillis = System.currentTimeMillis()
-        val staged = synchronized(patchLock) {
-            val existingPatch = pendingBookPatches[bookId]
-            val target = _books.value.firstOrNull { it.id == bookId } ?: return@synchronized false
-            pendingBookPatches[bookId] = PendingBookProgress(
-                chapterIndex = existingPatch?.chapterIndex ?: target.currentChapterIndex,
-                page = existingPatch?.page ?: target.currentPage,
-                pageCount = existingPatch?.pageCount ?: target.pageCount,
-                progress = existingPatch?.progress ?: target.progress,
-                lastReadAtMillis = nowMillis,
-                chapterPageCounts = existingPatch?.chapterPageCounts ?: emptyMap(),
-            )
-            true
-        }
-        if (staged) {
-            progressCommitJob?.cancel()
-            // Delay _books mutation + hero re-sort past the ~450ms Hero open animation so Frame 0-30 never hitches.
-            progressCommitJob = viewModelScope.launch {
-                delay(650L)
-                commitPendingBookPatches(bookId = null, immediateDiskWrite = false)
-            }
-        }
-    }
+    fun openBook(bookId: String) = openBookImpl(bookId)
 
-    fun closeActiveBook(bookId: String? = null) {
-        val targetId = bookId ?: _activeBookId.value
-        lastClosedBookId = targetId
-        lastBookCloseNanoMs = System.nanoTime() / 1_000_000L
-        if (bookId == null || _activeBookId.value == bookId) {
-            _activeBookId.value = null
-        }
-        val hasPending = synchronized(patchLock) {
-            if (targetId != null) {
-                pendingBookPatches.containsKey(targetId)
-            } else {
-                pendingBookPatches.isNotEmpty()
-            }
-        }
-        if (hasPending) {
-            progressCommitJob?.cancel()
-            // Coalesce closeActiveBook + Reader dispose updateBookProgress past the ~220ms
-            // Hero / SeriesModal close settle so Back #1 Frame 0 never mutates _books or causes
-            // a second late +900ms re-sort/layout spike.
-            progressCommitJob = viewModelScope.launch {
-                delay(420L)
-                commitPendingBookPatches(bookId = null, immediateDiskWrite = false, debounceDelayMs = 1200L)
-            }
-        }
-    }
+    fun closeActiveBook(bookId: String? = null) = closeActiveBookImpl(bookId)
+
+    fun setHeroOrSeriesTransitionBusy(busy: Boolean) = setHeroOrSeriesTransitionBusyImpl(busy)
+
+    fun notifyUserInteractionForDeferredReorder(elapsedMs: Long = SystemClock.elapsedRealtime()) =
+        notifyUserInteractionForDeferredReorderImpl(elapsedMs)
 
     fun updateBookProgress(
         bookId: String,
@@ -376,95 +556,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         page: Int,
         pageCount: Int,
         progress: Double = -1.0,
-    ) {
-        val currentBooks = _books.value
-        val stored = currentBooks.firstOrNull { it.id == bookId } ?: return
-        val existingPatch = synchronized(patchLock) { pendingBookPatches[bookId] }
-        val latest = if (existingPatch != null) applyProgressPatch(stored, existingPatch) else stored
-
-        val safePageCount = pageCount.coerceAtLeast(1)
-        val safeChapterIndex = if (latest.chapters.isEmpty()) {
-            0
-        } else {
-            chapterIndex.coerceIn(0, latest.chapters.size - 1)
-        }
-        val safePage = page.coerceIn(0, safePageCount - 1)
-
-        val resolvedProgress = if (progress >= 0.0 && !progress.isNaN()) {
-            progress.coerceIn(0.0, 1.0)
-        } else {
-            computeReadingProgress(
-                chapterCount = latest.chapters.size,
-                chapterIndex = safeChapterIndex,
-                page = safePage,
-                pageCount = safePageCount,
-                chapters = latest.chapters,
-            )
-        }
-
-        val cachedPageCountChanged = latest.chapters.isNotEmpty() &&
-            latest.chapters[safeChapterIndex].cachedPageCount != safePageCount
-        val progressChanged = abs(latest.progress - resolvedProgress) >= 0.001 ||
-            (resolvedProgress >= 1.0 && latest.progress < 1.0)
-        val nowMillis = System.currentTimeMillis()
-        val maxKnownLastRead = currentBooks.maxOfOrNull { it.lastReadAtMillis ?: 0L } ?: 0L
-        val isCurrentlyTopRecent = latest.lastReadAtMillis != null && latest.lastReadAtMillis >= maxKnownLastRead
-        val samePosition =
-            latest.currentChapterIndex == safeChapterIndex &&
-                latest.currentPage == safePage &&
-                latest.pageCount == safePageCount &&
-                !progressChanged &&
-                !cachedPageCountChanged
-        val lastReadFresh = latest.lastReadAtMillis != null &&
-            (nowMillis - latest.lastReadAtMillis) < 15_000L
-        if (samePosition && lastReadFresh && isCurrentlyTopRecent) return
-
-        val isActiveOpen = _activeBookId.value == bookId
-        val withinCloseCoalesceWindow = !isActiveOpen &&
-            (lastClosedBookId == null || lastClosedBookId == bookId) &&
-            ((System.nanoTime() / 1_000_000L) - lastBookCloseNanoMs) in 0L..650L
-        val isMajorTransition =
-            !isActiveOpen && (
-                latest.currentChapterIndex != safeChapterIndex ||
-                    stored.lastReadAtMillis == null ||
-                    !isCurrentlyTopRecent
-                )
-        synchronized(patchLock) {
-            val prev = pendingBookPatches[bookId]
-            val prevCounts = prev?.chapterPageCounts ?: emptyMap()
-            val nextCounts = if (cachedPageCountChanged) {
-                prevCounts + (safeChapterIndex to safePageCount)
-            } else {
-                prevCounts
-            }
-            val effectiveLastReadAt = maxOf(nowMillis, prev?.lastReadAtMillis ?: 0L)
-            pendingBookPatches[bookId] = PendingBookProgress(
-                chapterIndex = safeChapterIndex,
-                page = safePage,
-                pageCount = safePageCount,
-                progress = resolvedProgress,
-                lastReadAtMillis = effectiveLastReadAt,
-                chapterPageCounts = nextCounts,
-            )
-        }
-
-        if (isMajorTransition && !withinCloseCoalesceWindow) {
-            progressCommitJob?.cancel()
-            commitPendingBookPatches(bookId = null, immediateDiskWrite = false)
-        } else {
-            progressCommitJob?.cancel()
-            progressCommitJob = viewModelScope.launch {
-                delay(
-                    when {
-                        withinCloseCoalesceWindow -> 240L
-                        isActiveOpen -> 650L
-                        else -> 320L
-                    },
-                )
-                commitPendingBookPatches(bookId = null, immediateDiskWrite = false, debounceDelayMs = 1200L)
-            }
-        }
-    }
+    ) = updateBookProgressImpl(bookId, chapterIndex, page, pageCount, progress)
 
     fun updateBookProgress(
         book: BookEntry,
@@ -486,38 +578,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         bookId: String,
         chapterIndex: Int,
         pageCount: Int,
-    ) {
-        val currentBooks = _books.value
-        val stored = currentBooks.firstOrNull { it.id == bookId } ?: return
-        if (chapterIndex !in stored.chapters.indices) return
-        val safePageCount = pageCount.coerceAtLeast(1)
-
-        val changed = synchronized(patchLock) {
-            val prev = pendingBookPatches[bookId]
-            val latest = if (prev != null) applyProgressPatch(stored, prev) else stored
-            if (latest.chapters[chapterIndex].cachedPageCount == safePageCount) {
-                false
-            } else {
-                val baseCounts = prev?.chapterPageCounts ?: emptyMap()
-                pendingBookPatches[bookId] = PendingBookProgress(
-                    chapterIndex = prev?.chapterIndex ?: stored.currentChapterIndex,
-                    page = prev?.page ?: stored.currentPage,
-                    pageCount = prev?.pageCount ?: stored.pageCount,
-                    progress = prev?.progress ?: stored.progress,
-                    lastReadAtMillis = prev?.lastReadAtMillis ?: stored.lastReadAtMillis ?: System.currentTimeMillis(),
-                    chapterPageCounts = baseCounts + (chapterIndex to safePageCount),
-                )
-                true
-            }
-        }
-        if (!changed) return
-
-        progressCommitJob?.cancel()
-        progressCommitJob = viewModelScope.launch {
-            delay(900L)
-            commitPendingBookPatches(bookId = null, immediateDiskWrite = false)
-        }
-    }
+    ) = cacheChapterPageCountImpl(bookId, chapterIndex, pageCount)
 
     fun flushPendingBookProgress(
         bookId: String? = null,
@@ -535,70 +596,137 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun flushPendingPersistence() {
-        progressCommitJob?.cancel()
-        commitPendingBookPatches(bookId = null, immediateDiskWrite = true)
+    fun flushPendingPersistence() = flushPendingPersistenceImpl()
 
-        val styleSnapshot = pendingStyleToSave
-        if (styleSnapshot != null) {
-            pendingStyleToSave = null
-            styleSaveJob?.cancel()
-            persistScope.launch {
-                repository.saveStyle(styleSnapshot)
-            }
-        }
+    // ── Audiobook Player & TTS Settings ───────────────────────────────────────
 
-        val booksSnapshot = pendingBooksToSave
-        if (booksSnapshot != null) {
-            pendingBooksToSave = null
-            booksSaveJob?.cancel()
-            persistScope.launch {
-                repository.saveBooks(booksSnapshot)
-            }
-        }
+    fun updateTtsSettings(updated: TtsSettings) = updateTtsSettingsImpl(updated)
+
+    fun startBookAudiobookAndOpenPlayer(
+        book: BookEntry,
+        chapterIndex: Int,
+        startCharOffset: Int = 0,
+        preloadedLogicalText: String? = null,
+        autoPlay: Boolean = true,
+        anchorBoundsInRoot: Rect? = null,
+    ) = startBookAudiobookAndOpenPlayerImpl(
+        book = book,
+        chapterIndex = chapterIndex,
+        startCharOffset = startCharOffset,
+        preloadedLogicalText = preloadedLogicalText,
+        autoPlay = autoPlay,
+        anchorBoundsInRoot = anchorBoundsInRoot,
+    )
+
+    /**
+     * Opens the full-screen listen player from the Reader bottom chapter/listen capsule WITHOUT
+     * auto-starting playback (the user taps Play inside the player). If this book's audiobook session
+     * is already active, expands directly while preserving its current playing/paused state.
+     */
+    fun openBookAudiobookPlayer(
+        book: BookEntry,
+        chapterIndex: Int,
+        startCharOffset: Int = 0,
+        preloadedLogicalText: String? = null,
+        anchorBoundsInRoot: Rect? = null,
+    ) = openBookAudiobookPlayerImpl(
+        book = book,
+        chapterIndex = chapterIndex,
+        startCharOffset = startCharOffset,
+        preloadedLogicalText = preloadedLogicalText,
+        anchorBoundsInRoot = anchorBoundsInRoot,
+    )
+
+    fun openAudiobookPlayer(anchorBoundsInRoot: Rect? = null) = openAudiobookPlayerImpl(anchorBoundsInRoot)
+
+    fun minimizeAudiobookPlayer() {
+        _audiobookPlayerExpanded.value = false
     }
 
+    fun onAudiobookCollapseMorphFinished() = onAudiobookCollapseMorphFinishedImpl()
+
+    fun stopAudiobook() {
+        _audiobookPlayerExpanded.value = false
+        audiobookManager.stop()
+    }
+
+    fun setAudiobookSpeechRate(rate: Float) = setAudiobookSpeechRateImpl(rate)
+
+    fun selectAudiobookVoice(voiceName: String?) = selectAudiobookVoiceImpl(voiceName)
+
+    fun setAudiobookFollowHighlight(enabled: Boolean) = setAudiobookFollowHighlightImpl(enabled)
+
+    fun cycleAudiobookSpeechRate() = cycleAudiobookSpeechRateImpl()
+
     override fun onCleared() {
+        audiobookManager.release()
         flushPendingPersistence()
         super.onCleared()
     }
 
-    fun addBookmark(bookId: String, bookmark: BookBookmark) {
-        val currentBooks = consumePendingPatchesInto(_books.value)
-        val index = currentBooks.indexOfFirst { it.id == bookId }
-        if (index < 0) return
+    // ── Bookmarks, Annotations & Character Notes ──────────────────────────────
 
-        val stored = currentBooks[index]
-        val filtered = stored.bookmarks.filterNot {
-            it.id == bookmark.id ||
-                (it.chapterIndex == bookmark.chapterIndex && it.page == bookmark.page)
-        }
-        val nextBookmarks = listOf(bookmark) + filtered
-        val updatedBook = stored.copy(bookmarks = nextBookmarks)
-        val nextBooks = currentBooks.toMutableList().apply {
-            this[index] = updatedBook
-        }
-        _books.value = nextBooks
-        persistBooksAsync(nextBooks)
+    fun addBookmark(bookId: String, bookmark: BookBookmark) = addBookmarkImpl(bookId, bookmark)
+
+    fun addBookmark(
+        bookId: String,
+        chapterIndex: Int,
+        page: Int,
+        pageCount: Int,
+        progress: Double,
+        snippet: String,
+        charOffset: Int = -1,
+        fingerprint: String = "",
+    ) {
+        val id = "bm-${System.currentTimeMillis()}-${importArrivalSeq.incrementAndGet()}"
+        addBookmark(
+            bookId = bookId,
+            bookmark = BookBookmark(
+                id = id,
+                chapterIndex = chapterIndex,
+                page = page,
+                pageCount = pageCount.coerceAtLeast(1),
+                progress = progress.coerceIn(0.0, 1.0),
+                createdAtMillis = System.currentTimeMillis(),
+                snippet = snippet,
+                charOffset = charOffset,
+                fingerprint = fingerprint,
+            ),
+        )
     }
 
-    fun removeBookmark(bookId: String, bookmarkId: String) {
-        if (bookmarkId.isBlank()) return
-        val currentBooks = consumePendingPatchesInto(_books.value)
-        val index = currentBooks.indexOfFirst { it.id == bookId }
-        if (index < 0) return
+    fun renameBookmark(bookId: String, bookmarkId: String, customTitle: String?) =
+        renameBookmarkImpl(bookId, bookmarkId, customTitle)
 
-        val stored = currentBooks[index]
-        val nextBookmarks = stored.bookmarks.filterNot { it.id == bookmarkId }
-        if (nextBookmarks.size == stored.bookmarks.size) return
+    fun updateBookRatingAndFavorite(
+        bookId: String,
+        rating: Float? = null,
+        isFavorite: Boolean? = null,
+    ) = updateBookRatingAndFavoriteImpl(bookId, rating, isFavorite)
 
-        val updatedBook = stored.copy(bookmarks = nextBookmarks)
-        val nextBooks = currentBooks.toMutableList().apply {
-            this[index] = updatedBook
-        }
-        _books.value = nextBooks
-        persistBooksAsync(nextBooks)
-    }
+    fun cacheBookExtendedMeta(bookId: String, meta: BookExtendedMeta) = cacheBookExtendedMetaImpl(bookId, meta)
+
+    fun removeBookmark(bookId: String, bookmarkId: String) = removeBookmarkImpl(bookId, bookmarkId)
+
+    fun loadBookAnnotations(bookId: String): List<ReaderAnnotation> = loadBookAnnotationsImpl(bookId)
+
+    fun upsertBookAnnotation(annotation: ReaderAnnotation) = upsertBookAnnotationImpl(annotation)
+
+    fun deleteBookAnnotation(bookId: String, annotationId: String) = deleteBookAnnotationImpl(bookId, annotationId)
+
+    fun loadCharacterNotes(bookId: String): List<CharacterNote> = loadCharacterNotesImpl(bookId)
+
+    fun upsertCharacterNote(note: CharacterNote) = upsertCharacterNoteImpl(note)
+
+    fun deleteCharacterNote(bookId: String, noteId: String) = deleteCharacterNoteImpl(bookId, noteId)
+
+    fun loadColorSemantics(): Map<Int, String> = loadColorSemanticsImpl()
+
+    fun updateColorSemantic(colorArgb: Int, label: String) = updateColorSemanticImpl(colorArgb, label)
+
+    fun exportBookAnnotationsMarkdown(bookId: String): String = exportBookAnnotationsMarkdownImpl(bookId)
+
+    // ── Library Import, Shelves, Series, Fonts, Sync & Storage ────────────────
 
     fun importBook(path: String) {
         importFiles(listOf(path))
@@ -608,395 +736,68 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         importFiles(paths)
     }
 
-    fun importFolder(directory: File) {
-        if (!directory.exists() || !directory.isDirectory) return
-        val collected = directory.walkTopDown().maxDepth(6)
-            .filter { file ->
-                val lower = file.name.lowercase()
-                file.isFile && file.length() > 0L && (lower.endsWith(".epub") || lower.endsWith(".txt"))
-            }
-            .map { it.absolutePath }
-            .toList()
-        importFiles(collected)
-    }
+    fun importFolder(directory: File) = importFolderImpl(directory)
 
-    fun notifyPreparingImport(detail: String = "正在读取文件…") {
-        importClearJob?.cancel()
-        importSessionSeq.incrementAndGet()
-        _importJustCompleted.value = false
-        _importInProgress.value = true
-        _importProgress.value = 0.04f
-        _importActivity.value = ImportActivity(
-            title = "正在导入",
-            detail = detail,
-            active = true,
-            failed = false,
-            current = 0,
-            total = 0,
-            smoothProgress = 0.04f,
+    fun notifyPreparingImport(detail: String = "正在读取文件…") = notifyPreparingImportImpl(detail)
+
+    fun cancelPreparingImport() = cancelPreparingImportImpl()
+
+    fun openFolderScanPreview(folderName: String) {
+        _folderScanPreview.value = FolderScanPreviewState(
+            folderName = folderName.ifBlank { "所选文件夹" },
+            isScanning = true,
+            candidates = emptyList(),
         )
     }
 
-    fun cancelPreparingImport() {
-        if (importJob?.isActive == true) return
-        importClearJob?.cancel()
-        _importInProgress.value = false
-        _importJustCompleted.value = false
-        _importProgress.value = 0f
-        _importActivity.value = null
-    }
-
-    fun importFiles(paths: List<String>) {
-        val validFiles = paths
-            .map { File(it) }
-            .filter { file ->
-                val lower = file.name.lowercase()
-                file.exists() && file.isFile && (lower.endsWith(".epub") || lower.endsWith(".txt"))
-            }
-        if (validFiles.isEmpty()) {
-            cancelPreparingImport()
-            if (paths.isNotEmpty()) {
-                _errorMessage.value = "未找到可导入的 EPUB 或 TXT 书籍文件"
-            }
-            return
-        }
-
-        val previousImportJob = importJob
-        importClearJob?.cancel()
-        val sessionToken = importSessionSeq.incrementAndGet()
-        val total = validFiles.size
-        _importJustCompleted.value = false
-        _importInProgress.value = true
-        _importProgress.value = 0.05f
-        _importActivity.value = ImportActivity(
-            title = "正在导入 (0/$total)",
-            detail = validFiles.first().name,
-            active = true,
-            failed = false,
-            current = 0,
-            total = total,
-            smoothProgress = 0.05f,
+    fun updateFolderScanCandidates(
+        folderName: String,
+        candidates: List<FolderScanCandidate>,
+    ) {
+        if (_folderScanPreview.value == null) return
+        _folderScanPreview.value = FolderScanPreviewState(
+            folderName = folderName.ifBlank { "所选文件夹" },
+            isScanning = false,
+            candidates = candidates,
         )
-
-        importJob = viewModelScope.launch(Dispatchers.IO) {
-            previousImportJob?.join()
-            if (importSessionSeq.get() != sessionToken) return@launch
-            val importedCount = AtomicInteger(0)
-            val completedFiles = AtomicInteger(0)
-            val batchExpectedMs = (420.0 + total * 240.0).coerceIn(480.0, 4200.0)
-            val batchStartNs = System.nanoTime()
-            val progressTickerJob = launch(Dispatchers.Default) {
-                while (isActive && importSessionSeq.get() == sessionToken) {
-                    delay(45L)
-                    val done = completedFiles.get()
-                    val floor = 0.06f + (done.toFloat() / total.toFloat()) * 0.86f
-                    val nextCap = (0.06f + ((done + 1).coerceAtMost(total).toFloat() / total.toFloat()) * 0.86f)
-                        .coerceAtMost(0.94f)
-                    val elapsedMs = (System.nanoTime() - batchStartNs) / 1_000_000.0
-                    val curve = (1.0 - exp(-elapsedMs / batchExpectedMs)).toFloat().coerceIn(0f, 0.96f)
-                    val smoothTarget = (floor + (nextCap - floor) * curve).coerceIn(0.06f, 0.94f)
-                    if (smoothTarget > _importProgress.value) {
-                        _importProgress.value = smoothTarget
-                        _importActivity.value = _importActivity.value?.copy(smoothProgress = smoothTarget)
-                    }
-                }
-            }
-            try {
-                val gate = Semaphore(3)
-                coroutineScope {
-                    validFiles.map { file ->
-                        async(Dispatchers.IO) {
-                            gate.withPermit {
-                                val importedBook = try {
-                                    repository.importBookFile(file)
-                                } finally {
-                                    if (file.absolutePath.contains("${File.separator}picked_books${File.separator}")) {
-                                        try {
-                                            file.delete()
-                                        } catch (_: Throwable) {
-                                        }
-                                    }
-                                }
-                                if (importedBook != null && storeImportedBook(importedBook, persistImmediately = false)) {
-                                    importedCount.incrementAndGet()
-                                }
-                                val done = completedFiles.incrementAndGet()
-                                val progress = (0.08f + (done.toFloat() / total.toFloat()) * 0.88f).coerceIn(0.08f, 0.96f)
-                                if (progress > _importProgress.value) {
-                                    _importProgress.value = progress
-                                }
-                                _importActivity.value = ImportActivity(
-                                    title = "正在导入 ($done/$total)",
-                                    detail = file.name,
-                                    active = true,
-                                    failed = false,
-                                    current = done,
-                                    total = total,
-                                    smoothProgress = maxOf(progress, _importProgress.value),
-                                )
-                            }
-                        }
-                    }.awaitAll()
-                }
-                progressTickerJob.cancel()
-                val finalAdded = importedCount.get()
-                if (finalAdded > 0) {
-                    val snapshotToSave = synchronized(patchLock) {
-                        consumePendingPatchesLocked(_books.value)
-                    }
-                    booksSaveJob?.cancel()
-                    pendingBooksToSave = null
-                    repository.saveBooks(snapshotToSave)
-                }
-                _storageStats.value = repository.calculateStorageStats()
-                val detailMsg = if (finalAdded == 0) {
-                    "所选书籍已存在"
-                } else {
-                    "已导入 $finalAdded 本书"
-                }
-                finishImportBanner(detailMsg, failed = false, total = total, sessionToken = sessionToken)
-            } catch (t: Throwable) {
-                progressTickerJob.cancel()
-                finishImportBanner("导入失败", failed = true, total = total, sessionToken = sessionToken)
-                _errorMessage.value = "导入书籍失败：${t.message ?: "未知错误"}"
-            }
-        }
     }
 
-    fun deleteBooks(ids: Set<String>) {
-        if (ids.isEmpty()) return
-        lateinit var remainingBooks: List<BookEntry>
-        lateinit var toDelete: List<BookEntry>
-        synchronized(patchLock) {
-            for (id in ids) {
-                pendingBookPatches.remove(id)
-            }
-            val currentBooks = consumePendingPatchesLocked(_books.value)
-            toDelete = currentBooks.filter { it.id in ids }
-            if (toDelete.isEmpty()) return
-            remainingBooks = currentBooks.filterNot { it.id in ids }
-            _books.value = remainingBooks
-        }
-
-        val nextStats = LinkedHashMap<String, Map<String, Int>>(_readingStats.value)
-        var statsChanged = false
-        for (id in ids) {
-            if (nextStats.remove(id) != null) {
-                statsChanged = true
-            }
-        }
-        if (statsChanged) {
-            _readingStats.value = nextStats
-            _dailyReadingTotals.value = computeDailyTotals(nextStats)
-        }
-
-        booksSaveJob?.cancel()
-        pendingBooksToSave = null
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.saveBooks(remainingBooks)
-            if (statsChanged) {
-                repository.saveReadingStats(nextStats)
-            }
-            for (book in toDelete) {
-                repository.deleteBookFiles(book)
-            }
-            _storageStats.value = repository.calculateStorageStats()
-        }
+    fun dismissFolderScanPreview() {
+        _folderScanPreview.value = null
     }
 
-    fun addShelf(name: String) {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty() || trimmed == DEFAULT_SHELF_NAME) return
-        val current = _shelves.value
-        if (current.contains(trimmed)) return
+    fun importFiles(
+        paths: List<String>,
+        sourceFolderName: String? = null,
+        sourceUrisByPath: Map<String, String> = emptyMap(),
+        displayNamesByPath: Map<String, String> = emptyMap(),
+        forceManagedCopyPaths: Set<String> = emptySet(),
+    ) = importFilesImpl(paths, sourceFolderName, sourceUrisByPath, displayNamesByPath, forceManagedCopyPaths)
 
-        val next = current + trimmed
-        _shelves.value = next
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.saveShelves(next)
-        }
-    }
+    fun deleteBooks(ids: Set<String>) = deleteBooksImpl(ids)
 
-    fun deleteShelf(name: String) {
-        val trimmed = name.trim()
-        val currentShelves = _shelves.value
-        if (trimmed.isEmpty() || !currentShelves.contains(trimmed)) return
+    fun addShelf(name: String) = addShelfImpl(name)
 
-        val nextShelves = currentShelves.filterNot { it == trimmed }
-        _shelves.value = nextShelves
+    fun deleteShelf(name: String) = deleteShelfImpl(name)
 
-        val nextBooks = synchronized(patchLock) {
-            val currentBooks = consumePendingPatchesLocked(_books.value)
-            currentBooks.map { book ->
-                if (book.shelfName == trimmed) book.copy(shelfName = null) else book
-            }.also { _books.value = it }
-        }
+    fun moveBooksToShelf(ids: Set<String>, shelfName: String?) = moveBooksToShelfImpl(ids, shelfName)
 
-        booksSaveJob?.cancel()
-        pendingBooksToSave = null
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.saveShelves(nextShelves)
-            repository.saveBooks(nextBooks)
-        }
-    }
+    fun groupBooksAsSeries(ids: Set<String>, seriesName: String) = groupBooksAsSeriesImpl(ids, seriesName)
 
-    fun moveBooksToShelf(ids: Set<String>, shelfName: String?) {
-        if (ids.isEmpty()) return
-        val normalizedShelf = shelfName?.trim()?.takeIf {
-            it.isNotEmpty() && it != DEFAULT_SHELF_NAME
-        }
-        val nextBooks = synchronized(patchLock) {
-            consumePendingPatchesLocked(_books.value).map { book ->
-                if (book.id in ids) book.copy(shelfName = normalizedShelf) else book
-            }.also { _books.value = it }
-        }
-        persistBooksAsync(nextBooks)
-    }
+    fun removeBookFromSeries(bookId: String) = removeBookFromSeriesImpl(bookId)
 
-    fun groupBooksAsSeries(ids: Set<String>, seriesName: String) {
-        if (ids.isEmpty()) return
-        val trimmed = seriesName.trim().takeIf { it.isNotEmpty() }
-        val nextBooks = synchronized(patchLock) {
-            consumePendingPatchesLocked(_books.value).map { book ->
-                if (book.id in ids) {
-                    book.copy(seriesOverride = trimmed)
-                } else {
-                    book
-                }
-            }.also { _books.value = it }
-        }
-        persistBooksAsync(nextBooks)
-    }
-
-    fun removeBookFromSeries(bookId: String) {
-        if (bookId.isBlank()) return
-        val nextBooks = synchronized(patchLock) {
-            consumePendingPatchesLocked(_books.value).map { book ->
-                if (book.id == bookId) {
-                    book.copy(seriesOverride = null, seriesOrder = null)
-                } else {
-                    book
-                }
-            }.also { _books.value = it }
-        }
-        persistBooksAsync(nextBooks)
-    }
-
-    fun reorderSeriesBooks(orderedIds: List<String>) {
-        if (orderedIds.isEmpty()) return
-        val orderMap = orderedIds.withIndex().associate { (index, id) -> id to index }
-        val nextBooks = synchronized(patchLock) {
-            consumePendingPatchesLocked(_books.value).map { book ->
-                val newOrder = orderMap[book.id]
-                if (newOrder != null) book.copy(seriesOrder = newOrder) else book
-            }.also { _books.value = it }
-        }
-        persistBooksAsync(nextBooks)
-    }
+    fun reorderSeriesBooks(orderedIds: List<String>) = reorderSeriesBooksImpl(orderedIds)
 
     fun updateBookMeta(
         bookId: String,
         title: String,
         author: String,
         coverFile: File? = null,
-    ) {
-        val trimmedTitle = title.trim()
-        if (trimmedTitle.isEmpty()) return
-        val trimmedAuthor = author.trim().ifEmpty { "未知作者" }
+    ) = updateBookMetaImpl(bookId, title, author, coverFile)
 
-        viewModelScope.launch(Dispatchers.IO) {
-            val currentBooks = _books.value
-            val index = currentBooks.indexOfFirst { it.id == bookId }
-            if (index < 0) return@launch
-            val stored = currentBooks[index]
+    fun importFontFile(file: File) = importFontFileImpl(file)
 
-            val newCoverPath = if (coverFile != null && coverFile.exists()) {
-                repository.saveCustomCover(stored.bookDir, coverFile) ?: stored.coverPath
-            } else {
-                stored.coverPath
-            }
-
-            val nextBooksToSave = synchronized(patchLock) {
-                val baseBooks = consumePendingPatchesLocked(_books.value).toMutableList()
-                val targetIdx = baseBooks.indexOfFirst { it.id == bookId }
-                if (targetIdx >= 0) {
-                    baseBooks[targetIdx] = baseBooks[targetIdx].copy(
-                        title = trimmedTitle,
-                        author = trimmedAuthor,
-                        coverPath = newCoverPath,
-                    )
-                    _books.value = baseBooks
-                    baseBooks
-                } else {
-                    null
-                }
-            }
-            if (nextBooksToSave != null) {
-                booksSaveJob?.cancel()
-                pendingBooksToSave = null
-                repository.saveBooks(nextBooksToSave)
-            }
-        }
-    }
-
-    fun importFontFile(file: File) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val imported = repository.importFontFile(file)
-                if (imported == null) {
-                    _errorMessage.value = "不支持的字体文件格式（仅支持 TTF/OTF）"
-                    return@launch
-                }
-                val existing = _fonts.value.filterNot {
-                    it.path == imported.path || it.name.equals(imported.name, ignoreCase = true)
-                }
-                val nextFonts = existing + imported
-                _fonts.value = nextFonts
-                repository.saveFonts(nextFonts)
-
-                val nextStyle = _style.value.copy(
-                    fontName = imported.name,
-                    fontPath = imported.path,
-                )
-                pendingStyleToSave = null
-                styleSaveJob?.cancel()
-                _style.value = nextStyle
-                repository.saveStyle(nextStyle)
-                _errorMessage.value = null
-            } catch (t: Throwable) {
-                _errorMessage.value = "导入字体失败：${t.message ?: "未知错误"}"
-            }
-        }
-    }
-
-    fun deleteFont(font: ImportedFont) {
-        val nextFonts = _fonts.value.filterNot { it.path == font.path && it.name == font.name }
-        _fonts.value = nextFonts
-
-        var currentStyle = _style.value
-        var styleChanged = false
-        if (currentStyle.fontPath == font.path || currentStyle.fontName == font.name) {
-            currentStyle = currentStyle.copy(fontName = null, fontPath = null)
-            styleChanged = true
-        }
-        if (currentStyle.appFontPath == font.path || currentStyle.appFontName == font.name) {
-            currentStyle = currentStyle.copy(appFontName = null, appFontPath = null)
-            styleChanged = true
-        }
-        if (styleChanged) {
-            pendingStyleToSave = null
-            styleSaveJob?.cancel()
-            _style.value = currentStyle
-        }
-
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.saveFonts(nextFonts)
-            if (styleChanged) {
-                repository.saveStyle(currentStyle)
-            }
-            repository.deleteFontFile(font)
-        }
-    }
+    fun deleteFont(font: ImportedFont) = deleteFontImpl(font)
 
     fun updateCloudSyncSettings(settings: CloudSyncSettings) {
         _cloudSyncSettings.value = settings
@@ -1005,130 +806,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncToCloud() {
-        if (_isSyncing.value) return
-        val settings = _cloudSyncSettings.value
-        if (!settings.configured) {
-            _errorMessage.value = "请先填写 WebDAV 地址、账号和密码"
-            return
-        }
-        _isSyncing.value = true
-        _syncFeedbackMessage.value = null
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val styleSnapshot = _style.value
-                pendingStyleToSave = null
-                styleSaveJob?.cancel()
+    fun syncToCloud() = syncToCloudImpl()
 
-                val booksSnapshot = synchronized(patchLock) {
-                    consumePendingPatchesLocked(_books.value).also { _books.value = it }
-                }
-                booksSaveJob?.cancel()
-                pendingBooksToSave = null
+    fun syncFromCloud() = syncFromCloudImpl()
 
-                repository.saveStyle(styleSnapshot)
-                repository.saveBooks(booksSnapshot)
-                repository.saveReadingStats(_readingStats.value)
-                repository.saveShelves(_shelves.value)
+    fun clearCache() = clearCacheImpl()
 
-                repository.uploadCloudSync(
-                    settings = settings,
-                    books = booksSnapshot,
-                    shelves = _shelves.value,
-                    readingStats = _readingStats.value,
-                )
-                val updatedSettings = settings.copy(
-                    enabled = true,
-                    lastUploadAtMillis = System.currentTimeMillis(),
-                )
-                _cloudSyncSettings.value = updatedSettings
-                repository.saveCloudSyncSettings(updatedSettings)
-                _errorMessage.value = null
-                _syncFeedbackMessage.value = "已成功上传同步数据至云端"
-            } catch (t: Throwable) {
-                _errorMessage.value = t.message ?: "上传同步数据失败"
-            } finally {
-                _isSyncing.value = false
-            }
-        }
+    fun requestRelinkFolderPicker() {
+        requestRelinkFolderPickerGlobal()
     }
 
-    fun syncFromCloud() {
-        if (_isSyncing.value) return
-        val settings = _cloudSyncSettings.value
-        if (!settings.configured) {
-            _errorMessage.value = "请先填写 WebDAV 地址、账号和密码"
-            return
-        }
-        _isSyncing.value = true
-        _syncFeedbackMessage.value = null
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val payload = repository.downloadCloudSync(settings)
-                val localBooks = consumePendingPatchesInto(_books.value)
-                val mergeResult = repository.mergeCloudSyncPayload(
-                    payload = payload,
-                    localBooks = localBooks,
-                    localShelves = _shelves.value,
-                    localReadingStats = _readingStats.value,
-                )
-                if (mergeResult.shelvesChanged) {
-                    _shelves.value = mergeResult.shelves
-                    repository.saveShelves(mergeResult.shelves)
-                }
-                if (mergeResult.booksChanged) {
-                    booksSaveJob?.cancel()
-                    pendingBooksToSave = null
-                    _books.value = mergeResult.books
-                    repository.saveBooks(mergeResult.books)
-                }
-                if (mergeResult.readingStatsChanged) {
-                    _readingStats.value = mergeResult.readingStats
-                    _dailyReadingTotals.value = computeDailyTotals(mergeResult.readingStats)
-                    repository.saveReadingStats(mergeResult.readingStats)
-                }
-                val updatedSettings = _cloudSyncSettings.value.copy(
-                    enabled = true,
-                    lastDownloadAtMillis = System.currentTimeMillis(),
-                )
-                _cloudSyncSettings.value = updatedSettings
-                repository.saveCloudSyncSettings(updatedSettings)
-                _errorMessage.value = null
-                _syncFeedbackMessage.value = "已从云端同步并合并最新阅读数据"
-            } catch (t: Throwable) {
-                _errorMessage.value = t.message ?: "下载同步数据失败"
-            } finally {
-                _isSyncing.value = false
-            }
-        }
-    }
+    fun relinkManagedCopiesFromSafTree(treeUri: Uri) = relinkManagedCopiesFromSafTreeImpl(treeUri)
 
-    fun clearCache() {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                repository.clearCache()
-                _storageStats.value = repository.calculateStorageStats()
-                _errorMessage.value = null
-                _syncFeedbackMessage.value = "缓存已清理"
-            } catch (t: Throwable) {
-                _errorMessage.value = "清理缓存失败：${t.message ?: "未知错误"}"
-            }
-        }
-    }
+    fun reclaimRedundantManagedCopies() = reclaimRedundantManagedCopiesImpl()
 
     fun clearSyncFeedback() {
         _syncFeedbackMessage.value = null
     }
 
+    fun clearStorageFeedback() {
+        _storageFeedbackMessage.value = null
+    }
+
     fun refreshStorageStats() {
         viewModelScope.launch(Dispatchers.IO) {
-            _storageStats.value = repository.calculateStorageStats()
+            val latestBooks = _books.value
+            _storageStats.value = repository.calculateStorageStats(latestBooks)
+            _managedCopyStatsFlow.value = repository.countManagedCopiesOnDisk(latestBooks)
         }
     }
 
     suspend fun calculateStorageStats(): StorageStats = withContext(Dispatchers.IO) {
-        val stats = repository.calculateStorageStats()
+        val latestBooks = _books.value
+        val stats = repository.calculateStorageStats(latestBooks)
         _storageStats.value = stats
+        _managedCopyStatsFlow.value = repository.countManagedCopiesOnDisk(latestBooks)
         stats
     }
 
@@ -1138,100 +850,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun todayKey(): String = formatDateKey(LocalDate.now())
 
-    private fun storeImportedBook(
-        book: BookEntry,
-        persistImmediately: Boolean = true,
-    ): Boolean {
-        val nextBooks = synchronized(patchLock) {
-            val currentBooks = consumePendingPatchesLocked(_books.value)
-            val newKey = BookRepository.duplicateKey(book)
-            val isDuplicate = currentBooks.any { BookRepository.duplicateKey(it) == newKey }
-            if (isDuplicate) {
-                null
-            } else {
-                (listOf(book) + currentBooks).also { _books.value = it }
-            }
-        }
-        if (nextBooks == null) {
-            repository.deleteBookFiles(book)
-            return false
-        }
-        if (persistImmediately) {
-            booksSaveJob?.cancel()
-            pendingBooksToSave = null
-            repository.saveBooks(nextBooks)
-        }
-        return true
-    }
+    // ── Internal Pending-Patch & Debounced Persistence Primitives ─────────────
 
-    private fun deduplicateBooks(books: List<BookEntry>): List<BookEntry> {
-        val seen = HashSet<String>()
-        val result = mutableListOf<BookEntry>()
-        for (book in books) {
-            if (seen.add(BookRepository.duplicateKey(book))) {
-                result.add(book)
-            }
-        }
-        if (result.size != books.size) {
-            repository.saveBooks(result)
-        }
-        return result
-    }
-
-    private fun finishImportBanner(
-        detail: String,
-        failed: Boolean,
-        total: Int,
-        sessionToken: Int,
-    ) {
-        if (importSessionSeq.get() != sessionToken) return
-        importClearJob?.cancel()
-        if (failed) {
-            _importInProgress.value = false
-            _importJustCompleted.value = false
-            _importProgress.value = 0f
-            _importActivity.value = ImportActivity(
-                title = "导入失败",
-                detail = detail,
-                active = false,
-                failed = true,
-                current = total,
-                total = total,
-                smoothProgress = 0f,
-            )
-            importClearJob = viewModelScope.launch {
-                delay(1800L)
-                if (importSessionSeq.get() == sessionToken) {
-                    _importActivity.value = null
-                }
-            }
-        } else {
-            _importProgress.value = 1.0f
-            _importActivity.value = ImportActivity(
-                title = "导入完成",
-                detail = detail,
-                active = false,
-                failed = false,
-                current = total,
-                total = total,
-                smoothProgress = 1.0f,
-            )
-            importClearJob = viewModelScope.launch {
-                delay(120L)
-                if (importSessionSeq.get() != sessionToken) return@launch
-                _importInProgress.value = false
-                _importJustCompleted.value = true
-                delay(1500L)
-                if (importSessionSeq.get() == sessionToken) {
-                    _importJustCompleted.value = false
-                    _importProgress.value = 0f
-                    _importActivity.value = null
-                }
-            }
-        }
-    }
-
-    private fun applyProgressPatch(book: BookEntry, patch: PendingBookProgress): BookEntry {
+    internal fun applyProgressPatch(book: BookEntry, patch: PendingBookProgress): BookEntry {
         val updatedChapters = if (patch.chapterPageCounts.isEmpty() || book.chapters.isEmpty()) {
             book.chapters
         } else {
@@ -1247,17 +868,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (anyChanged) mapped else book.chapters
         }
+        val nextLastReadAt = patch.lastReadAtMillis ?: book.lastReadAtMillis
+        val nextStartedAt = book.startedAtMillis ?: patch.lastReadAtMillis
+        val nextFinishedAt = book.finishedAtMillis ?: if (patch.progress >= 0.98) nextLastReadAt else null
         return book.copy(
             chapters = updatedChapters,
             currentChapterIndex = patch.chapterIndex,
             currentPage = patch.page,
             pageCount = patch.pageCount,
             progress = patch.progress,
-            lastReadAtMillis = patch.lastReadAtMillis,
+            lastReadAtMillis = nextLastReadAt,
+            startedAtMillis = nextStartedAt,
+            finishedAtMillis = nextFinishedAt,
         )
     }
 
-    private fun consumePendingPatchesLocked(baseBooks: List<BookEntry>, targetBookId: String? = null): List<BookEntry> {
+    internal fun consumePendingPatchesLocked(baseBooks: List<BookEntry>, targetBookId: String? = null): List<BookEntry> {
         if (pendingBookPatches.isEmpty()) return baseBooks
         var changed = false
         val result = baseBooks.map { book ->
@@ -1276,14 +902,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return if (changed) result else baseBooks
     }
 
-    private fun consumePendingPatchesInto(baseBooks: List<BookEntry>): List<BookEntry> =
+    internal fun consumePendingPatchesInto(baseBooks: List<BookEntry>): List<BookEntry> =
         synchronized(patchLock) { consumePendingPatchesLocked(baseBooks) }
 
-    private fun commitPendingBookPatches(
+    internal fun commitPendingBookPatches(
         bookId: String?,
         immediateDiskWrite: Boolean,
         debounceDelayMs: Long = 450L,
     ) {
+        commitDeferredSessionSlicesImpl(synchronousDiskWrite = immediateDiskWrite)
         val nextBooks = synchronized(patchLock) {
             val currentBooks = _books.value
             val patched = consumePendingPatchesLocked(currentBooks, targetBookId = bookId)
@@ -1298,7 +925,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun persistBooksDebounced(
+    internal fun persistBooksDebounced(
         booksSnapshot: List<BookEntry>,
         delayMs: Long = 450L,
     ) {
@@ -1312,7 +939,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun persistBooksAsync(booksSnapshot: List<BookEntry>) {
+    internal fun persistBooksAsync(booksSnapshot: List<BookEntry>) {
         pendingBooksToSave = null
         booksSaveJob?.cancel()
         viewModelScope.launch(Dispatchers.IO) {
@@ -1322,6 +949,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private val DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
+
+        private val _relinkFolderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val relinkFolderRequests: SharedFlow<Unit> = _relinkFolderRequests.asSharedFlow()
+
+        internal val _relinkInProgressFlow = MutableStateFlow(false)
+        val relinkInProgressFlow: StateFlow<Boolean> = _relinkInProgressFlow.asStateFlow()
+
+        internal val _relinkProgressTextFlow = MutableStateFlow<String?>(null)
+        val relinkProgressTextFlow: StateFlow<String?> = _relinkProgressTextFlow.asStateFlow()
+
+        internal val _managedCopyStatsFlow = MutableStateFlow(0 to 0L)
+        val managedCopyStatsFlow: StateFlow<Pair<Int, Long>> = _managedCopyStatsFlow.asStateFlow()
+
+        fun requestRelinkFolderPickerGlobal() {
+            _relinkFolderRequests.tryEmit(Unit)
+        }
 
         fun sortRecentBooks(books: List<BookEntry>): List<BookEntry> {
             return books.sortedWith { a, b ->

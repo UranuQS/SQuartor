@@ -5,113 +5,72 @@ import android.view.View
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CornerSize
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
+import com.squartor.reader.PrebakedOuterShadow
+import com.squartor.reader.data.TtsPlaybackState
 import com.squartor.reader.model.AppPalette
+import com.squartor.reader.model.BookBookmark
 import com.squartor.reader.model.BookEntry
+import com.squartor.reader.model.BookExtendedMeta
+import com.squartor.reader.model.BookImageItem
+import com.squartor.reader.model.BookReadingOverride
+import com.squartor.reader.model.BookSearchHit
+import com.squartor.reader.model.ImportedFont
+import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.resolveThemeReaderPalette
-import com.squartor.reader.model.resolveWeightedProgressPosition
-import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalVitroBackdrop
-import com.squartor.reader.ui.glass.ios27GlassSurface
-import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
+import com.squartor.reader.ui.glass.ios27BaseTintAlpha
+import com.squartor.reader.ui.glass.ios27ChromeTint
 import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.glassEffectContainer
-import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 @Composable
 internal fun BoxScope.ReaderOverlayChromeHost(
     book: BookEntry,
     style: ReadingStyle,
+    globalStyle: ReadingStyle = style,
+    committedEffectiveStyle: ReadingStyle = style,
+    bookOverride: BookReadingOverride? = book.readingOverride,
+    importedFonts: List<ImportedFont> = emptyList(),
     palette: AppPalette,
     effectiveGlassPalette: AppPalette,
+    readerPaper: ReaderPalette,
     glass: ReaderGlassColors,
     isPaperDark: Boolean,
     readerBackdrop: GlassBackdrop,
@@ -127,1110 +86,954 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     currentPageIndex: Int,
     pageCount: Int,
     overallProgress: Double,
+    hasBookmarkHere: Boolean,
     overlayState: ReaderOverlayState,
     onOverlayStateChange: (ReaderOverlayState) -> Unit,
     isSideOverlayOpen: Boolean,
     bookmarkPulseSeq: Int,
     tocShowsBookmarks: Boolean,
     onTocShowsBookmarksChange: (Boolean) -> Unit,
-    previousJumpPosition: Pair<Int, Int>?,
-    onPreviousJumpPositionChange: (Pair<Int, Int>?) -> Unit,
     view: View,
     onBack: () -> Unit,
     onToggleCurrentPageBookmark: () -> Unit,
     onRequestExternalJump: (Int, Int) -> Unit,
+    onSelectBookmark: (BookBookmark) -> Unit = { bm -> onRequestExternalJump(bm.chapterIndex, bm.page) },
     onRemoveBookmark: (String) -> Unit,
+    onRenameBookmark: (String, String?) -> Unit = { _, _ -> },
     onUpdateStyle: (ReadingStyle) -> Unit,
+    onImportFontClick: (() -> Unit)? = null,
+    onEnableBookOverride: (() -> Unit)? = null,
+    onUpdateBookOverride: (((BookReadingOverride) -> BookReadingOverride) -> Unit)? = null,
+    onResetBookOverride: (() -> Unit)? = null,
+    onPromoteBookOverrideToGlobal: (() -> Unit)? = null,
+    isTypographyPreviewActive: Boolean = false,
+    onTypographyPreviewActiveChange: (Boolean) -> Unit = {},
+    onTypographyDragDraftChanged: (ReaderTypographyDragDraft?) -> Unit = {},
+    onTypographyDragCommit: (ReaderTypographyDragDraft) -> Unit = {},
+    onOverlayVisualVisibleChanged: (Boolean) -> Unit = {},
+    onLensModeChanged: (Boolean) -> Unit = {},
+    onSettingsBackdropSuspendChanged: (Boolean) -> Unit = {},
+    onLensPreviewBaselineChanged: (ReadingStyle?) -> Unit = {},
+    totalReadSeconds: Long = 0L,
+    extendedMeta: BookExtendedMeta? = null,
+    searchQuery: String = "",
+    onSearchQueryChange: (String) -> Unit = {},
+    searchHits: List<BookSearchHit> = emptyList(),
+    isSearching: Boolean = false,
+    searchedChapters: Int = 0,
+    activeSearchHitIndex: Int = -1,
+    onSelectSearchHit: (BookSearchHit, Int) -> Unit = { _, _ -> },
+    onStepSearchHit: (Int) -> Unit = {},
+    bookImages: List<BookImageItem> = emptyList(),
+    isLoadingBookImages: Boolean = false,
+    isMangaMode: Boolean = false,
+    resolveChapterThumbSrc: (suspend (Int) -> String?)? = null,
+    onOpenGalleryImage: (BookImageItem, Int, Rect?) -> Unit = { _, _, _ -> },
+    onLocateImageInText: (BookImageItem) -> Unit = {},
+    returnToPositionLabel: String? = null,
+    onReturnToPreviousPosition: (() -> Unit)? = null,
+    onPageWheelJumpToPage: (Int) -> Unit = { pg -> onRequestExternalJump(displayChapterIndex, pg) },
+    onPageWheelSelectChapter: (Int) -> Unit = { ch -> onRequestExternalJump(ch, 0) },
+    onUpdateBookRatingAndFavorite: (Float?, Boolean?) -> Unit = { _, _ -> },
+    onOpenSeries: (() -> Unit)? = null,
+    onEditBookInfo: (() -> Unit)? = null,
+    onShareExcerpt: (() -> Unit)? = null,
+    annotations: List<ReaderAnnotation> = emptyList(),
+    colorSemantics: Map<Int, String> = emptyMap(),
+    onSelectAnnotation: ((ReaderAnnotation) -> Unit)? = null,
+    onDeleteAnnotation: ((String) -> Unit)? = null,
+    onExportMarkdown: (() -> Unit)? = null,
+    ttsState: TtsPlaybackState = TtsPlaybackState(),
+    audiobookPlayerExpanded: Boolean = false,
+    audiobookSourceCapsuleAlphaProvider: () -> Float = DefaultDockOneProvider,
+    onStartOrToggleTts: () -> Unit = {},
+    onOpenListenFromStrip: (Rect?) -> Unit = { onStartOrToggleTts() },
+    onCycleTtsSpeed: () -> Unit = {},
+    onSetTtsSpeechRate: (Float) -> Unit = {},
+    onSetTtsSleepTimer: (Int?, Boolean) -> Unit = { _, _ -> },
+    onSelectTtsVoice: (String?) -> Unit = {},
+    onSetTtsFollowHighlight: (Boolean) -> Unit = {},
+    onStopTts: () -> Unit = {},
 ) {
-        // 3. Transparent tap-to-dismiss catcher when TOC or Settings half-screen panel is open
-        // (No dark/blur scrim over upper half so live reader page stays 100% sharp during typography adjustments)
-        if (isSideOverlayOpen) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) {
-                        onOverlayStateChange(ReaderOverlayState.Chrome)
-                    },
-            )
+    val isDockLight = !isPaperDark
+    val dockActiveTint = if (isDockLight) {
+        effectiveGlassPalette.accentText
+    } else {
+        lerpColor(effectiveGlassPalette.primarySoft, Color.White, 0.20f)
+    }
+    val dockInactiveInk = if (isDockLight) Color(0xFF44424A) else Color(0xFFE6E8F2)
+    val dockInactiveSubInk = dockInactiveInk.copy(alpha = 0.78f)
+
+    // Anchor rects for bottom Dock orbs/capsule & top-right fused capsule (whole capsule morphs into window)
+    var tocOrbBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var aaPillBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var chapterCapsuleBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var tocTapOriginBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var aaTapOriginBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var chapterTapOriginBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var chapterStripBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var ttsTapOriginBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+
+    var topFusedCapsuleBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var topCapsuleTapOriginBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+
+    val latestOnOverlayStateChange by rememberUpdatedState(onOverlayStateChange)
+    val latestOnTypographyPreviewActiveChange by rememberUpdatedState(onTypographyPreviewActiveChange)
+    val audiobookHostRef = LocalAudiobookHost.current
+
+    val tocTargetOpen = overlayState == ReaderOverlayState.Toc
+    val settingsTargetOpen = overlayState == ReaderOverlayState.Settings
+    val pageWheelTargetOpen = overlayState == ReaderOverlayState.PageWheel
+    val searchTargetOpen = overlayState == ReaderOverlayState.Search
+    val imagesGalleryTargetOpen = overlayState == ReaderOverlayState.ImagesGallery
+    val bookInfoTargetOpen = overlayState == ReaderOverlayState.BookInfo
+    val ttsTargetOpen = overlayState == ReaderOverlayState.TtsSettings
+
+    val hasBookOverride = bookOverride != null
+    val chromePowerSave = LocalPowerSaveMode.current
+    val readerHudLightTint = rememberReaderHudLightTint(isLight = isDockLight, blurLevel = style.glassBlurLevel)
+    if (isDockLight && !chromePowerSave) {
+        remember { PrebakedOuterShadow.getBitmap() }
+    }
+
+    var lastSideOverlay by remember { mutableStateOf(ReaderOverlayState.Toc) }
+    val activeFrontOverlay = if (isSideOverlayOpen) overlayState else lastSideOverlay
+    SideEffect {
+        if (isSideOverlayOpen && lastSideOverlay != overlayState) {
+            lastSideOverlay = overlayState
+        }
+    }
+
+    val tocHandle = rememberMorphSheetHandle(tocTargetOpen, labelPrefix = "readerTocSheet")
+    val settingsHandle = rememberMorphSheetHandle(settingsTargetOpen, labelPrefix = "readerSettingsSheet")
+    val pageWheelHandle = rememberMorphSheetHandle(
+        pageWheelTargetOpen,
+        labelPrefix = "readerPageWheelSheet",
+        usePageWheelSpring = true,
+    )
+    val searchHandle = rememberMorphSheetHandle(searchTargetOpen, labelPrefix = "readerSearchSheet")
+    val imagesGalleryHandle = rememberMorphSheetHandle(imagesGalleryTargetOpen, labelPrefix = "readerImagesGallerySheet")
+    val bookInfoHandle = rememberMorphSheetHandle(bookInfoTargetOpen, labelPrefix = "readerBookInfoSheet")
+    val ttsHandle = rememberMorphSheetHandle(ttsTargetOpen, labelPrefix = "readerTtsSheet")
+
+    val tocMorph = tocHandle.morph
+    val tocSheetVisible = tocHandle.visible
+    val settingsMorph = settingsHandle.morph
+    val settingsSheetVisible = settingsHandle.visible
+    val pageWheelMorph = pageWheelHandle.morph
+    val pageWheelSheetVisible = pageWheelHandle.visible
+    val searchMorph = searchHandle.morph
+    val searchSheetVisible = searchHandle.visible
+    val imagesGalleryMorph = imagesGalleryHandle.morph
+    val imagesGallerySheetVisible = imagesGalleryHandle.visible
+    val bookInfoMorph = bookInfoHandle.morph
+    val bookInfoSheetVisible = bookInfoHandle.visible
+    val ttsMorph = ttsHandle.morph
+    val ttsSheetVisible = ttsHandle.visible
+
+    val topCapsuleSheetTargetOpen = searchTargetOpen || imagesGalleryTargetOpen || pageWheelTargetOpen
+    val anyTopCapsuleSheetVisible = searchSheetVisible || imagesGallerySheetVisible || pageWheelSheetVisible
+    val topCapsuleMorphState = rememberChromeTopCapsuleMorphState(
+        overlayState = overlayState,
+        isPaperDark = isPaperDark,
+        topCapsuleSheetTargetOpen = topCapsuleSheetTargetOpen,
+        anyTopCapsuleSheetVisible = anyTopCapsuleSheetVisible,
+        searchSheetVisible = searchSheetVisible,
+        searchMorph = searchMorph,
+        imagesGallerySheetVisible = imagesGallerySheetVisible,
+        imagesGalleryMorph = imagesGalleryMorph,
+        pageWheelSheetVisible = pageWheelSheetVisible,
+        pageWheelMorph = pageWheelMorph,
+    )
+
+    val anySheetVisible = tocSheetVisible ||
+        settingsSheetVisible ||
+        pageWheelSheetVisible ||
+        searchSheetVisible ||
+        imagesGallerySheetVisible ||
+        bookInfoSheetVisible ||
+        ttsSheetVisible
+
+    val latestOnOverlayVisualVisibleChanged by rememberUpdatedState(onOverlayVisualVisibleChanged)
+    var hudExitGraceActive by remember { mutableStateOf(overlayState != ReaderOverlayState.None) }
+    LaunchedEffect(overlayState, anySheetVisible) {
+        if (overlayState != ReaderOverlayState.None || anySheetVisible) {
+            hudExitGraceActive = true
+            latestOnOverlayVisualVisibleChanged(true)
+        } else {
+            // Keep readerBackdrop alive through the 180ms TopBar/Dock slide-out exit before disarming.
+            delay(240L)
+            hudExitGraceActive = false
+            latestOnOverlayVisualVisibleChanged(false)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnOverlayVisualVisibleChanged(false) }
+    }
+
+    LaunchedEffect(tocSheetVisible) {
+        if (!tocSheetVisible) tocTapOriginBoundsInRoot = null
+    }
+    LaunchedEffect(settingsSheetVisible) {
+        if (!settingsSheetVisible) aaTapOriginBoundsInRoot = null
+    }
+    LaunchedEffect(bookInfoSheetVisible) {
+        if (!bookInfoSheetVisible) chapterTapOriginBoundsInRoot = null
+    }
+    LaunchedEffect(anyTopCapsuleSheetVisible) {
+        if (!anyTopCapsuleSheetVisible) topCapsuleTapOriginBoundsInRoot = null
+    }
+    LaunchedEffect(ttsSheetVisible) {
+        if (!ttsSheetVisible) ttsTapOriginBoundsInRoot = null
+    }
+
+    // Zero-click Aa split-view + Auto-Ghost While Dragging: softly ghosts sheet glass while actively dragging
+    // any typography slider (zero layout resize, zero timer, instant restore on finger lift).
+    var isSettingsSliderDragging by remember(book.id) { mutableStateOf(false) }
+    LaunchedEffect(settingsTargetOpen) {
+        if (!settingsTargetOpen) {
+            isSettingsSliderDragging = false
+            onLensPreviewBaselineChanged(null)
+            if (isTypographyPreviewActive) {
+                latestOnTypographyPreviewActiveChange(false)
+            }
+        }
+    }
+    val settingsDragGhostActive = settingsTargetOpen && isSettingsSliderDragging
+    LaunchedEffect(settingsDragGhostActive) {
+        onLensModeChanged(settingsDragGhostActive)
+    }
+    val settingsGhostAlphaState = animateFloatAsState(
+        targetValue = if (settingsDragGhostActive) 0f else 1f,
+        animationSpec = tween(
+            durationMillis = if (settingsDragGhostActive) 105 else 155,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "readerSettingsGhostAlpha",
+    )
+    val settingsGhostAlphaProvider = remember(settingsGhostAlphaState) { { settingsGhostAlphaState.value } }
+    val latestOnSettingsBackdropSuspendChanged by rememberUpdatedState(onSettingsBackdropSuspendChanged)
+    val settingsSheetFullyGhosted by remember {
+        derivedStateOf { settingsDragGhostActive && settingsGhostAlphaState.value <= 0.01f }
+    }
+    LaunchedEffect(settingsSheetFullyGhosted) {
+        latestOnSettingsBackdropSuspendChanged(settingsSheetFullyGhosted)
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnSettingsBackdropSuspendChanged(false) }
+    }
+
+    // Interactive pull-down-to-dismiss state for BookInfo sheet
+    val bookInfoPullController = rememberMorphSheetPullDismissController(
+        targetOpen = bookInfoTargetOpen,
+        view = view,
+        onDismiss = { latestOnOverlayStateChange(ReaderOverlayState.Chrome) },
+    )
+
+    // 3. Transparent tap-to-dismiss catcher when any side/modal sheet is open
+    // (No dark/blur scrim over paper so live reader page stays 100% sharp during typography & page-wheel edits)
+    if (isSideOverlayOpen) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {
+                    latestOnOverlayStateChange(ReaderOverlayState.Chrome)
+                },
+        )
+    }
+
+    // 4. Apple Books 27.2 Top Bar: Close Orb | [Search Quick-Jump Pill] + [Whole-Morphing Fused 3-Action Capsule] + [Liquid-Fill Bookmark Orb]
+    val topBarVisible = overlayState == ReaderOverlayState.Chrome || topCapsuleSheetTargetOpen
+    val hasActiveSearchSession = searchQuery.isNotBlank() && searchHits.isNotEmpty()
+    ChromeTopBarHost(
+        visible = topBarVisible,
+        topCapsuleSheetTargetOpen = topCapsuleSheetTargetOpen,
+        hasActiveSearchSession = hasActiveSearchSession,
+        searchHitsCount = searchHits.size,
+        activeSearchHitIndex = activeSearchHitIndex,
+        hasBookmarkHere = hasBookmarkHere,
+        bookmarkPulseSeq = bookmarkPulseSeq,
+        safeTop = safeTop,
+        style = style,
+        effectiveGlassPalette = effectiveGlassPalette,
+        glass = glass,
+        dockActiveTint = dockActiveTint,
+        isPaperDark = isPaperDark,
+        isDockLight = isDockLight,
+        chromePowerSave = chromePowerSave,
+        readerBackdrop = readerBackdrop,
+        readerHudLightTint = readerHudLightTint,
+        topCapsuleMorphState = topCapsuleMorphState,
+        view = view,
+        onBack = onBack,
+        onStepSearchHit = onStepSearchHit,
+        onToggleCurrentPageBookmark = onToggleCurrentPageBookmark,
+        onOpenTopCapsuleSheet = { targetOverlay ->
+            topCapsuleTapOriginBoundsInRoot = topFusedCapsuleBoundsInRoot
+            latestOnOverlayStateChange(targetOverlay)
+        },
+        onTopFusedCapsuleBoundsChanged = { topFusedCapsuleBoundsInRoot = it },
+    )
+
+    val tocInteraction = remember { MutableInteractionSource() }
+    val tocPressed by tocInteraction.collectIsPressedAsState()
+    var tocDragging by remember { mutableStateOf(false) }
+
+    val aaInteraction = remember { MutableInteractionSource() }
+    val aaPressed by aaInteraction.collectIsPressedAsState()
+    var aaDragging by remember { mutableStateOf(false) }
+
+    val centerInteraction = remember { MutableInteractionSource() }
+    val centerPressed by centerInteraction.collectIsPressedAsState()
+    var centerDragging by remember { mutableStateOf(false) }
+
+    // Hide bottom Dock gently when top full-height tall sheets (Search / ImagesGallery) are actively open;
+    // keep Dock mounted & stationary during BookInfo so the center Book Capsule morphs with zero slide/pop flash.
+    val fullHeightModalOpen = searchTargetOpen || imagesGalleryTargetOpen
+    val dockVisible = !fullHeightModalOpen &&
+        (overlayState != ReaderOverlayState.None || tocSheetVisible || settingsSheetVisible || bookInfoSheetVisible || ttsSheetVisible)
+    LaunchedEffect(dockVisible) {
+        if (!dockVisible) {
+            tocDragging = false
+            aaDragging = false
+            centerDragging = false
+        }
+    }
+
+    val settingsMorphEngaged by remember(settingsMorph) {
+        derivedStateOf { !settingsMorph.isSettledClosed && settingsMorph.collapseMetric > 0.06f }
+    }
+    val aaAccentEngaged = settingsTargetOpen || aaPressed || aaDragging ||
+        (settingsSheetVisible && settingsMorphEngaged)
+    val aaLabelColor by animateColorAsState(
+        targetValue = if (aaAccentEngaged) dockActiveTint else dockInactiveInk,
+        animationSpec = tween(
+            durationMillis = if (aaAccentEngaged) 100 else 420,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "readerAaLabelColor",
+    )
+    val aaSubLabelColor by animateColorAsState(
+        targetValue = if (aaAccentEngaged) dockActiveTint else dockInactiveSubInk,
+        animationSpec = tween(
+            durationMillis = if (aaAccentEngaged) 100 else 420,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "readerAaSubLabelColor",
+    )
+
+    val tocMorphEngaged by remember(tocMorph) {
+        derivedStateOf { !tocMorph.isSettledClosed && tocMorph.collapseMetric > 0.06f }
+    }
+    val tocAccentEngaged = tocTargetOpen || tocPressed || tocDragging ||
+        (tocSheetVisible && tocMorphEngaged)
+    val tocIconColor by animateColorAsState(
+        targetValue = if (tocAccentEngaged) dockActiveTint else dockInactiveInk,
+        animationSpec = tween(
+            durationMillis = if (tocAccentEngaged) 100 else 420,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "readerTocIconColor",
+    )
+
+    val tocDockRevealProvider = rememberMorphSheetDockRevealProvider(tocTargetOpen, tocSheetVisible, tocMorph)
+    val tocCollapseMetricProvider = rememberMorphSheetCollapseMetricProvider(tocSheetVisible, tocMorph)
+    val aaDockRevealProvider = rememberMorphSheetDockRevealProvider(settingsTargetOpen, settingsSheetVisible, settingsMorph)
+    val aaCollapseMetricProvider = rememberMorphSheetCollapseMetricProvider(settingsSheetVisible, settingsMorph)
+    val bookInfoDockRevealProvider = rememberMorphSheetDockRevealProvider(bookInfoTargetOpen, bookInfoSheetVisible, bookInfoMorph)
+    val bookInfoCollapseMetricProvider = rememberMorphSheetCollapseMetricProvider(bookInfoSheetVisible, bookInfoMorph)
+    val bookInfoSiblingAlphaProvider = rememberMorphSheetSiblingAlphaProvider(bookInfoSheetVisible, bookInfoMorph)
+    val dockInteractive = overlayState != ReaderOverlayState.None && !fullHeightModalOpen && !bookInfoTargetOpen
+
+    // 5. Apple Music-inspired 2-row Liquid Glass Dock (Row 1: [TOC] [Book+Progress -> BookInfo] [Aa]; Row 2: slim chapter strip)
+    val dockVisibleTransitionState = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+    dockVisibleTransitionState.targetState = dockVisible
+    AnimatedVisibility(
+        visibleState = dockVisibleTransitionState,
+        enter = slideInVertically(
+            initialOffsetY = { it * 2 },
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
+        ) + fadeIn(tween(180)),
+        exit = slideOutVertically(
+            targetOffsetY = { it * 2 },
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
+        ) + fadeOut(tween(150)),
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = (dockBottomDp - 16.dp).coerceAtLeast(0.dp))
+            .graphicsLayer {
+                alpha = if (settingsTargetOpen) settingsGhostAlphaState.value else 1f
+            },
+    ) {
+        val activeFraction = overallProgress.toFloat().coerceIn(0f, 1f)
+        val activeChapterTitle = book.chapters.getOrNull(displayChapterIndex)?.title ?: displayChapterTitle
+
+        ReaderBottomDockBar(
+            book = book,
+            style = style,
+            isPaperDark = isPaperDark,
+            backdrop = readerBackdrop,
+            effectiveGlassPalette = effectiveGlassPalette,
+            chapterTitle = activeChapterTitle,
+            progress = activeFraction,
+            dockInteractive = dockInteractive,
+            tocTargetOpen = tocTargetOpen,
+            settingsTargetOpen = settingsTargetOpen,
+            pageWheelTargetOpen = bookInfoTargetOpen,
+            hideTocOrbGlass = false,
+            hideAaOrbGlass = false,
+            hidePageWheelCapsuleGlass = false,
+            tocDockRevealProvider = tocDockRevealProvider,
+            tocOrbIconRevealProvider = tocDockRevealProvider,
+            tocCollapseMetricProvider = tocCollapseMetricProvider,
+            aaDockRevealProvider = aaDockRevealProvider,
+            aaOrbIconRevealProvider = aaDockRevealProvider,
+            aaCollapseMetricProvider = aaCollapseMetricProvider,
+            pageWheelDockRevealProvider = bookInfoDockRevealProvider,
+            bookInfoCollapseMetricProvider = bookInfoCollapseMetricProvider,
+            bookInfoSiblingAlphaProvider = bookInfoSiblingAlphaProvider,
+            tocIconColor = tocIconColor,
+            aaLabelColor = aaLabelColor,
+            aaSubLabelColor = aaSubLabelColor,
+            hasBookOverride = hasBookOverride,
+            tocInteraction = tocInteraction,
+            tocPressed = tocPressed,
+            tocDragging = tocDragging,
+            onTocDraggingChanged = { tocDragging = it },
+            aaInteraction = aaInteraction,
+            aaPressed = aaPressed,
+            aaDragging = aaDragging,
+            onAaDraggingChanged = { aaDragging = it },
+            centerInteraction = centerInteraction,
+            centerPressed = centerPressed,
+            centerDragging = centerDragging,
+            onCenterDraggingChanged = { centerDragging = it },
+            onTocOrbBoundsChanged = { tocOrbBoundsInRoot = it },
+            onAaPillBoundsChanged = { aaPillBoundsInRoot = it },
+            onChapterCapsuleBoundsChanged = { chapterCapsuleBoundsInRoot = it },
+            onTapToc = { tapOrigin ->
+                if (!dockInteractive) return@ReaderBottomDockBar
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                if (overlayState == ReaderOverlayState.Toc) {
+                    onOverlayStateChange(ReaderOverlayState.Chrome)
+                } else {
+                    tocTapOriginBoundsInRoot = tapOrigin ?: tocOrbBoundsInRoot
+                    onOverlayStateChange(ReaderOverlayState.Toc)
+                }
+            },
+            onTapChapterCapsule = { tapOrigin ->
+                if (!dockInteractive) return@ReaderBottomDockBar
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                if (overlayState == ReaderOverlayState.BookInfo) {
+                    onOverlayStateChange(ReaderOverlayState.Chrome)
+                } else {
+                    chapterTapOriginBoundsInRoot = tapOrigin ?: chapterCapsuleBoundsInRoot
+                    onOverlayStateChange(ReaderOverlayState.BookInfo)
+                }
+            },
+            onTapSettings = { tapOrigin ->
+                if (!dockInteractive) return@ReaderBottomDockBar
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                if (overlayState == ReaderOverlayState.Settings) {
+                    onOverlayStateChange(ReaderOverlayState.Chrome)
+                } else {
+                    aaTapOriginBoundsInRoot = tapOrigin ?: aaPillBoundsInRoot
+                    onOverlayStateChange(ReaderOverlayState.Settings)
+                }
+            },
+            ttsState = ttsState,
+            isMangaMode = isMangaMode,
+            audiobookPlayerExpanded = audiobookPlayerExpanded,
+            audiobookSourceCapsuleAlphaProvider = audiobookSourceCapsuleAlphaProvider,
+            onStartOrToggleTts = onStartOrToggleTts,
+            onOpenListenFromStrip = onOpenListenFromStrip,
+            onCycleTtsSpeed = onCycleTtsSpeed,
+            onOpenTtsSettings = { stripRect ->
+                if (!dockInteractive || isMangaMode) return@ReaderBottomDockBar
+                val host = audiobookHostRef
+                if (host != null) {
+                    host.onOpenPlayerFromAnchor(stripRect ?: chapterStripBoundsInRoot)
+                } else if (overlayState == ReaderOverlayState.TtsSettings) {
+                    onOverlayStateChange(ReaderOverlayState.Chrome)
+                } else {
+                    ttsTapOriginBoundsInRoot = stripRect ?: chapterStripBoundsInRoot
+                    onOverlayStateChange(ReaderOverlayState.TtsSettings)
+                }
+            },
+            onStopTts = onStopTts,
+            onChapterStripBoundsChanged = { chapterStripBoundsInRoot = it },
+        )
+    }
+
+    // 5.5 HUD-Hidden Minimalist Breathing Soundwave TTS Capsule
+    ChromeBottomTtsMiniSlot(
+        visible = !isMangaMode && ttsState.active && overlayState == ReaderOverlayState.None && !anySheetVisible,
+        dockBottomDp = dockBottomDp,
+        ttsState = ttsState,
+        effectiveGlassPalette = effectiveGlassPalette,
+        style = style,
+        isPaperDark = isPaperDark,
+        readerBackdrop = readerBackdrop,
+        onTogglePlayPause = onStartOrToggleTts,
+        onStopTts = onStopTts,
+        onRestoreHud = {
+            val host = audiobookHostRef
+            if (host != null) {
+                host.onOpenPlayerFromAnchor(chapterStripBoundsInRoot)
+            } else {
+                onOverlayStateChange(ReaderOverlayState.Chrome)
+            }
+        },
+    )
+
+    // 6. Concurrent Liquid Glass morph sheets (every sheet morphs strictly from/to its own origin cell or Dock orb)
+    if (anySheetVisible) {
+        val themeSwatchColor = remember(palette) { resolveThemeReaderPalette(palette).background }
+        val sheetOpacityMix = remember(isPaperDark, style.readerOverlayOpacity) {
+            resolveReaderSheetOpacityMix(style.readerOverlayOpacity, isPaperDark)
+        }
+        val sheetBaseColor = if (isPaperDark) Color(0xFF1E2028) else Color(0xFFF6F7FB)
+        val sheetBaseTint = remember(sheetBaseColor, sheetOpacityMix.vitroTintAlpha) {
+            sheetBaseColor.copy(alpha = sheetOpacityMix.vitroTintAlpha)
+        }
+        val dockOrbChromeTint = remember(isPaperDark, style.glassBlurLevel, readerHudLightTint) {
+            if (!isPaperDark) {
+                readerHudLightTint
+            } else {
+                ios27ChromeTint(
+                    baseTintAlpha = ios27BaseTintAlpha(
+                        blur = style.glassBlurLevel.coerceIn(0f, 1f),
+                        isDark = true,
+                    ),
+                    isDark = true,
+                )
+            }
+        }
+        val morphSheetEnv = MorphSheetHostEnv(
+            safeTopDp = safeTop,
+            rootCoordsHolder = readerRootCoordsHolder,
+            dockBottomDp = dockBottomDp,
+            style = style,
+            isPaperDark = isPaperDark,
+            readerBackdrop = readerBackdrop,
+            effectiveGlassPalette = effectiveGlassPalette,
+            sheetBaseTint = sheetBaseTint,
+            dockOrbChromeTint = dockOrbChromeTint,
+        )
+        val tocZIndex = if (activeFrontOverlay == ReaderOverlayState.Toc) 2f else 0f
+        val settingsZIndex = if (activeFrontOverlay == ReaderOverlayState.Settings) 2f else 0f
+        val pageWheelZIndex = if (activeFrontOverlay == ReaderOverlayState.PageWheel) 2f else 0f
+        val searchZIndex = if (activeFrontOverlay == ReaderOverlayState.Search) 2f else 0f
+        val imagesGalleryZIndex = if (activeFrontOverlay == ReaderOverlayState.ImagesGallery) 2f else 0f
+        val bookInfoZIndex = if (activeFrontOverlay == ReaderOverlayState.BookInfo) 2f else 0f
+        val ttsZIndex = if (activeFrontOverlay == ReaderOverlayState.TtsSettings) 2f else 0f
+
+        val hostMaxWidth = maxWidth
+        val hostMaxHeight = maxHeight
+        val defaultSheetWidthDp = minOf(352.dp, (hostMaxWidth - 24.dp).coerceAtLeast(260.dp))
+        val tocSheetHeightDp = (hostMaxHeight * 0.64f)
+            .coerceIn(400.dp, 620.dp)
+            .coerceAtMost((hostMaxHeight - safeTop - dockBottomDp - 138.dp).coerceAtLeast(320.dp))
+        // Match TOC tall height cleanly; low blur + full-hide slider drag keep live reading text crisp.
+        val settingsSheetHeightDp = tocSheetHeightDp
+        val fullSheetWidthDp = minOf(392.dp, (hostMaxWidth - 20.dp).coerceAtLeast(280.dp))
+        val fullSheetHeightDp = (hostMaxHeight - safeTop - dockBottomDp - 20.dp)
+            .coerceIn(360.dp, 740.dp)
+        val wheelBarWidthDp = computeReaderFullDockWidth(hostMaxWidth)
+        val hasChapterScrubber = chapterCount > 1
+        val hasReturnPill = !returnToPositionLabel.isNullOrBlank() && onReturnToPreviousPosition != null
+        val targetWheelBarHeightDp = when {
+            hasChapterScrubber && hasReturnPill -> 168.dp
+            hasChapterScrubber -> 136.dp
+            hasReturnPill -> 124.dp
+            else -> 94.dp
+        }
+        val wheelBarHeightDp by animateDpAsState(
+            targetValue = targetWheelBarHeightDp,
+            animationSpec = if (chromePowerSave) {
+                tween(durationMillis = 100)
+            } else {
+                spring(dampingRatio = 0.84f, stiffness = 440f)
+            },
+            label = "readerPageWheelHeight",
+        )
+        val activeChapterPageCount = (chapterPagesMap[displayChapterIndex]?.size ?: pageCount).coerceAtLeast(1)
+        val activeChapterTitle = book.chapters.getOrNull(displayChapterIndex)?.title ?: displayChapterTitle
+        val chapterTitles = remember(book.chapters) { book.chapters.map { it.title } }
+        val chapterProgressFraction = remember(currentPageIndex, activeChapterPageCount) {
+            ((currentPageIndex + 1).toFloat() / activeChapterPageCount.coerceAtLeast(1).toFloat())
+                .coerceIn(0f, 1f)
         }
 
-        // 4. Apple Books 27.2 Top Corner Glass Orbs (cutout-safe, unclipped expand room)
-        AnimatedVisibility(
-            visible = overlayState == ReaderOverlayState.Chrome,
-            enter = slideInVertically(
-                initialOffsetY = { -it * 2 },
-                animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
-            ) + fadeIn(tween(180)),
-            exit = slideOutVertically(
-                targetOffsetY = { -it * 2 },
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
-            ) + fadeOut(tween(150)),
-            modifier = Modifier.align(Alignment.TopCenter),
-        ) {
-            val hasBookmarkHere = book.bookmarks.any {
-                it.chapterIndex == displayChapterIndex && it.page == currentPageIndex
-            }
-            var bookmarkScaleTarget by remember { mutableFloatStateOf(1f) }
-            LaunchedEffect(bookmarkPulseSeq) {
-                if (bookmarkPulseSeq > 0) {
-                    bookmarkScaleTarget = 1.24f
-                    delay(110L)
-                    bookmarkScaleTarget = 1f
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (tocSheetVisible) {
+                MorphSheetZLayeredHost(
+                    zIndex = tocZIndex,
+                    env = morphSheetEnv,
+                    morphOrigin = ReaderMorphOrigin.Toc,
+                    sheetWidthDp = defaultSheetWidthDp,
+                    sheetHeightDp = tocSheetHeightDp,
+                    targetOpen = tocTargetOpen,
+                    morph = tocMorph,
+                    restingOriginBoundsInRoot = tocOrbBoundsInRoot,
+                    tapOriginBoundsInRoot = tocTapOriginBoundsInRoot,
+                    originIconColor = tocIconColor,
+                    originSubLabelColor = tocIconColor,
+                ) {
+                    ReaderTocFloatingPanel(
+                        book = book,
+                        currentChapterIndex = displayChapterIndex,
+                        showBookmarks = tocShowsBookmarks,
+                        isInteractive = tocTargetOpen,
+                        onToggleBookmarks = {
+                            if (tocTargetOpen) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onTocShowsBookmarksChange(it)
+                            }
+                        },
+                        palette = effectiveGlassPalette,
+                        glass = glass,
+                        onClosePanel = {
+                            if (tocTargetOpen) {
+                                onOverlayStateChange(ReaderOverlayState.Chrome)
+                            }
+                        },
+                        onSelectChapter = { idx ->
+                            if (tocTargetOpen) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onRequestExternalJump(idx, 0)
+                                onOverlayStateChange(ReaderOverlayState.None)
+                            }
+                        },
+                        onSelectBookmark = { bm ->
+                            if (tocTargetOpen) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onSelectBookmark(bm)
+                                onOverlayStateChange(ReaderOverlayState.None)
+                            }
+                        },
+                        onRemoveBookmark = { bmId ->
+                            if (tocTargetOpen) {
+                                onRemoveBookmark(bmId)
+                            }
+                        },
+                        onRenameBookmark = { bm, customTitle ->
+                            if (tocTargetOpen) {
+                                onRenameBookmark(bm.id, customTitle)
+                            }
+                        },
+                        annotations = annotations,
+                        colorSemantics = colorSemantics,
+                        isMangaMode = isMangaMode,
+                        bookImages = bookImages,
+                        resolveChapterThumbSrc = resolveChapterThumbSrc,
+                        onSelectAnnotation = { ann ->
+                            if (tocTargetOpen) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onSelectAnnotation?.invoke(ann)
+                                onOverlayStateChange(ReaderOverlayState.None)
+                            }
+                        },
+                        onDeleteAnnotation = { annId ->
+                            if (tocTargetOpen) {
+                                onDeleteAnnotation?.invoke(annId)
+                            }
+                        },
+                        onExportMarkdown = onExportMarkdown,
+                    )
                 }
             }
-            val bookmarkScale by animateFloatAsState(
-                targetValue = bookmarkScaleTarget,
-                animationSpec = spring(dampingRatio = 0.52f, stiffness = 520f),
-                label = "bookmarkPulse",
-            )
-            val closeInteraction = remember { MutableInteractionSource() }
-            val closeGlassState = rememberSafeGlassEffectState(interactionSource = closeInteraction, active = true)
-            val bookmarkInteraction = remember { MutableInteractionSource() }
-            val bookmarkGlassState = rememberSafeGlassEffectState(interactionSource = bookmarkInteraction, active = true)
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = safeTop)
-                    .then(
-                        if (!LocalPowerSaveMode.current) {
-                            Modifier.glassEffectContainer(spacing = 0.dp)
-                        } else {
-                            Modifier
+            if (settingsSheetVisible) {
+                MorphSheetZLayeredHost(
+                    zIndex = settingsZIndex,
+                    env = morphSheetEnv,
+                    morphOrigin = ReaderMorphOrigin.Settings,
+                    sheetWidthDp = defaultSheetWidthDp,
+                    sheetHeightDp = settingsSheetHeightDp,
+                    sheetBottomOffsetDp = dockBottomDp + 124.dp,
+                    endCornerDp = 28.dp,
+                    hasBookOverride = hasBookOverride,
+                    targetOpen = settingsTargetOpen,
+                    morph = settingsMorph,
+                    restingOriginBoundsInRoot = aaPillBoundsInRoot,
+                    tapOriginBoundsInRoot = aaTapOriginBoundsInRoot,
+                    originIconColor = aaLabelColor,
+                    originSubLabelColor = aaLabelColor,
+                    sheetGhostAlphaProvider = settingsGhostAlphaProvider,
+                ) {
+                    ReaderSettingsFloatingPanel(
+                        bookTitle = book.title,
+                        globalStyle = globalStyle,
+                        effectiveStyle = style,
+                        bookOverride = bookOverride,
+                        importedFonts = importedFonts,
+                        palette = effectiveGlassPalette,
+                        themeSwatchColor = themeSwatchColor,
+                        glass = glass,
+                        isInteractive = settingsTargetOpen,
+                        onSliderDraggingChanged = { dragging ->
+                            isSettingsSliderDragging = dragging
+                            if (!dragging) {
+                                latestOnSettingsBackdropSuspendChanged(false)
+                            }
+                        },
+                        onTypographyDragDraftChanged = onTypographyDragDraftChanged,
+                        onTypographyDragCommit = onTypographyDragCommit,
+                        onImportFontClick = onImportFontClick,
+                        onEnableBookOverride = onEnableBookOverride,
+                        onUpdateBookOverride = onUpdateBookOverride,
+                        onResetBookOverride = onResetBookOverride,
+                        onPromoteBookOverrideToGlobal = onPromoteBookOverrideToGlobal,
+                        onClosePanel = {
+                            if (settingsTargetOpen) {
+                                onOverlayStateChange(ReaderOverlayState.Chrome)
+                            }
+                        },
+                        onUpdateGlobalStyle = { nextStyle ->
+                            if (settingsTargetOpen) {
+                                onUpdateStyle(nextStyle)
+                            }
                         },
                     )
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
+                }
+            }
+
+            // Top-anchored Page Jump sheet morphing seamlessly from the WHOLE top-right fused capsule
+            if (pageWheelSheetVisible) {
+                MorphSheetZLayeredHost(
+                    zIndex = pageWheelZIndex,
+                    env = morphSheetEnv,
+                    morphOrigin = ReaderMorphOrigin.PageWheel,
+                    sheetWidthDp = wheelBarWidthDp,
+                    sheetHeightDp = wheelBarHeightDp,
+                    sheetTopOffsetDp = safeTop + 6.dp,
+                    endCornerDp = 26.dp,
+                    targetOpen = pageWheelTargetOpen,
+                    morph = pageWheelMorph,
+                    restingOriginBoundsInRoot = topFusedCapsuleBoundsInRoot,
+                    tapOriginBoundsInRoot = topCapsuleTapOriginBoundsInRoot,
+                    originIconColor = dockActiveTint,
+                    originSubLabelColor = dockActiveTint,
+                    originInactiveIconColor = glass.text,
+                    hasActiveSearchSession = hasActiveSearchSession,
                 ) {
-                    // Top-left: 44dp Glass Close (X) orb
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .ios27GlassSurface(
-                                shape = CircleShape,
-                                palette = effectiveGlassPalette,
-                                style = style,
-                                variant = Ios27GlassVariant.ReaderControl,
-                                backdrop = readerBackdrop,
-                                isInteractive = true,
-                                state = closeGlassState,
-                                interactionSource = closeInteraction,
-                                showContrastBorder = false,
-                                darkPaperOverride = isPaperDark,
-                                showFingerHighlight = false,
-                            )
-                            .clickable(
-                                interactionSource = closeInteraction,
-                                indication = null,
-                            ) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                onBack()
-                            },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "退出阅读",
-                            tint = glass.text,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    // Top-right: 44dp Standalone Bookmark glass orb (pulse only on inner icon so Vitro rect stays synced)
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .ios27GlassSurface(
-                                shape = CircleShape,
-                                palette = effectiveGlassPalette,
-                                style = style,
-                                variant = Ios27GlassVariant.ReaderControl,
-                                backdrop = readerBackdrop,
-                                isInteractive = true,
-                                state = bookmarkGlassState,
-                                interactionSource = bookmarkInteraction,
-                                showContrastBorder = false,
-                                darkPaperOverride = isPaperDark,
-                                showFingerHighlight = true,
-                            )
-                            .clickable(
-                                interactionSource = bookmarkInteraction,
-                                indication = null,
-                            ) {
-                                onToggleCurrentPageBookmark()
-                            },
-                    ) {
-                        Icon(
-                            imageVector = if (hasBookmarkHere) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                            contentDescription = if (hasBookmarkHere) "移除书签" else "添加书签",
-                            tint = if (hasBookmarkHere) effectiveGlassPalette.accentText else glass.text,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .graphicsLayer {
-                                    scaleX = bookmarkScale
-                                    scaleY = bookmarkScale
-                                },
-                        )
-                    }
-                }
-            }
-        }
-
-        // 5-7. Reader Morphing Sheet State, Bottom Main-Dock-Matched Bar, and Live Scrubbing Preview
-        var tocOrbBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
-        var aaPillBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
-        var tocTapOriginBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
-        var aaTapOriginBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
-
-        var isScrubbingProgress by remember(book.id) { mutableStateOf(false) }
-        var scrubFraction by remember(overallProgress) {
-            mutableFloatStateOf(overallProgress.toFloat().coerceIn(0f, 1f))
-        }
-
-        fun resolveScrubTarget(fraction: Float): Pair<Int, Int> {
-            val p = fraction.coerceIn(0f, 1f)
-            if (chapterCount <= 1) {
-                val targetP = (p * (pageCount - 1).coerceAtLeast(0)).roundToInt()
-                return 0 to targetP
-            }
-            if (p >= 0.996f) {
-                val lastCh = chapterCount - 1
-                val lastKnown = chapterPagesMap[lastCh]
-                return lastCh to ((lastKnown?.size?.minus(1))?.coerceAtLeast(0) ?: 99999)
-            }
-            val (chIdx, inChFrac) = resolveWeightedProgressPosition(
-                fraction = p,
-                chapters = book.chapters,
-                chapterCountFallback = chapterCount,
-            )
-            val knownCount = when (chIdx) {
-                displayChapterIndex -> pageCount
-                else -> chapterPagesMap[chIdx]?.size
-            }
-            val pageIdx = if (knownCount != null && knownCount > 0) {
-                (inChFrac * (knownCount - 1).coerceAtLeast(0)).roundToInt()
-            } else {
-                0
-            }
-            return chIdx to pageIdx
-        }
-
-        LaunchedEffect(previousJumpPosition) {
-            if (previousJumpPosition != null) {
-                delay(5_000L)
-                onPreviousJumpPositionChange(null)
-            }
-        }
-
-        val tocTargetOpen = overlayState == ReaderOverlayState.Toc
-        val settingsTargetOpen = overlayState == ReaderOverlayState.Settings
-
-        var lastSideOverlay by remember { mutableStateOf(ReaderOverlayState.Toc) }
-        val activeFrontOverlay = if (isSideOverlayOpen) overlayState else lastSideOverlay
-        SideEffect {
-            if (isSideOverlayOpen && lastSideOverlay != overlayState) {
-                lastSideOverlay = overlayState
-            }
-        }
-
-        val tocExpandedState = remember { MutableTransitionState(false) }
-        tocExpandedState.targetState = tocTargetOpen
-        val tocMorph = rememberReaderSheetMorphValues(tocExpandedState, labelPrefix = "readerTocSheet")
-        var tocSheetVisible by remember { mutableStateOf(tocTargetOpen) }
-        if (tocTargetOpen && !tocSheetVisible) {
-            tocSheetVisible = true
-        }
-        LaunchedEffect(tocTargetOpen, tocMorph.isSettledClosed) {
-            if (!tocTargetOpen && tocMorph.isSettledClosed) {
-                tocSheetVisible = false
-            }
-        }
-
-        val settingsExpandedState = remember { MutableTransitionState(false) }
-        settingsExpandedState.targetState = settingsTargetOpen
-        val settingsMorph = rememberReaderSheetMorphValues(settingsExpandedState, labelPrefix = "readerSettingsSheet")
-        var settingsSheetVisible by remember { mutableStateOf(settingsTargetOpen) }
-        if (settingsTargetOpen && !settingsSheetVisible) {
-            settingsSheetVisible = true
-        }
-        LaunchedEffect(settingsTargetOpen, settingsMorph.isSettledClosed) {
-            if (!settingsTargetOpen && settingsMorph.isSettledClosed) {
-                settingsSheetVisible = false
-            }
-        }
-
-        val anySheetVisible = tocSheetVisible || settingsSheetVisible
-
-        LaunchedEffect(tocSheetVisible) {
-            if (!tocSheetVisible) {
-                tocTapOriginBoundsInRoot = null
-            }
-        }
-
-        LaunchedEffect(settingsSheetVisible) {
-            if (!settingsSheetVisible) {
-                aaTapOriginBoundsInRoot = null
-            }
-        }
-
-        val tocInteraction = remember { MutableInteractionSource() }
-        val tocPressed by tocInteraction.collectIsPressedAsState()
-        var tocDragging by remember { mutableStateOf(false) }
-
-        val aaInteraction = remember { MutableInteractionSource() }
-        val aaPressed by aaInteraction.collectIsPressedAsState()
-        var aaDragging by remember { mutableStateOf(false) }
-
-        val dockVisible = overlayState != ReaderOverlayState.None || anySheetVisible
-        LaunchedEffect(dockVisible) {
-            if (!dockVisible) {
-                tocDragging = false
-                aaDragging = false
-            }
-        }
-
-        val isDockLight = !isPaperDark
-        val dockActiveTint = if (isDockLight) {
-            effectiveGlassPalette.accentText
-        } else {
-            lerpColor(effectiveGlassPalette.primarySoft, Color.White, 0.20f)
-        }
-        val dockInactiveInk = if (isDockLight) Color(0xFF44424A) else Color(0xFFE6E8F2)
-        val dockInactiveSubInk = dockInactiveInk.copy(alpha = 0.78f)
-
-        val aaAccentEngaged = settingsTargetOpen || aaPressed || aaDragging ||
-            (settingsSheetVisible && !settingsMorph.isSettledClosed && settingsMorph.collapseMetric > 0.06f)
-        val aaLabelColor by animateColorAsState(
-            targetValue = if (aaAccentEngaged) dockActiveTint else dockInactiveInk,
-            animationSpec = tween(
-                durationMillis = if (aaAccentEngaged) 100 else 420,
-                easing = FastOutSlowInEasing,
-            ),
-            label = "readerAaLabelColor",
-        )
-        val aaSubLabelColor by animateColorAsState(
-            targetValue = if (aaAccentEngaged) dockActiveTint else dockInactiveSubInk,
-            animationSpec = tween(
-                durationMillis = if (aaAccentEngaged) 100 else 420,
-                easing = FastOutSlowInEasing,
-            ),
-            label = "readerAaSubLabelColor",
-        )
-
-        val tocAccentEngaged = tocTargetOpen || tocPressed || tocDragging ||
-            (tocSheetVisible && !tocMorph.isSettledClosed && tocMorph.collapseMetric > 0.06f)
-        val tocIconColor by animateColorAsState(
-            targetValue = if (tocAccentEngaged) dockActiveTint else dockInactiveInk,
-            animationSpec = tween(
-                durationMillis = if (tocAccentEngaged) 100 else 420,
-                easing = FastOutSlowInEasing,
-            ),
-            label = "readerTocIconColor",
-        )
-
-        val aaDockReveal = when {
-            !settingsSheetVisible || settingsMorph.isSettledClosed -> 1f
-            settingsTargetOpen -> 0f
-            else -> {
-                val raw = ((0.12f - settingsMorph.collapseMetric) / 0.10f).coerceIn(0f, 1f)
-                raw * raw * (3f - 2f * raw)
-            }
-        }
-        val tocDockReveal = when {
-            !tocSheetVisible || tocMorph.isSettledClosed -> 1f
-            tocTargetOpen -> 0f
-            else -> {
-                val raw = ((0.12f - tocMorph.collapseMetric) / 0.10f).coerceIn(0f, 1f)
-                raw * raw * (3f - 2f * raw)
-            }
-        }
-        val tocOrbIconReveal = if (tocDockReveal > 0.004f) 1f else 0f
-        val hideTocOrbGlass = tocSheetVisible && !tocMorph.isSettledClosed &&
-            (tocTargetOpen || tocMorph.collapseMetric > 0.12f)
-        val dockInteractive = overlayState != ReaderOverlayState.None
-
-        // 5. Bottom Main-Dock-matched control cluster (carries 14dp overflow room for unclipped glass orb interactions)
-        AnimatedVisibility(
-            visible = dockVisible,
-            enter = slideInVertically(
-                initialOffsetY = { it * 2 },
-                animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
-            ) + fadeIn(tween(180)),
-            exit = slideOutVertically(
-                targetOffsetY = { it * 2 },
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
-            ) + fadeOut(tween(150)),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = (dockBottomDp - 14.dp).coerceAtLeast(0.dp)),
-        ) {
-            val activeFraction = overallProgress.toFloat().coerceIn(0f, 1f)
-            val chapterTitles = remember(book.chapters) { book.chapters.map { it.title } }
-            val activeChapterTitle = book.chapters.getOrNull(displayChapterIndex)?.title ?: displayChapterTitle
-
-            ReaderAppleBooks272DockBar(
-                style = style,
-                isPaperDark = isPaperDark,
-                backdrop = readerBackdrop,
-                effectiveGlassPalette = effectiveGlassPalette,
-                glass = glass,
-                chapterTitle = activeChapterTitle,
-                chapterTitles = chapterTitles,
-                currentChapterIndex = displayChapterIndex,
-                progress = activeFraction,
-                dockInteractive = dockInteractive,
-                tocTargetOpen = tocTargetOpen,
-                settingsTargetOpen = settingsTargetOpen,
-                hideTocOrbGlass = hideTocOrbGlass,
-                tocDockReveal = tocDockReveal,
-                tocOrbIconReveal = tocOrbIconReveal,
-                aaDockReveal = aaDockReveal,
-                aaAccentEngaged = aaAccentEngaged,
-                tocIconColor = tocIconColor,
-                aaLabelColor = aaLabelColor,
-                aaSubLabelColor = aaSubLabelColor,
-                tocInteraction = tocInteraction,
-                tocPressed = tocPressed,
-                tocDragging = tocDragging,
-                onTocDraggingChanged = { tocDragging = it },
-                aaInteraction = aaInteraction,
-                aaPressed = aaPressed,
-                aaDragging = aaDragging,
-                onAaDraggingChanged = { aaDragging = it },
-                onTocOrbBoundsChanged = { tocOrbBoundsInRoot = it },
-                onAaPillBoundsChanged = { aaPillBoundsInRoot = it },
-                onTapToc = { tapOrigin ->
-                    if (!dockInteractive) return@ReaderAppleBooks272DockBar
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    if (overlayState == ReaderOverlayState.Toc) {
-                        onOverlayStateChange(ReaderOverlayState.Chrome)
-                    } else {
-                        tocTapOriginBoundsInRoot = tapOrigin ?: tocOrbBoundsInRoot
-                        onOverlayStateChange(ReaderOverlayState.Toc)
-                    }
-                },
-                onJumpToChapter = { targetChapter ->
-                    if (!dockInteractive || book.chapters.isEmpty()) return@ReaderAppleBooks272DockBar
-                    val clampedCh = targetChapter.coerceIn(0, book.chapters.lastIndex)
-                    if (clampedCh != displayChapterIndex) {
-                        onPreviousJumpPositionChange(displayChapterIndex to currentPageIndex)
-                        onRequestExternalJump(clampedCh, 0)
-                    }
-                },
-                onTapSettings = { tapOrigin ->
-                    if (!dockInteractive) return@ReaderAppleBooks272DockBar
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    if (overlayState == ReaderOverlayState.Settings) {
-                        onOverlayStateChange(ReaderOverlayState.Chrome)
-                    } else {
-                        aaTapOriginBoundsInRoot = tapOrigin ?: aaPillBoundsInRoot
-                        onOverlayStateChange(ReaderOverlayState.Settings)
-                    }
-                },
-            )
-        }
-
-        // 6. Dual independent concurrent Liquid Glass morph sheets (TOC & Settings expand/collapse strictly
-        // from/to their own Dock anchors; direct cross-switch layers incoming panel above outgoing shrinking panel)
-        if (anySheetVisible) {
-            val themeSwatchColor = remember(palette) { resolveThemeReaderPalette(palette).background }
-            val sheetBaseTint = remember(isPaperDark, style.glassBlurLevel) {
-                val blur = style.glassBlurLevel.coerceIn(0f, 1f)
-                val baseA = if (isPaperDark) 0.02f + blur * 0.44f else 0.12f + blur * 0.56f
-                if (isPaperDark) {
-                    Color(0xFF23252E).copy(alpha = (baseA + 0.22f).coerceIn(0.30f, 0.68f))
-                } else {
-                    Color(0xFFF8F9FC).copy(alpha = (baseA + 0.30f).coerceIn(0.45f, 0.86f))
-                }
-            }
-            val dockOrbChromeTint = remember(isPaperDark, style.glassBlurLevel) {
-                val blur = style.glassBlurLevel.coerceIn(0f, 1f)
-                if (!isPaperDark) {
-                    Color(0xFFECEDF3).copy(alpha = (0.64f + blur * 0.28f).coerceIn(0.62f, 0.94f))
-                } else {
-                    val baseA = 0.02f + blur * 0.44f
-                    Color(0xFF2B2D38).copy(alpha = baseA.coerceIn(0.02f, 0.54f))
-                }
-            }
-            val tocZIndex = if (activeFrontOverlay == ReaderOverlayState.Toc) 1f else 0f
-            val settingsZIndex = if (activeFrontOverlay == ReaderOverlayState.Settings) 1f else 0f
-            val hostMaxWidth = maxWidth
-            val hostMaxHeight = maxHeight
-
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (tocSheetVisible) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(tocZIndex),
-                    ) {
-                        ReaderMorphingSheetHost(
-                            isSettingsPanel = false,
-                            targetOpen = tocTargetOpen,
-                            morph = tocMorph,
-                            restingOriginBoundsInRoot = tocOrbBoundsInRoot,
-                            tapOriginBoundsInRoot = tocTapOriginBoundsInRoot,
-                            rootCoordsHolder = readerRootCoordsHolder,
-                            maxWidth = hostMaxWidth,
-                            maxHeight = hostMaxHeight,
-                            safeTop = safeTop,
-                            dockBottomDp = dockBottomDp,
-                            style = style,
-                            isPaperDark = isPaperDark,
-                            readerBackdrop = readerBackdrop,
-                            effectiveGlassPalette = effectiveGlassPalette,
-                            sheetBaseTint = sheetBaseTint,
-                            dockOrbChromeTint = dockOrbChromeTint,
-                            originIconColor = tocIconColor,
-                            originSubLabelColor = tocIconColor,
-                        ) {
-                            ReaderTocFloatingPanel(
-                                book = book,
-                                currentChapterIndex = displayChapterIndex,
-                                showBookmarks = tocShowsBookmarks,
-                                isInteractive = tocTargetOpen,
-                                onToggleBookmarks = {
-                                    if (tocTargetOpen) {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        onTocShowsBookmarksChange(it)
-                                    }
-                                },
-                                palette = effectiveGlassPalette,
-                                glass = glass,
-                                onClosePanel = {
-                                    if (tocTargetOpen) {
-                                        onOverlayStateChange(ReaderOverlayState.Chrome)
-                                    }
-                                },
-                                onSelectChapter = { idx ->
-                                    if (tocTargetOpen) {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        onRequestExternalJump(idx, 0)
-                                        onOverlayStateChange(ReaderOverlayState.None)
-                                    }
-                                },
-                                onSelectBookmark = { bm ->
-                                    if (tocTargetOpen) {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        onRequestExternalJump(bm.chapterIndex, bm.page)
-                                        onOverlayStateChange(ReaderOverlayState.None)
-                                    }
-                                },
-                                onRemoveBookmark = { bmId ->
-                                    if (tocTargetOpen) {
-                                        onRemoveBookmark(bmId)
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-
-                if (settingsSheetVisible) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(settingsZIndex),
-                    ) {
-                        ReaderMorphingSheetHost(
-                            isSettingsPanel = true,
-                            targetOpen = settingsTargetOpen,
-                            morph = settingsMorph,
-                            restingOriginBoundsInRoot = aaPillBoundsInRoot,
-                            tapOriginBoundsInRoot = aaTapOriginBoundsInRoot,
-                            rootCoordsHolder = readerRootCoordsHolder,
-                            maxWidth = hostMaxWidth,
-                            maxHeight = hostMaxHeight,
-                            safeTop = safeTop,
-                            dockBottomDp = dockBottomDp,
-                            style = style,
-                            isPaperDark = isPaperDark,
-                            readerBackdrop = readerBackdrop,
-                            effectiveGlassPalette = effectiveGlassPalette,
-                            sheetBaseTint = sheetBaseTint,
-                            dockOrbChromeTint = dockOrbChromeTint,
-                            originIconColor = aaLabelColor,
-                            originSubLabelColor = aaSubLabelColor,
-                        ) {
-                            ReaderSettingsFloatingPanel(
-                                style = style,
-                                palette = effectiveGlassPalette,
-                                themeSwatchColor = themeSwatchColor,
-                                glass = glass,
-                                isInteractive = settingsTargetOpen,
-                                onClosePanel = {
-                                    if (settingsTargetOpen) {
-                                        onOverlayStateChange(ReaderOverlayState.Chrome)
-                                    }
-                                },
-                                onUpdateStyle = { nextStyle ->
-                                    if (settingsTargetOpen) {
-                                        onUpdateStyle(nextStyle)
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 7. Live scrub target preview or cross-chapter jump confirmation/undo pill (rendered above Sheet & Dock)
-        val previewTarget = if (isScrubbingProgress) resolveScrubTarget(scrubFraction) else null
-        AnimatedVisibility(
-            visible = overlayState != ReaderOverlayState.None && (isScrubbingProgress || (previousJumpPosition != null && !isSideOverlayOpen)),
-            enter = fadeIn(tween(150)) + slideInVertically(initialOffsetY = { it / 2 }),
-            exit = fadeOut(tween(130)) + slideOutVertically(targetOffsetY = { it / 2 }),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 18.dp)
-                .padding(bottom = dockBottomDp + 74.dp),
-        ) {
-            val previewShape = RoundedCornerShape(20.dp)
-            if (previewTarget != null) {
-                val (targetCh, targetPg) = previewTarget
-                val targetChTitle = book.chapters.getOrNull(targetCh)?.title ?: "第 ${targetCh + 1} 章"
-                val pct = (scrubFraction * 100f).roundToInt().coerceIn(0, 100)
-                val targetTotalPages = if (targetCh == displayChapterIndex) pageCount else chapterPagesMap[targetCh]?.size
-                CompositionLocalProvider(LocalVitroBackdrop provides null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .ios27GlassSurface(
-                                shape = previewShape,
-                                palette = effectiveGlassPalette,
-                                style = style,
-                                variant = Ios27GlassVariant.ReaderControl,
-                                backdrop = readerBackdrop,
-                                showContrastBorder = false,
-                                darkPaperOverride = isPaperDark,
-                                showFingerHighlight = false,
-                            )
-                            .padding(horizontal = 16.dp, vertical = 9.dp),
-                    ) {
-                        Text(
-                            text = "第 ${targetCh + 1}/$chapterCount 章 · $targetChTitle",
-                            color = glass.text,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 200.dp),
-                        )
-                        Text(
-                            text = if (targetTotalPages != null && targetTotalPages > 0) {
-                                "${targetPg + 1}/$targetTotalPages 页 ($pct%)"
-                            } else {
-                                "$pct%"
-                            },
-                            color = effectiveGlassPalette.accentText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                        )
-                    }
-                }
-            } else {
-                previousJumpPosition?.let { (prevCh, prevPg) ->
-                    val prevTitle = book.chapters.getOrNull(prevCh)?.title ?: "第 ${prevCh + 1} 章"
-                    CompositionLocalProvider(LocalVitroBackdrop provides null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .ios27GlassSurface(
-                                    shape = previewShape,
-                                    palette = effectiveGlassPalette,
-                                    style = style,
-                                    variant = Ios27GlassVariant.ReaderControl,
-                                    backdrop = readerBackdrop,
-                                    isInteractive = true,
-                                    showContrastBorder = false,
-                                    darkPaperOverride = isPaperDark,
-                                    showFingerHighlight = false,
-                                )
-                                .clickable {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    onPreviousJumpPositionChange(null)
-                                    onRequestExternalJump(prevCh, prevPg)
-                                }
-                                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "回到原位置",
-                                tint = effectiveGlassPalette.accentText,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = "回到第 ${prevCh + 1} 章 · $prevTitle",
-                                color = glass.text,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 200.dp),
-                            )
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .clickable { onPreviousJumpPositionChange(null) },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "收起提示",
-                                    tint = glass.muted,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-}
-
-@Composable
-internal fun ReaderPaperFooter(
-    clockText: String,
-    isPaperDark: Boolean,
-    currentPage: Int,
-    pageCount: Int,
-    currentChapter: Int,
-    chapterCount: Int,
-    isBookmarked: Boolean,
-    readerPaper: ReaderPalette,
-    accentColor: Color,
-    horizontalPadding: Dp,
-    bottomPadding: Dp,
-    topFadePadding: Dp,
-    scrollFadeBrush: Brush?,
-    modifier: Modifier = Modifier,
-) {
-    val inkColor = readerPaper.muted.copy(alpha = if (isPaperDark) 0.54f else 0.50f)
-    val labelStyle = remember(inkColor) {
-        TextStyle(
-            color = inkColor,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.25.sp,
-            fontFeatureSettings = "tnum",
-            platformStyle = PlatformTextStyle(includeFontPadding = false),
-        )
-    }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
-            .fillMaxWidth()
-            .then(if (scrollFadeBrush != null) Modifier.background(scrollFadeBrush) else Modifier)
-            .padding(
-                start = horizontalPadding,
-                end = horizontalPadding,
-                top = topFadePadding,
-                bottom = bottomPadding,
-            ),
-    ) {
-        Icon(
-            imageVector = if (isPaperDark) Icons.Rounded.DarkMode else Icons.Rounded.WbSunny,
-            contentDescription = null,
-            tint = inkColor.copy(alpha = (inkColor.alpha * 0.85f).coerceIn(0f, 1f)),
-            modifier = Modifier.size(10.5.dp),
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-            text = clockText,
-            style = labelStyle,
-            maxLines = 1,
-        )
-        Spacer(modifier = Modifier.weight(1f))
-        if (isBookmarked) {
-            Icon(
-                imageVector = Icons.Rounded.Bookmark,
-                contentDescription = null,
-                tint = accentColor.copy(alpha = 0.82f),
-                modifier = Modifier.size(11.dp),
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-        }
-        Text(
-            text = "第 $currentChapter/$chapterCount 章  ·  $currentPage/$pageCount",
-            style = labelStyle.copy(
-                fontWeight = FontWeight.Normal,
-                color = if (isBookmarked) accentColor.copy(alpha = 0.84f) else inkColor,
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-
-internal fun dockRubberBand(offset: Float, limit: Float): Float {
-    if (limit <= 0f) return 0f
-    return (offset * limit) / (abs(offset) + limit)
-}
-
-private class ReaderSheetPanelGeometry {
-    var startW by mutableFloatStateOf(0f)
-    var startH by mutableFloatStateOf(0f)
-    var endW by mutableFloatStateOf(0f)
-    var endH by mutableFloatStateOf(0f)
-    var curW by mutableFloatStateOf(0f)
-    var curH by mutableFloatStateOf(0f)
-    var curCornerPx by mutableFloatStateOf(0f)
-}
-
-private data class ReaderSheetMorphValues(
-    val rawWidthT: Float,
-    val rawHeightT: Float,
-    val centerT: Float,
-    val boundsT: Float,
-    val collapseMetric: Float,
-    val isSettledClosed: Boolean,
-)
-
-@Composable
-private fun rememberReaderSheetMorphValues(
-    expandedState: MutableTransitionState<Boolean>,
-    labelPrefix: String,
-): ReaderSheetMorphValues {
-    val transition = rememberTransition(expandedState, label = labelPrefix)
-    val rawWidthT by transition.animateFloat(
-        transitionSpec = {
-            if (targetState) {
-                spring(dampingRatio = 0.75f, stiffness = 360f, visibilityThreshold = 0.001f)
-            } else {
-                spring(dampingRatio = 0.84f, stiffness = 720f, visibilityThreshold = 0.001f)
-            }
-        },
-        label = "${labelPrefix}WidthT",
-    ) { expanded -> if (expanded) 1f else 0f }
-
-    val rawHeightT by transition.animateFloat(
-        transitionSpec = {
-            if (targetState) {
-                spring(dampingRatio = 0.78f, stiffness = 275f, visibilityThreshold = 0.001f)
-            } else {
-                spring(dampingRatio = 0.84f, stiffness = 700f, visibilityThreshold = 0.001f)
-            }
-        },
-        label = "${labelPrefix}HeightT",
-    ) { expanded -> if (expanded) 1f else 0f }
-
-    val centerT by transition.animateFloat(
-        transitionSpec = {
-            if (targetState) {
-                spring(dampingRatio = 0.76f, stiffness = 620f, visibilityThreshold = 0.001f)
-            } else {
-                spring(dampingRatio = 0.84f, stiffness = 760f, visibilityThreshold = 0.001f)
-            }
-        },
-        label = "${labelPrefix}CenterT",
-    ) { expanded -> if (expanded) 1f else 0f }
-
-    val boundsT = ((rawWidthT.coerceIn(0f, 1f) + rawHeightT.coerceIn(0f, 1f)) * 0.5f).coerceIn(0f, 1f)
-    val collapseMetric = maxOf(boundsT, centerT.coerceIn(0f, 1f))
-    val isSettledClosed = !expandedState.targetState &&
-        !transition.targetState &&
-        !transition.currentState &&
-        !transition.isRunning &&
-        collapseMetric <= 0.004f
-    return ReaderSheetMorphValues(
-        rawWidthT = rawWidthT,
-        rawHeightT = rawHeightT,
-        centerT = centerT,
-        boundsT = boundsT,
-        collapseMetric = collapseMetric,
-        isSettledClosed = isSettledClosed,
-    )
-}
-
-@Composable
-private fun ReaderMorphingSheetHost(
-    isSettingsPanel: Boolean,
-    targetOpen: Boolean,
-    morph: ReaderSheetMorphValues,
-    restingOriginBoundsInRoot: Rect?,
-    tapOriginBoundsInRoot: Rect?,
-    rootCoordsHolder: Array<LayoutCoordinates?>,
-    maxWidth: Dp,
-    maxHeight: Dp,
-    safeTop: Dp,
-    dockBottomDp: Dp,
-    style: ReadingStyle,
-    isPaperDark: Boolean,
-    readerBackdrop: io.github.itshedimisawi.vitro.GlassBackdrop,
-    effectiveGlassPalette: AppPalette,
-    sheetBaseTint: Color,
-    dockOrbChromeTint: Color,
-    originIconColor: Color,
-    originSubLabelColor: Color,
-    panelContent: @Composable () -> Unit,
-) {
-    val sheetPanelHeightDp = (maxHeight * 0.52f)
-        .coerceIn(320.dp, 488.dp)
-        .coerceAtMost((maxHeight - safeTop - dockBottomDp - 120.dp).coerceAtLeast(280.dp))
-    val sheetWidthDp = minOf(352.dp, (maxWidth - 24.dp).coerceAtLeast(260.dp))
-    val composeDensity = LocalDensity.current
-    val sheetGeom = remember { ReaderSheetPanelGeometry() }
-    val morphCornerSize = remember(sheetGeom) {
-        object : CornerSize {
-            override fun toPx(shapeSize: Size, density: Density): Float {
-                val maxRadius = (minOf(shapeSize.width, shapeSize.height) * 0.5f).coerceAtLeast(0f)
-                return sheetGeom.curCornerPx.coerceIn(0f, maxRadius)
-            }
-        }
-    }
-    val morphSheetShape = remember(morphCornerSize) {
-        RoundedCornerShape(morphCornerSize)
-    }
-    val boundsT = morph.boundsT
-    val collapseMetric = morph.collapseMetric
-    val contentAlpha = if (targetOpen) {
-        ((boundsT - 0.08f) / 0.30f).coerceIn(0f, 1f)
-    } else {
-        ((boundsT - 0.42f) / 0.34f).coerceIn(0f, 1f)
-    }
-    val anchorIconAlpha = if (targetOpen) {
-        (1f - ((boundsT - 0.05f).coerceAtLeast(0f) / 0.19f)).coerceIn(0f, 1f)
-    } else {
-        // Strictly fades out 0.24f -> 0.13f BEFORE resting Dock glyph/orb reveals (0.12f -> 0.02f)
-        val fadeIn = (1f - ((boundsT - 0.28f).coerceAtLeast(0f) / 0.14f)).coerceIn(0f, 1f)
-        val fadeOutRaw = ((collapseMetric - 0.13f) / 0.11f).coerceIn(0f, 1f)
-        val fadeOut = fadeOutRaw * fadeOutRaw * (3f - 2f * fadeOutRaw)
-        fadeIn * fadeOut
-    }
-    val collapseFadeAlpha = if (targetOpen) {
-        1f
-    } else {
-        val dockTakeoverRaw = ((0.12f - collapseMetric) / 0.10f).coerceIn(0f, 1f)
-        val dockTakeover = dockTakeoverRaw * dockTakeoverRaw * (3f - 2f * dockTakeoverRaw)
-        (1f - dockTakeover).coerceIn(0f, 1f)
-    }
-    val dockTintBlend = (1f - (boundsT / 0.35f)).coerceIn(0f, 1f)
-    val morphTintOverride = lerpColor(sheetBaseTint, dockOrbChromeTint, dockTintBlend)
-    val sheetConsumeInteraction = remember { MutableInteractionSource() }
-
-    Layout(
-        content = {
-            // [0] Live Vitro glass background node — never scaled/translated via graphicsLayer;
-            // permanent graphicsLayer alpha & clickable(enabled = targetOpen) prevent ModifierNodeChain churn on dismiss
-            Box(
-                modifier = Modifier
-                    .graphicsLayer {
-                        alpha = collapseFadeAlpha
-                    }
-                    .shadow(
-                        elevation = (16f * boundsT * collapseFadeAlpha).dp,
-                        shape = morphSheetShape,
-                        clip = false,
-                        ambientColor = Color.Black.copy(alpha = if (isPaperDark) 0.42f else 0.14f),
-                        spotColor = Color.Black.copy(alpha = if (isPaperDark) 0.42f else 0.14f),
-                    )
-                    .ios27GlassSurface(
-                        shape = morphSheetShape,
+                    ReaderChapterPageWheelPanel(
+                        chapterTitle = activeChapterTitle,
+                        chapterIndex = displayChapterIndex,
+                        currentPageIndex = currentPageIndex,
+                        pageCount = activeChapterPageCount,
                         palette = effectiveGlassPalette,
+                        glass = glass,
+                        view = view,
+                        isInteractive = pageWheelTargetOpen,
+                        onJumpToPage = { targetPg ->
+                            if (pageWheelTargetOpen) {
+                                onPageWheelJumpToPage(targetPg)
+                            }
+                        },
+                        chapterCount = chapterCount,
+                        currentChapterIndex = displayChapterIndex,
+                        chapterTitles = chapterTitles,
+                        isMangaMode = isMangaMode,
+                        onSelectChapter = { chIdx ->
+                            if (pageWheelTargetOpen) {
+                                onPageWheelSelectChapter(chIdx)
+                            }
+                        },
+                        returnToPositionLabel = returnToPositionLabel,
+                        onReturnToPreviousPosition = onReturnToPreviousPosition,
+                    )
+                }
+            }
+
+            // Full-Book Search sheet morphing seamlessly from the WHOLE top-right fused capsule
+            if (searchSheetVisible) {
+                MorphSheetZLayeredHost(
+                    zIndex = searchZIndex,
+                    env = morphSheetEnv,
+                    morphOrigin = ReaderMorphOrigin.Search,
+                    sheetWidthDp = fullSheetWidthDp,
+                    sheetHeightDp = fullSheetHeightDp,
+                    sheetTopOffsetDp = safeTop + 6.dp,
+                    endCornerDp = 28.dp,
+                    targetOpen = searchTargetOpen,
+                    morph = searchMorph,
+                    restingOriginBoundsInRoot = topFusedCapsuleBoundsInRoot,
+                    tapOriginBoundsInRoot = topCapsuleTapOriginBoundsInRoot,
+                    originIconColor = dockActiveTint,
+                    originSubLabelColor = dockActiveTint,
+                    originInactiveIconColor = glass.text,
+                    hasActiveSearchSession = hasActiveSearchSession,
+                ) {
+                    ReaderSearchOverlaySheet(
+                        query = searchQuery,
+                        onQueryChange = onSearchQueryChange,
+                        hits = searchHits,
+                        isSearching = isSearching,
+                        searchedChapters = searchedChapters,
+                        totalChapters = chapterCount,
+                        activeHitIndex = activeSearchHitIndex,
+                        palette = effectiveGlassPalette,
+                        readerPalette = readerPaper,
                         style = style,
-                        variant = Ios27GlassVariant.ReaderSheet,
-                        backdrop = readerBackdrop,
-                        tintOverride = morphTintOverride,
-                        showContrastBorder = false,
-                        darkPaperOverride = isPaperDark,
-                        isHidden = false,
-                        showFingerHighlight = false,
-                    )
-                    .clickable(
-                        enabled = targetOpen,
-                        interactionSource = sheetConsumeInteraction,
-                        indication = null,
-                    ) {},
-            )
-
-            // [1] Sheet content scaled uniformly inside the morphing glass bubble (no header/exit unclip pop)
-            Box(
-                modifier = Modifier
-                    .drawWithContent {
-                        val targetW = sheetGeom.endW.coerceAtLeast(1f)
-                        val targetH = sheetGeom.endH.coerceAtLeast(1f)
-                        val fitScale = minOf(sheetGeom.curW / targetW, sheetGeom.curH / targetH)
-                            .coerceIn(0.16f, 1.0f)
-                        val insetPx = 1.dp.toPx()
-                        val effW = (minOf(sheetGeom.curW, targetW * fitScale) - insetPx * 2f).coerceAtLeast(1f)
-                        val effH = (minOf(sheetGeom.curH, targetH * fitScale) - insetPx * 2f).coerceAtLeast(1f)
-                        val effCorner = (sheetGeom.curCornerPx - insetPx).coerceAtLeast(0f)
-                        clipPath(
-                            Path().apply {
-                                val left = (size.width - effW) * 0.5f
-                                val top = (size.height - effH) * 0.5f
-                                addRoundRect(
-                                    RoundRect(
-                                        left = left,
-                                        top = top,
-                                        right = left + effW,
-                                        bottom = top + effH,
-                                        cornerRadius = CornerRadius(effCorner, effCorner),
-                                    ),
-                                )
-                            },
-                        ) {
-                            this@drawWithContent.drawContent()
-                        }
-                    }
-                    .graphicsLayer {
-                        val targetW = sheetGeom.endW.coerceAtLeast(1f)
-                        val targetH = sheetGeom.endH.coerceAtLeast(1f)
-                        val fitScale = minOf(sheetGeom.curW / targetW, sheetGeom.curH / targetH)
-                            .coerceIn(0.16f, 1.0f)
-                        alpha = contentAlpha
-                        scaleX = fitScale
-                        scaleY = fitScale
-                        transformOrigin = TransformOrigin(0.5f, 0.5f)
-                        shape = RoundedCornerShape(28.dp)
-                        clip = true
-                    },
-            ) {
-                CompositionLocalProvider(LocalVitroBackdrop provides null) {
-                    panelContent()
-                }
-            }
-
-            // [2] Origin glyph transitioning seamlessly out of / back into the orb or Aa pill, color-synced with Dock
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.graphicsLayer {
-                    alpha = anchorIconAlpha
-                    val glyphScale = if (targetOpen) {
-                        1f + 0.12f * (1f - anchorIconAlpha)
-                    } else {
-                        0.92f + 0.08f * anchorIconAlpha
-                    }
-                    scaleX = glyphScale
-                    scaleY = glyphScale
-                },
-            ) {
-                if (isSettingsPanel) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(
-                            text = "Aa",
-                            color = originIconColor,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.4).sp,
-                            maxLines = 1,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                        )
-                        Spacer(modifier = Modifier.height(1.dp))
-                        Text(
-                            text = "字体",
-                            color = originSubLabelColor,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                        )
-                    }
-                } else {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                        contentDescription = null,
-                        tint = originIconColor,
-                        modifier = Modifier.size(22.dp),
+                        backdrop = null,
+                        onSelectHit = { hit, idx ->
+                            if (searchTargetOpen) {
+                                onSelectSearchHit(hit, idx)
+                            }
+                        },
+                        onClose = {
+                            if (searchTargetOpen) {
+                                onOverlayStateChange(ReaderOverlayState.Chrome)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
-        },
-        modifier = Modifier.fillMaxSize(),
-    ) { measurables, constraints ->
-        val layoutW = constraints.maxWidth.coerceAtLeast(1)
-        val layoutH = constraints.maxHeight.coerceAtLeast(1)
-        val rootTopLeft = rootCoordsHolder[0]?.takeIf { it.isAttached }?.positionInRoot() ?: Offset.Zero
 
-        val endW = with(composeDensity) { sheetWidthDp.toPx() }.coerceAtMost(layoutW - 16f).coerceAtLeast(1f)
-        val endH = with(composeDensity) { sheetPanelHeightDp.toPx() }.coerceAtMost(layoutH - 32f).coerceAtLeast(1f)
-        val endLeft = (layoutW - endW) * 0.5f
-        val endBottom = (layoutH - with(composeDensity) { (dockBottomDp + 74.dp).toPx() })
-            .coerceAtLeast(endH + 16f)
-        val endTop = (endBottom - endH).coerceAtLeast(12f)
-        val endCenterX = endLeft + endW * 0.5f
-        val endCenterY = endTop + endH * 0.5f
+            // Book Images Gallery sheet morphing seamlessly from the WHOLE top-right fused capsule
+            if (imagesGallerySheetVisible) {
+                MorphSheetZLayeredHost(
+                    zIndex = imagesGalleryZIndex,
+                    env = morphSheetEnv,
+                    morphOrigin = ReaderMorphOrigin.ImagesGallery,
+                    sheetWidthDp = fullSheetWidthDp,
+                    sheetHeightDp = fullSheetHeightDp,
+                    sheetTopOffsetDp = safeTop + 6.dp,
+                    endCornerDp = 28.dp,
+                    targetOpen = imagesGalleryTargetOpen,
+                    morph = imagesGalleryMorph,
+                    restingOriginBoundsInRoot = topFusedCapsuleBoundsInRoot,
+                    tapOriginBoundsInRoot = topCapsuleTapOriginBoundsInRoot,
+                    originIconColor = dockActiveTint,
+                    originSubLabelColor = dockActiveTint,
+                    originInactiveIconColor = glass.text,
+                    hasActiveSearchSession = hasActiveSearchSession,
+                ) {
+                    ReaderImagesGallerySheet(
+                        images = bookImages,
+                        isLoading = isLoadingBookImages,
+                        palette = effectiveGlassPalette,
+                        readerPalette = readerPaper,
+                        style = style,
+                        backdrop = null,
+                        onOpenImage = { item, idx, bounds ->
+                            if (imagesGalleryTargetOpen) {
+                                onOpenGalleryImage(item, idx, bounds)
+                            }
+                        },
+                        onJumpToImageLocation = { item ->
+                            if (imagesGalleryTargetOpen) {
+                                onLocateImageInText(item)
+                            }
+                        },
+                        onClose = {
+                            if (imagesGalleryTargetOpen) {
+                                onOverlayStateChange(ReaderOverlayState.Chrome)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
 
-        val rawOrigin = if (!targetOpen) {
-            restingOriginBoundsInRoot ?: tapOriginBoundsInRoot
-        } else {
-            tapOriginBoundsInRoot ?: restingOriginBoundsInRoot
-        }
-        val orbFallbackPx = with(composeDensity) { 58.dp.toPx() }
-        val startW = rawOrigin?.width?.coerceAtLeast(24f) ?: orbFallbackPx
-        val startH = rawOrigin?.height?.coerceAtLeast(24f) ?: orbFallbackPx
-        val startCenterX = if (rawOrigin != null) {
-            rawOrigin.center.x - rootTopLeft.x
-        } else if (isSettingsPanel) {
-            endLeft + orbFallbackPx * 1.9f
-        } else {
-            endLeft + orbFallbackPx * 0.5f
-        }
-        val startCenterY = if (rawOrigin != null) {
-            rawOrigin.center.y - rootTopLeft.y
-        } else {
-            layoutH - with(composeDensity) { dockBottomDp.toPx() } - with(composeDensity) { 31.dp.toPx() }
-        }
+            // Full-height Borderless Book Info sheet morphing from bottom Dock center Book capsule
+            if (bookInfoSheetVisible) {
+                MorphSheetZLayeredHost(
+                    zIndex = bookInfoZIndex,
+                    env = morphSheetEnv,
+                    morphOrigin = ReaderMorphOrigin.BookInfo,
+                    sheetWidthDp = fullSheetWidthDp,
+                    sheetHeightDp = fullSheetHeightDp,
+                    sheetBottomOffsetDp = maxOf(dockBottomDp, 16.dp),
+                    endCornerDp = 28.dp,
+                    targetOpen = bookInfoTargetOpen,
+                    morph = bookInfoMorph,
+                    restingOriginBoundsInRoot = chapterCapsuleBoundsInRoot,
+                    tapOriginBoundsInRoot = chapterTapOriginBoundsInRoot,
+                    originIconColor = dockActiveTint,
+                    originSubLabelColor = dockActiveTint,
+                    bookInfoPreviewBook = book,
+                    bookInfoPreviewProgress = overallProgress.toFloat().coerceIn(0f, 1f),
+                    externalDragOffsetYProvider = bookInfoPullController.offsetYProvider,
+                ) {
+                    ReaderBookInfoSheet(
+                        book = book,
+                        extendedMeta = extendedMeta,
+                        totalReadSeconds = totalReadSeconds,
+                        currentChapterIndex = displayChapterIndex,
+                        currentPage = currentPageIndex,
+                        totalPages = activeChapterPageCount,
+                        chapterProgressFraction = chapterProgressFraction,
+                        palette = effectiveGlassPalette,
+                        readerPalette = readerPaper,
+                        style = style,
+                        backdrop = null,
+                        onRatingChange = { nextRating ->
+                            onUpdateBookRatingAndFavorite(nextRating, null)
+                        },
+                        onToggleFavorite = {
+                            onUpdateBookRatingAndFavorite(null, !book.isFavorite)
+                        },
+                        onOpenSeries = onOpenSeries,
+                        onEditBookInfo = onEditBookInfo,
+                        onShareExcerpt = onShareExcerpt,
+                        pullOffsetYProvider = bookInfoPullController.offsetYProvider,
+                        onPullDownDelta = bookInfoPullController.onPullDownDelta,
+                        onPullDownRelease = bookInfoPullController.onPullDownRelease,
+                        onClose = {
+                            if (bookInfoTargetOpen) {
+                                onOverlayStateChange(ReaderOverlayState.Chrome)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
 
-        val curW = (startW + (endW - startW) * morph.rawWidthT).coerceAtLeast(16f)
-        val curH = (startH + (endH - startH) * morph.rawHeightT).coerceAtLeast(16f)
-        val centerX = startCenterX + (endCenterX - startCenterX) * morph.centerT
-        val centerY = startCenterY + (endCenterY - startCenterY) * morph.centerT
-
-        val startCornerPx = minOf(startW, startH) * 0.5f
-        val endCornerPx = with(composeDensity) { 28.dp.toPx() }
-        val curCornerPx = startCornerPx + (endCornerPx - startCornerPx) * boundsT
-
-        sheetGeom.startW = startW
-        sheetGeom.startH = startH
-        sheetGeom.endW = endW
-        sheetGeom.endH = endH
-        sheetGeom.curW = curW
-        sheetGeom.curH = curH
-        sheetGeom.curCornerPx = curCornerPx
-
-        val glassPlaceable = measurables[0].measure(
-            Constraints.fixed(curW.roundToInt().coerceAtLeast(1), curH.roundToInt().coerceAtLeast(1)),
-        )
-        val contentPlaceable = measurables[1].measure(
-            Constraints.fixed(endW.roundToInt().coerceAtLeast(1), endH.roundToInt().coerceAtLeast(1)),
-        )
-        val iconPlaceable = measurables.getOrNull(2)?.measure(
-            Constraints.fixed(startW.roundToInt().coerceAtLeast(1), startH.roundToInt().coerceAtLeast(1)),
-        )
-
-        layout(layoutW, layoutH) {
-            val glassX = (centerX - curW * 0.5f).roundToInt()
-            val glassY = (centerY - curH * 0.5f).roundToInt()
-            glassPlaceable.placeRelative(glassX, glassY)
-
-            val contentX = (centerX - endW * 0.5f).roundToInt()
-            val contentY = (centerY - endH * 0.5f).roundToInt()
-            contentPlaceable.placeRelative(contentX, contentY)
-
-            iconPlaceable?.let {
-                val iconX = (centerX - startW * 0.5f).roundToInt()
-                val iconY = (centerY - startH * 0.5f).roundToInt()
-                it.placeRelative(iconX, iconY)
+            // Compact upward-morphing TTS Settings Card anchored to bottom chapter strip mini-player
+            if (ttsSheetVisible) {
+                val ttsSheetHeightDp = if (ttsState.availableVoices.isNotEmpty()) 332.dp else 270.dp
+                MorphSheetZLayeredHost(
+                    zIndex = ttsZIndex,
+                    env = morphSheetEnv,
+                    morphOrigin = ReaderMorphOrigin.TtsSettings,
+                    sheetWidthDp = defaultSheetWidthDp,
+                    sheetHeightDp = ttsSheetHeightDp,
+                    sheetBottomOffsetDp = dockBottomDp + 124.dp,
+                    endCornerDp = 28.dp,
+                    targetOpen = ttsTargetOpen,
+                    morph = ttsMorph,
+                    restingOriginBoundsInRoot = chapterStripBoundsInRoot,
+                    tapOriginBoundsInRoot = ttsTapOriginBoundsInRoot,
+                    originIconColor = dockActiveTint,
+                    originSubLabelColor = dockActiveTint,
+                ) {
+                    ReaderTtsSettingsPanel(
+                        ttsState = ttsState,
+                        palette = effectiveGlassPalette,
+                        glass = glass,
+                        isInteractive = ttsTargetOpen,
+                        onSetSpeechRate = onSetTtsSpeechRate,
+                        onSetSleepTimer = onSetTtsSleepTimer,
+                        onSelectVoice = onSelectTtsVoice,
+                        onSetFollowHighlight = onSetTtsFollowHighlight,
+                        onStopTts = {
+                            onStopTts()
+                            onOverlayStateChange(ReaderOverlayState.Chrome)
+                        },
+                        onClose = {
+                            if (ttsTargetOpen) {
+                                onOverlayStateChange(ReaderOverlayState.Chrome)
+                            }
+                        },
+                    )
+                }
             }
         }
     }

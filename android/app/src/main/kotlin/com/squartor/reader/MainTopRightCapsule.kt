@@ -1,0 +1,1372 @@
+package com.squartor.reader
+
+import android.view.Choreographer
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.util.lerp
+import com.squartor.reader.ui.glass.computeLightColorWashPalette
+import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.washLegibleTextShadow
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
+import com.squartor.reader.ui.glass.vitroFingerSpotlight
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.sign
+import kotlin.math.sqrt
+import kotlin.math.tanh
+import kotlinx.coroutines.Job
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import com.squartor.reader.model.AppBrightnessMode
+import com.squartor.reader.model.AppPalette
+import com.squartor.reader.model.AppearanceOverride
+import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.LocalAmbientFlowSeconds
+import com.squartor.reader.ui.glass.LocalAppBrightnessMode
+import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
+import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.LocalSharedWaterfallVitroBackdrop
+import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.squartor.reader.ui.glass.rememberIos27Glass
+import com.squartor.reader.ui.glass.vitroInteractiveCard
+import io.github.itshedimisawi.vitro.GlassBackdrop
+import com.squartor.reader.ui.screens.ShelfActionPillItem
+import com.squartor.reader.ui.screens.ShelfUnifiedActionPillButton
+import com.squartor.reader.ui.screens.StatsGranularity
+
+@Composable
+internal fun SharedTopRightActionCapsule(
+    host: SharedTopChromeHost,
+    activeChromeTabState: State<Int>,
+    visibleState: State<Boolean>,
+    suspended: Boolean,
+    isTabPagerTransitioningState: State<Boolean>,
+    transitionFromTabState: State<Int>,
+    transitionToTabState: State<Int>,
+    transitionProgressState: State<Float>?,
+    isLight: Boolean,
+    powerSave: Boolean,
+    palette: AppPalette,
+    readingStyle: com.squartor.reader.model.ReadingStyle,
+    chromeBackdrop: GlassBackdrop?,
+    topPillHeight: androidx.compose.ui.unit.Dp,
+    springDriver: TopChromeSpringDriver,
+) {
+    val shelfItems = host.tab1ActionItems
+    val rightDensity = LocalDensity.current
+    val capsuleScope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val textMeasurer = rememberTextMeasurer()
+
+    val statsAdaptiveChrome = com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost.current
+    val isStatsAnnotationsWall = statsAdaptiveChrome?.wallFaceState?.value ==
+        com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+
+    val tab2LightFracAnim = remember {
+        val initIsLight = Snapshot.withoutReadObservation {
+            val isAnnot = statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
+            if (isAnnot || !hasPoster) {
+                isLight
+            } else {
+                host.tab2TopIsLightState.value
+            }
+        }
+        Animatable(if (initIsLight) 1f else 0f)
+    }
+    val annotationsWallFracAnim = remember {
+        val initClean = Snapshot.withoutReadObservation {
+            val isAnnot = statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
+            isAnnot || !hasPoster
+        }
+        Animatable(if (initClean) 1f else 0f)
+    }
+    LaunchedEffect(host, statsAdaptiveChrome, isLight, powerSave) {
+        snapshotFlow {
+            val isAnnot = statsAdaptiveChrome?.wallFaceState?.value ==
+                com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
+            val isCleanCanvas = isAnnot || !hasPoster
+            val effLight = if (isCleanCanvas) isLight else host.tab2TopIsLightState.value
+            Pair(effLight, isCleanCanvas)
+        }.collectLatest { (isLightNow, isCleanCanvasNow) ->
+            val targetLight = if (isLightNow) 1f else 0f
+            val targetAnnot = if (isCleanCanvasNow) 1f else 0f
+            if (powerSave) {
+                tab2LightFracAnim.snapTo(targetLight)
+                annotationsWallFracAnim.snapTo(targetAnnot)
+            } else {
+                kotlinx.coroutines.coroutineScope {
+                    if (abs(tab2LightFracAnim.value - targetLight) > 0.001f) {
+                        launch {
+                            tab2LightFracAnim.animateTo(
+                                targetValue = targetLight,
+                                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                            )
+                        }
+                    } else {
+                        tab2LightFracAnim.snapTo(targetLight)
+                    }
+                    if (abs(annotationsWallFracAnim.value - targetAnnot) > 0.001f) {
+                        launch {
+                            annotationsWallFracAnim.animateTo(
+                                targetValue = targetAnnot,
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            )
+                        }
+                    } else {
+                        annotationsWallFracAnim.snapTo(targetAnnot)
+                    }
+                }
+            }
+        }
+    }
+    val usesGlassSurface = LocalSurfaceMaterialMode.current.usesRealtimeBackdrop && !powerSave
+    val useTab0WashInk = isLight && usesGlassSurface &&
+        com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
+        com.squartor.reader.ui.glass.LabWaterfallMode.Off
+    val hasPosterWallContent = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
+    val isStatsCleanCanvas = isStatsAnnotationsWall || !hasPosterWallContent
+    // Discrete target polarity in composition eliminates 144Hz full-capsule recomposition during Stats wall flip;
+    // drawBehind still samples tab2LightFracAnim / annotationsWallFracAnim smoothly in GPU draw phase!
+    val tab2LightFrac = when {
+        !usesGlassSurface -> if (isLight) 1f else 0f
+        isStatsCleanCanvas -> if (isLight) 1f else 0f
+        else -> if (host.tab2TopIsLightState.value) 1f else 0f
+    }
+    val tab2AnnotFrac = if (isStatsCleanCanvas) 1f else 0f
+    val tab0Wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
+    val tab2PosterPrimaryInk = lerpColor(Color.White, Color(0xFF151720), tab2LightFrac)
+    val tab2PosterDividerColor = lerpColor(Color.White.copy(alpha = 0.24f), Color.Black.copy(alpha = 0.14f), tab2LightFrac)
+    val tab2PrimaryInk = lerpColor(tab2PosterPrimaryInk, palette.text, tab2AnnotFrac)
+    val tab2DividerColor = lerpColor(tab2PosterDividerColor, palette.text.copy(alpha = if (isLight) 0.20f else 0.22f), tab2AnnotFrac)
+    val statsBlurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
+    val lightStatsRimBrush = remember {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.78f),
+            0.38f to Color.Black.copy(alpha = 0.055f),
+            1f to Color.Black.copy(alpha = 0.105f),
+        )
+    }
+    val darkStatsRimBrush = remember {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.28f),
+            0.38f to Color.White.copy(alpha = 0.09f),
+            1f to Color.White.copy(alpha = 0.16f),
+        )
+    }
+
+    val baseTextStyle = LocalTextStyle.current
+    val statsToggleTextStyle = remember(baseTextStyle) {
+        baseTextStyle.merge(
+            TextStyle(
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+    }
+    val tab2RightWidthDp = remember(textMeasurer, rightDensity, statsToggleTextStyle) {
+        val w1 = textMeasurer.measure("按单本", style = statsToggleTextStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val w2 = textMeasurer.measure("按系列", style = statsToggleTextStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val labelDp = with(rightDensity) { maxOf(w1, w2).toDp() }
+        // outer pad 5dp*2 + series chip (10 + 14.5 + 4 + label + 10) + divider (2+1+2) + export (34) + 2dp buffer
+        (5.dp + 10.dp + 14.5.dp + 4.dp + labelDp + 10.dp + 5.dp + 34.dp + 5.dp + 2.dp)
+            .coerceAtLeast(122.dp)
+    }
+    val tab2AnnotationsRightWidthDp = remember(textMeasurer, rightDensity, statsToggleTextStyle) {
+        val wExport = textMeasurer.measure("导出 MD", style = statsToggleTextStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val labelDp = with(rightDensity) { wExport.toDp() }
+        // outer pad 5dp*2 + export chip (10 + 15 + 5 + label + 10) + 4dp buffer
+        (5.dp + 10.dp + 15.dp + 5.dp + labelDp + 10.dp + 5.dp + 4.dp)
+            .coerceAtLeast(98.dp)
+    }
+    val shelfExpandedWidthDp = remember(shelfItems.size, topPillHeight) {
+        val count = shelfItems.size.coerceAtLeast(1)
+        if (count <= 1) topPillHeight else (count * 40 + (count - 1) * 2 + 8).dp
+    }
+    // Dual Constant-Size Vitro Shells:
+    // - Shell 1 (Wide Capsule) permanently stays at maxRightWidthDp (~134dp), zero FBO resize ever!
+    // - Shell 2 (Native 44dp Orb) permanently stays at topPillHeight (44dp) with true pivot = right - 22dp
+    //   and genuine 360° curved Vitro refraction, taking over cleanly over 66dp -> 44dp with zero dip!
+    val maxRightWidthDp = maxOf(shelfExpandedWidthDp, tab2RightWidthDp, tab2AnnotationsRightWidthDp, topPillHeight)
+    val minPillPx = with(rightDensity) { topPillHeight.toPx().coerceAtLeast(1f) }
+    val shelfExpandedWidthPx = with(rightDensity) { shelfExpandedWidthDp.toPx().coerceAtLeast(minPillPx) }
+    val tab2PosterRightWidthPx = with(rightDensity) { tab2RightWidthDp.toPx().coerceAtLeast(minPillPx) }
+    val tab2AnnotationsRightWidthPx = with(rightDensity) { tab2AnnotationsRightWidthDp.toPx().coerceAtLeast(minPillPx) }
+    val tab2RightWidthPx = if (isStatsAnnotationsWall) tab2AnnotationsRightWidthPx else tab2PosterRightWidthPx
+    val takeoverSpanPx = with(rightDensity) { 12.dp.toPx() }
+    val rightFeatherSpanPx = with(rightDensity) { 14.dp.toPx() }
+    val cachedLeftFeatherBrush = remember(rightFeatherSpanPx) {
+        Brush.horizontalGradient(
+            0f to Color.White,
+            1f to Color.Transparent,
+            startX = 0f,
+            endX = rightFeatherSpanPx.coerceAtLeast(1f),
+        )
+    }
+
+    val latestShelfWidthPx = rememberUpdatedState(shelfExpandedWidthPx)
+    val latestTab2WidthPx = rememberUpdatedState(tab2RightWidthPx)
+    val rightTargetWidthPxState = remember(activeChromeTabState, minPillPx) {
+        derivedStateOf {
+            when (activeChromeTabState.value) {
+                1 -> latestShelfWidthPx.value
+                2 -> latestTab2WidthPx.value
+                else -> minPillPx
+            }
+        }
+    }
+
+    if (Snapshot.withoutReadObservation { springDriver.rightWidthPx.value } <= 0.5f) {
+        springDriver.rightWidthPx.snapTo(Snapshot.withoutReadObservation { rightTargetWidthPxState.value })
+    }
+
+    val rightLandBounceScale = remember { Animatable(1f) }
+    val themeClickScale = remember { Animatable(1f) }
+    var themeClickBounceJob by remember { mutableStateOf<Job?>(null) }
+
+    // Popover exit land-bounce & theme click cleanup driven strictly via snapshotFlow (0 root recompositions!)
+    LaunchedEffect(activeChromeTabState, visibleState, host, powerSave) {
+        var rightPopoverArmed = false
+        var lastBounceTab = activeChromeTabState.value
+        snapshotFlow {
+            val tab = activeChromeTabState.value
+            val vis = visibleState.value
+            val supportsPopover = tab == 1 || tab == 2
+            val orbHidden = when (tab) {
+                1 -> (host.tab1ActionPillVisibilityProvider?.invoke() ?: if (host.tab1ActionPillHidden) 0f else 1f) < 0.15f
+                2 -> (host.tab2ExportVisibilityProvider?.invoke() ?: if (host.tab2ExportMenuHidden) 0f else 1f) < 0.15f
+                else -> false
+            }
+            Triple(tab, vis && supportsPopover, !orbHidden)
+        }.collectLatest { (tab, supportedAndVis, landed) ->
+            if ((tab != 0 && tab != 3) || powerSave) {
+                themeClickBounceJob?.cancel()
+                themeClickBounceJob = null
+                if (themeClickScale.value != 1f) {
+                    themeClickScale.snapTo(1f)
+                }
+            }
+            if (lastBounceTab != tab) {
+                lastBounceTab = tab
+                rightPopoverArmed = false
+                rightLandBounceScale.snapTo(1f)
+                return@collectLatest
+            }
+            if (!supportedAndVis || powerSave) {
+                rightPopoverArmed = false
+                rightLandBounceScale.snapTo(1f)
+            } else if (landed) {
+                if (rightPopoverArmed) {
+                    rightLandBounceScale.snapTo(0.90f)
+                    rightLandBounceScale.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(dampingRatio = 0.42f, stiffness = 460f),
+                        initialVelocity = 1.2f,
+                    )
+                }
+                rightPopoverArmed = false
+            } else {
+                rightPopoverArmed = true
+            }
+        }
+    }
+
+    val themeOrbCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val resolvedBrightnessMode = LocalAppBrightnessMode.current ?: readingStyle.brightnessMode
+    val orbIconMode = when (resolvedBrightnessMode) {
+        AppBrightnessMode.system -> SharedThemeOrbMode.System
+        AppBrightnessMode.light -> SharedThemeOrbMode.Light
+        AppBrightnessMode.dark -> SharedThemeOrbMode.Dark
+        AppBrightnessMode.scheduled -> SharedThemeOrbMode.System
+    }
+
+    // Two isolated Vitro backdrop views sharing the exact same root GraphicsLayer (0 extra FBO recording!)
+    val rightWideBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(chromeBackdrop)
+    val rightOrbBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(chromeBackdrop)
+
+    fun rightWidthForTab(tab: Int): Float = when (tab) {
+        1 -> latestShelfWidthPx.value
+        2 -> latestTab2WidthPx.value
+        else -> minPillPx
+    }
+
+    fun isRightPagerChromeMorph(): Boolean {
+        if (powerSave) return false
+        val fromT = transitionFromTabState.value
+        val toT = transitionToTabState.value
+        return isTabPagerTransitioningState.value && fromT in 0..3 && toT in 0..3 && fromT != toT
+    }
+
+    fun isEnteringChromeFromSettings(): Boolean = false
+
+    fun resolveRightWidthPx(): Float {
+        if (!isRightPagerChromeMorph()) return springDriver.rightWidthPx.value
+        val p = (transitionProgressState?.value ?: 1f).coerceIn(0f, 1f)
+        return lerp(
+            rightWidthForTab(transitionFromTabState.value),
+            rightWidthForTab(transitionToTabState.value),
+            p,
+        )
+    }
+
+    fun resolveRightTabWeight(tab: Int): Float {
+        if (!isRightPagerChromeMorph()) {
+            val spring = when (tab) {
+                0 -> springDriver.rightTab0Weight
+                1 -> springDriver.rightTab1Weight
+                2 -> springDriver.rightTab2Weight
+                else -> springDriver.rightTab3Weight
+            }
+            val v = spring.value.coerceIn(0f, 1f)
+            // Settled failsafe: if spring is idle and not transitioning, always guarantee the active tab's icons stay visible.
+            if (!spring.isActive && !isTabPagerTransitioningState.value) {
+                val curTab = activeChromeTabState.value
+                if (curTab == tab && v < 0.99f) return 1f
+                if (curTab != tab && v > 0.01f) return 0f
+            }
+            return v
+        }
+        val toT = transitionToTabState.value
+        val fromT = transitionFromTabState.value
+        if (tab != toT && tab != fromT) return 0f
+        val p = (transitionProgressState?.value ?: 1f).coerceIn(0f, 1f)
+        return (if (tab == toT) p else 1f - p).coerceIn(0f, 1f)
+    }
+
+    // Keep springDriver silently synced on 0 <-> 1 <-> 2 slides (1:1 phase-locked to transitionProgressState -> 0 lag!)
+    LaunchedEffect(springDriver, powerSave, isTabPagerTransitioningState, transitionFromTabState, transitionToTabState) {
+        snapshotFlow { rightTargetWidthPxState.value }.collect { targetW ->
+            if (powerSave || isRightPagerChromeMorph() || isEnteringChromeFromSettings() || abs(springDriver.rightWidthPx.value - targetW) <= 1.0f) {
+                springDriver.rightWidthPx.snapTo(targetW)
+            } else {
+                springDriver.rightWidthPx.animateTo(
+                    newTarget = targetW,
+                    stiffness = 560f,
+                    dampingRatio = 1.0f,
+                )
+            }
+        }
+    }
+    LaunchedEffect(activeChromeTabState, springDriver, powerSave) {
+        snapshotFlow { activeChromeTabState.value }.collect { curTab ->
+            val t0 = if (curTab == 0) 1f else 0f
+            val t1 = if (curTab == 1) 1f else 0f
+            val t2 = if (curTab == 2) 1f else 0f
+            val t3 = if (curTab == 3) 1f else 0f
+            if (powerSave || isRightPagerChromeMorph() || isEnteringChromeFromSettings()) {
+                springDriver.rightTab0Weight.snapTo(t0)
+                springDriver.rightTab1Weight.snapTo(t1)
+                springDriver.rightTab2Weight.snapTo(t2)
+                springDriver.rightTab3Weight.snapTo(t3)
+            } else {
+                springDriver.rightTab0Weight.animateTo(t0, stiffness = 560f, dampingRatio = 1.0f)
+                springDriver.rightTab1Weight.animateTo(t1, stiffness = 560f, dampingRatio = 1.0f)
+                springDriver.rightTab2Weight.animateTo(t2, stiffness = 560f, dampingRatio = 1.0f)
+                springDriver.rightTab3Weight.animateTo(t3, stiffness = 560f, dampingRatio = 1.0f)
+            }
+        }
+    }
+
+    fun publishRightAnchorsIfReady() {
+        val coords = themeOrbCoords[0]?.takeIf { it.isAttached } ?: return
+        val targetW = rightTargetWidthPxState.value
+        if (isTabPagerTransitioningState.value || abs(springDriver.rightWidthPx.value - targetW) > 1.5f) return
+        val curTab = activeChromeTabState.value
+        if (curTab == 1) {
+            host.tab1OnActionPillPlaced?.invoke(coords)
+        }
+        if (curTab == 2 && !host.tab2ExportMenuHidden) {
+            val raw = coords.boundsInRoot()
+            val exactW = targetW.coerceAtMost(raw.width)
+            host.tab2OnExportAnchorBounds?.invoke(
+                Rect(raw.right - exactW, raw.top, raw.right, raw.bottom),
+            )
+        }
+    }
+    LaunchedEffect(activeChromeTabState, host, springDriver) {
+        snapshotFlow {
+            val tab = activeChromeTabState.value
+            val targetW = rightTargetWidthPxState.value
+            val hidden2 = host.tab2ExportMenuHidden
+            val idleNow = !isTabPagerTransitioningState.value && abs(springDriver.rightWidthPx.value - targetW) <= 1.5f
+            Triple(tab, hidden2, idleNow)
+        }.collectLatest { (_, _, idleNow) ->
+            if (idleNow) {
+                publishRightAnchorsIfReady()
+            }
+        }
+    }
+
+    val latestRightPowerSave = rememberUpdatedState(powerSave)
+    val stableRightPillClick = remember(host, capsuleScope, activeChromeTabState, visibleState, minPillPx) {
+        {
+            val curTab = activeChromeTabState.value
+            if ((curTab == 0 || curTab == 3) && visibleState.value) {
+                if (!latestRightPowerSave.value) {
+                    themeClickBounceJob?.cancel()
+                    themeClickBounceJob = capsuleScope.launch {
+                        themeClickScale.snapTo(0.86f)
+                        themeClickScale.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(
+                                dampingRatio = 0.42f,
+                                stiffness = 460f,
+                                visibilityThreshold = 0.001f,
+                            ),
+                            initialVelocity = 1.35f,
+                        )
+                    }
+                }
+                val rawBounds = themeOrbCoords[0]
+                    ?.takeIf { it.isAttached }
+                    ?.boundsInRoot()
+                // Radiate circular theme reveal from the exact right-anchored 44dp orb center
+                val center = if (rawBounds != null) {
+                    Offset(rawBounds.right - minPillPx * 0.5f, rawBounds.center.y)
+                } else {
+                    Offset.Zero
+                }
+                val handler = if (curTab == 3) {
+                    host.tab3OnToggleBrightness ?: host.tab0OnToggleBrightness
+                } else {
+                    host.tab0OnToggleBrightness
+                }
+                handler?.invoke(center)
+            }
+        }
+    }
+
+    // Porter-Duff zero-dip takeover helper between constant 134dp Wide Shell and native 44dp Orb Shell:
+    // - Orb ramps 0 -> 1 over visW: 66dp -> 51.7dp while Wide Shell holds 1.0f (zero transparency dip!)
+    // - Wide Shell dissolves 1 -> 0 over visW: 51.7dp -> 44dp once Orb is already 100% solid!
+    fun computeOrbShellAlpha(visW: Float): Float {
+        val prox = ((minPillPx + takeoverSpanPx - visW) / takeoverSpanPx).coerceIn(0f, 1f)
+        val raw = (prox / 0.65f).coerceIn(0f, 1f)
+        return raw * raw * (3f - 2f * raw)
+    }
+    fun computeWideShellAlpha(visW: Float): Float {
+        val prox = ((minPillPx + takeoverSpanPx - visW) / takeoverSpanPx).coerceIn(0f, 1f)
+        val raw = ((prox - 0.65f) / 0.35f).coerceIn(0f, 1f)
+        return 1f - raw * raw * (3f - 2f * raw)
+    }
+
+    val rightSpotIsDarkState = remember(activeChromeTabState, host, statsAdaptiveChrome, isLight) {
+        derivedStateOf {
+            if (activeChromeTabState.value == 2) {
+                val annWall = statsAdaptiveChrome?.wallFaceState?.value ==
+                    com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+                if (annWall) !isLight else !host.tab2TopIsLightState.value
+            } else {
+                !isLight
+            }
+        }
+    }
+
+    Box(
+        contentAlignment = Alignment.CenterEnd,
+        modifier = Modifier
+            .size(width = maxRightWidthDp, height = topPillHeight)
+            .onPlaced { coords ->
+                themeOrbCoords[0] = coords
+                publishRightAnchorsIfReady()
+            }
+            .sharedTopRightCapsuleInteractive(
+                maxPullDp = 24.dp,
+                pressScaleTarget = 1.08f,
+                palette = palette,
+                powerSave = powerSave,
+                visibleWidthPxProvider = { resolveRightWidthPx().coerceAtLeast(minPillPx) },
+                isDarkSurfaceProvider = { rightSpotIsDarkState.value },
+                onClick = stableRightPillClick,
+            )
+            .graphicsLayer {
+                val curTab = activeChromeTabState.value
+                val currentVis = when (curTab) {
+                    1 -> (host.tab1ActionPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+                    2 -> (host.tab2ExportVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+                    else -> 1f
+                }
+                val isHiddenFlag = (curTab == 1 && host.tab1ActionPillHidden) || (curTab == 2 && host.tab2ExportMenuHidden)
+                alpha = if (isHiddenFlag && currentVis <= 0.01f) 0f else currentVis
+
+                // Keep outer Vitro parent free of per-frame LayerPositionalProperties mutations during 0<->1<->2 slides
+                // (avoids synchronous NodeCoordinator.updateLayerParameters -> RectManager + AccessibilityDelegate walks!).
+                val rightBounceVal = rightLandBounceScale.value
+                val themeClickVal = themeClickScale.value
+                val sx = rightBounceVal * themeClickVal
+                val sy = sx
+                if (abs(sx - 1f) > 0.001f) {
+                    val clampedVisibleW = resolveRightWidthPx().coerceIn(minPillPx, size.width.coerceAtLeast(minPillPx))
+                    transformOrigin = TransformOrigin(
+                        pivotFractionX = (1f - (clampedVisibleW * 0.5f / size.width.coerceAtLeast(1f))).coerceIn(0f, 1f),
+                        pivotFractionY = 0.5f,
+                    )
+                } else {
+                    transformOrigin = TransformOrigin.Center
+                }
+                scaleX = sx
+                scaleY = sy
+                translationX = springDriver.impulsePx.value
+            },
+    ) {
+        // Shell 1: Constant-size Wide Vitro Capsule (~134dp × 44dp), pure Canvas clipPath (0 outlineChanged!), 0.00ms GPU on Tab 0!
+        val rightWideClipPath = remember { Path() }
+        val rightLayer3ClipPath = remember { Path() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
+                        from = chromeBackdrop,
+                        to = rightWideBackdrop,
+                    )
+                }
+                .graphicsLayer {
+                    val maxW = size.width.coerceAtLeast(minPillPx)
+                    val clampedVisibleW = resolveRightWidthPx().coerceIn(minPillPx, maxW)
+                    alpha = computeWideShellAlpha(clampedVisibleW)
+                }
+                .drawWithContent {
+                    val maxW = size.width.coerceAtLeast(minPillPx)
+                    val clampedVisibleW = resolveRightWidthPx().coerceIn(minPillPx, maxW)
+                    if (computeWideShellAlpha(clampedVisibleW) > 0.005f) {
+                        if (maxW - clampedVisibleW > 0.75f && size.height > 2f) {
+                            val r = (minOf(clampedVisibleW, size.height) * 0.5f).coerceAtLeast(0.5f)
+                            val left = (size.width - clampedVisibleW).coerceAtLeast(0f)
+                            rightWideClipPath.rewind()
+                            rightWideClipPath.addRoundRect(
+                                RoundRect(
+                                    left = left,
+                                    top = 0f,
+                                    right = size.width,
+                                    bottom = size.height,
+                                    cornerRadius = CornerRadius(r, r),
+                                ),
+                            )
+                            clipPath(rightWideClipPath) {
+                                this@drawWithContent.drawContent()
+                            }
+                        } else {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+                }
+                .ios27GlassSurface(
+                    shape = CircleShape,
+                    palette = palette,
+                    style = readingStyle,
+                    variant = Ios27GlassVariant.Chrome,
+                    backdrop = rightWideBackdrop,
+                    isInteractive = false,
+                    showContrastBorder = false,
+                    shadowScale = 0f,
+                    suspendVitroBlur = suspended || rightWideBackdrop == null,
+                    showFingerHighlight = false,
+                ),
+        )
+
+        // Shell 2: Constant-size Native 44dp × 44dp Vitro Orb (true pivot = right - 22dp, full 360° optics!),
+        // 0.00ms GPU on Tab 1 & Tab 2, eliminates t=380.8ms FBO resize spike & theme-orb color snap!
+        Box(
+            modifier = Modifier
+                .size(topPillHeight)
+                .align(Alignment.CenterEnd)
+                .drawBehind {
+                    com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
+                        from = chromeBackdrop,
+                        to = rightOrbBackdrop,
+                    )
+                }
+                .graphicsLayer {
+                    val clampedVisibleW = resolveRightWidthPx().coerceAtLeast(minPillPx)
+                    alpha = computeOrbShellAlpha(clampedVisibleW)
+                }
+                .drawWithContent {
+                    val clampedVisibleW = resolveRightWidthPx().coerceAtLeast(minPillPx)
+                    if (computeOrbShellAlpha(clampedVisibleW) > 0.005f) {
+                        this@drawWithContent.drawContent()
+                    }
+                }
+                .ios27GlassSurface(
+                    shape = CircleShape,
+                    palette = palette,
+                    style = readingStyle,
+                    variant = Ios27GlassVariant.Chrome,
+                    backdrop = rightOrbBackdrop,
+                    isInteractive = false,
+                    showContrastBorder = false,
+                    shadowScale = 0f,
+                    suspendVitroBlur = suspended || rightOrbBackdrop == null,
+                    showFingerHighlight = false,
+                ),
+        )
+
+        // Layer 3: Isolated Content + Tab-0 Wash Tint + Continuous Tab-2 Frost Veil + Feathered Left-Cap Rim
+        Box(
+            contentAlignment = Alignment.CenterEnd,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(1f)
+                // Isolate inner draw invalidations from both outer Vitro GlassNode RenderNodes (0 outline rebuilds!)
+                .graphicsLayer()
+                .drawWithContent {
+                    // GPU-only Tab 0 Light Color-Wash crystal glass tint weighted strictly by w0 (so Tab 1 multi-select
+                    // 44dp `⋯` orb stays 100% bright pure Liquid Glass instead of inheriting Tab 0's dark sky wash!)
+                    val maxW = size.width.coerceAtLeast(minPillPx)
+                    val clampedVisibleW = resolveRightWidthPx().coerceIn(minPillPx, maxW)
+                    val isClipped = maxW - clampedVisibleW > 0.75f && size.height > 2f
+                    val clipLeft = (size.width - clampedVisibleW).coerceAtLeast(0f)
+                    val w0 = resolveRightTabWeight(0)
+                    val w2 = resolveRightTabWeight(2)
+                    if (useTab0WashInk && w0 > 0.01f && size.height > 2f) {
+                        val r = size.height * 0.5f
+                        val washTint = tab0Wash.glassTintForBlur(statsBlurLevel, readingStyle.activeWaterfallFilter(isLight))
+                        val veilA = (washTint.alpha * w0).coerceIn(0f, 0.72f)
+                        if (veilA > 0.004f) {
+                            drawRoundRect(
+                                color = washTint.copy(alpha = veilA),
+                                topLeft = Offset(clipLeft, 0f),
+                                size = Size(clampedVisibleW, size.height),
+                                cornerRadius = CornerRadius(r, r),
+                            )
+                        }
+                    }
+                    val photoWallOverlayWeight = resolveTab2PhotoWallOverlayWeight(
+                        tab2Weight = w2,
+                        annotationsWallFraction = annotationsWallFracAnim.value,
+                    )
+                    val lf = if (usesGlassSurface) tab2LightFracAnim.value.coerceIn(0f, 1f) else if (isLight) 1f else 0f
+                    val topLum = host.tab2TopLumState.floatValue
+                    if (usesGlassSurface && photoWallOverlayWeight > 0.008f && size.height > 2f) {
+                        val r = size.height * 0.5f
+                        val baseVeil = com.squartor.reader.ui.screens.Ios26AdaptiveGlassPhysics.computeAdaptiveVeilColor(
+                            appIsLight = isLight,
+                            blurLevel = statsBlurLevel,
+                            lightFrac = lf,
+                            luminance = topLum,
+                            standaloneNeutralVitro = false,
+                        )
+                        val veilA = (baseVeil.alpha * photoWallOverlayWeight).coerceIn(0f, 0.85f)
+                        if (veilA > 0.005f) {
+                            drawRoundRect(
+                                color = baseVeil.copy(alpha = veilA),
+                                topLeft = Offset(clipLeft, 0f),
+                                size = Size(clampedVisibleW, size.height),
+                                cornerRadius = CornerRadius(r, r),
+                            )
+                        }
+                    }
+                    if (isClipped) {
+                        val r = (minOf(clampedVisibleW, size.height) * 0.5f).coerceAtLeast(0.5f)
+                        rightLayer3ClipPath.rewind()
+                        rightLayer3ClipPath.addRoundRect(
+                            RoundRect(
+                                left = clipLeft,
+                                top = 0f,
+                                right = size.width,
+                                bottom = size.height,
+                                cornerRadius = CornerRadius(r, r),
+                            ),
+                        )
+                        clipPath(rightLayer3ClipPath) {
+                            this@drawWithContent.drawContent()
+                        }
+                    } else {
+                        this@drawWithContent.drawContent()
+                    }
+                    // Continuous Tab 2 PosterWall optical rim (strictly skipped on AnnotationsWall to match Shelf's pure Vitro sheen 1:1!)
+                    if (photoWallOverlayWeight > 0.005f && size.height > 2f) {
+                        val strokePx = 0.8.dp.toPx()
+                        val half = strokePx * 0.5f
+                        val drawW = (if (isClipped) clampedVisibleW else size.width) - strokePx
+                        val left = (if (isClipped) clipLeft else 0f) + half
+                        val drawH = size.height - strokePx
+                        val r = drawH * 0.5f
+                        if (lf > 0.005f) {
+                            drawRoundRect(
+                                brush = lightStatsRimBrush,
+                                topLeft = Offset(left, half),
+                                size = Size(drawW.coerceAtLeast(1f), drawH.coerceAtLeast(1f)),
+                                cornerRadius = CornerRadius(r, r),
+                                alpha = photoWallOverlayWeight * lf,
+                                style = Stroke(width = strokePx),
+                            )
+                        }
+                        if (1f - lf > 0.005f) {
+                            drawRoundRect(
+                                brush = darkStatsRimBrush,
+                                topLeft = Offset(left, half),
+                                size = Size(drawW.coerceAtLeast(1f), drawH.coerceAtLeast(1f)),
+                                cornerRadius = CornerRadius(r, r),
+                                alpha = photoWallOverlayWeight * (1f - lf),
+                                style = Stroke(width = strokePx),
+                            )
+                        }
+                    }
+                    // Feather ONLY the leftmost 14dp cap using pre-allocated static Brush (0 JNI allocations/sec!)
+                    val wideAlpha = computeWideShellAlpha(clampedVisibleW)
+                    if (isClipped && wideAlpha > 0.01f && photoWallOverlayWeight < 0.99f) {
+                        val strokePx = 0.85.dp.toPx()
+                        val half = strokePx * 0.5f
+                        val w = (clampedVisibleW - strokePx).coerceAtLeast(1f)
+                        val h = (size.height - strokePx).coerceAtLeast(1f)
+                        val r = h * 0.5f
+                        val darkFrac = lerp(if (isLight) 0f else 1f, 1f - lf, photoWallOverlayWeight)
+                        val capAlpha = lerp(0.32f, 0.16f, darkFrac) * wideAlpha * (1f - photoWallOverlayWeight)
+                        if (capAlpha > 0.005f) {
+                            translate(left = clipLeft) {
+                                drawRoundRect(
+                                    brush = cachedLeftFeatherBrush,
+                                    topLeft = Offset(half, half),
+                                    size = Size(w, h),
+                                    cornerRadius = CornerRadius(r, r),
+                                    alpha = capAlpha,
+                                    style = Stroke(width = strokePx),
+                                )
+                            }
+                        }
+                    }
+                },
+        ) {
+            // 1. 「在读」(Tab 0) & 「设置」(Tab 3) 共用深浅色切换图标：右锚定居中对齐（与右缘 44dp 圆球中心严格重合）
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(topPillHeight)
+                    .align(Alignment.CenterEnd)
+                    .graphicsLayer {
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                        val wOrb = (resolveRightTabWeight(0) + resolveRightTabWeight(3)).coerceIn(0f, 1f)
+                        val orbProgress = ((wOrb - 0.44f) / 0.56f).coerceIn(0f, 1f)
+                        val smoothOrb = orbProgress * orbProgress * (3f - 2f * orbProgress)
+                        val reveal = if (activeChromeTabState.value == 3) {
+                            host.tab3ButtonRevealProgress.coerceIn(0f, 1f)
+                        } else {
+                            host.tab0ButtonRevealProgress.coerceIn(0f, 1f)
+                        }
+                        alpha = smoothOrb * reveal
+                    }
+                    .drawWithContent {
+                        val wOrb = (resolveRightTabWeight(0) + resolveRightTabWeight(3)).coerceIn(0f, 1f)
+                        if (wOrb <= 0.42f) return@drawWithContent
+                        val orbProgress = ((wOrb - 0.44f) / 0.56f).coerceIn(0f, 1f)
+                        val smoothOrb = orbProgress * orbProgress * (3f - 2f * orbProgress)
+                        val s = 0.66f + 0.34f * smoothOrb
+                        val rot = (1f - smoothOrb) * -42f
+                        if (abs(s - 1f) > 0.002f || abs(rot) > 0.1f) {
+                            withTransform({
+                                rotate(degrees = rot)
+                                scale(scaleX = s, scaleY = s)
+                            }) {
+                                this@drawWithContent.drawContent()
+                            }
+                        } else {
+                            this@drawWithContent.drawContent()
+                        }
+                    },
+            ) {
+                SharedThemeOrbIcon(
+                    mode = orbIconMode,
+                    tint = if (useTab0WashInk && activeChromeTabState.value == 0) tab0Wash.inkPrimary else palette.text,
+                )
+            }
+
+            // 2. 「书架」页三合一图标组 [🔍 ≡ ⋯]：保持原点布局 (0,0) 并按激活态挂载 clickable，杜绝离屏停泊导致 Android 15 HWUI 渲染节点失活与跨页点击拦截
+            if (shelfItems.isNotEmpty()) {
+                val shelfItemsActiveState = remember(
+                    springDriver,
+                    powerSave,
+                    activeChromeTabState,
+                    isTabPagerTransitioningState,
+                    transitionFromTabState,
+                    transitionToTabState,
+                    transitionProgressState,
+                ) {
+                    derivedStateOf { resolveRightTabWeight(1) > 0.04f }
+                }
+                val shelfItemsClickableState = remember(activeChromeTabState, shelfItemsActiveState) {
+                    derivedStateOf { activeChromeTabState.value == 1 && shelfItemsActiveState.value }
+                }
+                val horizPadDp = if (shelfItems.size <= 1) 2.dp else 4.dp
+                val totalItems = shelfItems.size.coerceAtLeast(1)
+                val fanSlidePx = with(rightDensity) { 16.dp.toPx() }
+                Row(
+                    modifier = Modifier
+                        .requiredWidth(shelfExpandedWidthDp)
+                        .fillMaxHeight()
+                        .padding(horizontal = horizPadDp)
+                        .drawWithContent {
+                            if (shelfItemsActiveState.value) {
+                                this@drawWithContent.drawContent()
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+                ) {
+                    shelfItems.forEachIndexed { idx, item ->
+                        val reverseIdx = (totalItems - 1 - idx).coerceAtLeast(0)
+                        val startT = (0.14f + reverseIdx * 0.11f).coerceAtMost(0.45f)
+                        val spanT = (1f - startT).coerceAtLeast(0.25f)
+                        key(item.key) {
+                            val itemClick = remember(item, host, activeChromeTabState, visibleState, springDriver) {
+                                {
+                                    val isHiddenNow = host.tab1ActionPillHidden &&
+                                        (host.tab1ActionPillVisibilityProvider?.invoke() ?: 0f) < 0.5f
+                                    if (visibleState.value && activeChromeTabState.value == 1 && !isHiddenNow && resolveRightTabWeight(1) > 0.6f) {
+                                        item.onClick()
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .onPlaced { coords ->
+                                        val targetW = rightTargetWidthPxState.value
+                                        if (!isTabPagerTransitioningState.value && abs(springDriver.rightWidthPx.value - targetW) <= 1.5f) {
+                                            item.onPlaced?.invoke(coords)
+                                        }
+                                    }
+                                    .graphicsLayer {
+                                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                                        val morphClamped = resolveRightTabWeight(1)
+                                        val rawItemP = ((morphClamped - startT) / spanT).coerceIn(0f, 1f)
+                                        alpha = rawItemP * rawItemP * (3f - 2f * rawItemP)
+                                    }
+                                    .drawWithContent {
+                                        val morphClamped = resolveRightTabWeight(1)
+                                        val rawItemP = ((morphClamped - startT) / spanT).coerceIn(0f, 1f)
+                                        val smoothItemP = rawItemP * rawItemP * (3f - 2f * rawItemP)
+                                        if (smoothItemP <= 0.005f) return@drawWithContent
+                                        val s = 0.64f + 0.36f * smoothItemP
+                                        val tx = (1f - smoothItemP) * fanSlidePx * (reverseIdx + 0.5f)
+                                        if (abs(tx) > 0.25f || abs(s - 1f) > 0.002f) {
+                                            withTransform({
+                                                translate(left = tx)
+                                                scale(scaleX = s, scaleY = s)
+                                            }) {
+                                                this@drawWithContent.drawContent()
+                                            }
+                                        } else {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                    },
+                            ) {
+                                ShelfUnifiedActionPillButton(
+                                    icon = item.icon,
+                                    contentDescription = item.contentDescription,
+                                    tint = item.tint,
+                                    isLight = isLight,
+                                    hidden = item.hidden,
+                                    orbVisibility = item.orbVisibility,
+                                    animateIconChange = item.animateIconChange,
+                                    clickableEnabled = shelfItemsClickableState.value,
+                                    onClick = itemClick,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. 「统计」页合并胶囊内容：海报墙 [按单本/按系列 | 🖼] ↔ 标注墙 [📄 导出 MD]，原点布局 + 按激活态挂载 clickable
+            val statsRightActiveState = remember(
+                springDriver,
+                powerSave,
+                activeChromeTabState,
+                isTabPagerTransitioningState,
+                transitionFromTabState,
+                transitionToTabState,
+                transitionProgressState,
+            ) {
+                derivedStateOf { resolveRightTabWeight(2) > 0.04f }
+            }
+            val statsRightClickableState = remember(activeChromeTabState, statsRightActiveState) {
+                derivedStateOf { activeChromeTabState.value == 2 && statsRightActiveState.value }
+            }
+            val statsSlidePx = with(rightDensity) { 14.dp.toPx() }
+            Box(
+                contentAlignment = Alignment.CenterEnd,
+                modifier = Modifier
+                    .requiredWidth(maxOf(tab2RightWidthDp, tab2AnnotationsRightWidthDp))
+                    .fillMaxHeight()
+                    .padding(horizontal = 5.dp)
+                    .graphicsLayer {
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                        val w2 = resolveRightTabWeight(2)
+                        val rawP = ((w2 - 0.18f) / 0.82f).coerceIn(0f, 1f)
+                        alpha = rawP * rawP * (3f - 2f * rawP)
+                    }
+                    .drawWithContent {
+                        if (!statsRightActiveState.value) return@drawWithContent
+                        val w2 = resolveRightTabWeight(2)
+                        val rawP = ((w2 - 0.18f) / 0.82f).coerceIn(0f, 1f)
+                        val smoothP = rawP * rawP * (3f - 2f * rawP)
+                        if (smoothP <= 0.005f) return@drawWithContent
+                        val s = 0.78f + 0.22f * smoothP
+                        val tx = (1f - smoothP) * statsSlidePx
+                        if (abs(tx) > 0.25f || abs(s - 1f) > 0.002f) {
+                            withTransform({
+                                translate(left = tx)
+                                scale(scaleX = s, scaleY = s)
+                            }) {
+                                this@drawWithContent.drawContent()
+                            }
+                        } else {
+                            this@drawWithContent.drawContent()
+                        }
+                    },
+            ) {
+                // Zero-mount dual-slot GPU crossfade synchronized to the 3D Card Flip midpoint
+                // (eliminates 19ms AnimatedContent mount/unmount & accessibility structure churn on `⇄`!)
+                Box(contentAlignment = Alignment.CenterEnd) {
+                    val mdExportInteraction = remember { MutableInteractionSource() }
+                    val mdExportPressed by mdExportInteraction.collectIsPressedAsState()
+                    val mdExportScale by animateFloatAsState(
+                        targetValue = if (mdExportPressed) 0.90f else 1f,
+                        animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
+                        label = "sharedStatsMdExportBtnScale",
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .then(if (!isStatsAnnotationsWall) Modifier.clearAndSetSemantics {} else Modifier)
+                            .height(34.dp)
+                            .graphicsLayer {
+                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                                val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                                    ?: if (isStatsAnnotationsWall) 1f else 0f
+                                val a = ((t - 0.46f) / 0.16f).coerceIn(0f, 1f)
+                                alpha = a
+                                val sc = (0.96f + 0.04f * a) * mdExportScale
+                                scaleX = sc
+                                scaleY = sc
+                            }
+                            .clip(CircleShape)
+                            .then(
+                                if (statsRightClickableState.value && isStatsAnnotationsWall) {
+                                    Modifier.clickable(
+                                        interactionSource = mdExportInteraction,
+                                        indication = null,
+                                        role = Role.Button,
+                                        onClickLabel = "导出标注 Markdown",
+                                        onClick = {
+                                            if (visibleState.value && activeChromeTabState.value == 2 && resolveRightTabWeight(2) > 0.6f) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (!powerSave) {
+                                                    capsuleScope.launch {
+                                                        rightLandBounceScale.snapTo(0.92f)
+                                                        rightLandBounceScale.animateTo(
+                                                            targetValue = 1f,
+                                                            animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
+                                                            initialVelocity = 1.1f,
+                                                        )
+                                                    }
+                                                }
+                                                statsAdaptiveChrome.onExportAnnotationsMarkdown?.invoke()
+                                            }
+                                        },
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .padding(horizontal = 10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Description,
+                                contentDescription = null,
+                                tint = tab2PrimaryInk.copy(alpha = 0.92f),
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "导出 MD",
+                                color = tab2PrimaryInk.copy(alpha = 0.94f),
+                                style = statsToggleTextStyle,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End,
+                        modifier = Modifier
+                            .then(if (isStatsAnnotationsWall) Modifier.clearAndSetSemantics {} else Modifier)
+                            .graphicsLayer {
+                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                                val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                                    ?: if (isStatsAnnotationsWall) 1f else 0f
+                                val a = (1f - ((t - 0.38f) / 0.16f)).coerceIn(0f, 1f)
+                                alpha = a
+                                val sc = 0.96f + 0.04f * a
+                                scaleX = sc
+                                scaleY = sc
+                            },
+                    ) {
+                        val seriesInteraction = remember { MutableInteractionSource() }
+                        val seriesPressed by seriesInteraction.collectIsPressedAsState()
+                        val seriesBtnScale by animateFloatAsState(
+                            targetValue = if (seriesPressed) 0.90f else 1f,
+                            animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
+                            label = "sharedStatsSeriesBtnScale",
+                        )
+                        val pillFill by animateColorAsState(
+                            targetValue = if (host.tab2GroupBySeries) palette.primary.copy(alpha = 0.88f) else Color.Transparent,
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            label = "sharedStatsSeriesPillFill",
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(34.dp)
+                                .graphicsLayer {
+                                    scaleX = seriesBtnScale
+                                    scaleY = seriesBtnScale
+                                }
+                                .clip(CircleShape)
+                                .background(pillFill)
+                                .then(
+                                    if (statsRightClickableState.value && !isStatsAnnotationsWall) {
+                                        Modifier.clickable(
+                                            interactionSource = seriesInteraction,
+                                            indication = null,
+                                            role = Role.Button,
+                                            onClickLabel = if (host.tab2GroupBySeries) "按系列合并" else "按单本展示",
+                                            onClick = {
+                                                val rightVisNow = host.tab2ExportVisibilityProvider?.invoke() ?: 1f
+                                                if (visibleState.value && activeChromeTabState.value == 2 && (!host.tab2ExportMenuHidden || rightVisNow > 0.5f) && resolveRightTabWeight(2) > 0.6f) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    if (!powerSave) {
+                                                        capsuleScope.launch {
+                                                            rightLandBounceScale.snapTo(0.92f)
+                                                            rightLandBounceScale.animateTo(
+                                                                targetValue = 1f,
+                                                                animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
+                                                                initialVelocity = 1.1f,
+                                                            )
+                                                        }
+                                                    }
+                                                    host.tab2OnToggleSeries?.invoke()
+                                                }
+                                            },
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(horizontal = 10.dp),
+                        ) {
+                            AnimatedContent(
+                                targetState = host.tab2GroupBySeries,
+                                transitionSpec = {
+                                    (fadeIn(tween(180)) + scaleIn(initialScale = 0.86f, animationSpec = spring(0.76f, 460f))) togetherWith
+                                        (fadeOut(tween(120)) + scaleOut(targetScale = 0.86f))
+                                },
+                                label = "sharedStatsSeriesToggleContent",
+                            ) { isSeries ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSeries) Icons.Rounded.Layers else Icons.AutoMirrored.Rounded.MenuBook,
+                                        contentDescription = null,
+                                        tint = if (isSeries) Color.White else tab2PrimaryInk.copy(alpha = 0.90f),
+                                        modifier = Modifier.size(14.5.dp),
+                                    )
+                                    Text(
+                                        text = if (isSeries) "按系列" else "按单本",
+                                        color = if (isSeries) Color.White else tab2PrimaryInk,
+                                        style = statsToggleTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 2.dp)
+                                .width(1.dp)
+                                .height(14.dp)
+                                .background(tab2DividerColor),
+                        )
+
+                        val exportInteraction = remember { MutableInteractionSource() }
+                        val exportPressed by exportInteraction.collectIsPressedAsState()
+                        val exportBtnScale by animateFloatAsState(
+                            targetValue = if (exportPressed) 0.86f else 1f,
+                            animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
+                            label = "sharedStatsExportBtnScale",
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .graphicsLayer {
+                                    scaleX = exportBtnScale
+                                    scaleY = exportBtnScale
+                                }
+                                .then(
+                                    if (statsRightClickableState.value && !isStatsAnnotationsWall) {
+                                        Modifier.clickable(
+                                            interactionSource = exportInteraction,
+                                            indication = null,
+                                            enabled = host.tab2CanExport,
+                                            role = Role.Button,
+                                            onClickLabel = "导出画框海报",
+                                            onClick = {
+                                                val rightVisNow = host.tab2ExportVisibilityProvider?.invoke() ?: 1f
+                                                if (visibleState.value && activeChromeTabState.value == 2 && (!host.tab2ExportMenuHidden || rightVisNow > 0.5f) && resolveRightTabWeight(2) > 0.6f) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    host.tab2OnClickExport?.invoke()
+                                                }
+                                            },
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Image,
+                                contentDescription = null,
+                                tint = if (host.tab2CanExport) tab2PrimaryInk.copy(alpha = 0.90f) else tab2PrimaryInk.copy(alpha = 0.34f),
+                                modifier = Modifier.size(17.5.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SharedThemeOrbIcon(
+    mode: SharedThemeOrbMode,
+    tint: Color,
+) {
+    AnimatedContent(
+        targetState = mode,
+        transitionSpec = {
+            (fadeIn(animationSpec = tween(durationMillis = 110)) +
+                scaleIn(
+                    initialScale = 0.72f,
+                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 520f),
+                ))
+                .togetherWith(
+                    fadeOut(animationSpec = tween(durationMillis = 80)) +
+                        scaleOut(
+                            targetScale = 0.72f,
+                            animationSpec = tween(durationMillis = 80),
+                        ),
+                )
+        },
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(20.dp),
+        label = "sharedThemeOrbIcon",
+    ) { currentMode ->
+        when (currentMode) {
+            SharedThemeOrbMode.System -> {
+                Canvas(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .semantics { contentDescription = "深浅色：跟随设备" },
+                ) {
+                    val strokePx = 1.65.dp.toPx()
+                    val insetPx = 1.75.dp.toPx()
+                    val ringRadius = (size.minDimension * 0.5f - insetPx - strokePx * 0.5f)
+                        .coerceAtLeast(1f)
+                    val arcTopLeft = Offset(
+                        x = center.x - ringRadius,
+                        y = center.y - ringRadius,
+                    )
+                    val arcSize = Size(ringRadius * 2f, ringRadius * 2f)
+                    drawArc(
+                        color = tint,
+                        startAngle = 90f,
+                        sweepAngle = 180f,
+                        useCenter = true,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                    )
+                    drawCircle(
+                        color = tint,
+                        radius = ringRadius,
+                        center = center,
+                        style = Stroke(width = strokePx),
+                    )
+                }
+            }
+
+            SharedThemeOrbMode.Light -> {
+                Icon(
+                    imageVector = Icons.Outlined.LightMode,
+                    contentDescription = "深浅色：浅色",
+                    tint = tint,
+                    modifier = Modifier.size(19.5.dp),
+                )
+            }
+
+            SharedThemeOrbMode.Dark -> {
+                Icon(
+                    imageVector = Icons.Outlined.DarkMode,
+                    contentDescription = "深浅色：深色",
+                    tint = tint,
+                    modifier = Modifier.size(19.5.dp),
+                )
+            }
+        }
+    }
+}

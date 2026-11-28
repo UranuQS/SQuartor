@@ -26,8 +26,8 @@ android {
         applicationId = "com.squartor.reader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "2.0.0-native"
+        versionCode = 3
+        versionName = "1.0.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }

@@ -7,11 +7,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -21,15 +23,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -44,11 +49,10 @@ import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.tanh
-import android.graphics.BlurMaskFilter
-import android.graphics.Paint as AndroidPaint
 import android.os.Build
 import android.os.SystemClock
 import android.view.Choreographer
+import com.squartor.reader.PrebakedOuterShadow
 import androidx.compose.runtime.mutableLongStateOf
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
@@ -56,6 +60,7 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
@@ -89,8 +94,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -202,19 +205,6 @@ fun LiquidGlassDraggableCircleButton(
     val maxPullPx = with(density) { 46.dp.toPx() }
     val cancelThresholdPx = with(density) { 80.dp.toPx() }
     val baseSizePx = with(density) { size.toPx().coerceAtLeast(1f) }
-    val ambientBlurPx = with(density) { 10.dp.toPx() }
-    val spotBlurPx = with(density) { 4.5.dp.toPx() }
-    val cachedAmbientShadowPaint = remember(ambientBlurPx) {
-        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-            maskFilter = BlurMaskFilter(ambientBlurPx, BlurMaskFilter.Blur.NORMAL)
-        }
-    }
-    val cachedSpotShadowPaint = remember(spotBlurPx) {
-        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-            maskFilter = BlurMaskFilter(spotBlurPx, BlurMaskFilter.Blur.NORMAL)
-        }
-    }
-    val cachedOrbClipPath = remember { Path() }
     val lightOrbRimBrush = remember {
         Brush.verticalGradient(
             0.0f to Color.White.copy(alpha = 0.62f),
@@ -406,40 +396,17 @@ fun LiquidGlassDraggableCircleButton(
                     if (w <= 1f || h <= 1f) return@drawBehind
                     val r = min(w, h) * 0.5f
                     val liftT = lift.value.coerceIn(0f, 1f)
-                    cachedOrbClipPath.reset()
-                    cachedOrbClipPath.addOval(Rect(0f, 0f, w, h))
-                    clipPath(cachedOrbClipPath, clipOp = ClipOp.Difference) {
-                        drawIntoCanvas { canvas ->
-                            val ambientAlpha = if (isLight) (0.075f + 0.055f * liftT) else (0.22f + 0.14f * liftT)
-                            val ambientDy = 2.2.dp.toPx() + 3.0.dp.toPx() * liftT
-                            cachedAmbientShadowPaint.color = android.graphics.Color.argb(
-                                (ambientAlpha * 255).toInt().coerceIn(0, 255),
-                                0,
-                                0,
-                                0,
-                            )
-                            canvas.nativeCanvas.drawCircle(
-                                w * 0.5f,
-                                h * 0.5f + ambientDy,
-                                r * 0.96f,
-                                cachedAmbientShadowPaint,
-                            )
-                            val spotAlpha = if (isLight) (0.045f + 0.04f * liftT) else (0.14f + 0.10f * liftT)
-                            val spotDy = 1.0.dp.toPx() + 1.5.dp.toPx() * liftT
-                            cachedSpotShadowPaint.color = android.graphics.Color.argb(
-                                (spotAlpha * 255).toInt().coerceIn(0, 255),
-                                0,
-                                0,
-                                0,
-                            )
-                            canvas.nativeCanvas.drawCircle(
-                                w * 0.5f,
-                                h * 0.5f + spotDy,
-                                r * 0.98f,
-                                cachedSpotShadowPaint,
-                            )
-                        }
-                    }
+                    PrebakedOuterShadow.draw(
+                        scope = this,
+                        left = 0f,
+                        top = 0f,
+                        width = w,
+                        height = h,
+                        spreadPx = 12.dp.toPx() + 5.dp.toPx() * liftT,
+                        tint = Color.Black,
+                        alpha = if (isLight) (0.20f + 0.15f * liftT) else (0.56f + 0.32f * liftT),
+                        cornerRadiusPx = r,
+                    )
                 }
                 .then(if (clampedReveal > 0.01f) vitroModifier else Modifier)
                 .drawWithContent {
@@ -480,9 +447,8 @@ fun LiquidGlassDraggableCircleButton(
 
 
 /**
- * Unified app-wide top status-bar atmospheric fade scrim (Light & Dark calibrated):
- * tightly scoped to the status-bar strip (`topInset + extraFadeDp`) so it cleanly shields status
- * icons from scrolled content while fading completely to 0% before the top floating buttons begin.
+ * Unified app-wide top status-bar atmospheric fade scrim (Light & Dark calibrated).
+ * Delegates directly to [StatusBarEdgeVeil] in `ScrollChrome.kt` so all call sites share one curve.
  */
 @Composable
 fun Ios27UnifiedTopStatusScrim(
@@ -492,32 +458,12 @@ fun Ios27UnifiedTopStatusScrim(
     alpha: Float = 1f,
     extraFadeDp: Dp = 10.dp,
 ) {
-    val clampedAlpha = alpha.coerceIn(0f, 1f)
-    if (clampedAlpha <= 0.005f) return
-    val density = LocalDensity.current
-    val isLight = palette.isLight
-    val totalHeight = topInset + extraFadeDp
-    val scrimBrush = remember(palette.background, isLight, topInset, extraFadeDp, density) {
-        val totalPx = with(density) { totalHeight.toPx() }.coerceAtLeast(1f)
-        val statusEndStop = (with(density) { topInset.toPx() } / totalPx).coerceIn(0.35f, 0.85f)
-        val midStop = (statusEndStop + (1f - statusEndStop) * 0.50f).coerceIn(statusEndStop + 0.02f, 0.94f)
-        val base = palette.background
-        val topA = if (isLight) 0.96f else 0.94f
-        val statusA = if (isLight) 0.78f else 0.74f
-        val midA = if (isLight) 0.34f else 0.30f
-        Brush.verticalGradient(
-            0.00f to base.copy(alpha = topA),
-            statusEndStop to base.copy(alpha = statusA),
-            midStop to base.copy(alpha = midA),
-            1.00f to Color.Transparent,
-        )
-    }
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(totalHeight)
-            .graphicsLayer { this.alpha = clampedAlpha }
-            .background(scrimBrush),
+    StatusBarEdgeVeil(
+        topInset = topInset,
+        palette = palette,
+        modifier = modifier,
+        alpha = alpha,
+        extraFadeDp = extraFadeDp,
     )
 }
 
@@ -687,7 +633,11 @@ fun Ios27GlassToggle(
     val parentKyantBackdrop = LocalKyantBackdrop.current
     val isLight = isDarkOverride?.let { !it } ?: palette.isLight
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
-    val useKyantGlass = !powerSave && !isRobolectric && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val useKyantGlass = !powerSave &&
+        surfaceMaterial.usesDynamicDropletShaders &&
+        !isRobolectric &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val currentChecked by rememberUpdatedState(checked)
     val currentOnCheckedChange by rememberUpdatedState(onCheckedChange)
 
@@ -722,9 +672,9 @@ fun Ios27GlassToggle(
     val padX = 3.dp
     val padY = 4.dp
     val restThumbW = 30.dp
-    val activeThumbW = 38.dp
+    val activeThumbW = 48.dp
     val restThumbH = 26.dp
-    val activeThumbH = 30.dp
+    val activeThumbH = 40.dp
 
     val outerWidthPx = with(density) { outerWidth.toPx() }
     val padXPx = with(density) { padX.toPx() }
@@ -750,11 +700,7 @@ fun Ios27GlassToggle(
         palette.text.copy(alpha = if (isLight) 0.08f else 0.14f)
     }
 
-    val fallbackSurfaceColor = if (isLight) Color(0xFFF5F6FA) else Color(0xFF1F2028)
     val trackBackdrop = rememberLayerBackdrop {
-        if (parentKyantBackdrop == null) {
-            drawRect(fallbackSurfaceColor)
-        }
         drawContent()
     }
 
@@ -818,16 +764,27 @@ fun Ios27GlassToggle(
                 }
             },
     ) {
-        // Layer 0: 轨道背景（挂入 trackBackdrop 供上层液态玻璃水滴实时采样折射）
+        // 静止态滑块被 96% 纯白前景覆盖，此时零 FBO 零 AGSL 直接由 Canvas 绘制等价白丸+软阴影+高光；
+        // 手指按下/拖拽/弹性形变期间即时激活完整 Kyant0 layerBackdrop + blur/vibrancy/lens 色散水滴。
+        val isLensActive by remember {
+            androidx.compose.runtime.derivedStateOf {
+                isPressed || dragFraction != null || stretchFactorState.value > 0.008f
+            }
+        }
+        val activeKyantGlass = useKyantGlass && isLensActive
+
+        // Layer 0: 轨道背景（仅交互期挂入 trackBackdrop 供上层液态玻璃水滴实时采样折射）
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (useKyantGlass) Modifier.layerBackdrop(trackBackdrop) else Modifier)
+                .then(if (activeKyantGlass) Modifier.layerBackdrop(trackBackdrop) else Modifier)
                 .drawBehind {
-                    val trackLeft = padX.toPx()
-                    val trackTop = padY.toPx()
-                    val trackW = (size.width - trackLeft * 2f).coerceAtLeast(1f)
-                    val trackH = (size.height - trackTop * 2f).coerceAtLeast(1f)
+                    val targetTrackW = (outerWidth - padX * 2).toPx()
+                    val targetTrackH = (outerHeight - padY * 2).toPx()
+                    val trackW = targetTrackW.coerceAtMost((size.width - 2.dp.toPx()).coerceAtLeast(1f))
+                    val trackH = targetTrackH.coerceAtMost((size.height - 2.dp.toPx()).coerceAtLeast(1f))
+                    val trackLeft = ((size.width - trackW) * 0.5f).coerceAtLeast(0f)
+                    val trackTop = ((size.height - trackH) * 0.5f).coerceAtLeast(0f)
                     val trackCorner = CornerRadius(trackH * 0.5f, trackH * 0.5f)
 
                     drawRoundRect(
@@ -844,7 +801,7 @@ fun Ios27GlassToggle(
                         style = trackRimStroke,
                     )
 
-                    if (!useKyantGlass) {
+                    if (!activeKyantGlass) {
                         val stretch = stretchFactorState.value.coerceIn(0f, 1f)
                         val progress = thumbProgressState.value.coerceIn(0f, 1f)
                         val thumbW = lerpFloat(restThumbW.toPx(), activeThumbW.toPx(), stretch)
@@ -858,14 +815,14 @@ fun Ios27GlassToggle(
                         val thumbCorner = CornerRadius(thumbH * 0.5f, thumbH * 0.5f)
 
                         drawRoundRect(
-                            color = Color.Black.copy(alpha = (if (isLight) 0.12f else 0.28f) + 0.06f * stretch),
+                            color = Color.Black.copy(alpha = (if (isLight) 0.12f else 0.24f) + 0.06f * stretch),
                             topLeft = Offset(thumbLeft, thumbTop + (1.2f + 1.4f * stretch).dp.toPx()),
                             size = Size(thumbW, thumbH),
                             cornerRadius = thumbCorner,
                         )
                         drawRoundRect(
                             color = Color.White.copy(
-                                alpha = if (enabled) lerpFloat(0.95f, if (isLight) 0.34f else 0.24f, stretch) else 0.72f,
+                                alpha = if (enabled) lerpFloat(0.96f, if (isLight) 0.34f else 0.24f, stretch) else 0.72f,
                             ),
                             topLeft = Offset(thumbLeft, thumbTop),
                             size = Size(thumbW, thumbH),
@@ -887,8 +844,8 @@ fun Ios27GlassToggle(
                 },
         )
 
-        // Layer 1: Kyant0/AndroidLiquidGlass 实时双层折射水滴滑块
-        if (useKyantGlass) {
+        // Layer 1: Kyant0/AndroidLiquidGlass 实时双层折射水滴滑块（仅按下/拖拽/弹性期激活）
+        if (activeKyantGlass) {
             val thumbBackdrop = if (parentKyantBackdrop != null) {
                 rememberCombinedBackdrop(parentKyantBackdrop, trackBackdrop)
             } else {
@@ -907,17 +864,20 @@ fun Ios27GlassToggle(
                         val cx = minCx + restTravel * progress
                         IntOffset((cx - activeThumbWPx * 0.5f).roundToInt(), 0)
                     }
-                    .size(width = activeThumbW, height = activeThumbH)
+                    .requiredSize(width = activeThumbW, height = activeThumbH)
                     .drawBackdrop(
                         backdrop = thumbBackdrop,
                         shape = { capsuleShape },
                         effects = {
                             val lift = stretchFactorState.value.coerceIn(0f, 1f)
-                            val blurPx = lerpFloat(4.dp.toPx(), 0.5.dp.toPx(), lift)
-                            blur(radius = blurPx)
+                            val blurPx = lerpFloat(3.dp.toPx(), 0f, lift)
+                            if (blurPx > 0.25f) {
+                                blur(radius = blurPx)
+                            }
+                            vibrancy()
                             lens(
-                                refractionHeight = lerpFloat(2.dp.toPx(), 10.dp.toPx(), lift),
-                                refractionAmount = lerpFloat(3.dp.toPx(), 18.dp.toPx(), lift),
+                                refractionHeight = lerpFloat(2.dp.toPx(), 12.dp.toPx(), lift),
+                                refractionAmount = lerpFloat(3.dp.toPx(), 26.dp.toPx(), lift),
                                 depthEffect = true,
                                 chromaticAberration = lift > 0.06f,
                             )
@@ -930,26 +890,30 @@ fun Ios27GlassToggle(
                             val l = stretchFactorState.value.coerceIn(0f, 1f)
                             Shadow(
                                 radius = 3.dp + 3.dp * l,
-                                color = Color.Black.copy(alpha = (if (isLight) 0.14f else 0.30f) + 0.06f * l),
+                                color = Color.Black.copy(alpha = (if (isLight) 0.12f else 0.24f) + 0.04f * l),
                             )
                         },
-                        innerShadow = {
-                            val l = stretchFactorState.value.coerceIn(0f, 1f)
-                            InnerShadow(
-                                radius = 3.dp,
-                                alpha = 0.22f * l,
-                            )
-                        },
+                        innerShadow = null,
                         layerBlock = {
                             val l = stretchFactorState.value.coerceIn(0f, 1f)
                             scaleX = lerpFloat(restThumbW.value / activeThumbW.value, 1f, l)
                             scaleY = lerpFloat(restThumbH.value / activeThumbH.value, 1f, l)
                         },
+                        onDrawBackdrop = { drawBg ->
+                            val l = stretchFactorState.value.coerceIn(0f, 1f)
+                            // Match Main Navigation Dock optical edge pull: draws the track rims right into
+                            // the curved 12dp/26dp chromatic lens bezel so the track bends & refracts visibly!
+                            val sx = 1f - 0.12f * l
+                            val sy = 1f - 0.20f * l
+                            scale(scaleX = sx, scaleY = sy) {
+                                drawBg()
+                            }
+                        },
                         onDrawSurface = {
                             val l = stretchFactorState.value.coerceIn(0f, 1f)
                             val surfaceA = lerpFloat(
                                 if (enabled) 0.96f else 0.72f,
-                                if (isLight) 0.08f else 0.06f,
+                                if (isLight) 0.10f else 0.06f,
                                 l,
                             )
                             drawRect(Color.White.copy(alpha = surfaceA))
@@ -979,7 +943,13 @@ fun Ios27PrecisionSlider(
     accentColor: Color = palette.primary,
     step: Float = 0f,
     hapticOnStep: Boolean = false,
+    continuousWhileDragging: Boolean = false,
+    onDragStart: (() -> Unit)? = null,
     isDarkOverride: Boolean? = null,
+    pulseToken: Int = 0,
+    endpointBounceToken: Int = 0,
+    endpointBounceDirection: Int = 0,
+    compactTrackPadding: Boolean = false,
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -987,25 +957,80 @@ fun Ios27PrecisionSlider(
     val parentKyantBackdrop = LocalKyantBackdrop.current
     val isLight = isDarkOverride?.let { !it } ?: palette.isLight
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
-    val useKyantGlass = !powerSave && !isRobolectric && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val useKyantGlass = !powerSave &&
+        surfaceMaterial.usesDynamicDropletShaders &&
+        !isRobolectric &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val currentValue by rememberUpdatedState(value)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentContinuousWhileDragging by rememberUpdatedState(continuousWhileDragging)
     val currentRange by rememberUpdatedState(valueRange)
     val currentStep by rememberUpdatedState(step)
     val currentHapticOnStep by rememberUpdatedState(hapticOnStep)
+    val currentEndpointDir by rememberUpdatedState(endpointBounceDirection)
 
     var sliderWidthPx by remember { mutableFloatStateOf(0f) }
     var isActive by remember { mutableStateOf(false) }
+    var liveDragFraction by remember { mutableStateOf<Float?>(null) }
+    var rawDragStretch by remember { mutableFloatStateOf(0f) }
+
+    val pulseAnim = remember { Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(pulseToken) {
+        if (pulseToken > 0) {
+            pulseAnim.animateTo(0.54f, animationSpec = tween(durationMillis = 75))
+            pulseAnim.animateTo(0f, animationSpec = spring(dampingRatio = 0.66f, stiffness = 360f))
+        }
+    }
+
+    // 4.dp endpoint rubber-band squeeze against track boundary (sign = -1 min, +1 max)
+    val endpointSqueezeAnim = remember { Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(endpointBounceToken) {
+        if (endpointBounceToken > 0 && currentEndpointDir != 0) {
+            val dir = if (currentEndpointDir < 0) -1f else 1f
+            if (powerSave) {
+                endpointSqueezeAnim.snapTo(0f)
+            } else {
+                endpointSqueezeAnim.animateTo(
+                    targetValue = dir,
+                    animationSpec = tween(durationMillis = 68),
+                )
+                endpointSqueezeAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.46f, stiffness = 480f),
+                )
+            }
+        }
+    }
+    val endpointMaxShiftPx = with(density) { 4.dp.toPx() }
+
     val dragLiftState = animateFloatAsState(
         targetValue = if (isActive) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = 420f),
         label = "ios27SliderLift",
+    )
+    val dragStretchState = animateFloatAsState(
+        targetValue = if (isActive) rawDragStretch else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 440f),
+        label = "ios27SliderStretch",
     )
 
     var lastHapticMs by remember { mutableLongStateOf(0L) }
     val span = (valueRange.endInclusive - valueRange.start).takeIf { abs(it) > 1e-6f } ?: 1f
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val visualFractionState = animateFloatAsState(
+        targetValue = liveDragFraction ?: fraction,
+        animationSpec = if (liveDragFraction != null) {
+            spring(dampingRatio = 0.92f, stiffness = 1400f)
+        } else {
+            spring(dampingRatio = 0.78f, stiffness = 480f)
+        },
+        label = "ios27SliderFraction",
+    )
+    val visualFraction = visualFractionState.value.coerceIn(0f, 1f)
+    val totalDiscreteSteps = if (step > 1e-5f) (span / step).roundToInt().coerceAtLeast(1) else 0
     val inactiveTrackColor = if (isLight) {
         Color(0xFF1C1C1E).copy(alpha = 0.14f)
     } else {
@@ -1017,12 +1042,15 @@ fun Ios27PrecisionSlider(
         Color.White.copy(alpha = 0.28f)
     }
 
-    val restThumbW = 26.dp
-    val restThumbH = 15.dp
-    val activeThumbW = 40.dp
-    val activeThumbH = 24.dp
+    // Authentic iOS 27 Liquid Glass bold pill thumb (36×22dp resting -> 50×30dp refractive lens active)
+    val restThumbW = 36.dp
+    val restThumbH = 22.dp
+    val activeThumbW = 50.dp
+    val activeThumbH = 30.dp
     val activeThumbWPx = with(density) { activeThumbW.toPx() }
-    val thumbPadPx = with(density) { (activeThumbW * 0.5f + 2.dp).toPx() }
+    val thumbPadPx = with(density) {
+        (if (compactTrackPadding) restThumbW * 0.5f + 1.dp else activeThumbW * 0.5f + 2.dp).toPx()
+    }
     val thumbStrokeWidthPx = with(density) { 0.85.dp.toPx() }
     val thumbRimStroke = remember(density) { Stroke(width = thumbStrokeWidthPx) }
     val refHighlightH = with(density) { (activeThumbH - 1.4.dp).toPx().coerceAtLeast(1f) }
@@ -1036,11 +1064,7 @@ fun Ios27PrecisionSlider(
         )
     }
 
-    val fallbackSurfaceColor = if (isLight) Color(0xFFF5F6FA) else Color(0xFF1F2028)
     val trackBackdrop = rememberLayerBackdrop {
-        if (parentKyantBackdrop == null) {
-            drawRect(fallbackSurfaceColor)
-        }
         drawContent()
     }
 
@@ -1048,16 +1072,34 @@ fun Ios27PrecisionSlider(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minWidth = 140.dp)
-            .height(44.dp)
+            .height(48.dp)
             .onSizeChanged { sliderWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(valueRange, step) {
-                fun valueForX(x: Float): Float {
+                fun rawFractionForX(x: Float): Float {
                     val trackStart = thumbPadPx
                     val trackEnd = (size.width.toFloat() - thumbPadPx).coerceAtLeast(trackStart + 1f)
                     val trackLen = (trackEnd - trackStart).coerceAtLeast(1f)
+                    return ((x - trackStart) / trackLen).coerceIn(0f, 1f)
+                }
+
+                fun rawValueForFraction(f: Float): Float {
                     val r = currentRange
                     val s = (r.endInclusive - r.start).takeIf { abs(it) > 1e-6f } ?: 1f
-                    val f = ((x - trackStart) / trackLen).coerceIn(0f, 1f)
+                    return (r.start + f * s).coerceIn(r.start, r.endInclusive)
+                }
+
+                fun stepIndexForValue(v: Float): Int {
+                    val r = currentRange
+                    val s = (r.endInclusive - r.start).takeIf { abs(it) > 1e-6f } ?: 1f
+                    val st = currentStep
+                    if (st <= 1e-5f) return -1
+                    val totalSteps = (s / st).roundToInt().coerceAtLeast(1)
+                    return ((v - r.start) / st).roundToInt().coerceIn(0, totalSteps)
+                }
+
+                fun valueForFraction(f: Float): Float {
+                    val r = currentRange
+                    val s = (r.endInclusive - r.start).takeIf { abs(it) > 1e-6f } ?: 1f
                     val raw = r.start + f * s
                     val st = currentStep
                     return if (st > 1e-5f) {
@@ -1069,11 +1111,11 @@ fun Ios27PrecisionSlider(
                     }
                 }
 
-                fun emitValue(next: Float, last: Float): Float {
+                fun emitValue(next: Float, last: Float, triggerHaptic: Boolean = true): Float {
                     if (abs(next - last) > 1e-5f) {
-                        if (currentHapticOnStep) {
+                        if (triggerHaptic && currentHapticOnStep) {
                             val now = SystemClock.uptimeMillis()
-                            if (now - lastHapticMs >= 80L) {
+                            if (now - lastHapticMs >= 55L) {
                                 lastHapticMs = now
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
@@ -1088,12 +1130,15 @@ fun Ios27PrecisionSlider(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startX = down.position.x
                     val startY = down.position.y
+                    var lastPointerX = startX
                     var pointerId = down.id
                     var dragging = false
                     var aborted = false
                     var lastEmitted = currentValue
+                    var lastHapticStepIdx = stepIndexForValue(currentValue)
                     isActive = true
 
+                    var completedNormally = false
                     try {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Main)
@@ -1101,7 +1146,7 @@ fun Ios27PrecisionSlider(
                             if (change == null || !change.pressed) {
                                 aborted = change == null || change.isConsumed
                                 if (change != null && !dragging && !aborted) {
-                                    lastEmitted = emitValue(valueForX(change.position.x), lastEmitted)
+                                    lastEmitted = emitValue(valueForFraction(rawFractionForX(change.position.x)), lastEmitted)
                                 }
                                 break
                             }
@@ -1118,31 +1163,50 @@ fun Ios27PrecisionSlider(
                                     break
                                 } else if (abs(dx) > viewConfiguration.touchSlop * 0.45f && abs(dx) >= abs(dy) * 0.85f) {
                                     dragging = true
+                                    currentOnDragStart?.invoke()
                                 }
                             }
                             if (dragging) {
                                 change.consume()
-                                lastEmitted = emitValue(valueForX(change.position.x), lastEmitted)
+                                val stepDx = abs(change.position.x - lastPointerX)
+                                lastPointerX = change.position.x
+                                rawDragStretch = (stepDx / 24.dp.toPx()).coerceIn(0f, 0.065f)
+                                val rawF = rawFractionForX(change.position.x)
+                                liveDragFraction = rawF
+                                if (currentContinuousWhileDragging) {
+                                    val rawVal = rawValueForFraction(rawF)
+                                    val stepIdx = stepIndexForValue(rawVal)
+                                    val steppedCrossed = stepIdx >= 0 && stepIdx != lastHapticStepIdx
+                                    if (steppedCrossed) {
+                                        lastHapticStepIdx = stepIdx
+                                    }
+                                    lastEmitted = emitValue(rawVal, lastEmitted, triggerHaptic = steppedCrossed)
+                                } else {
+                                    lastEmitted = emitValue(valueForFraction(rawF), lastEmitted)
+                                }
                             }
                         }
+                        completedNormally = true
                     } finally {
                         isActive = false
-                    }
-
-                    if (!aborted) {
-                        currentOnFinished?.invoke()
+                        liveDragFraction = null
+                        rawDragStretch = 0f
+                        if (dragging || (completedNormally && !aborted)) {
+                            currentOnFinished?.invoke()
+                        }
                     }
                 }
             },
     ) {
-        // Layer 0: 轨道层（通过 layerBackdrop 提供给液态玻璃水滴与底层页面叠加折射）
+        // Layer 0: 轨道层（透明供 Kyant 镜头透射导轨高亮与刻度微点）
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (useKyantGlass) Modifier.layerBackdrop(trackBackdrop) else Modifier)
                 .drawBehind {
-                    val lift = dragLiftState.value
-                    val trackH = 4.dp.toPx()
+                    val rawLift = maxOf(dragLiftState.value, pulseAnim.value)
+                    val lift = rawLift.coerceIn(0f, 1f)
+                    val trackH = 5.5.dp.toPx()
                     val trackStart = thumbPadPx
                     val trackEnd = (size.width - thumbPadPx).coerceAtLeast(trackStart + 1f)
                     val trackLen = (trackEnd - trackStart).coerceAtLeast(1f)
@@ -1150,7 +1214,6 @@ fun Ios27PrecisionSlider(
                     val trackTop = centerY - trackH * 0.5f
                     val trackCorner = CornerRadius(trackH * 0.5f, trackH * 0.5f)
 
-                    // 底层半透明导轨
                     drawRoundRect(
                         color = inactiveTrackColor,
                         topLeft = Offset(trackStart, trackTop),
@@ -1158,8 +1221,26 @@ fun Ios27PrecisionSlider(
                         cornerRadius = trackCorner,
                     )
 
-                    // 已激活进度的平滑导轨（与滑块无缝衔接，供水滴光学折射）
-                    val thumbCenterX = trackStart + trackLen * fraction
+                    if (totalDiscreteSteps in 2..12) {
+                        val dotRadius = 1.35.dp.toPx()
+                        val dotColor = if (isLight) {
+                            Color(0xFF1C1C1E).copy(alpha = 0.22f)
+                        } else {
+                            Color.White.copy(alpha = 0.26f)
+                        }
+                        for (idx in 0..totalDiscreteSteps) {
+                            val tickX = trackStart + trackLen * (idx.toFloat() / totalDiscreteSteps)
+                            drawCircle(
+                                color = dotColor,
+                                radius = dotRadius,
+                                center = Offset(tickX, centerY),
+                            )
+                        }
+                    }
+
+                    val squeezeVal = endpointSqueezeAnim.value
+                    val squeezeMag = abs(squeezeVal).coerceIn(0f, 1.25f)
+                    val thumbCenterX = trackStart + trackLen * visualFraction + squeezeVal * endpointMaxShiftPx
                     val activeWidth = (thumbCenterX - trackStart).coerceAtLeast(0f)
                     if (activeWidth > 0.5f) {
                         drawRoundRect(
@@ -1170,10 +1251,11 @@ fun Ios27PrecisionSlider(
                         )
                     }
 
-                    // 低版本/省电/Robolectric 降级路径
                     if (!useKyantGlass) {
-                        val thumbW = lerpFloat(restThumbW.toPx(), activeThumbW.toPx(), lift)
-                        val thumbH = lerpFloat(restThumbH.toPx(), activeThumbH.toPx(), lift)
+                        val restScaleX = restThumbW.toPx() / activeThumbW.toPx()
+                        val restScaleY = restThumbH.toPx() / activeThumbH.toPx()
+                        val thumbW = activeThumbW.toPx() * (lerpFloat(restScaleX, 1f, rawLift) + dragStretchState.value) * (1f - 0.14f * squeezeMag)
+                        val thumbH = activeThumbH.toPx() * (lerpFloat(restScaleY, 1f, rawLift) - dragStretchState.value * 0.5f) * (1f + 0.08f * squeezeMag)
                         val thumbLeft = thumbCenterX - thumbW * 0.5f
                         val thumbTop = centerY - thumbH * 0.5f
                         val thumbCorner = CornerRadius(thumbH * 0.5f, thumbH * 0.5f)
@@ -1185,7 +1267,7 @@ fun Ios27PrecisionSlider(
                             cornerRadius = thumbCorner,
                         )
                         drawRoundRect(
-                            color = Color.White.copy(alpha = lerpFloat(0.95f, if (isLight) 0.34f else 0.24f, lift)),
+                            color = Color.White.copy(alpha = lerpFloat(0.95f, if (isLight) 0.42f else 0.28f, lift)),
                             topLeft = Offset(thumbLeft, thumbTop),
                             size = Size(thumbW, thumbH),
                             cornerRadius = thumbCorner,
@@ -1218,7 +1300,7 @@ fun Ios27PrecisionSlider(
                 },
         )
 
-        // Layer 1: Kyant0/AndroidLiquidGlass 真·实时折射液态玻璃滑块水滴
+        // Layer 1: Kyant0/AndroidLiquidGlass 真实液泡水滴（允许弹性过冲 + 微幅拖动张力 + 透亮镜面高光）
         if (useKyantGlass && sliderWidthPx > 1f) {
             val thumbBackdrop = if (parentKyantBackdrop != null) {
                 rememberCombinedBackdrop(parentKyantBackdrop, trackBackdrop)
@@ -1229,57 +1311,61 @@ fun Ios27PrecisionSlider(
             val trackStart = thumbPadPx
             val trackEnd = (sliderWidthPx - thumbPadPx).coerceAtLeast(trackStart + 1f)
             val trackLen = (trackEnd - trackStart).coerceAtLeast(1f)
-            val thumbCenterX = trackStart + trackLen * fraction
+            val thumbCenterX = trackStart + trackLen * visualFraction
 
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .offset {
-                        IntOffset((thumbCenterX - activeThumbWPx * 0.5f).roundToInt(), 0)
+                        val shiftPx = endpointSqueezeAnim.value * endpointMaxShiftPx
+                        IntOffset((thumbCenterX + shiftPx - activeThumbWPx * 0.5f).roundToInt(), 0)
                     }
                     .size(width = activeThumbW, height = activeThumbH)
                     .drawBackdrop(
                         backdrop = thumbBackdrop,
                         shape = { capsuleShape },
                         effects = {
-                            val lift = dragLiftState.value.coerceIn(0f, 1f)
-                            val blurPx = lerpFloat(3.dp.toPx(), 0.6.dp.toPx(), lift)
+                            val lift = maxOf(dragLiftState.value, pulseAnim.value).coerceIn(0f, 1f)
+                            val blurPx = lerpFloat(2.2.dp.toPx(), 0.35.dp.toPx(), lift)
                             blur(radius = blurPx)
                             lens(
-                                refractionHeight = lerpFloat(2.dp.toPx(), 11.dp.toPx(), lift),
-                                refractionAmount = lerpFloat(3.dp.toPx(), 20.dp.toPx(), lift),
+                                refractionHeight = lerpFloat(2.5.dp.toPx(), 11.5.dp.toPx(), lift),
+                                refractionAmount = lerpFloat(4.dp.toPx(), 22.dp.toPx(), lift),
                                 depthEffect = true,
-                                chromaticAberration = lift > 0.05f,
+                                chromaticAberration = lift > 0.08f,
                             )
                         },
                         highlight = {
-                            val l = dragLiftState.value.coerceIn(0f, 1f)
-                            Highlight.Default.copy(alpha = lerpFloat(0.45f, 1.0f, l))
+                            val l = maxOf(dragLiftState.value, pulseAnim.value).coerceIn(0f, 1f)
+                            Highlight.Default.copy(alpha = lerpFloat(0.62f, 1.0f, l))
                         },
                         shadow = {
-                            val l = dragLiftState.value.coerceIn(0f, 1f)
+                            val l = maxOf(dragLiftState.value, pulseAnim.value).coerceIn(0f, 1f)
                             Shadow(
-                                radius = 3.dp + 4.dp * l,
-                                color = Color.Black.copy(alpha = (if (isLight) 0.14f else 0.30f) + 0.08f * l),
+                                radius = 4.dp + 4.dp * l,
+                                color = Color.Black.copy(alpha = (if (isLight) 0.15f else 0.32f) + 0.08f * l),
                             )
                         },
                         innerShadow = {
-                            val l = dragLiftState.value.coerceIn(0f, 1f)
+                            val l = maxOf(dragLiftState.value, pulseAnim.value).coerceIn(0f, 1f)
                             InnerShadow(
-                                radius = 3.dp,
-                                alpha = 0.24f * l,
+                                radius = 3.5.dp,
+                                alpha = 0.26f * l,
                             )
                         },
                         layerBlock = {
-                            val l = dragLiftState.value.coerceIn(0f, 1f)
-                            scaleX = lerpFloat(restThumbW.value / activeThumbW.value, 1f, l)
-                            scaleY = lerpFloat(restThumbH.value / activeThumbH.value, 1f, l)
+                            // Never coerce to 0..1 so spring overshoot creates organic liquid bubble swelling
+                            val rawLift = maxOf(dragLiftState.value, pulseAnim.value)
+                            val stretch = dragStretchState.value
+                            val squeezeMag = abs(endpointSqueezeAnim.value).coerceIn(0f, 1.25f)
+                            scaleX = ((lerpFloat(restThumbW.value / activeThumbW.value, 1f, rawLift) + stretch) * (1f - 0.12f * squeezeMag)).coerceAtLeast(0.4f)
+                            scaleY = ((lerpFloat(restThumbH.value / activeThumbH.value, 1f, rawLift) - stretch * 0.5f) * (1f + 0.07f * squeezeMag)).coerceAtLeast(0.4f)
                         },
                         onDrawSurface = {
-                            val l = dragLiftState.value.coerceIn(0f, 1f)
+                            val l = maxOf(dragLiftState.value, pulseAnim.value).coerceIn(0f, 1f)
                             drawRect(
                                 Color.White.copy(
-                                    alpha = lerpFloat(0.95f, if (isLight) 0.08f else 0.06f, l),
+                                    alpha = lerpFloat(0.94f, if (isLight) 0.24f else 0.16f, l),
                                 ),
                             )
                         },
@@ -1438,16 +1524,57 @@ fun Modifier.vitroInteractiveCard(
     useLayoutOffset: Boolean = false,
     pressScaleTarget: Float? = null,
     showFingerHighlight: Boolean = true,
+    fingerHighlightIntensity: Float = 1f,
     showFloatingCapsuleChrome: Boolean = false,
     showFloatingCapsuleShadow: Boolean = true,
     disableVitroBackdrop: Boolean = false,
+    isHidden: Boolean = false,
+    suspendVitroBlur: Boolean = false,
+    disableAcrossBlur: Boolean = false,
+    darkPaperOverride: Boolean? = null,
+    tintOverride: Color = Color.Unspecified,
+    porcelainShadowAlpha: Float = 0f,
+    porcelainShadowSpreadDp: Dp = 14.dp,
+    clipVisibleWidthPxProvider: (() -> Float)? = null,
+    saturationOverride: Float = Float.NaN,
+    glassOverride: Glass? = null,
 ): Modifier {
     val resolvedStyle = style ?: LocalReadingStyle.current
     val powerSave = LocalPowerSaveMode.current
     val resolvedBackdrop = if (powerSave || disableVitroBackdrop) null else (backdrop ?: LocalVitroBackdrop.current)
+    val resolvedIsLight = darkPaperOverride?.let { !it } ?: palette.isLight
     val haptics = LocalHapticFeedback.current
     val currentOnClick by rememberUpdatedState(onClick)
     val cardInteractionSource = remember { MutableInteractionSource() }
+    val clipWidthPath = remember(clipVisibleWidthPxProvider != null) {
+        if (clipVisibleWidthPxProvider != null) Path() else null
+    }
+    val clipVisibleWidthModifier = if (clipVisibleWidthPxProvider != null && clipWidthPath != null) {
+        Modifier.drawWithContent {
+            val maxW = size.width.coerceAtLeast(1f)
+            val visW = clipVisibleWidthPxProvider().coerceIn(1f, maxW)
+            if (maxW - visW > 0.75f && size.height > 2f) {
+                val r = (minOf(visW, size.height) * 0.5f).coerceAtLeast(0.5f)
+                clipWidthPath.rewind()
+                clipWidthPath.addRoundRect(
+                    RoundRect(
+                        left = 0f,
+                        top = 0f,
+                        right = visW,
+                        bottom = size.height,
+                        cornerRadius = CornerRadius(r, r),
+                    ),
+                )
+                clipPath(clipWidthPath) {
+                    this@drawWithContent.drawContent()
+                }
+            } else {
+                this@drawWithContent.drawContent()
+            }
+        }
+    } else {
+        Modifier
+    }
 
     if (powerSave) {
         val clickModifier = if (currentOnClick != null) {
@@ -1464,11 +1591,12 @@ fun Modifier.vitroInteractiveCard(
         }
         return this
             .then(clickModifier)
+            .then(clipVisibleWidthModifier)
             .then(
                 if (showFloatingCapsuleChrome && showFloatingCapsuleShadow) {
                     Modifier.ios27FloatingCapsuleOuterShadow(
                         shape = shape,
-                        isLight = palette.isLight,
+                        isLight = resolvedIsLight,
                     )
                 } else {
                     Modifier
@@ -1480,17 +1608,19 @@ fun Modifier.vitroInteractiveCard(
                 style = resolvedStyle,
                 variant = variant,
                 backdrop = null,
+                tintOverride = tintOverride,
                 isInteractive = false,
                 state = null,
                 interactionSource = cardInteractionSource,
                 showContrastBorder = false,
+                darkPaperOverride = darkPaperOverride,
                 showFingerHighlight = false,
             )
             .then(
                 if (showFloatingCapsuleChrome) {
                     Modifier.ios27FloatingCapsuleMilkyRim(
                         shape = shape,
-                        isLight = palette.isLight,
+                        isLight = resolvedIsLight,
                     )
                 } else {
                     Modifier
@@ -1510,6 +1640,16 @@ fun Modifier.vitroInteractiveCard(
     var fingerPressed by remember { mutableStateOf(false) }
     var snapBackJob by remember { mutableStateOf<Job?>(null) }
 
+    // Guard against stuck drag offsets if the card hides/suspends mid-drag (e.g., entering Reader or tab hide).
+    LaunchedEffect(isHidden, suspendVitroBlur) {
+        if (isHidden || suspendVitroBlur) {
+            snapBackJob?.cancel()
+            fingerPressed = false
+            dragOffsetX.floatValue = 0f
+            dragOffsetY.floatValue = 0f
+        }
+    }
+
     val resolvedPressTarget = pressScaleTarget ?: run {
         if (cardSizePx.width > 0 && cardSizePx.height > 0) {
             val minDimDp = min(cardSizePx.width, cardSizePx.height) / density.density
@@ -1522,8 +1662,8 @@ fun Modifier.vitroInteractiveCard(
     val pressScaleState = animateFloatAsState(
         targetValue = if (fingerPressed) resolvedPressTarget else 1f,
         animationSpec = spring(
-            dampingRatio = 0.64f,
-            stiffness = 480f,
+            dampingRatio = 0.48f,
+            stiffness = 460f,
         ),
         label = "vitroInteractiveCardPressScale",
     )
@@ -1635,6 +1775,12 @@ fun Modifier.vitroInteractiveCard(
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Main)
+                    // Multi-touch gesture (e.g. 3-finger screenshot swipe or pinch): release immediately so
+                    // system gestures never pull and slice top-bar capsules.
+                    if (event.changes.count { it.pressed } > 1) {
+                        handOffGesture()
+                        break
+                    }
                     val change = event.changes.firstOrNull { it.id == pointerId }
                         ?: event.changes.firstOrNull()
                     if (change == null || !change.pressed) {
@@ -1766,11 +1912,41 @@ fun Modifier.vitroInteractiveCard(
         .then(semanticsModifier)
         .then(gestureModifier)
         .then(motionModifier)
+        .then(clipVisibleWidthModifier)
         .then(
-            if (showFloatingCapsuleChrome && showFloatingCapsuleShadow) {
+            if (porcelainShadowAlpha > 0.004f && !isHidden && !suspendVitroBlur) {
+                Modifier.drawWithCache {
+                    val outline = shape.createOutline(size, layoutDirection, this)
+                    val cornerPx = when (outline) {
+                        is androidx.compose.ui.graphics.Outline.Rounded -> minOf(
+                            outline.roundRect.topLeftCornerRadius.x,
+                            size.minDimension * 0.5f,
+                        )
+                        else -> size.minDimension * 0.5f
+                    }
+                    val spreadPx = porcelainShadowSpreadDp.toPx()
+                    onDrawWithContent {
+                        if (size.width > 2f && size.height > 2f && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                            com.squartor.reader.PrebakedOuterShadow.draw(
+                                scope = this,
+                                left = 0f,
+                                top = 0f,
+                                width = size.width,
+                                height = size.height,
+                                spreadPx = spreadPx,
+                                tint = Color.Black,
+                                alpha = porcelainShadowAlpha,
+                                cornerRadiusPx = cornerPx,
+                            )
+                        }
+                        drawContent()
+                    }
+                }
+            } else if (showFloatingCapsuleChrome && showFloatingCapsuleShadow && !(resolvedBackdrop != null && LocalSurfaceMaterialMode.current.usesOpticalRefraction && !powerSave)) {
                 Modifier.ios27FloatingCapsuleOuterShadow(
                     shape = shape,
-                    isLight = palette.isLight,
+                    isLight = resolvedIsLight,
+                    suspended = suspendVitroBlur,
                 )
             } else {
                 Modifier
@@ -1782,23 +1958,32 @@ fun Modifier.vitroInteractiveCard(
             style = resolvedStyle,
             variant = variant,
             backdrop = resolvedBackdrop,
+            tintOverride = tintOverride,
             // Always disable Vitro's internal MotionStretch & onPointerEvent here so
             // card drag displacement never oscillates against GlassNode local coordinates.
             isInteractive = false,
             state = null,
             interactionSource = cardInteractionSource,
             showContrastBorder = false,
+            darkPaperOverride = darkPaperOverride,
             shadowScale = if (!showFloatingCapsuleShadow) 0f else 1f,
+            isHidden = isHidden,
+            suspendVitroBlur = suspendVitroBlur,
+            disableAcrossBlur = disableAcrossBlur,
             showFingerHighlight = showFingerHighlight,
+            fingerHighlightIntensity = fingerHighlightIntensity,
             fingerPressedOverride = fingerPressed,
             externalFingerControlled = true,
             fingerPointerProvider = fingerPointerProvider,
+            glassOverride = glassOverride,
+            saturationOverride = saturationOverride,
+            visibleWidthPxProvider = clipVisibleWidthPxProvider,
         )
         .then(
-            if (showFloatingCapsuleChrome) {
+            if (showFloatingCapsuleChrome && !(resolvedBackdrop != null && LocalSurfaceMaterialMode.current.usesOpticalRefraction && !powerSave)) {
                 Modifier.ios27FloatingCapsuleMilkyRim(
                     shape = shape,
-                    isLight = palette.isLight,
+                    isLight = resolvedIsLight,
                 )
             } else {
                 Modifier

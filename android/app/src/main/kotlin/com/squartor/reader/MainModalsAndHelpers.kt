@@ -2,6 +2,7 @@ package com.squartor.reader
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -48,35 +49,54 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import com.squartor.reader.model.AmbientGlowSource
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.DockContextualAction
-import com.squartor.reader.ui.glass.FlClashNavigationDock
+import com.squartor.reader.ui.glass.LiquidNavigationDock
 import com.squartor.reader.ui.glass.GeminiCornerToneState
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalAmbientGlowColors
@@ -92,14 +112,20 @@ import com.squartor.reader.ui.glass.VitroPopoverOverlayHost
 import com.squartor.reader.ui.glass.drawGeminiCornerAmbientGlowTextures
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberAmbientFlowSeconds
+import com.squartor.reader.ui.screens.FolderImportSelectionModal
 import com.squartor.reader.ui.screens.ShelfBatchActions
+import com.squartor.reader.ui.state.FolderScanCandidate
+import com.squartor.reader.ui.state.FolderScanPreviewState
 import com.squartor.reader.ui.screens.ImportBooksScreen
+import com.squartor.reader.ui.screens.SettingsHeroTheme
 import com.squartor.reader.ui.screens.StatsDetailScreen
 import com.squartor.reader.ui.state.AppViewModel
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
 import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.max
@@ -122,6 +148,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     rootBackdrop: GlassBackdrop,
     activeDockBackdrop: GlassBackdrop?,
     popoverHostState: VitroPopoverHostState,
+    sharedTopChromeHost: SharedTopChromeHost,
     shelves: List<String>,
     displayTabBooks: List<BookEntry>,
     displayTabDailyTotals: Map<String, Int>,
@@ -137,30 +164,144 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     shelfSelectionModeState: MutableState<Boolean>,
     shelfBatchAllSelectedState: State<Boolean>,
     shelfBatchHasSelectionState: State<Boolean>,
+    shelfBatchDeleteArmedState: State<Boolean>,
     shelfBatchActionsState: State<ShelfBatchActions?>,
     shelfEnterBatchTokenState: MutableIntState,
     shelfSeriesSheetOpenState: MutableState<Boolean>,
     shelfSeriesSheetRenderedState: MutableState<Boolean>,
     settingsSubPageOpenState: MutableState<Boolean>,
     activeReaderBookIdState: State<String?>,
+    retainedReaderBookIdState: State<String?>,
     hideDockState: State<Boolean>,
     dockOffscreenSettledState: MutableState<Boolean>,
     readerFullyOpaque: Boolean,
     showAddBookMenuState: MutableState<Boolean>,
     addPopoverPresentingState: MutableState<Boolean>,
+    folderImportPresentingState: MutableState<Boolean> = remember { mutableStateOf(false) },
     addOrbVisibilityState: MutableFloatState,
     showCreateShelfFromDockState: MutableState<Boolean>,
     addDockOrbBoundsState: MutableState<Rect?>,
     dockCenterIconCenterXPxState: MutableFloatState,
+    isTabPagerTransitioningState: State<Boolean>,
+    activeTransitionFromTabState: State<Int>,
+    activeTransitionToTabState: State<Int>,
+    activeTransitionProgress: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     stableOpenBook: (BookEntry) -> Unit,
     onPickBookFiles: () -> Unit,
     onPickBookFolder: () -> Unit,
+    folderScanPreview: FolderScanPreviewState? = null,
+    onConfirmFolderImport: (List<FolderScanCandidate>) -> Unit = {},
 ) {
     val createShelfDockVisibleState = remember { MutableTransitionState(false) }
     createShelfDockVisibleState.targetState = showCreateShelfFromDockState.value
     val createShelfDockRendered = createShelfDockVisibleState.currentState || createShelfDockVisibleState.targetState
+    val folderImportOrbVisibilityState = remember { mutableFloatStateOf(1f) }
+    // 将 VitroGlassPopoverMenu 的原始回调与 Dock 实际隐藏状态解耦：
+    // VSync N 的 SideEffect 仅写入 raw 状态并向 popoverHostState 注册条目；
+    // LaunchedEffect(addMenuTargetVisible) 在 VSync N 绘制完成后、VSync N+1 重组前原子提交给 Dock，
+    // 确保 LiquidNavigationDock 卸载 Glass.Identity 与 VitroPopoverOverlayHost 挂载 `+` 图标发生在同一帧，
+    // 彻底消除点击 `+` 球第 1 帧出现 1 帧空黑圆闪烁！
+    val addPopoverRawPresentingState = remember { mutableStateOf(false) }
+    val addPopoverRawOrbVisState = remember { mutableFloatStateOf(1f) }
+    val lastStorageRefreshMsState = remember { mutableLongStateOf(0L) }
 
-        // 统计详情二级页（StatsDetailScreen 内部自行作用域化 detailBackdrop，避免顶部悬浮药丸自引用）
+    // 1. 隔离顶栏与切页过渡订阅：高频切页时仅重绘极薄顶栏槽位，严禁整块 MainSubpagesAndDockLayer / Dock 重组；
+    // 书架系列弹窗展开/收拢期间将底部静态顶栏一次性冻结为 Offscreen 纹理，省去 6 次/帧无效 Vitro 离屏切换。
+    val seriesTopChromeFreezeLayer = rememberGraphicsLayer()
+    val seriesTopChromeFreezeState = remember {
+        object {
+            var recorded = false
+            var size = IntSize.Zero
+            var light = false
+            fun release() {
+                if (recorded) {
+                    recorded = false
+                    size = IntSize.Zero
+                    seriesTopChromeFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                }
+            }
+        }
+    }
+    DisposableEffect(seriesTopChromeFreezeLayer) {
+        onDispose { seriesTopChromeFreezeState.release() }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithContent {
+                val shouldFreezeTopChrome = shelfSeriesSheetRenderedState.value &&
+                    selectedTabState.intValue == 1 &&
+                    !isTabPagerTransitioningState.value &&
+                    !showStatsDetailState.value &&
+                    !showImportPageState.value
+                if (shouldFreezeTopChrome) {
+                    val wPx = size.width.roundToInt()
+                    val hPx = size.height.roundToInt()
+                    if (wPx > 0 && hPx > 0) {
+                        val sz = IntSize(wPx, hPx)
+                        if (!seriesTopChromeFreezeState.recorded ||
+                            seriesTopChromeFreezeState.size != sz ||
+                            seriesTopChromeFreezeState.light != isLight
+                        ) {
+                            seriesTopChromeFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                            seriesTopChromeFreezeLayer.record(size = sz) {
+                                this@drawWithContent.drawContent()
+                            }
+                            seriesTopChromeFreezeState.recorded = true
+                            seriesTopChromeFreezeState.size = sz
+                            seriesTopChromeFreezeState.light = isLight
+                        }
+                        drawLayer(seriesTopChromeFreezeLayer)
+                        return@drawWithContent
+                    }
+                } else {
+                    seriesTopChromeFreezeState.release()
+                }
+                drawContent()
+            },
+    ) {
+        MainSharedTopChromeSlot(
+            sharedTopChromeHost = sharedTopChromeHost,
+            selectedTabState = selectedTabState,
+            palette = palette,
+            showStatsDetailState = showStatsDetailState,
+            showImportPageState = showImportPageState,
+            settingsSubPageOpenState = settingsSubPageOpenState,
+            readerFullyOpaque = readerFullyOpaque,
+            isTabPagerTransitioningState = isTabPagerTransitioningState,
+            activeTransitionFromTabState = activeTransitionFromTabState,
+            activeTransitionToTabState = activeTransitionToTabState,
+            activeTransitionProgress = activeTransitionProgress,
+        )
+    }
+
+    // 2. 隔离书架系列合集弹窗槽位（仅在系列弹窗打开或退场渲染期挂载，0 <-> 1 切页零挂载/卸载开销）
+    MainShelfSeriesModalSlot(
+        sharedTopChromeHost = sharedTopChromeHost,
+        shelfSeriesSheetOpenState = shelfSeriesSheetOpenState,
+        shelfSeriesSheetRenderedState = shelfSeriesSheetRenderedState,
+    )
+
+    // Tab 3 存储统计防抖刷新：避开 180ms 连点切页滑入中段触发磁盘 IO 与整页重组
+    LaunchedEffect(viewModel) {
+        snapshotFlow {
+            selectedTabState.intValue == 3 && !isTabPagerTransitioningState.value
+        }.collectLatest { settledOnSettings ->
+            if (!settledOnSettings) return@collectLatest
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastStorageRefreshMsState.longValue < 5_000L) return@collectLatest
+            delay(260L)
+            if (selectedTabState.intValue == 3 && !isTabPagerTransitioningState.value) {
+                lastStorageRefreshMsState.longValue = android.os.SystemClock.uptimeMillis()
+                viewModel.refreshStorageStats()
+            }
+        }
+    }
+
+        // 统计详情二级页（标准返回手势 + 内部作用域化 detailBackdrop）
+        BackHandler(enabled = showStatsDetailState.value) {
+            showStatsDetailState.value = false
+        }
         AnimatedVisibility(
             visible = showStatsDetailState.value,
             enter = slideInHorizontally(
@@ -172,10 +313,9 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 targetOffsetX = { it },
             ),
         ) {
-            BackHandler { showStatsDetailState.value = false }
             val detailBackdrop = rememberGlassBackdrop()
             CompositionLocalProvider(
-                LocalVitroBackdrop provides if (isPowerSave) null else detailBackdrop,
+                LocalVitroBackdrop provides if (isPowerSave || !needRootBackdrop) null else detailBackdrop,
             ) {
                 StatsDetailScreen(
                     books = displayTabBooks,
@@ -188,7 +328,10 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             }
         }
 
-        // 添加书籍二级页（全屏 iOS 27 液态玻璃导入工作台：多书选择 / 文件夹递归导入 / 快速建架）
+        // 添加书籍二级页（全屏 iOS 27 液态玻璃导入工作台，标准返回手势）
+        BackHandler(enabled = showImportPageState.value) {
+            showImportPageState.value = false
+        }
         AnimatedVisibility(
             visible = showImportPageState.value,
             enter = slideInHorizontally(
@@ -200,7 +343,6 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 targetOffsetX = { it },
             ),
         ) {
-            BackHandler { showImportPageState.value = false }
             ImportBooksScreen(
                 palette = palette,
                 totalBooks = displayTabBooks.size,
@@ -238,14 +380,39 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         DockContextualAction(
             icon = Icons.Rounded.Add,
             contentDescription = "添加书籍",
-            onClick = { showAddBookMenuState.value = !showAddBookMenuState.value },
+            onClick = {
+                // On Tab 2 (统计), LiquidDockActionOrb morphs smoothly into `⇄` and dispatches
+                // StatsAdaptiveChromeHost.toggleWallFace() directly instead of opening the Add menu.
+                if (selectedTabState.intValue != 2) {
+                    showAddBookMenuState.value = !showAddBookMenuState.value
+                }
+            },
             onAnchorBoundsChanged = { rect -> addDockOrbBoundsState.value = rect },
             hideOrb = false,
-            hideOrbProvider = { addPopoverPresentingState.value },
-            orbVisibilityProvider = { addOrbVisibilityState.floatValue },
+            hideOrbProvider = {
+                if (selectedTabState.intValue == 2) {
+                    false
+                } else {
+                    (addPopoverPresentingState.value && addOrbVisibilityState.floatValue < 0.99f) ||
+                        (folderImportPresentingState.value && folderImportOrbVisibilityState.floatValue < 0.99f)
+                }
+            },
+            orbVisibilityProvider = {
+                if (selectedTabState.intValue == 2) {
+                    1f
+                } else {
+                    // Keep underlying Dock `+` orb strictly hidden (0f) while the `+` popover glass pane
+                    // is still rendering/closing so dockCaptureLayer NEVER captures a white `+` icon into
+                    // addMenuCompositeBackdrop (whose 26dp bevel refraction would otherwise project 4 white
+                    // dots onto the top/bottom/left/right border of the closing `+` orb!).
+                    val addVis = if (addPopoverPresentingState.value && addOrbVisibilityState.floatValue < 0.99f) 0f else 1f
+                    val folderVis = if (folderImportPresentingState.value && folderImportOrbVisibilityState.floatValue < 0.99f) 0f else 1f
+                    minOf(addVis, folderVis)
+                }
+            },
         )
     }
-    val onDockTabSelected = remember(viewModel) {
+    val onDockTabSelected = remember {
         { next: Int ->
             showStatsDetailState.value = false
             showImportPageState.value = false
@@ -255,9 +422,6 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             shelfSeriesSheetRenderedState.value = false
             settingsSubPageOpenState.value = false
             selectedTabState.intValue = next
-            if (next == 3) {
-                viewModel.refreshStorageStats()
-            }
         }
     }
     val latestDockPickBookFiles by rememberUpdatedState(onPickBookFiles)
@@ -271,11 +435,13 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     VitroGlassPopoverItem(
                         label = "多选电子书文件",
                         icon = Icons.Rounded.UploadFile,
+                        closeParentOnClick = true,
                         onClick = { latestDockPickBookFiles() },
                     ),
                     VitroGlassPopoverItem(
                         label = "扫描导入文件夹",
                         icon = Icons.Rounded.CreateNewFolder,
+                        closeParentOnClick = true,
                         onClick = { latestDockPickBookFolder() },
                     ),
                 ),
@@ -293,125 +459,164 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     shelfEnterBatchTokenState.intValue++
                 },
             ),
-            VitroGlassPopoverItem(
-                label = "新建书架分组",
-                icon = Icons.Rounded.BookmarkAdd,
-                onClick = { showCreateShelfFromDockState.value = true },
-            ),
         )
     }
     val sharedChevronHost = com.squartor.reader.ui.screens.LocalSharedPagerChevronHost.current
     if (sharedChevronHost != null) {
-        val activeTab = selectedTabState.intValue
-        val activeSlot = when (activeTab) {
-            0 -> sharedChevronHost.tab0
-            1 -> sharedChevronHost.tab1
-            else -> null
-        }
-        val shouldShowChevron = activeSlot != null &&
-            activeSlot.visible &&
-            !hideDockState.value &&
-            !isShelfBatchDockActive &&
-            !showAddBookMenuState.value &&
-            !shelfSeriesSheetOpenState.value &&
-            !shelfSeriesSheetRenderedState.value
-        val chevronPresenceAlpha by androidx.compose.animation.core.animateFloatAsState(
-            targetValue = if (shouldShowChevron) 1f else 0f,
-            animationSpec = androidx.compose.animation.core.tween(durationMillis = 160),
-            label = "sharedChevronPresence",
+        SharedPagerChevronOverlay(
+            sharedChevronHost = sharedChevronHost,
+            selectedTabState = selectedTabState,
+            hideDockState = hideDockState,
+            isShelfBatchDockActive = isShelfBatchDockActive,
+            showAddBookMenuState = showAddBookMenuState,
+            shelfSeriesSheetOpenState = shelfSeriesSheetOpenState,
+            shelfSeriesSheetRenderedState = shelfSeriesSheetRenderedState,
+            dockCenterIconCenterXPxState = dockCenterIconCenterXPxState,
+            palette = palette,
+            dockBottom = dockBottom,
         )
-        val activeSlotState = rememberUpdatedState(activeSlot)
-        val chevronActiveState = remember {
-            androidx.compose.runtime.derivedStateOf {
-                val tab = selectedTabState.intValue
-                (tab == 0 || tab == 1) && !hideDockState.value && !shelfSeriesSheetOpenState.value
-            }
+    }
+
+    // 统计页底部「周 | 月 | 年 | 全部」小 Dock：严格置于 LiquidNavigationDock 正后方 Z 轴，
+    // 切入统计页时从主 Dock 背后垂直弹性升起，离页或点击单书聚焦时垂直收拢回主 Dock 背后（零水平滑移 / 零闪现）。
+    MainStatsMiniDockSlot(
+        sharedTopChromeHost = sharedTopChromeHost,
+        selectedTabState = selectedTabState,
+        hideDockState = hideDockState,
+        showStatsDetailState = showStatsDetailState,
+        showImportPageState = showImportPageState,
+        readerFullyOpaque = readerFullyOpaque,
+        style = style,
+        fallbackPalette = palette,
+        backdrop = activeDockBackdrop,
+        dockBottom = dockBottom,
+    )
+
+    // Capture the bottom Dock into a lightweight GraphicsLayer ONLY while the `+` orb popover is active,
+    // compositing `rootBackdrop + Dock` so the `+` orb menu refracts BOTH page content AND the Dock tabs underneath!
+    val addMenuTargetVisible = showAddBookMenuState.value && !hideDockState.value && !isShelfBatchDockActive
+    val addMenuBackdropActive = addMenuTargetVisible || addPopoverPresentingState.value || addPopoverRawPresentingState.value
+    val latestAddMenuBackdropActive by rememberUpdatedState(addMenuBackdropActive)
+    val dockCaptureLayer = rememberGraphicsLayer()
+    val dockOriginInRootRef = remember { arrayOf(Offset.Zero) }
+    val dockCaptureValidRef = remember { booleanArrayOf(false) }
+    val hostOriginInRootRef = remember { arrayOf(Offset.Zero) }
+    val (addMenuCompositeLayer, addMenuCompositeBackdrop) = com.squartor.reader.ui.glass.rememberCompositeVitroBackdrop(
+        enabled = activeDockBackdrop != null && !isPowerSave,
+    )
+    val rootLayerForPopover = remember(rootBackdrop, needRootBackdrop) {
+        if (needRootBackdrop) extractVitroBackdropLayer(rootBackdrop) else null
+    }
+    // Keep dockCaptureLayer & addMenuCompositeLayer Offscreen strictly while the `+` orb popover is active
+    // so L1/L2 popover Vitro panes sample ONE rasterized texture instead of nested-replaying rootBackdrop +
+    // Dock Vitro shaders 2-4x/frame at 144Hz; reset immediately to Auto when dismissed (0 idle VRAM).
+    SideEffect {
+        val useOffscreen = addMenuBackdropActive && activeDockBackdrop != null && !isPowerSave
+        val targetStrategy = if (useOffscreen) {
+            LayerCompositingStrategy.Offscreen
+        } else {
+            LayerCompositingStrategy.Auto
         }
-        val chevronVisibleState = remember {
-            androidx.compose.runtime.derivedStateOf {
-                val slot = activeSlotState.value
-                slot != null &&
-                    slot.visible &&
-                    !hideDockState.value &&
-                    !isShelfBatchDockActive &&
-                    !showAddBookMenuState.value &&
-                    !shelfSeriesSheetOpenState.value &&
-                    !shelfSeriesSheetRenderedState.value
-            }
+        if (dockCaptureLayer.compositingStrategy != targetStrategy) {
+            dockCaptureLayer.compositingStrategy = targetStrategy
         }
-        if (chevronPresenceAlpha > 0.01f && activeSlot != null) {
-            val accentColor = if (activeSlot.accentColor != Color.Unspecified) {
-                activeSlot.accentColor
-            } else {
-                palette.accentText
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(bottom = dockBottom + 62.dp + 2.dp)
-                    .graphicsLayer { alpha = chevronPresenceAlpha },
-            ) {
-                com.squartor.reader.ui.screens.PagerChevronCue(
-                    accentColor = accentColor,
-                    isAtLastPage = activeSlot.isAtLastPage,
-                    isFlipping = activeSlot.isFlipping,
-                    isActiveState = chevronActiveState,
-                    isVisibleState = chevronVisibleState,
-                    pagerTransitioningState = null,
-                    forwardContentDescription = activeSlot.forwardContentDescription,
-                    backwardContentDescription = activeSlot.backwardContentDescription,
-                    anchorCenterXPxProvider = { dockCenterIconCenterXPxState.floatValue },
-                    dragFadeProvider = { activeSlot.dragFadeProvider() },
-                    onClick = { activeSlot.onClick() },
-                )
-            }
+        if (addMenuCompositeLayer.compositingStrategy != targetStrategy) {
+            addMenuCompositeLayer.compositingStrategy = targetStrategy
+        }
+    }
+    DisposableEffect(dockCaptureLayer, addMenuCompositeLayer) {
+        onDispose {
+            dockCaptureLayer.compositingStrategy = LayerCompositingStrategy.Auto
+            addMenuCompositeLayer.compositingStrategy = LayerCompositingStrategy.Auto
         }
     }
 
-    FlClashNavigationDock(
-        selectedIndex = 0,
-        selectedIndexState = selectedTabState,
+    // 隔离底部 Dock 自适应色温订阅：避免 selectedTabState 每次切页导致 600 行 MainSubpagesAndDockLayer 根部全量重组！
+    MainBottomNavigationDockSlot(
+        selectedTabState = selectedTabState,
         palette = palette,
-        hidden = hideDockState.value,
+        isShelfBatchDockActive = isShelfBatchDockActive,
+        hideDockState = hideDockState,
         onSelected = onDockTabSelected,
         contextualAction = dockContextualAction,
-        onOffscreenSettledChanged = { dockOffscreenSettledState.value = it },
-        backdrop = activeDockBackdrop,
-        batchMode = isShelfBatchDockActive,
-        batchAllSelected = shelfBatchAllSelectedState.value,
-        batchHasSelection = shelfBatchHasSelectionState.value,
-        onBatchSelectAll = { shelfBatchActionsState.value?.onSelectAll?.invoke() },
-        onBatchMoveToShelf = { shelfBatchActionsState.value?.onMoveToShelf?.invoke() },
-        onBatchMergeSeries = { shelfBatchActionsState.value?.onMergeSeries?.invoke() },
-        onBatchDelete = { shelfBatchActionsState.value?.onDelete?.invoke() },
-        onBatchExit = { shelfBatchActionsState.value?.onExit?.invoke() },
+        dockOffscreenSettledState = dockOffscreenSettledState,
+        activeDockBackdrop = activeDockBackdrop,
+        shelfBatchAllSelectedState = shelfBatchAllSelectedState,
+        shelfBatchHasSelectionState = shelfBatchHasSelectionState,
+        shelfBatchDeleteArmedState = shelfBatchDeleteArmedState,
+        shelfBatchActionsState = shelfBatchActionsState,
         importInProgress = importInProgress,
         importProgress = importProgress,
         importJustCompleted = importJustCompleted,
-        unmountWhenOffscreen = false,
-        suspendGlassBlur = readerFullyOpaque || (hideDockState.value && dockOffscreenSettledState.value),
-        suspendBackgroundBlur = false,
-        onCenterDestinationCenterXChanged = { cx ->
-            if (abs(dockCenterIconCenterXPxState.floatValue - cx) > 0.25f) {
-                dockCenterIconCenterXPxState.floatValue = cx
-            }
-        },
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .padding(start = 20.dp, end = 20.dp, bottom = dockBottom)
-            .graphicsLayer(),
+        readerFullyOpaque = readerFullyOpaque,
+        dockCenterIconCenterXPxState = dockCenterIconCenterXPxState,
+        dockBottom = dockBottom,
+        dockCaptureLayer = dockCaptureLayer,
+        captureDockForPopoverProvider = { latestAddMenuBackdropActive && activeDockBackdrop != null && !isPowerSave },
+        dockOriginInRootRef = dockOriginInRootRef,
+        dockCaptureValidRef = dockCaptureValidRef,
     )
 
     // 根级 Vitro Popover 叠加宿主：位于 .glassBackdrop(rootBackdrop) 容器之外，杜绝自引用模糊与文字被 pane 遮盖
-    VitroPopoverOverlayHost(
-        hostState = popoverHostState,
-        fallbackBackdrop = activeDockBackdrop,
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                hostOriginInRootRef[0] = coords.positionInRoot()
+            }
+            .drawBehind {
+                if (latestAddMenuBackdropActive &&
+                    activeDockBackdrop != null &&
+                    addMenuCompositeBackdrop != null &&
+                    rootLayerForPopover != null
+                ) {
+                    val wPx = size.width.roundToInt()
+                    val hPx = size.height.roundToInt()
+                    if (wPx > 1 && hPx > 1) {
+                        val padPx = DOCK_CAPTURE_SHADOW_PAD_DP.roundToPx().toFloat()
+                        val dockDx = dockOriginInRootRef[0].x - hostOriginInRootRef[0].x - padPx
+                        val dockDy = dockOriginInRootRef[0].y - hostOriginInRootRef[0].y - padPx
+                        addMenuCompositeLayer.record(size = IntSize(wPx, hPx)) {
+                            drawLayer(rootLayerForPopover)
+                            if (dockCaptureValidRef[0]) {
+                                translate(left = dockDx, top = dockDy) {
+                                    drawLayer(dockCaptureLayer)
+                                }
+                            }
+                        }
+                        com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
+                            from = activeDockBackdrop,
+                            to = addMenuCompositeBackdrop,
+                        )
+                    }
+                }
+            },
+    ) {
+        VitroPopoverOverlayHost(
+            hostState = popoverHostState,
+            fallbackBackdrop = activeDockBackdrop,
+        )
+    }
+
+    // 书架管理类窗内 Vitro 弹窗与底部面板（仅在弹窗实际打开或退出动画期内挂载，0 <-> 1 切页零挂载/卸载开销）
+    MainShelfDialogsSlot(
+        sharedTopChromeHost = sharedTopChromeHost,
     )
 
-    // 全页面统一的「添加书籍」Vitro 弹性玻璃二级菜单（与书架右上角菜单同源，从 Dock `+` 球丝滑弹出）
+    // 全页面统一的「添加书籍」Vitro 弹性玻璃二级菜单（与书架右上角菜单同源，从 Dock `+` 球原子交接弹出，零 1 帧空圆）
+    LaunchedEffect(addMenuTargetVisible) {
+        if (addMenuTargetVisible) {
+            snapshotFlow {
+                addPopoverRawPresentingState.value && popoverHostState.entries.isNotEmpty()
+            }.first { it }
+            Snapshot.withMutableSnapshot {
+                addPopoverPresentingState.value = true
+                addOrbVisibilityState.floatValue = addPopoverRawOrbVisState.floatValue
+            }
+        }
+    }
     VitroGlassPopoverMenu(
-        visible = showAddBookMenuState.value && !hideDockState.value && !isShelfBatchDockActive,
+        visible = addMenuTargetVisible,
         onDismiss = { showAddBookMenuState.value = false },
         anchorBoundsInRoot = addDockOrbBoundsState.value,
         palette = palette,
@@ -419,10 +624,35 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         anchorIconSize = 23.dp,
         anchorCornerDp = 29.dp,
         width = 218.dp,
-        backdrop = activeDockBackdrop,
-        onPresentingChanged = { addPopoverPresentingState.value = it },
-        onOrbVisibilityChanged = { addOrbVisibilityState.floatValue = it },
+        backdrop = addMenuCompositeBackdrop ?: activeDockBackdrop,
+        onPresentingChanged = { presenting ->
+            addPopoverRawPresentingState.value = presenting
+            if (!presenting) {
+                addPopoverPresentingState.value = false
+                addOrbVisibilityState.floatValue = 1f
+            }
+        },
+        onOrbVisibilityChanged = { vis ->
+            addPopoverRawOrbVisState.floatValue = vis
+            if (addPopoverPresentingState.value) {
+                addOrbVisibilityState.floatValue = vis
+            }
+        },
         items = addMenuPopoverItems,
+    )
+
+    // 文件夹扫描导入：返回应用瞬间由 `+` 按钮形变展开的屏幕居中大号液态玻璃选书列表 (#3)
+    FolderImportSelectionModal(
+        previewState = folderScanPreview,
+        existingBooks = displayTabBooks,
+        anchorBoundsInRoot = addDockOrbBoundsState.value,
+        palette = palette,
+        style = style,
+        backdrop = activeDockBackdrop ?: if (needRootBackdrop) rootBackdrop else null,
+        onPresentingChanged = { folderImportPresentingState.value = it },
+        onOrbVisibilityChanged = { folderImportOrbVisibilityState.floatValue = it },
+        onDismiss = { viewModel.dismissFolderScanPreview() },
+        onConfirmImport = onConfirmFolderImport,
     )
 
     if (createShelfDockRendered) {
@@ -652,86 +882,457 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     }
 }
 
-private class TabTopFadeBrushCache(val bg: Color) {
-    private var lastHeight = -1f
-    var brush: Brush? = null
-        private set
+@Composable
+private fun BoxScope.MainSharedTopChromeSlot(
+    sharedTopChromeHost: SharedTopChromeHost,
+    selectedTabState: MutableIntState,
+    palette: AppPalette,
+    showStatsDetailState: State<Boolean>,
+    showImportPageState: State<Boolean>,
+    settingsSubPageOpenState: State<Boolean>,
+    readerFullyOpaque: Boolean,
+    isTabPagerTransitioningState: State<Boolean>,
+    activeTransitionFromTabState: State<Int>,
+    activeTransitionToTabState: State<Int>,
+    activeTransitionProgress: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+) {
+    val topBarTransitionProgressState = remember(activeTransitionProgress) {
+        activeTransitionProgress.asState()
+    }
+    SharedTopChromeBar(
+        host = sharedTopChromeHost,
+        selectedTabState = selectedTabState,
+        palette = palette,
+        showStatsDetailState = showStatsDetailState,
+        showImportPageState = showImportPageState,
+        settingsSubPageOpenState = settingsSubPageOpenState,
+        suspended = readerFullyOpaque,
+        isTabPagerTransitioningState = isTabPagerTransitioningState,
+        transitionFromTabState = activeTransitionFromTabState,
+        transitionToTabState = activeTransitionToTabState,
+        transitionProgressState = topBarTransitionProgressState,
+    )
+}
 
-    fun ensureForHeight(h: Float): Brush {
-        if (h == lastHeight && brush != null) return brush!!
-        lastHeight = h
-        val fadeEndY = (h * 0.56f).coerceAtLeast(1f)
-        return Brush.verticalGradient(
-            0.00f to bg,
-            0.84f to bg,
-            1.00f to bg.copy(alpha = 0f),
-            startY = 0f,
-            endY = fadeEndY,
-        ).also { brush = it }
+@Composable
+private fun BoxScope.MainStatsMiniDockSlot(
+    sharedTopChromeHost: SharedTopChromeHost,
+    selectedTabState: State<Int>,
+    hideDockState: State<Boolean>,
+    showStatsDetailState: State<Boolean>,
+    showImportPageState: State<Boolean>,
+    readerFullyOpaque: Boolean,
+    style: ReadingStyle,
+    fallbackPalette: AppPalette,
+    backdrop: GlassBackdrop?,
+    dockBottom: androidx.compose.ui.unit.Dp,
+) {
+    val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
+    val targetVisibleState = remember(
+        sharedTopChromeHost,
+        selectedTabState,
+        hideDockState,
+        showStatsDetailState,
+        showImportPageState,
+        readerFullyOpaque,
+    ) {
+        derivedStateOf {
+            selectedTabState.value == 2 &&
+                !sharedTopChromeHost.tab2CameraFocused &&
+                !hideDockState.value &&
+                !showStatsDetailState.value &&
+                !showImportPageState.value &&
+                !readerFullyOpaque
+        }
+    }
+    val riseAnim = remember {
+        androidx.compose.animation.core.Animatable(
+            if (Snapshot.withoutReadObservation { targetVisibleState.value }) 1f else 0f,
+        )
+    }
+    val riseState = remember(riseAnim) { riseAnim.asState() }
+    var wasOnStatsTab by remember { mutableStateOf(Snapshot.withoutReadObservation { selectedTabState.value == 2 }) }
+
+    val statsAdaptiveChrome = com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost.current
+    LaunchedEffect(powerSave, statsAdaptiveChrome) {
+        snapshotFlow {
+            Triple(
+                targetVisibleState.value,
+                selectedTabState.value == 2,
+                sharedTopChromeHost.tab2CameraFocused,
+            )
+        }.collectLatest { (show, onStats, _) ->
+            val enteringStatsFromOtherTab = show && !wasOnStatsTab
+            wasOnStatsTab = onStats
+            if (powerSave) {
+                riseAnim.snapTo(if (show) 1f else 0f)
+            } else if (show) {
+                if (enteringStatsFromOtherTab && riseAnim.value < 0.05f) {
+                    // Let Stats poster wall glide under the Main Dock for 65ms while Mini-Dock warms invisibly
+                    // behind Main Dock at alpha = 0, then emerge cleanly upward from behind the Main Dock!
+                    delay(65L)
+                }
+                riseAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = 480f,
+                        visibilityThreshold = 0.002f,
+                    ),
+                )
+            } else if (!onStats) {
+                // Leaving Stats tab: immediately hide if lowered in Pure-All mode, otherwise dissolve rapidly
+                // in 70ms before the next tab slides under the translucent Main Dock (zero ghost overlap!).
+                if (statsAdaptiveChrome?.pureAllShowcaseModeState?.value == true) {
+                    riseAnim.snapTo(0f)
+                } else {
+                    riseAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 70, easing = FastOutSlowInEasing),
+                    )
+                }
+            } else {
+                // Intra-tab hide (e.g. poster camera focus): tuck cleanly behind the Main Navigation Dock
+                riseAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = 540f,
+                        visibilityThreshold = 0.005f,
+                    ),
+                )
+            }
+        }
+    }
+
+    val isActiveNowState = remember {
+        derivedStateOf { targetVisibleState.value || riseAnim.value > 0.005f }
+    }
+    // Keep StatsBottomPeriodCapsule warmly mounted after first visit to Tab 2 (parked offscreen & draw-skipped
+    // when hidden -> 0.00ms GPU cost at rest, AND zero Vitro/Kyant0 FBO allocation/shader compile spikes mid-slide!)
+    var hasEverActivated by remember { mutableStateOf(Snapshot.withoutReadObservation { targetVisibleState.value }) }
+    if (!hasEverActivated && targetVisibleState.value) {
+        hasEverActivated = true
+    }
+    if (!hasEverActivated) return
+
+    // Exact 12.dp vertical gap above Main Navigation Dock (62.dp height), minus 15.dp droplet/shadow overflow padding
+    val miniDockOuterBottomPad = (dockBottom + 62.dp + 12.dp - 15.dp).coerceAtLeast(0.dp)
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = miniDockOuterBottomPad)
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                if (isActiveNowState.value) {
+                    layout(placeable.width, placeable.height) {
+                        placeable.placeRelative(0, 0)
+                    }
+                } else {
+                    layout(0, 0) {
+                        placeable.placeRelative(-10000, -10000)
+                    }
+                }
+            }
+            .drawWithContent {
+                if (com.squartor.reader.ui.screens.computeStatsMiniDockRevealAlpha(riseAnim.value, isBehindMainDockSlot = true) > 0.004f) {
+                    drawContent()
+                }
+            },
+    ) {
+        com.squartor.reader.ui.screens.StatsBottomPeriodCapsule(
+            granularity = sharedTopChromeHost.tab2Granularity,
+            visibleState = targetVisibleState,
+            botIsLight = false,
+            glassPalette = fallbackPalette,
+            style = style,
+            backdrop = backdrop,
+            onSelectGranularity = { next ->
+                sharedTopChromeHost.tab2OnSelectGranularity?.invoke(next)
+            },
+            riseProgressState = riseState,
+            riseOffsetDp = 66.dp,
+            botLuminanceState = sharedTopChromeHost.tab2BotLumState,
+            appPalette = fallbackPalette,
+            botIsLightState = sharedTopChromeHost.tab2BotIsLightState,
+        )
+    }
+}
+
+private val DOCK_CAPTURE_SHADOW_PAD_DP = 24.dp
+
+@Composable
+private fun BoxScope.MainBottomNavigationDockSlot(
+    selectedTabState: MutableIntState,
+    palette: AppPalette,
+    isShelfBatchDockActive: Boolean,
+    hideDockState: State<Boolean>,
+    onSelected: (Int) -> Unit,
+    contextualAction: DockContextualAction,
+    dockOffscreenSettledState: MutableState<Boolean>,
+    activeDockBackdrop: GlassBackdrop?,
+    shelfBatchAllSelectedState: State<Boolean>,
+    shelfBatchHasSelectionState: State<Boolean>,
+    shelfBatchDeleteArmedState: State<Boolean>,
+    shelfBatchActionsState: State<ShelfBatchActions?>,
+    importInProgress: Boolean,
+    importProgress: Float,
+    importJustCompleted: Boolean,
+    readerFullyOpaque: Boolean,
+    dockCenterIconCenterXPxState: MutableFloatState,
+    dockBottom: androidx.compose.ui.unit.Dp,
+    dockCaptureLayer: GraphicsLayer? = null,
+    captureDockForPopoverProvider: () -> Boolean = { false },
+    dockOriginInRootRef: Array<Offset>? = null,
+    dockCaptureValidRef: BooleanArray? = null,
+) {
+    val statsAdaptiveChrome = com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost.current
+    val adaptiveDockIsLightOverrideState = remember(statsAdaptiveChrome, isShelfBatchDockActive) {
+        derivedStateOf {
+            if (selectedTabState.intValue == 2 &&
+                !isShelfBatchDockActive &&
+                statsAdaptiveChrome?.wallFaceState?.value != com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            ) {
+                statsAdaptiveChrome?.dockIsLightOverrideState?.value
+            } else {
+                null
+            }
+        }
+    }
+    val adaptiveDockLuminanceState = remember(statsAdaptiveChrome, isShelfBatchDockActive) {
+        derivedStateOf {
+            if (selectedTabState.intValue == 2 &&
+                !isShelfBatchDockActive &&
+                statsAdaptiveChrome?.wallFaceState?.value != com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            ) {
+                statsAdaptiveChrome?.dockZoneLuminanceState?.floatValue ?: -1f
+            } else {
+                -1f
+            }
+        }
+    }
+    val isSettingsTab = selectedTabState.intValue == 3 && !isShelfBatchDockActive
+    // Plan 1: On Settings (Tab 3), harmonize the Dock with the serene sapphire/ice-white palette,
+    // hide the unused `+` import orb (unless an import is actively running), and let the main Dock
+    // pill expand smoothly flush to the 20.dp left/right margins aligned with all Settings cards.
+    val settingsHeroPrimary = SettingsHeroTheme.primary
+    val effectiveDockPalette = remember(palette, isSettingsTab, settingsHeroPrimary) {
+        if (isSettingsTab) {
+            // 设置页底部导航的选中色跟随 Hero 封面图取色（SettingsHeroTheme），不再写死蓝色。
+            palette.copy(
+                primary = SettingsHeroTheme.accent(palette.isLight, settingsHeroPrimary),
+                primarySoft = SettingsHeroTheme.dockSoft(palette.isLight, settingsHeroPrimary),
+            )
+        } else {
+            palette
+        }
+    }
+    val effectiveContextualAction = if (isSettingsTab && !importInProgress && !importJustCompleted) {
+        null
+    } else {
+        contextualAction
+    }
+    LiquidNavigationDock(
+        selectedIndex = 0,
+        selectedIndexState = selectedTabState,
+        palette = effectiveDockPalette,
+        adaptivePhotoOverlayMode = false,
+        adaptiveSurfaceIsLightOverride = null,
+        adaptiveSurfaceOverrideState = adaptiveDockIsLightOverrideState,
+        adaptiveLuminanceState = adaptiveDockLuminanceState,
+        hidden = hideDockState.value,
+        onSelected = onSelected,
+        contextualAction = effectiveContextualAction,
+        onOffscreenSettledChanged = { dockOffscreenSettledState.value = it },
+        backdrop = activeDockBackdrop,
+        batchMode = isShelfBatchDockActive,
+        batchAllSelected = shelfBatchAllSelectedState.value,
+        batchHasSelection = shelfBatchHasSelectionState.value,
+        batchDeleteArmed = shelfBatchDeleteArmedState.value,
+        onBatchSelectAll = { shelfBatchActionsState.value?.onSelectAll?.invoke() },
+        onBatchMoveToShelf = { shelfBatchActionsState.value?.onMoveToShelf?.invoke() },
+        onBatchMergeSeries = { shelfBatchActionsState.value?.onMergeSeries?.invoke() },
+        onBatchDelete = { shelfBatchActionsState.value?.onDelete?.invoke() },
+        onBatchExit = { shelfBatchActionsState.value?.onExit?.invoke() },
+        importInProgress = importInProgress,
+        importProgress = importProgress,
+        importJustCompleted = importJustCompleted,
+        unmountWhenOffscreen = false,
+        // Keep Liquid Glass live throughout Dock hide/show slide transitions (UI_DESIGN_SPEC redline #1);
+        // offscreen-settled draw skipping is already handled synchronously by `suppressOffscreenDraw`
+        // inside LiquidNavigationDock, avoiding any 1-frame async LaunchedEffect opaque-fallback flash on wake-up.
+        suspendGlassBlur = readerFullyOpaque,
+        suspendBackgroundBlur = readerFullyOpaque,
+        onCenterDestinationCenterXChanged = { cx ->
+            if (abs(dockCenterIconCenterXPxState.floatValue - cx) > 0.25f) {
+                dockCenterIconCenterXPxState.floatValue = cx
+            }
+        },
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(start = 20.dp, end = 20.dp, bottom = dockBottom)
+            .onGloballyPositioned { coords ->
+                dockOriginInRootRef?.set(0, coords.positionInRoot())
+            }
+            .drawWithContent {
+                if (dockCaptureLayer != null && captureDockForPopoverProvider()) {
+                    val wPx = size.width.roundToInt()
+                    val hPx = size.height.roundToInt()
+                    if (wPx > 1 && hPx > 1) {
+                        // Pad the Offscreen FBO on all 4 sides so LiquidNavigationDock's 12-14dp
+                        // PrebakedOuterShadow and press-swell never hard-clip to the tight Dock bounds.
+                        val padPx = DOCK_CAPTURE_SHADOW_PAD_DP.roundToPx()
+                        val padF = padPx.toFloat()
+                        dockCaptureLayer.record(size = IntSize(wPx + padPx * 2, hPx + padPx * 2)) {
+                            translate(left = padF, top = padF) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                        dockCaptureValidRef?.set(0, true)
+                        translate(left = -padF, top = -padF) {
+                            drawLayer(dockCaptureLayer)
+                        }
+                        return@drawWithContent
+                    }
+                }
+                dockCaptureValidRef?.set(0, false)
+                drawContent()
+            }
+            .graphicsLayer(),
+    )
+}
+
+@Composable
+private fun MainShelfSeriesModalSlot(
+    sharedTopChromeHost: SharedTopChromeHost,
+    shelfSeriesSheetOpenState: State<Boolean>,
+    shelfSeriesSheetRenderedState: State<Boolean>,
+) {
+    if (shelfSeriesSheetOpenState.value || shelfSeriesSheetRenderedState.value) {
+        sharedTopChromeHost.tab1SeriesModalContent?.invoke()
+    }
+}
+
+@Composable
+private fun MainShelfDialogsSlot(
+    sharedTopChromeHost: SharedTopChromeHost,
+) {
+    val hasActiveDialog = sharedTopChromeHost.tab1HasActiveDialog
+    var mounted by remember { mutableStateOf(hasActiveDialog) }
+    LaunchedEffect(hasActiveDialog) {
+        if (hasActiveDialog) {
+            mounted = true
+        } else if (mounted) {
+            // Keep mounted briefly after dismissal so InWindowVitroModal/BottomSheet 140~200ms exit
+            // fade/scale completes seamlessly without clipping, while 0 <-> 1 tab switches stay 0-mount.
+            delay(320L)
+            mounted = false
+        }
+    }
+    if (hasActiveDialog || mounted) {
+        sharedTopChromeHost.tab1DialogsContent?.invoke()
     }
 }
 
 /**
- * 全页面通用的底角单主色 Gemini 动态氛围光（置于页面最底层 Z=0）：
- * - 平稳期（!LocalPagerTransitioning）：绘制完整底色与底角氛围光供本页玻璃控件及 Dock 折射；
- * - 切页滑动期（topOnlyWhenPagerTransitioning && LocalPagerTransitioning）：下半屏透明，透出全局固定底角光，杜绝切页光影割裂。
+ * 全页面通用的静态底色背景（置于页面最底层 Z=0）：
+ * 保留外部兼容签名，去除原先空转的 120Hz rememberAmbientFlowSeconds 与未用笔刷分配。
  */
 @Composable
 internal fun AmbientSubpageBackground(
     palette: AppPalette,
-    topOnlyWhenPagerTransitioning: Boolean = false,
-    isAnimating: Boolean = true,
-    isAnimatingState: State<Boolean>? = null,
-    topLimitFraction: Float = 0.58f,
+    @Suppress("UNUSED_PARAMETER") topOnlyWhenPagerTransitioning: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") isAnimating: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") isAnimatingState: State<Boolean>? = null,
+    @Suppress("UNUSED_PARAMETER") topLimitFraction: Float = 0.58f,
 ) {
-    val isLight = palette.isLight
-    val ambientSource = LocalReadingStyle.current.ambientGlowSource
-    val glowState = LocalAmbientGlowColorsState.current
-    val staticFallbackGlow = LocalAmbientGlowColors.current?.first
-    val toneState = remember(isLight) { GeminiCornerToneState(isLight = isLight) }
-    val topFadeCache = remember(palette.background) { TabTopFadeBrushCache(palette.background) }
-    val pagerTransitioningState = LocalPagerTransitioningState.current
-    val staticPagerTransitioning = LocalPagerTransitioning.current
-    val rootHandlesBottomAmbient = LocalRootHandlesBottomAmbient.current
-    val delegateTopToRoot = topOnlyWhenPagerTransitioning && rootHandlesBottomAmbient
-    val latestIsAnimating = rememberUpdatedState(isAnimating)
-    val resolvedAnimatingState = remember(isAnimatingState, delegateTopToRoot) {
-        derivedStateOf {
-            !delegateTopToRoot && (isAnimatingState?.value ?: latestIsAnimating.value)
-        }
-    }
-    val flowSecondsState = rememberAmbientFlowSeconds(
-        isActiveState = resolvedAnimatingState,
-        minFrameIntervalNanos = 0L,
-    )
-
     androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
-        val isPagerTransitioning = topOnlyWhenPagerTransitioning &&
-            (delegateTopToRoot || (pagerTransitioningState?.value ?: staticPagerTransitioning))
-        if (isPagerTransitioning) {
-            // Keep top half opaque behind floating headers/chips while letting stationary root glow show seamlessly below
-            drawRect(
-                brush = topFadeCache.ensureForHeight(h),
-                size = Size(w, h * 0.56f),
-            )
-            return@Canvas
-        }
         drawRect(color = palette.background)
-        val primaryGlow = if (ambientSource == AmbientGlowSource.appTheme) {
-            palette.primary
-        } else {
-            glowState?.value?.first ?: staticFallbackGlow ?: palette.primary
+    }
+}
+
+@Composable
+private fun BoxScope.SharedPagerChevronOverlay(
+    sharedChevronHost: com.squartor.reader.ui.screens.SharedPagerChevronHost,
+    selectedTabState: MutableIntState,
+    hideDockState: State<Boolean>,
+    isShelfBatchDockActive: Boolean,
+    showAddBookMenuState: MutableState<Boolean>,
+    shelfSeriesSheetOpenState: MutableState<Boolean>,
+    shelfSeriesSheetRenderedState: MutableState<Boolean>,
+    dockCenterIconCenterXPxState: MutableFloatState,
+    palette: AppPalette,
+    dockBottom: androidx.compose.ui.unit.Dp,
+) {
+    val activeTab = selectedTabState.intValue
+    val activeSlot = when (activeTab) {
+        0 -> sharedChevronHost.tab0
+        1 -> sharedChevronHost.tab1
+        else -> null
+    }
+    val shouldShowChevron = activeSlot != null &&
+        activeSlot.visible &&
+        !hideDockState.value &&
+        !isShelfBatchDockActive &&
+        !showAddBookMenuState.value &&
+        !shelfSeriesSheetOpenState.value &&
+        !shelfSeriesSheetRenderedState.value
+    val chevronPresenceAlphaState = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (shouldShowChevron) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 160),
+        label = "sharedChevronPresence",
+    )
+    val chevronMounted by remember {
+        androidx.compose.runtime.derivedStateOf { chevronPresenceAlphaState.value > 0.01f }
+    }
+    val activeSlotState = rememberUpdatedState(activeSlot)
+    val chevronActiveState = remember {
+        androidx.compose.runtime.derivedStateOf {
+            val tab = selectedTabState.intValue
+            (tab == 0 || tab == 1) && !hideDockState.value && !shelfSeriesSheetOpenState.value
         }
-        val (cornerFilter, bridgeFilter) = toneState.ensureFilters(primaryGlow)
-        drawGeminiCornerAmbientGlowTextures(
-            isLight = isLight,
-            cornerColorFilter = cornerFilter,
-            bottomBridgeColorFilter = bridgeFilter,
-            flowSeconds = flowSecondsState.floatValue,
-            topLimitFraction = topLimitFraction,
-        )
+    }
+    val chevronVisibleState = remember {
+        androidx.compose.runtime.derivedStateOf {
+            val slot = activeSlotState.value
+            slot != null &&
+                slot.visible &&
+                !hideDockState.value &&
+                !isShelfBatchDockActive &&
+                !showAddBookMenuState.value &&
+                !shelfSeriesSheetOpenState.value &&
+                !shelfSeriesSheetRenderedState.value
+        }
+    }
+    if (chevronMounted && activeSlot != null) {
+        val accentColor = if (activeSlot.accentColor != Color.Unspecified) {
+            activeSlot.accentColor
+        } else {
+            palette.accentText
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(bottom = dockBottom + 62.dp + 2.dp)
+                .graphicsLayer { alpha = chevronPresenceAlphaState.value },
+        ) {
+            com.squartor.reader.ui.screens.PagerChevronCue(
+                accentColor = accentColor,
+                isAtLastPage = activeSlot.isAtLastPage,
+                isFlipping = activeSlot.isFlipping,
+                isActiveState = chevronActiveState,
+                isVisibleState = chevronVisibleState,
+                pagerTransitioningState = null,
+                forwardContentDescription = activeSlot.forwardContentDescription,
+                backwardContentDescription = activeSlot.backwardContentDescription,
+                anchorCenterXPxProvider = { dockCenterIconCenterXPxState.floatValue },
+                dragFadeProvider = { activeSlot.dragFadeProvider() },
+                onClick = { activeSlot.onClick() },
+            )
+        }
     }
 }

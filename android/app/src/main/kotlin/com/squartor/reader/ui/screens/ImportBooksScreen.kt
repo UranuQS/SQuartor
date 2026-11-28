@@ -2,10 +2,10 @@ package com.squartor.reader.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -71,12 +71,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
+import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.InWindowVitroModal
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.AmbientSubpageBackground
-import com.squartor.reader.ui.glass.LiquidGlassDialog
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
 import com.squartor.reader.ui.glass.vitroInteractiveCard
@@ -107,8 +110,9 @@ fun ImportBooksScreen(
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
     val powerSave = LocalPowerSaveMode.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val importBackdrop = rememberGlassBackdrop()
-    val effectiveBackdrop = if (powerSave) null else importBackdrop
+    val effectiveBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop) null else importBackdrop
     val scrollState = rememberScrollState()
     val isScrolled by remember { derivedStateOf { scrollState.value > 20 } }
 
@@ -149,7 +153,10 @@ fun ImportBooksScreen(
                     )
                     .background(palette.background),
             ) {
-                AmbientSubpageBackground(palette = palette)
+                AmbientSubpageBackground(
+                    palette = palette,
+                    isAnimating = false,
+                )
             }
 
             // 2. 主滚动内容区
@@ -215,11 +222,11 @@ fun ImportBooksScreen(
                     )
                 }
 
-                // 实时导入进度卡片
+                // 实时导入进度卡片（纯 GPU fade+scale 替代 expandVertically，避免逐帧重测布局与 Vitro 玻璃重建）
                 AnimatedVisibility(
                     visible = importActivity != null,
-                    enter = expandVertically(tween(220)) + fadeIn(tween(200)),
-                    exit = shrinkVertically(tween(180)) + fadeOut(tween(150)),
+                    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(200)),
+                    exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.94f, animationSpec = tween(160)),
                 ) {
                     importActivity?.let { activity ->
                         ImportStatusGlassCard(
@@ -265,10 +272,13 @@ fun ImportBooksScreen(
                 )
 
                 // 次级辅助行：快速新建书架
+                val useLiveVitroImport = effectiveBackdrop != null &&
+                    LocalSurfaceMaterialMode.current.usesOpticalRefraction &&
+                    !LocalPowerSaveMode.current
                 val createShelfInteraction = remember { MutableInteractionSource() }
                 val createShelfGlassState = rememberSafeGlassEffectState(
                     interactionSource = createShelfInteraction,
-                    active = true,
+                    active = useLiveVitroImport,
                 )
                 val shelfRowShape = RoundedCornerShape(20.dp)
                 Row(
@@ -277,25 +287,44 @@ fun ImportBooksScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 62.dp)
+                        .then(
+                            if (!useLiveVitroImport) {
+                                Modifier.glassPressable(
+                                    onClick = { showCreateShelfDialog = true },
+                                    shape = shelfRowShape,
+                                    tier = GlassPressTier.Row,
+                                    isDarkSurface = !isLight,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
                         .ios27GlassSurface(
                             shape = shelfRowShape,
                             palette = palette,
                             style = readingStyle,
                             variant = Ios27GlassVariant.Card,
                             backdrop = effectiveBackdrop,
-                            isInteractive = true,
-                            state = createShelfGlassState,
-                            interactionSource = createShelfInteraction,
+                            isInteractive = useLiveVitroImport,
+                            state = if (useLiveVitroImport) createShelfGlassState else null,
+                            interactionSource = if (useLiveVitroImport) createShelfInteraction else null,
                             showContrastBorder = false,
+                            showFingerHighlight = false,
                         )
                         .clip(shelfRowShape)
-                        .clickable(
-                            interactionSource = createShelfInteraction,
-                            indication = null,
-                        ) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showCreateShelfDialog = true
-                        }
+                        .then(
+                            if (useLiveVitroImport) {
+                                Modifier.clickable(
+                                    interactionSource = createShelfInteraction,
+                                    indication = null,
+                                ) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showCreateShelfDialog = true
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
                     Box(
@@ -365,32 +394,51 @@ fun ImportBooksScreen(
                 val goShelfInteraction = remember { MutableInteractionSource() }
                 val goShelfGlassState = rememberSafeGlassEffectState(
                     interactionSource = goShelfInteraction,
-                    active = true,
+                    active = useLiveVitroImport,
                 )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
+                        .then(
+                            if (!useLiveVitroImport) {
+                                Modifier.glassPressable(
+                                    onClick = onGoToShelf,
+                                    shape = CircleShape,
+                                    tier = GlassPressTier.CapsuleItem,
+                                    isDarkSurface = !isLight,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
                         .ios27GlassSurface(
                             shape = CircleShape,
                             palette = palette,
                             style = readingStyle,
                             variant = Ios27GlassVariant.SubtlePill,
                             backdrop = effectiveBackdrop,
-                            isInteractive = true,
-                            state = goShelfGlassState,
-                            interactionSource = goShelfInteraction,
+                            isInteractive = useLiveVitroImport,
+                            state = if (useLiveVitroImport) goShelfGlassState else null,
+                            interactionSource = if (useLiveVitroImport) goShelfInteraction else null,
                             showContrastBorder = false,
+                            showFingerHighlight = false,
                         )
                         .clip(CircleShape)
-                        .clickable(
-                            interactionSource = goShelfInteraction,
-                            indication = null,
-                        ) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onGoToShelf()
-                        }
+                        .then(
+                            if (useLiveVitroImport) {
+                                Modifier.clickable(
+                                    interactionSource = goShelfInteraction,
+                                    indication = null,
+                                ) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onGoToShelf()
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
                         .padding(vertical = 12.dp),
                 ) {
                     Text(
@@ -412,37 +460,60 @@ fun ImportBooksScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                val useLiveVitroBackOrb = effectiveBackdrop != null &&
+                    LocalSurfaceMaterialMode.current.usesOpticalRefraction &&
+                    !LocalPowerSaveMode.current
                 val backInteraction = remember { MutableInteractionSource() }
                 val backGlassState = rememberSafeGlassEffectState(
                     interactionSource = backInteraction,
-                    active = true,
+                    active = useLiveVitroBackOrb,
                 )
                 Box(
                     modifier = Modifier
                         .size(44.dp)
+                        .then(
+                            if (!useLiveVitroBackOrb) {
+                                Modifier.glassPressable(
+                                    onClick = onBack,
+                                    shape = CircleShape,
+                                    tier = GlassPressTier.Orb,
+                                    isDarkSurface = !isLight,
+                                    contentDescription = "返回",
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
                         .ios27GlassSurface(
                             shape = CircleShape,
                             palette = palette,
                             style = readingStyle,
                             variant = Ios27GlassVariant.Chrome,
                             backdrop = effectiveBackdrop,
-                            isInteractive = true,
-                            state = backGlassState,
-                            interactionSource = backInteraction,
+                            isInteractive = useLiveVitroBackOrb,
+                            state = if (useLiveVitroBackOrb) backGlassState else null,
+                            interactionSource = if (useLiveVitroBackOrb) backInteraction else null,
                             showContrastBorder = false,
+                            showFingerHighlight = false,
                         )
-                        .clickable(
-                            interactionSource = backInteraction,
-                            indication = null,
-                        ) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onBack()
-                        },
+                        .then(
+                            if (useLiveVitroBackOrb) {
+                                Modifier.clickable(
+                                    interactionSource = backInteraction,
+                                    indication = null,
+                                ) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onBack()
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回",
+                        contentDescription = if (useLiveVitroBackOrb) "返回" else null,
                         tint = palette.text,
                         modifier = Modifier.size(20.dp),
                     )
@@ -478,17 +549,17 @@ fun ImportBooksScreen(
                 }
             }
 
-            if (showCreateShelfDialog) {
-                CreateShelfQuickDialog(
-                    palette = palette,
-                    accentOnGlass = accentOnGlass,
-                    onDismiss = { showCreateShelfDialog = false },
-                    onConfirm = { name ->
-                        onAddShelf(name)
-                        showCreateShelfDialog = false
-                    },
-                )
-            }
+            CreateShelfQuickDialog(
+                visible = showCreateShelfDialog,
+                palette = palette,
+                accentOnGlass = accentOnGlass,
+                backdrop = effectiveBackdrop,
+                onDismiss = { showCreateShelfDialog = false },
+                onConfirm = { name ->
+                    onAddShelf(name)
+                    showCreateShelfDialog = false
+                },
+            )
         }
     }
 }
@@ -767,18 +838,25 @@ private fun ImportCapabilityTile(
 
 @Composable
 internal fun CreateShelfQuickDialog(
+    visible: Boolean,
     palette: AppPalette,
     accentOnGlass: Color,
+    backdrop: GlassBackdrop?,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
     var shelfName by remember { mutableStateOf("") }
+    androidx.compose.runtime.LaunchedEffect(visible) {
+        if (visible) shelfName = ""
+    }
     val isLight = palette.isLight
     val readingStyle = LocalReadingStyle.current
 
-    LiquidGlassDialog(
+    InWindowVitroModal(
+        visible = visible,
         onDismissRequest = onDismiss,
         palette = palette,
+        backdrop = backdrop,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(
@@ -818,69 +896,55 @@ internal fun CreateShelfQuickDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
             ) {
-                val cancelInteraction = remember { MutableInteractionSource() }
+                val cancelBg = if (palette.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.11f)
                 Box(
                     modifier = Modifier
                         .defaultMinSize(minHeight = 44.dp)
-                        .ios27GlassSurface(
+                        .glassPressable(
+                            onClick = onDismiss,
                             shape = CircleShape,
-                            palette = palette,
-                            style = readingStyle,
-                            variant = Ios27GlassVariant.SubtlePill,
-                            backdrop = null,
-                            isInteractive = false,
-                            state = null,
-                            interactionSource = cancelInteraction,
-                            showContrastBorder = true,
+                            tier = GlassPressTier.CapsuleItem,
+                            isDarkSurface = !palette.isLight,
                         )
                         .clip(CircleShape)
-                        .clickable(
-                            interactionSource = cancelInteraction,
-                            indication = null,
-                            onClick = onDismiss,
-                        )
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                        .background(cancelBg, CircleShape)
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "取消",
-                        color = palette.text.copy(alpha = 0.78f),
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
+                        color = palette.text.copy(alpha = 0.82f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
 
                 val trimmed = shelfName.trim()
-                val okInteraction = remember { MutableInteractionSource() }
+                val okEnabled = trimmed.isNotEmpty()
+                val okBg = if (okEnabled) {
+                    palette.primary.copy(alpha = if (palette.isLight) 0.94f else 0.90f)
+                } else {
+                    palette.primary.copy(alpha = 0.28f)
+                }
                 Box(
                     modifier = Modifier
                         .defaultMinSize(minHeight = 44.dp)
-                        .ios27GlassSurface(
+                        .glassPressable(
+                            onClick = { onConfirm(trimmed) },
                             shape = CircleShape,
-                            palette = palette,
-                            style = readingStyle,
-                            variant = Ios27GlassVariant.AccentPill,
-                            backdrop = null,
-                            isInteractive = false,
-                            state = null,
-                            interactionSource = okInteraction,
-                            showContrastBorder = true,
+                            tier = GlassPressTier.CapsuleItem,
+                            enabled = okEnabled,
+                            isDarkSurface = !palette.isLight,
                         )
                         .clip(CircleShape)
-                        .clickable(
-                            interactionSource = okInteraction,
-                            indication = null,
-                            enabled = trimmed.isNotEmpty(),
-                        ) {
-                            onConfirm(trimmed)
-                        }
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                        .background(okBg, CircleShape)
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "创建",
-                        color = accentOnGlass.copy(alpha = if (trimmed.isNotEmpty()) 1f else 0.45f),
-                        fontSize = 13.5.sp,
+                        color = Color.White.copy(alpha = if (okEnabled) 1f else 0.62f),
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }

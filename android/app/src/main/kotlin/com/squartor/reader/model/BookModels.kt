@@ -18,6 +18,16 @@ enum class BookFormat {
     }
 }
 
+enum class BookStorageMode {
+    LINKED_URI,
+    MANAGED_COPY;
+
+    companion object {
+        fun fromName(name: String?): BookStorageMode =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: MANAGED_COPY
+    }
+}
+
 @Immutable
 data class ReaderChapter(
     val title: String,
@@ -63,6 +73,9 @@ data class BookBookmark(
     val progress: Double,
     val createdAtMillis: Long,
     val snippet: String,
+    val charOffset: Int = -1,
+    val fingerprint: String = "",
+    val customTitle: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -72,6 +85,9 @@ data class BookBookmark(
         put("progress", progress)
         put("createdAt", formatIso8601(createdAtMillis))
         put("snippet", snippet)
+        put("charOffset", charOffset)
+        put("fingerprint", fingerprint)
+        put("customTitle", customTitle ?: JSONObject.NULL)
     }
 
     companion object {
@@ -83,9 +99,174 @@ data class BookBookmark(
             progress = obj.optDouble("progress", 0.0).let { if (it.isNaN()) 0.0 else it.coerceIn(0.0, 1.0) },
             createdAtMillis = parseIso8601(obj.optString("createdAt")) ?: System.currentTimeMillis(),
             snippet = obj.optString("snippet", ""),
+            charOffset = if (obj.has("charOffset") && !obj.isNull("charOffset")) obj.optInt("charOffset", -1) else -1,
+            fingerprint = if (obj.isNull("fingerprint")) "" else obj.optString("fingerprint", ""),
+            customTitle = obj.optString("customTitle").takeIf { it.isNotEmpty() && !obj.isNull("customTitle") },
         )
     }
 }
+
+@Immutable
+data class BookImageItem(
+    val index: Int,
+    val imageSrc: String,
+    val chapterIndex: Int,
+    val chapterTitle: String,
+    val altText: String = "",
+    val estimatedCharOffset: Int = 0,
+    val isColorPage: Boolean = false,
+)
+
+@Immutable
+data class BookSearchHit(
+    val chapterIndex: Int,
+    val chapterTitle: String,
+    val charOffset: Int,
+    val matchLength: Int,
+    val beforeText: String,
+    val matchText: String,
+    val afterText: String,
+)
+
+@Immutable
+data class BookExtendedMeta(
+    val synopsis: String? = null,
+    val publisher: String? = null,
+    val publishDate: String? = null,
+    val language: String? = null,
+    val tags: List<String> = emptyList(),
+    val totalCharCount: Int = 0,
+    val pureTextCharCount: Int = 0,
+)
+
+enum class AnnotationStyle(val label: String) {
+    highlight("荧光"),
+    underline("下划线"),
+    wavy("波浪线");
+
+    companion object {
+        fun fromName(name: String?): AnnotationStyle =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: highlight
+    }
+}
+
+@Immutable
+data class ReaderAnnotation(
+    val id: String,
+    val bookId: String,
+    val chapterIndex: Int,
+    val startCharOffset: Int,
+    val endCharOffset: Int,
+    val quoteText: String,
+    val style: AnnotationStyle = AnnotationStyle.highlight,
+    val colorArgb: Int = 0xFFE8B04B.toInt(),
+    val noteText: String? = null,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = createdAtMillis,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("bookId", bookId)
+        put("chapterIndex", chapterIndex)
+        put("startCharOffset", startCharOffset)
+        put("endCharOffset", endCharOffset)
+        put("quoteText", quoteText)
+        put("style", style.name)
+        put("colorArgb", colorArgb)
+        put("noteText", noteText ?: JSONObject.NULL)
+        put("createdAtMillis", createdAtMillis)
+        put("updatedAtMillis", updatedAtMillis)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): ReaderAnnotation {
+            val created = obj.optLong("createdAtMillis", System.currentTimeMillis())
+            val updated = if (obj.has("updatedAtMillis") && !obj.isNull("updatedAtMillis")) {
+                obj.optLong("updatedAtMillis", created)
+            } else {
+                created
+            }
+            return ReaderAnnotation(
+                id = obj.optString("id", ""),
+                bookId = obj.optString("bookId", ""),
+                chapterIndex = obj.optInt("chapterIndex", 0),
+                startCharOffset = obj.optInt("startCharOffset", 0),
+                endCharOffset = obj.optInt("endCharOffset", 0),
+                quoteText = obj.optString("quoteText", ""),
+                style = AnnotationStyle.fromName(obj.optString("style")),
+                colorArgb = if (obj.has("colorArgb") && !obj.isNull("colorArgb")) {
+                    obj.optInt("colorArgb", 0xFFE8B04B.toInt())
+                } else {
+                    0xFFE8B04B.toInt()
+                },
+                noteText = obj.optString("noteText").takeIf { it.isNotEmpty() && !obj.isNull("noteText") },
+                createdAtMillis = created,
+                updatedAtMillis = updated,
+            )
+        }
+    }
+}
+
+@Immutable
+data class CharacterNote(
+    val id: String,
+    val bookId: String,
+    val name: String,
+    val note: String,
+    val colorArgb: Int = 0xFF6FA8DC.toInt(),
+    val createdAtMillis: Long = System.currentTimeMillis(),
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("bookId", bookId)
+        put("name", name)
+        put("note", note)
+        put("colorArgb", colorArgb)
+        put("createdAtMillis", createdAtMillis)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): CharacterNote = CharacterNote(
+            id = obj.optString("id", ""),
+            bookId = obj.optString("bookId", ""),
+            name = obj.optString("name", ""),
+            note = obj.optString("note", ""),
+            colorArgb = if (obj.has("colorArgb") && !obj.isNull("colorArgb")) {
+                obj.optInt("colorArgb", 0xFF6FA8DC.toInt())
+            } else {
+                0xFF6FA8DC.toInt()
+            },
+            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+        )
+    }
+}
+
+@Immutable
+data class WordBookContext(
+    val firstChapterIndex: Int,
+    val firstChapterTitle: String,
+    val firstSnippet: String,
+    val occurrenceCount: Int,
+)
+
+@Immutable
+data class ProcessTextAppOption(
+    val packageName: String,
+    val activityName: String,
+    val label: String,
+)
+
+@Immutable
+data class DictionaryLookupResult(
+    val word: String,
+    val pinyin: String?,
+    val characterNote: CharacterNote?,
+    val builtInDefinition: String?,
+    val bookContext: WordBookContext?,
+    val externalApps: List<ProcessTextAppOption>,
+)
+
+const val SERIES_OVERRIDE_UNGROUPED: String = "__ungrouped__"
 
 @Immutable
 data class BookEntry(
@@ -108,6 +289,20 @@ data class BookEntry(
     val seriesOverride: String? = null,
     val seriesOrder: Int? = null,
     val bookmarks: List<BookBookmark> = emptyList(),
+    val storageMode: BookStorageMode = BookStorageMode.MANAGED_COPY,
+    val sourceUri: String? = null,
+    val fileSizeBytes: Long = 0L,
+    val readingOverride: BookReadingOverride? = null,
+    val synopsis: String? = null,
+    val publisher: String? = null,
+    val publishDate: String? = null,
+    val language: String? = null,
+    val tags: List<String> = emptyList(),
+    val pureTextCharCount: Int? = null,
+    val rating: Float? = null,
+    val isFavorite: Boolean = false,
+    val startedAtMillis: Long? = null,
+    val finishedAtMillis: Long? = null,
 ) {
     val formatLabel: String get() = if (format == BookFormat.epub) "EPUB" else "TXT"
 
@@ -138,6 +333,20 @@ data class BookEntry(
         put("seriesOverride", seriesOverride ?: JSONObject.NULL)
         put("seriesOrder", seriesOrder ?: JSONObject.NULL)
         put("bookmarks", JSONArray().apply { bookmarks.forEach { put(it.toJson()) } })
+        put("storageMode", storageMode.name)
+        put("sourceUri", sourceUri ?: JSONObject.NULL)
+        put("fileSizeBytes", fileSizeBytes)
+        put("readingOverride", readingOverride?.toJson() ?: JSONObject.NULL)
+        put("synopsis", synopsis ?: JSONObject.NULL)
+        put("publisher", publisher ?: JSONObject.NULL)
+        put("publishDate", publishDate ?: JSONObject.NULL)
+        put("language", language ?: JSONObject.NULL)
+        put("tags", JSONArray().apply { tags.forEach { put(it) } })
+        put("pureTextCharCount", pureTextCharCount ?: JSONObject.NULL)
+        put("rating", rating?.toDouble() ?: JSONObject.NULL)
+        put("isFavorite", isFavorite)
+        put("startedAt", startedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
+        put("finishedAt", finishedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
     }
 
     companion object {
@@ -159,6 +368,7 @@ data class BookEntry(
                     }
                 }
             }
+            val rawStorageMode = obj.optString("storageMode").takeIf { it.isNotEmpty() && !obj.isNull("storageMode") }
             return BookEntry(
                 id = obj.optString("id", ""),
                 title = obj.optString("title", "未命名书籍").ifEmpty { "未命名书籍" },
@@ -179,6 +389,36 @@ data class BookEntry(
                 seriesOverride = obj.optString("seriesOverride").takeIf { it.isNotEmpty() && !obj.isNull("seriesOverride") },
                 seriesOrder = if (obj.isNull("seriesOrder") || !obj.has("seriesOrder")) null else obj.optInt("seriesOrder"),
                 bookmarks = bookmarks,
+                storageMode = BookStorageMode.fromName(rawStorageMode),
+                sourceUri = obj.optString("sourceUri").takeIf { it.isNotEmpty() && !obj.isNull("sourceUri") },
+                fileSizeBytes = obj.optLong("fileSizeBytes", 0L).coerceAtLeast(0L),
+                readingOverride = BookReadingOverride.fromJson(obj.optJSONObject("readingOverride")),
+                synopsis = obj.optString("synopsis").takeIf { it.isNotEmpty() && !obj.isNull("synopsis") },
+                publisher = obj.optString("publisher").takeIf { it.isNotEmpty() && !obj.isNull("publisher") },
+                publishDate = obj.optString("publishDate").takeIf { it.isNotEmpty() && !obj.isNull("publishDate") },
+                language = obj.optString("language").takeIf { it.isNotEmpty() && !obj.isNull("language") },
+                tags = buildList {
+                    val tagsArr = obj.optJSONArray("tags")
+                    if (tagsArr != null) {
+                        for (i in 0 until tagsArr.length()) {
+                            val tag = tagsArr.optString(i, "").trim()
+                            if (tag.isNotEmpty() && !contains(tag)) add(tag)
+                        }
+                    }
+                },
+                pureTextCharCount = if (obj.isNull("pureTextCharCount") || !obj.has("pureTextCharCount")) {
+                    null
+                } else {
+                    obj.optInt("pureTextCharCount").coerceAtLeast(0)
+                },
+                rating = if (obj.isNull("rating") || !obj.has("rating")) {
+                    null
+                } else {
+                    obj.optDouble("rating").let { if (it.isNaN()) null else it.toFloat().coerceIn(0f, 5f) }
+                },
+                isFavorite = obj.optBoolean("isFavorite", false),
+                startedAtMillis = if (obj.isNull("startedAt") || !obj.has("startedAt")) null else parseIso8601(obj.optString("startedAt")),
+                finishedAtMillis = if (obj.isNull("finishedAt") || !obj.has("finishedAt")) null else parseIso8601(obj.optString("finishedAt")),
             )
         }
     }
@@ -226,11 +466,26 @@ data class ImportedFont(
     }
 }
 
+@Immutable
+data class BookStorageItem(
+    val bookId: String,
+    val title: String,
+    val bytes: Long,
+    val storageMode: BookStorageMode = BookStorageMode.MANAGED_COPY,
+)
+
+@Immutable
 data class StorageStats(
     val booksBytes: Long,
     val cacheBytes: Long,
+    val bookFilesBytes: Long = booksBytes,
+    val coversAndFontsBytes: Long = 0L,
+    val tempAndRenderCacheBytes: Long = cacheBytes,
+    val metadataBytes: Long = 0L,
+    val topLargestBooks: List<BookStorageItem> = emptyList(),
 ) {
-    val totalBytes: Long get() = booksBytes + cacheBytes
+    val totalBytes: Long
+        get() = bookFilesBytes + coversAndFontsBytes + tempAndRenderCacheBytes + metadataBytes
 
     companion object {
         fun formatBytes(bytes: Long): String {

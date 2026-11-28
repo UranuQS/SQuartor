@@ -1,9 +1,27 @@
 package com.squartor.reader.ui.screens
 
 import android.graphics.BitmapFactory
-import android.graphics.BlurMaskFilter
-import android.graphics.Paint as AndroidPaint
+import android.os.Build
 import android.util.LruCache
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
+import com.squartor.reader.ui.glass.LocalKyantBackdrop
+import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.squartor.reader.ui.glass.ios27JellyDragRebound
+import com.squartor.reader.ui.glass.kyantLiquidGlassSurface
+import com.squartor.reader.ui.glass.vitroInteractiveCard
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -48,8 +66,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Icon
@@ -74,6 +95,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -81,11 +103,13 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -104,6 +128,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -125,8 +150,14 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.glass.DARK_FALLBACK_COVER_BRUSH
+import com.squartor.reader.ui.glass.LIGHT_FALLBACK_COVER_BRUSH
+import com.squartor.reader.ui.glass.OklabSpace
 import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
+import com.squartor.reader.PrebakedOuterShadow
+import com.squartor.reader.resolveHeroSlotShadowConfig
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.ios27GlassSurface
@@ -142,6 +173,61 @@ import kotlin.math.tanh
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal object ShelfBookGlowBitmapCache {
+    private var cachedBitmap: ImageBitmap? = null
+
+    fun get(): ImageBitmap {
+        cachedBitmap?.let { return it }
+        val size = 64
+        val half = size * 0.5f
+        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.RadialGradient(
+                half,
+                half,
+                half,
+                intArrayOf(
+                    android.graphics.Color.argb(255, 255, 255, 255),
+                    android.graphics.Color.argb(84, 255, 255, 255),
+                    android.graphics.Color.TRANSPARENT,
+                ),
+                floatArrayOf(0f, 0.55f, 1f),
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawCircle(half, half, half, paint)
+        return bmp.asImageBitmap().also { cachedBitmap = it }
+    }
+}
+
+internal object ShelfSpineEdgeFadeBitmapCache {
+    private var cachedBitmap: ImageBitmap? = null
+
+    fun get(): ImageBitmap {
+        cachedBitmap?.let { return it }
+        val width = 32
+        val bmp = android.graphics.Bitmap.createBitmap(width, 1, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        val paint = android.graphics.Paint().apply {
+            shader = android.graphics.LinearGradient(
+                0f,
+                0f,
+                width.toFloat(),
+                0f,
+                intArrayOf(
+                    android.graphics.Color.argb(255, 0, 0, 0),
+                    android.graphics.Color.TRANSPARENT,
+                ),
+                floatArrayOf(0f, 1f),
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, width.toFloat(), 1f, paint)
+        return bmp.asImageBitmap().also { cachedBitmap = it }
+    }
+}
 
 internal object SpineCreaseBitmapCache {
     private var cachedLightBitmap: ImageBitmap? = null
@@ -371,16 +457,18 @@ internal fun BookCoverFrame(
             )
             .drawWithContent {
                 drawContent()
-                val w = size.width
-                val creaseW = 6.dp.toPx().coerceAtMost(w)
-                if (w > 0.5f && creaseW > 0.5f) {
-                    drawImage(
-                        image = SpineCreaseBitmapCache.get(isLight),
-                        dstSize = androidx.compose.ui.unit.IntSize(
-                            width = creaseW.roundToInt().coerceAtLeast(1),
-                            height = size.height.roundToInt().coerceAtLeast(1),
-                        ),
-                    )
+                if (!showPlaceholderBacking) {
+                    val w = size.width
+                    val creaseW = 6.dp.toPx().coerceAtMost(w)
+                    if (w > 0.5f && creaseW > 0.5f) {
+                        drawImage(
+                            image = SpineCreaseBitmapCache.get(isLight),
+                            dstSize = androidx.compose.ui.unit.IntSize(
+                                width = creaseW.roundToInt().coerceAtLeast(1),
+                                height = size.height.roundToInt().coerceAtLeast(1),
+                            ),
+                        )
+                    }
                 }
             },
         content = content,
@@ -444,6 +532,9 @@ internal fun AsyncBookCoverContent(
                 }
                 val rawDecoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
                     ?: return@runCatching null
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    rawDecoded.gainmap = null
+                }
                 val maxCapW = (targetWidthPx * 1.25f).roundToInt().coerceAtLeast(440)
                 val maxCapH = (targetHeightPx * 1.25f).roundToInt().coerceAtLeast(640)
                 val boundedBmp = if (rawDecoded.width > maxCapW || rawDecoded.height > maxCapH) {
@@ -552,25 +643,9 @@ internal fun TypographicCoverPlaceholder(
     val isSingleAsciiToken = remember(displayTitle) {
         displayTitle.isNotEmpty() && displayTitle.none { it.isWhitespace() || it.code > 127 }
     }
-    val bgTop = if (palette.isLight) {
-        Color(0xFFFAF8F5)
-    } else {
-        Color(0xFF25252C)
-    }
-    val bgBottom = if (palette.isLight) {
-        Color(0xFFEDEAE4)
-    } else {
-        Color(0xFF1B1B21)
-    }
-    val spineColor = if (palette.isLight) {
-        palette.primary.copy(alpha = 0.82f)
-    } else {
-        palette.accentText.copy(alpha = 0.76f)
-    }
-    val spineWidth = if (isCompact) 5.dp else 8.dp
-    val coverBgBrush = remember(bgTop, bgBottom) {
-        Brush.linearGradient(listOf(bgTop, bgBottom))
-    }
+    val spineColor = CoverAssetCache.getAmbientColor(book, 0, palette).copy(alpha = 0.65f)
+    val spineWidth = if (isCompact) 3.5.dp else 5.dp
+    val coverBgBrush = if (palette.isLight) LIGHT_FALLBACK_COVER_BRUSH else DARK_FALLBACK_COVER_BRUSH
 
     Box(
         modifier = Modifier
@@ -587,7 +662,7 @@ internal fun TypographicCoverPlaceholder(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    start = spineWidth + (if (isCompact) 5.dp else 8.dp),
+                    start = spineWidth + (if (isCompact) 5.dp else 7.dp),
                     top = if (isCompact) 8.dp else 12.dp,
                     end = if (isCompact) 5.dp else 8.dp,
                     bottom = if (isCompact) 6.dp else 10.dp,
@@ -596,30 +671,22 @@ internal fun TypographicCoverPlaceholder(
         ) {
             Text(
                 text = displayTitle,
-                color = palette.text.copy(alpha = 0.92f),
+                color = palette.text,
                 fontSize = if (isCompact) 10.5.sp else 12.sp,
-                lineHeight = if (isCompact) 13.5.sp else 16.sp,
+                lineHeight = if (isCompact) 13.5.sp else 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = if (isCompact) 2 else if (isSingleAsciiToken) 1 else 3,
                 overflow = TextOverflow.Ellipsis,
             )
 
-            if (!isCompact) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = book.author.ifBlank { "佚名" },
-                        color = palette.muted,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = book.formatLabel,
-                        color = palette.accentText.copy(alpha = 0.85f),
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+            if (!isCompact && book.author.isNotBlank()) {
+                Text(
+                    text = book.author,
+                    color = palette.muted,
+                    fontSize = 9.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -638,20 +705,6 @@ internal fun Modifier.ios27FloatingChromeElevation(
     isLight: Boolean,
     powerSave: Boolean = false,
 ): Modifier {
-    val density = LocalDensity.current
-    val ambientBlurPx = with(density) { 10.dp.toPx() }
-    val contactBlurPx = with(density) { 3.dp.toPx() }
-    val ambientPaint = remember(ambientBlurPx) {
-        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-            maskFilter = BlurMaskFilter(ambientBlurPx, BlurMaskFilter.Blur.NORMAL)
-        }
-    }
-    val contactPaint = remember(contactBlurPx) {
-        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-            maskFilter = BlurMaskFilter(contactBlurPx, BlurMaskFilter.Blur.NORMAL)
-        }
-    }
-    val clipPath = remember { Path() }
     val rimBrush = remember(isLight) {
         if (isLight) {
             Brush.verticalGradient(
@@ -671,39 +724,133 @@ internal fun Modifier.ios27FloatingChromeElevation(
         .drawBehind {
             if (!powerSave && size.width > 1f && size.height > 1f && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
                 val r = size.height * 0.5f
-                clipPath.reset()
-                clipPath.addRoundRect(RoundRect(0f, 0f, size.width, size.height, r, r))
-                clipPath(clipPath, clipOp = ClipOp.Difference) {
-                    drawIntoCanvas { canvas ->
-                        val ambA = if (isLight) 0.095f else 0.30f
-                        ambientPaint.color = android.graphics.Color.argb((ambA * 255).roundToInt(), 0, 0, 0)
-                        val ambDy = 3.5.dp.toPx()
-                        canvas.nativeCanvas.drawRoundRect(
-                            -0.5.dp.toPx(),
-                            ambDy,
-                            size.width + 0.5.dp.toPx(),
-                            size.height + ambDy,
-                            r,
-                            r,
-                            ambientPaint,
-                        )
-                        val conA = if (isLight) 0.06f else 0.20f
-                        contactPaint.color = android.graphics.Color.argb((conA * 255).roundToInt(), 0, 0, 0)
-                        val conDy = 1.dp.toPx()
-                        canvas.nativeCanvas.drawRoundRect(
-                            0f,
-                            conDy,
-                            size.width,
-                            size.height + conDy,
-                            r,
-                            r,
-                            contactPaint,
+                PrebakedOuterShadow.draw(
+                    scope = this,
+                    left = 0f,
+                    top = 0f,
+                    width = size.width,
+                    height = size.height,
+                    spreadPx = 12.dp.toPx(),
+                    tint = Color.Black,
+                    alpha = if (isLight) 0.24f else 0.72f,
+                    cornerRadiusPx = r,
+                )
+            }
+        }
+        .border(width = if (isLight) 0.8.dp else 0.75.dp, brush = rimBrush, shape = CircleShape)
+}
+
+internal data class ShelfActionPillItem(
+    val key: String,
+    val icon: ImageVector,
+    val contentDescription: String,
+    val tint: Color,
+    val hidden: Boolean = false,
+    val orbVisibility: () -> Float = AlwaysOneFloatProvider,
+    val animateIconChange: Boolean = false,
+    val onPlaced: ((LayoutCoordinates) -> Unit)? = null,
+    val onClick: () -> Unit,
+)
+
+/**
+ * 基于 Kyant0/AndroidLiquidGlass 的 iOS 27 Beta 1 合并式顶部功能胶囊（[ 🔍  ≡  ⋯ ]）：
+ * - 外壳采用真实 AGSL 光学折射 + `Highlight` 高光边 + 极细冷灰轮廓线（无发灰厚重外阴影）；
+ * - 支持直接点击，也支持**按住后在三个图标间横向滑选（Scrub）**：滑动时生成 Kyant0 实时折射水滴透镜跟随手指在图标间跳跃放大，松手触发对应功能。
+ */
+@Composable
+internal fun ShelfUnifiedActionPillBar(
+    items: List<ShelfActionPillItem>,
+    palette: AppPalette,
+    height: Dp,
+    vitroBackdrop: GlassBackdrop? = LocalVitroBackdrop.current,
+    suspended: Boolean = false,
+    wholePillVisibility: () -> Float = AlwaysOneFloatProvider,
+    wholePillHidden: Boolean = false,
+    onWholePillPlaced: ((LayoutCoordinates) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val isLight = palette.isLight
+    val horizPadDp = if (items.size <= 1) 2.dp else 4.dp
+    val landBounceScale = remember { Animatable(1f) }
+    val popoverOrbHidden by remember(wholePillHidden, wholePillVisibility) {
+        derivedStateOf {
+            wholePillVisibility() < 0.15f
+        }
+    }
+    var popoverOrbArmed by remember { mutableStateOf(false) }
+    LaunchedEffect(popoverOrbHidden) {
+        if (!popoverOrbHidden) {
+            if (popoverOrbArmed) {
+                landBounceScale.snapTo(0.90f)
+                landBounceScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.42f, stiffness = 460f),
+                    initialVelocity = 1.2f,
+                )
+            }
+            popoverOrbArmed = false
+        } else {
+            popoverOrbArmed = true
+        }
+    }
+
+    val currentVis = wholePillVisibility().coerceIn(0f, 1f)
+    val disableVitro = vitroBackdrop == null || suspended || (wholePillHidden && currentVis <= 0.01f)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(height)
+            .onPlaced { coords -> onWholePillPlaced?.invoke(coords) }
+            .graphicsLayer {
+                val vis = wholePillVisibility().coerceIn(0f, 1f)
+                alpha = if (wholePillHidden && vis <= 0.01f) 0f else vis
+                val bs = landBounceScale.value
+                scaleX = bs
+                scaleY = bs
+            }
+            .vitroInteractiveCard(
+                shape = CircleShape,
+                variant = Ios27GlassVariant.Chrome,
+                palette = palette,
+                backdrop = vitroBackdrop,
+                disableVitroBackdrop = disableVitro,
+                verticalOnly = false,
+                maxPullDp = 24.dp,
+                useLayoutOffset = true,
+                pressScaleTarget = 1.06f,
+                showFingerHighlight = true,
+                onClick = null,
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = horizPadDp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            items.forEach { item ->
+                key(item.key) {
+                    Box(
+                        modifier = Modifier.onPlaced { coords ->
+                            item.onPlaced?.invoke(coords)
+                        },
+                    ) {
+                        ShelfUnifiedActionPillButton(
+                            icon = item.icon,
+                            contentDescription = item.contentDescription,
+                            tint = item.tint,
+                            isLight = isLight,
+                            hidden = item.hidden,
+                            orbVisibility = item.orbVisibility,
+                            animateIconChange = item.animateIconChange,
+                            onClick = item.onClick,
                         )
                     }
                 }
             }
         }
-        .border(width = if (isLight) 0.8.dp else 0.75.dp, brush = rimBrush, shape = CircleShape)
+    }
 }
 
 /**
@@ -719,18 +866,25 @@ internal fun ShelfUnifiedActionPillButton(
     hidden: Boolean = false,
     orbVisibility: () -> Float = AlwaysOneFloatProvider,
     animateIconChange: Boolean = false,
+    isScrubHighlighted: Boolean = false,
+    clickableEnabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val active = pressed || isScrubHighlighted
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.86f else 1f,
+        targetValue = when {
+            isScrubHighlighted -> 1.08f
+            pressed -> 0.86f
+            else -> 1f
+        },
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
         label = "unifiedPillBtnScale",
     )
     val pressHaloAlpha by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
+        targetValue = if (active && !isScrubHighlighted) 1f else 0f,
         animationSpec = tween(durationMillis = 90),
         label = "unifiedPillBtnHalo",
     )
@@ -739,7 +893,7 @@ internal fun ShelfUnifiedActionPillButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(width = 42.dp, height = 40.dp)
+            .size(width = 40.dp, height = 40.dp)
             .clip(CircleShape)
             .drawBehind {
                 if (pressHaloAlpha > 0.01f) {
@@ -752,12 +906,18 @@ internal fun ShelfUnifiedActionPillButton(
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClickLabel = contentDescription,
-                onClick = onClick,
+            .then(
+                if (clickableEnabled) {
+                    Modifier.clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        role = Role.Button,
+                        onClickLabel = contentDescription,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
             ),
     ) {
         if (animateIconChange) {
@@ -1154,6 +1314,7 @@ internal fun ShelfGrid3Item(
     activeSeriesOverlayKeyState: State<String?>? = null,
     seriesSlotAlpha: () -> Float = AlwaysOneFloatProvider,
     overrideCoverDimensions: Pair<Dp, Dp>? = null,
+    overrideTotalCardHeightDp: Dp? = null,
     onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
     onClick: (Rect?) -> Unit,
     onLongClick: () -> Unit,
@@ -1164,140 +1325,118 @@ internal fun ShelfGrid3Item(
     val volumeCount = block.books.size
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
     val cardLayer: GraphicsLayer = rememberGraphicsLayer()
-    val targetSelectScale = if (isSelectionMode && (isSelected || isPartial)) 0.94f else 1f
-    val selectionScaleAnim = remember { Animatable(targetSelectScale) }
-    LaunchedEffect(targetSelectScale) {
-        if (kotlin.math.abs(selectionScaleAnim.value - targetSelectScale) > 0.001f) {
-            selectionScaleAnim.animateTo(
-                targetValue = targetSelectScale,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
-            )
-        }
-    }
+    val isHighlighted = isSelectionMode && (isSelected || isPartial)
+    val selectProgress by animateFloatAsState(
+        targetValue = if (isHighlighted) 1f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "shelfGridSelectProgress",
+    )
     val coverCoordsHolder = remember(leadBook.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val itemInteraction = remember { MutableInteractionSource() }
-    val outerCardShape = RoundedCornerShape(20.dp)
+    val outerCardShape = RoundedCornerShape(31.dp)
     val cardBgBrush = remember(isLight) {
         if (isLight) {
             Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = 0.80f),
-                1.0f to Color.White.copy(alpha = 0.62f),
+                0.0f to Color.White.copy(alpha = 0.94f),
+                1.0f to Color.White.copy(alpha = 0.86f),
             )
         } else {
             Brush.verticalGradient(
-                0.0f to Color(0xFF232532).copy(alpha = 0.66f),
-                1.0f to Color(0xFF181A24).copy(alpha = 0.54f),
+                0.0f to Color(0xFF1F222E).copy(alpha = 0.80f),
+                1.0f to Color(0xFF161822).copy(alpha = 0.72f),
             )
         }
     }
-    val cardBorderBrush = remember(isLight, isSelected, isPartial, palette.accentText) {
-        when {
-            isSelectionMode && (isSelected || isPartial) -> Brush.verticalGradient(
-                0.0f to palette.accentText.copy(alpha = 0.82f),
-                1.0f to palette.accentText.copy(alpha = 0.45f),
+    val baseCardBorderBrush = remember(isLight) {
+        if (isLight) {
+            Brush.verticalGradient(
+                0.0f to Color(0xFF3C3C43).copy(alpha = 0.08f),
+                1.0f to Color(0xFF3C3C43).copy(alpha = 0.12f),
             )
-            isLight -> Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = 0.94f),
-                0.45f to Color.Black.copy(alpha = 0.055f),
-                1.0f to Color.Black.copy(alpha = 0.095f),
-            )
-            else -> Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = 0.17f),
-                0.5f to Color.White.copy(alpha = 0.07f),
-                1.0f to Color.White.copy(alpha = 0.045f),
+        } else {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.16f),
+                0.5f to Color.White.copy(alpha = 0.08f),
+                1.0f to Color.White.copy(alpha = 0.05f),
             )
         }
     }
-    val cardShadowBlurPx = with(density) { 10.dp.toPx() }
-    val cardShadowPaint = remember(cardShadowBlurPx) {
-        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-            maskFilter = BlurMaskFilter(cardShadowBlurPx, BlurMaskFilter.Blur.NORMAL)
-        }
+    val selectedCardBorderBrush = remember(palette.accentText) {
+        Brush.verticalGradient(
+            0.0f to palette.accentText.copy(alpha = 0.86f),
+            1.0f to palette.accentText.copy(alpha = 0.50f),
+        )
     }
-    val cardShadowClipPath = remember { Path() }
     val powerSave = LocalPowerSaveMode.current
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (selectionScaleAnim.value < 0.999f) {
-                    Modifier.graphicsLayer {
-                        val s = selectionScaleAnim.value
-                        scaleX = s
-                        scaleY = s
-                    }
+                if (overrideTotalCardHeightDp != null) {
+                    Modifier.height(overrideTotalCardHeightDp)
                 } else {
                     Modifier
                 },
             )
             .drawBehind {
                 if (isLight && !powerSave && size.width > 1f && size.height > 1f && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
-                    val r = 20.dp.toPx()
-                    cardShadowClipPath.reset()
-                    cardShadowClipPath.addRoundRect(RoundRect(0f, 0f, size.width, size.height, r, r))
-                    clipPath(cardShadowClipPath, clipOp = ClipOp.Difference) {
-                        drawIntoCanvas { canvas ->
-                            cardShadowPaint.color = android.graphics.Color.argb((0.065f * 255).roundToInt(), 0, 0, 0)
-                            val dy = 3.dp.toPx()
-                            canvas.nativeCanvas.drawRoundRect(
-                                0f,
-                                dy,
-                                size.width,
-                                size.height + dy,
-                                r,
-                                r,
-                                cardShadowPaint,
-                            )
-                        }
-                    }
+                    PrebakedOuterShadow.draw(
+                        scope = this,
+                        left = 0f,
+                        top = 0f,
+                        width = size.width,
+                        height = size.height,
+                        spreadPx = 7.dp.toPx(),
+                        tint = Color.Black,
+                        alpha = 0.10f,
+                        cornerRadiusPx = 31.dp.toPx(),
+                    )
                 }
             }
             .clip(outerCardShape)
             .background(cardBgBrush)
             .border(
-                width = if (isSelectionMode && (isSelected || isPartial)) 1.25.dp else 0.75.dp,
-                brush = cardBorderBrush,
+                width = 0.65.dp,
+                brush = baseCardBorderBrush,
                 shape = outerCardShape,
+            )
+            .then(
+                if (selectProgress > 0.005f) {
+                    Modifier.border(
+                        width = (0.65f + 0.60f * selectProgress).dp,
+                        brush = selectedCardBorderBrush,
+                        shape = outerCardShape,
+                    )
+                } else {
+                    Modifier
+                },
             )
             .combinedClickable(
                 interactionSource = itemInteraction,
                 indication = null,
                 onClick = { onClick(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
                 onLongClick = onLongClick,
-            )
-            .padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 10.dp),
+            ),
     ) {
-        val backCornerPx = with(density) { 11.dp.toPx() }
-        val mainCardShape = SHELF_GRID_MAIN_SHAPE
-        val coverAmbientBlurPx = with(density) { 13.dp.toPx() }
-        val coverContactBlurPx = with(density) { 4.dp.toPx() }
-        val cachedCoverAmbientPaint = remember(coverAmbientBlurPx) {
-            AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                maskFilter = BlurMaskFilter(coverAmbientBlurPx, BlurMaskFilter.Blur.NORMAL)
-            }
-        }
-        val cachedCoverContactPaint = remember(coverContactBlurPx) {
-            AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                maskFilter = BlurMaskFilter(coverContactBlurPx, BlurMaskFilter.Blur.NORMAL)
-            }
-        }
-        val coverSpecularBorderBrush = remember(isLight) {
-            Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = if (isLight) 0.58f else 0.24f),
-                0.28f to Color.White.copy(alpha = if (isLight) 0.14f else 0.08f),
-                1.0f to Color.Black.copy(alpha = if (isLight) 0.12f else 0.30f),
-            )
-        }
+        // 封面全出血嵌合在半玻璃卡片上半区（无悬空阴影、无割裂白边，与卡片外圆角无缝融合）
         Box(
             modifier = Modifier
                 .then(
-                    if (overrideCoverDimensions != null) {
-                        Modifier.size(width = overrideCoverDimensions.first, height = overrideCoverDimensions.second)
-                    } else {
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(0.71f)
+                    when {
+                        overrideCoverDimensions != null -> {
+                            Modifier.size(width = overrideCoverDimensions.first, height = overrideCoverDimensions.second)
+                        }
+                        overrideTotalCardHeightDp != null -> {
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        }
+                        else -> {
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(0.79f)
+                        }
                     },
                 )
                 .drawWithContent {
@@ -1311,8 +1450,6 @@ internal fun ShelfGrid3Item(
                         heroSlotAlpha(leadBook.id).coerceIn(0f, 1f)
                     }
                     if (slotAlpha <= 0.002f) return@drawWithContent
-                    // Draw directly whenever full-alpha so child BookCover RenderNodes never get stuck
-                    // inside a stale per-card offscreen GraphicsLayer across Reader/recomposition updates.
                     if (slotAlpha >= 0.999f) {
                         this@drawWithContent.drawContent()
                         return@drawWithContent
@@ -1320,207 +1457,106 @@ internal fun ShelfGrid3Item(
                     val wPx = size.width.roundToInt()
                     val hPx = size.height.roundToInt()
                     if (wPx <= 0 || hPx <= 0) return@drawWithContent
-                    val padPx = if (volumeCount > 1) 12.dp.roundToPx() else 0
-                    val targetSize = IntSize(wPx + padPx * 2, hPx + padPx * 2)
-                    cardLayer.record(size = targetSize) {
-                        if (padPx > 0) {
-                            translate(left = padPx.toFloat(), top = padPx.toFloat()) {
-                                this@drawWithContent.drawContent()
-                            }
-                        } else {
-                            this@drawWithContent.drawContent()
-                        }
+                    cardLayer.record(size = IntSize(wPx, hPx)) {
+                        this@drawWithContent.drawContent()
                     }
                     cardLayer.alpha = slotAlpha
-                    if (padPx > 0) {
-                        translate(left = -padPx.toFloat(), top = -padPx.toFloat()) {
-                            drawLayer(cardLayer)
-                        }
-                    } else {
-                        drawLayer(cardLayer)
-                    }
-                }
-                .drawBehind {
-                    val radiusPx = 12.dp.toPx()
-                    if (drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
-                        drawIntoCanvas { canvas ->
-                            val ambientAlpha = if (isLight) 0.17f else 0.42f
-                            val ambientInset = 3.dp.toPx()
-                            val ambientDy = 7.dp.toPx()
-                            cachedCoverAmbientPaint.color = android.graphics.Color.argb(
-                                (ambientAlpha * 255).toInt().coerceIn(0, 255),
-                                0,
-                                0,
-                                0,
-                            )
-                            canvas.nativeCanvas.drawRoundRect(
-                                ambientInset,
-                                ambientDy,
-                                size.width - ambientInset,
-                                size.height + ambientDy * 0.85f,
-                                radiusPx,
-                                radiusPx,
-                                cachedCoverAmbientPaint,
-                            )
-
-                            val contactAlpha = if (isLight) 0.14f else 0.36f
-                            val contactInset = 1.dp.toPx()
-                            val contactDy = 2.5.dp.toPx()
-                            cachedCoverContactPaint.color = android.graphics.Color.argb(
-                                (contactAlpha * 255).toInt().coerceIn(0, 255),
-                                0,
-                                0,
-                                0,
-                            )
-                            canvas.nativeCanvas.drawRoundRect(
-                                contactInset,
-                                size.height * 0.55f + contactDy,
-                                size.width - contactInset,
-                                size.height + contactDy,
-                                radiusPx,
-                                radiusPx,
-                                cachedCoverContactPaint,
-                            )
-                        }
-                    } else {
-                        val peakAlpha = if (isLight) 0.14f else 0.34f
-                        drawRoundRect(
-                            color = Color.Black.copy(alpha = peakAlpha),
-                            topLeft = Offset(2.dp.toPx(), 4.dp.toPx()),
-                            size = Size((size.width - 4.dp.toPx()).coerceAtLeast(1f), size.height),
-                            cornerRadius = CornerRadius(radiusPx, radiusPx),
-                        )
-                    }
-                }
-                .then(
-                    if (volumeCount > 1) {
-                        Modifier.drawBehind {
-                            fun drawBackCard(
-                                padStartDp: Dp,
-                                padBottomDp: Dp,
-                                offsetXDp: Dp,
-                                offsetYDp: Dp,
-                                cardScale: Float,
-                                angleDeg: Float,
-                                fillColor: Color,
-                            ) {
-                                val padStart = padStartDp.toPx()
-                                val padBottom = padBottomDp.toPx()
-                                val w = (size.width - padStart).coerceAtLeast(1f)
-                                val h = (size.height - padBottom).coerceAtLeast(1f)
-                                val cx = padStart + w * 0.5f + offsetXDp.toPx()
-                                val cy = h * 0.5f + offsetYDp.toPx()
-                                translate(left = cx - w * 0.5f, top = cy - h * 0.5f) {
-                                    rotate(degrees = angleDeg, pivot = Offset(w * 0.5f, h * 0.5f)) {
-                                        scale(
-                                            scaleX = cardScale,
-                                            scaleY = cardScale,
-                                            pivot = Offset(w * 0.5f, h * 0.5f),
-                                        ) {
-                                            val cornerRadius = CornerRadius(backCornerPx, backCornerPx)
-                                            drawRoundRect(
-                                                color = fillColor,
-                                                topLeft = Offset.Zero,
-                                                size = Size(w, h),
-                                                cornerRadius = cornerRadius,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            if (volumeCount > 2) {
-                                drawBackCard(
-                                    padStartDp = 10.dp,
-                                    padBottomDp = 10.dp,
-                                    offsetXDp = 6.dp,
-                                    offsetYDp = (-6).dp,
-                                    cardScale = 0.90f,
-                                    angleDeg = 3.2f,
-                                    fillColor = if (isLight) {
-                                        Color(0xFFDCDDE6).copy(alpha = 0.72f)
-                                    } else {
-                                        Color(0xFF2E303D).copy(alpha = 0.72f)
-                                    },
-                                )
-                            }
-                            drawBackCard(
-                                padStartDp = 6.dp,
-                                padBottomDp = 6.dp,
-                                offsetXDp = 3.dp,
-                                offsetYDp = (-3).dp,
-                                cardScale = 0.95f,
-                                angleDeg = 1.6f,
-                                fillColor = if (isLight) {
-                                    Color(0xFFE7E8F0).copy(alpha = 0.85f)
-                                } else {
-                                    Color(0xFF3A3C4C).copy(alpha = 0.82f)
-                                },
-                            )
-                        }
-                    } else {
-                        Modifier
-                    },
-                ),
+                    drawLayer(cardLayer)
+                },
         ) {
-
-            Box(
+            BookCover(
+                book = leadBook,
+                palette = palette,
+                width = 112.dp,
+                height = 158.dp,
+                cornerRadius = 0.dp,
                 modifier = Modifier
                     .fillMaxSize()
-                    .border(0.75.dp, coverSpecularBorderBrush, mainCardShape),
-            ) {
-                BookCover(
-                    book = leadBook,
-                    palette = palette,
-                    width = 112.dp,
-                    height = 158.dp,
-                    cornerRadius = 12.dp,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .onPlaced { coords ->
-                            coverCoordsHolder[0] = coords
-                            onCoverPlaced?.invoke(coords)
-                        },
-                )
-            }
+                    .onPlaced { coords ->
+                        coverCoordsHolder[0] = coords
+                        onCoverPlaced?.invoke(coords)
+                    },
+            )
 
-            // Selection indicator overlay
-            if (isSelectionMode) {
+            // Crisp iOS circular selection indicator on Grid cover (smooth fade + scale in/out)
+            val selectionBadgeVis by animateFloatAsState(
+                targetValue = if (isSelectionMode) 1f else 0f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                label = "shelfGridSelectionBadgeVis",
+            )
+            if (selectionBadgeVis > 0.005f) {
+                val badgeFill = if (isLight) palette.primary else palette.accentText
+                val badgeScale = 0.72f + 0.28f * selectionBadgeVis
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.56f))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.26f), CircleShape),
+                        .padding(8.dp)
+                        .size(23.dp)
+                        .graphicsLayer {
+                            alpha = selectionBadgeVis
+                            scaleX = badgeScale
+                            scaleY = badgeScale
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = if (isSelected || isPartial) {
-                            Icons.Rounded.CheckCircle
-                        } else {
-                            Icons.Rounded.RadioButtonUnchecked
-                        },
-                        contentDescription = null,
-                        tint = if (isSelected) palette.accentText else Color.White,
-                        modifier = Modifier.size(19.dp),
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.38f * (1f - selectProgress).coerceIn(0f, 1f)))
+                            .border(
+                                width = 1.4.dp,
+                                color = Color.White.copy(alpha = 0.85f * (1f - selectProgress).coerceIn(0f, 1f)),
+                                shape = CircleShape,
+                            ),
                     )
+                    if (selectProgress > 0.005f) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = selectProgress.coerceIn(0f, 1f)
+                                    val s = 0.65f + 0.35f * selectProgress
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                                .clip(CircleShape)
+                                .background(badgeFill)
+                                .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        // 封面与半玻璃信息底座间的极细光学分隔线
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(
+                    if (isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.08f),
+                ),
+        )
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 3.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
             Text(
                 text = block.title,
                 color = palette.text,
                 fontSize = 13.5.sp,
-                lineHeight = 17.5.sp,
+                lineHeight = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 minLines = 2,
@@ -1528,7 +1564,7 @@ internal fun ShelfGrid3Item(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            Spacer(modifier = Modifier.height(5.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             val progressPct = (block.progress * 100).roundToInt()
             val metaText = if (volumeCount > 1) {
@@ -1578,168 +1614,714 @@ internal fun ShelfGrid3Item(
     }
 }
 
+/**
+ * 方案 2 精装画廊克制点色：在 OKLCH 色彩空间从书籍封面提取高雅的点缀色，
+ * 仅用于「局部封面微光、多卷叠册高光边、正在阅读进度条与卷数/格式微标」，
+ * 书名本身严格保持纯净的 `palette.text`，无封面或黑白低饱和封面返回 null。
+ */
+internal fun resolveCoverShelfAccent(
+    rawCoverColor: Color?,
+    isLight: Boolean,
+): Color? {
+    if (rawCoverColor == null) return null
+    val (_, origC, hueDeg) = OklabSpace.colorToOklch(rawCoverColor)
+    if (origC < 0.025) return null
+    return if (isLight) {
+        val targetL = if (hueDeg in 65.0..120.0) 0.46 else 0.50
+        val targetC = (origC * 1.15).coerceIn(0.11, 0.19)
+        OklabSpace.oklchToColor(l = targetL, c = targetC, hueDeg = hueDeg)
+    } else {
+        val targetL = 0.74
+        val targetC = (origC * 1.05).coerceIn(0.10, 0.17)
+        OklabSpace.oklchToColor(l = targetL, c = targetC, hueDeg = hueDeg)
+    }
+}
+
+internal data class ShelfSeriesStackPalette(
+    val backFill: Color,
+    val midFill: Color,
+    val rimColor: Color,
+)
+
+internal fun resolveShelfSeriesStackPalette(
+    chromaticCoverAccent: Color?,
+    isLight: Boolean,
+    isCompactList: Boolean,
+): ShelfSeriesStackPalette {
+    val base = chromaticCoverAccent ?: if (isLight) Color(0xFF94A3B8) else Color(0xFF64748B)
+    val backFill = if (isLight) {
+        lerpColor(Color(0xFFE9EDF5), base, 0.24f)
+    } else {
+        lerpColor(Color(0xFF262B38), base, 0.34f)
+    }
+    val midFill = if (isLight) {
+        lerpColor(Color(0xFFF3F6FC), base, 0.14f)
+    } else {
+        lerpColor(Color(0xFF343B4D), base, 0.40f)
+    }
+    val rimColor = if (isLight) {
+        lerpColor(Color(0xFF334155), chromaticCoverAccent ?: Color(0xFF334155), 0.35f).copy(alpha = 0.38f)
+    } else {
+        lerpColor(Color.White, chromaticCoverAccent ?: Color.White, 0.32f)
+            .copy(alpha = if (isCompactList) 0.54f else 0.56f)
+    }
+    return ShelfSeriesStackPalette(
+        backFill = backFill,
+        midFill = midFill,
+        rimColor = rimColor,
+    )
+}
+
+/**
+ * Single-source resting 2-card pastel stack renderer shared pixel-for-pixel by
+ * `ShelfListRowItem` and `ShelfSeriesModalOverlay` (both List & Grid modes) so
+ * series open Frame 0 and close Frame N->0 have zero stack mutation or pop.
+ */
+internal fun DrawScope.drawShelfSeriesRestingBackCards(
+    leadLeft: Float,
+    leadTop: Float,
+    leadWidth: Float,
+    leadHeight: Float,
+    isCompactList: Boolean,
+    stackPalette: ShelfSeriesStackPalette,
+    alpha: Float,
+    retractFraction: Float = 0f,
+) {
+    val a = alpha.coerceIn(0f, 1f)
+    if (a <= 0.003f || leadWidth <= 2f || leadHeight <= 2f) return
+    val offsetScale = 1f - retractFraction.coerceIn(0f, 1f) * 0.38f
+    if (isCompactList) {
+        val strokePx = 1.05.dp.toPx()
+        val rBack = 10.dp.toPx()
+        val rMid = 11.dp.toPx()
+        val dxBack = 9.5.dp.toPx() * offsetScale
+        val dyBack = (-6.5).dp.toPx() * offsetScale
+        val hBack = (leadHeight - 9.dp.toPx()).coerceAtLeast(1f)
+        val wBack = (leadWidth - 3.dp.toPx()).coerceAtLeast(1f)
+        drawRoundRect(
+            color = stackPalette.backFill.copy(alpha = 0.86f * a),
+            topLeft = Offset(leadLeft + dxBack, leadTop + dyBack),
+            size = Size(wBack, hBack),
+            cornerRadius = CornerRadius(rBack, rBack),
+        )
+        drawRoundRect(
+            color = stackPalette.rimColor.copy(alpha = stackPalette.rimColor.alpha * 0.78f * a),
+            topLeft = Offset(leadLeft + dxBack, leadTop + dyBack),
+            size = Size(wBack, hBack),
+            cornerRadius = CornerRadius(rBack, rBack),
+            style = Stroke(width = strokePx),
+        )
+        val dxMid = 4.8.dp.toPx() * offsetScale
+        val dyMid = (-3.2).dp.toPx() * offsetScale
+        val hMid = (leadHeight - 4.5.dp.toPx()).coerceAtLeast(1f)
+        val wMid = (leadWidth - 1.5.dp.toPx()).coerceAtLeast(1f)
+        drawRoundRect(
+            color = stackPalette.midFill.copy(alpha = 0.96f * a),
+            topLeft = Offset(leadLeft + dxMid, leadTop + dyMid),
+            size = Size(wMid, hMid),
+            cornerRadius = CornerRadius(rMid, rMid),
+        )
+        drawRoundRect(
+            color = stackPalette.rimColor.copy(alpha = stackPalette.rimColor.alpha * a),
+            topLeft = Offset(leadLeft + dxMid, leadTop + dyMid),
+            size = Size(wMid, hMid),
+            cornerRadius = CornerRadius(rMid, rMid),
+            style = Stroke(width = strokePx),
+        )
+    } else {
+        val strokePx = 0.95.dp.toPx()
+        val rBack = 4.5.dp.toPx()
+        val rMid = 5.dp.toPx()
+        val hStrip = 13.dp.toPx()
+        val insetBack = 8.dp.toPx()
+        val dyBack = (-6.2).dp.toPx() * offsetScale
+        val wBack = (leadWidth - insetBack * 2f).coerceAtLeast(1f)
+        drawRoundRect(
+            color = stackPalette.backFill.copy(alpha = 0.84f * a),
+            topLeft = Offset(leadLeft + insetBack, leadTop + dyBack),
+            size = Size(wBack, hStrip),
+            cornerRadius = CornerRadius(rBack, rBack),
+        )
+        drawRoundRect(
+            color = stackPalette.rimColor.copy(alpha = stackPalette.rimColor.alpha * 0.78f * a),
+            topLeft = Offset(leadLeft + insetBack, leadTop + dyBack),
+            size = Size(wBack, hStrip),
+            cornerRadius = CornerRadius(rBack, rBack),
+            style = Stroke(width = strokePx),
+        )
+        val insetMid = 4.dp.toPx()
+        val dyMid = (-3.2).dp.toPx() * offsetScale
+        val wMid = (leadWidth - insetMid * 2f).coerceAtLeast(1f)
+        drawRoundRect(
+            color = stackPalette.midFill.copy(alpha = 0.96f * a),
+            topLeft = Offset(leadLeft + insetMid, leadTop + dyMid),
+            size = Size(wMid, hStrip),
+            cornerRadius = CornerRadius(rMid, rMid),
+        )
+        drawRoundRect(
+            color = stackPalette.rimColor.copy(alpha = stackPalette.rimColor.alpha * a),
+            topLeft = Offset(leadLeft + insetMid, leadTop + dyMid),
+            size = Size(wMid, hStrip),
+            cornerRadius = CornerRadius(rMid, rMid),
+            style = Stroke(width = strokePx),
+        )
+    }
+}
+
+/**
+ * Calibrated hollow outer shadow for Shelf lead covers shared 1:1 between
+ * resting `ShelfListRowItem` and `ShelfSeriesModalOverlay` / Hero handoff.
+ */
+internal fun DrawScope.drawShelfLeadCoverRestingShadow(
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float,
+    cornerRadiusPx: Float,
+    isCompactList: Boolean,
+    isLight: Boolean,
+    alpha: Float,
+) {
+    val a = alpha.coerceIn(0f, 1f)
+    if (a <= 0.003f || width <= 2f || height <= 2f) return
+    val elevationDp: Float
+    val tint: Color
+    if (isCompactList) {
+        val cfg = resolveHeroSlotShadowConfig(HeroLandingSlotKind.ShelfList, isLight, Color.Transparent)
+        elevationDp = cfg.elevationDp
+        tint = cfg.tint
+    } else {
+        elevationDp = if (isLight) 6f else 9f
+        tint = if (isLight) Color.Black.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.50f)
+    }
+    PrebakedOuterShadow.draw(
+        scope = this,
+        left = left,
+        top = top,
+        width = width,
+        height = height,
+        spreadPx = elevationDp.dp.toPx() * 1.65f,
+        tint = tint,
+        alpha = a,
+        cornerRadiusPx = cornerRadiusPx,
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ShelfListRowItem(
-    book: BookEntry,
+    block: ShelfBookBlock,
+    cardHeight: Dp,
+    rowVerticalPad: Dp = 18.dp,
     palette: AppPalette,
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    isPartial: Boolean = false,
+    activeSeriesOverlayKeyState: State<String?>? = null,
+    seriesSlotAlpha: () -> Float = { 1f },
     onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
     onClick: (Rect?) -> Unit,
     onLongClick: () -> Unit,
-    onEditMeta: () -> Unit,
+    onEditMeta: ((BookEntry) -> Unit)? = null,
 ) {
     val isLight = palette.isLight
-    val progressPct = (book.progress * 100).roundToInt()
-    val targetSelectScale = if (isSelectionMode && isSelected) 0.975f else 1f
-    val selectionScaleAnim = remember { Animatable(targetSelectScale) }
-    LaunchedEffect(targetSelectScale) {
-        if (kotlin.math.abs(selectionScaleAnim.value - targetSelectScale) > 0.001f) {
-            selectionScaleAnim.animateTo(
-                targetValue = targetSelectScale,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
-            )
+    val powerSave = LocalPowerSaveMode.current
+    val leadBook = block.books.first()
+    val hasIllustratedCover = !leadBook.coverPath.isNullOrBlank()
+    val coverColorBook = remember(block.books) {
+        block.books.firstOrNull { !it.coverPath.isNullOrBlank() } ?: leadBook
+    }
+    val coverColorTick = CoverAssetCache.versionTick + CoverAssetCache.homeVersionTick
+    val rawCoverColor = remember(coverColorBook.id, coverColorBook.coverPath, coverColorTick) {
+        CoverAssetCache.getExtractedCoverColor(coverColorBook)
+    }
+    LaunchedEffect(coverColorBook.id, coverColorBook.coverPath, rawCoverColor == null) {
+        if (rawCoverColor == null && !coverColorBook.coverPath.isNullOrBlank()) {
+            CoverAssetCache.ensureColorLoaded(coverColorBook)
         }
     }
+    val chromaticCoverAccent = remember(rawCoverColor, isLight) {
+        resolveCoverShelfAccent(rawCoverColor = rawCoverColor, isLight = isLight)
+    }
+    val volumeCount = block.books.size
+    val startedVolumeCount = remember(block.books, volumeCount) {
+        if (volumeCount <= 1) 0 else block.books.count { it.progress > 0.0 }
+    }
+    val progressPct = (block.progress * 100.0).roundToInt().coerceIn(0, 100)
+    val displayProgressPct = if (progressPct > 0) progressPct else if (startedVolumeCount > 0) 1 else 0
+    val progressFraction = block.progress.toFloat().coerceIn(0f, 1f)
+    val hasReadingProgress = displayProgressPct > 0
+
     val rowInteraction = remember { MutableInteractionSource() }
-    val coverCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
+    val coverCoordsHolder = remember(block.key, leadBook.id) { arrayOfNulls<LayoutCoordinates>(1) }
+    val cardLayer: GraphicsLayer = rememberGraphicsLayer()
+
     val accentOnGlass = if (isLight) {
         lerpColor(palette.accentText, Color.Black, 0.20f)
     } else {
         lerpColor(palette.accentText, Color.White, 0.10f)
     }
-    val cardSurface = frostedSurfaceColor(palette)
-    val cardHairline = if (isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.12f)
-    val rowBorder = if (isSelectionMode && isSelected) {
-        accentOnGlass.copy(alpha = 0.55f)
-    } else {
-        cardHairline
+    val rowAccent = chromaticCoverAccent ?: accentOnGlass
+    val secondaryText = palette.text.copy(alpha = if (isLight) 0.56f else 0.60f)
+    val mutedText = palette.text.copy(alpha = if (isLight) 0.44f else 0.46f)
+    val subtitleText = palette.text.copy(alpha = if (isLight) 0.64f else 0.68f)
+
+    val coverCorner = 12.dp
+    val coverShape = remember { RoundedCornerShape(coverCorner) }
+    val isHighlighted = isSelectionMode && (isSelected || isPartial)
+    val selectProgress by animateFloatAsState(
+        targetValue = if (isHighlighted) 1f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "shelfListSelectProgress",
+    )
+    val baseCoverRimColor = if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.18f)
+    val coverRimColor = lerpColor(baseCoverRimColor, accentOnGlass.copy(alpha = 0.92f), selectProgress.coerceIn(0f, 1f))
+
+    val coverHeight = (cardHeight - rowVerticalPad * 2).coerceAtLeast(112.dp)
+    val coverWidth = (coverHeight.value * 0.67f).dp
+
+    val authorClean = remember(block.author, leadBook.author) {
+        val raw = if (volumeCount > 1) block.author else leadBook.author
+        raw.trim().takeIf { it.isNotEmpty() && it != "未知" && it != "未知作者" }
+    }
+    val activeSeriesVolume = remember(block.books, volumeCount) {
+        if (volumeCount <= 1) {
+            null
+        } else {
+            block.books
+                .filter { it.lastReadAtMillis != null || it.progress > 0.0 }
+                .maxByOrNull { it.lastReadAtMillis ?: 0L }
+        }
+    }
+    val subtitleLabel = remember(volumeCount, leadBook.safeCurrentChapter.title, leadBook.chapters.size, leadBook.formatLabel, activeSeriesVolume) {
+        if (volumeCount > 1) {
+            if (activeSeriesVolume != null) {
+                "最近阅读 · ${cleanBookTitle(activeSeriesVolume.title)}"
+            } else {
+                "${leadBook.formatLabel} · 点击查看全部 $volumeCount 卷"
+            }
+        } else {
+            leadBook.safeCurrentChapter.title.trim().takeIf { it.isNotEmpty() }
+                ?: "共 ${leadBook.chapters.size} 章"
+        }
+    }
+    val statusLabel = remember(volumeCount, startedVolumeCount, progressPct, block.lastReadAtMillis, leadBook.lastReadAtMillis) {
+        if (volumeCount > 1) {
+            if (startedVolumeCount > 0) {
+                "已读 $startedVolumeCount/$volumeCount 卷 · ${relativeTimeAgoLabel(block.lastReadAtMillis)}"
+            } else {
+                "尚未翻阅"
+            }
+        } else {
+            when {
+                progressPct >= 100 -> "已读完"
+                progressPct > 0 -> relativeTimeAgoLabel(leadBook.lastReadAtMillis)
+                leadBook.lastReadAtMillis != null -> "${relativeTimeAgoLabel(leadBook.lastReadAtMillis)} · 未开始"
+                else -> "尚未翻阅"
+            }
+        }
+    }
+
+    val glowCenterColor = chromaticCoverAccent ?: (if (isLight) Color(0xFF64748B) else Color(0xFF94A3B8))
+    val glowPeakAlpha = when {
+        chromaticCoverAccent != null && isLight -> 0.19f
+        chromaticCoverAccent != null -> 0.27f
+        isLight -> 0.11f
+        else -> 0.14f
+    }
+    val stackPalette = remember(chromaticCoverAccent, isLight) {
+        resolveShelfSeriesStackPalette(
+            chromaticCoverAccent = chromaticCoverAccent,
+            isLight = isLight,
+            isCompactList = true,
+        )
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(
-                if (selectionScaleAnim.value < 0.999f) {
-                    Modifier.graphicsLayer {
-                        val s = selectionScaleAnim.value
-                        scaleX = s
-                        scaleY = s
-                    }
-                } else {
-                    Modifier
-                },
-            )
-            .clip(SHELF_CARD_SHAPE)
-            .background(cardSurface)
-            .border(0.5.dp, rowBorder, SHELF_CARD_SHAPE)
+            .height(cardHeight)
             .combinedClickable(
                 interactionSource = rowInteraction,
                 indication = null,
                 onClick = { onClick(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
                 onLongClick = onLongClick,
             )
-            .padding(12.dp),
+            .padding(
+                horizontal = 0.dp,
+                vertical = rowVerticalPad,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val listCoverShape = SHELF_LIST_COVER_SHAPE
         val heroSlotAlpha = LocalHeroBookSlotAlpha.current
+        val glowBitmap = remember { ShelfBookGlowBitmapCache.get() }
+        val glowColorFilter = remember(glowCenterColor) { ColorFilter.tint(glowCenterColor) }
+        // 封面展台：外层不裁切绘制「局部封面微光底座 + 多卷物理叠册轮廓 + 预烘焙外缘柔影」，内层锁齐精确 Hero 坐标并绘制精装书脊压痕
         Box(
             modifier = Modifier
-                .size(width = 54.dp, height = 76.dp)
-                .graphicsLayer { alpha = heroSlotAlpha(book.id) }
-                .border(0.5.dp, cardHairline, listCoverShape)
-                .onPlaced { coords ->
-                    coverCoordsHolder[0] = coords
-                    onCoverPlaced?.invoke(coords)
+                .size(width = coverWidth, height = coverHeight)
+                .drawBehind {
+                    val slotAlpha = if (volumeCount > 1) {
+                        if (activeSeriesOverlayKeyState?.value == block.key) {
+                            seriesSlotAlpha().coerceIn(0f, 1f)
+                        } else {
+                            1f
+                        }
+                    } else {
+                        heroSlotAlpha(leadBook.id).coerceIn(0f, 1f)
+                    }
+                    if (slotAlpha <= 0.002f) return@drawBehind
+                    // 1. 局部封面主色漫反射微光（预烘焙单张 64px 纹理 + ColorFilter，零逐帧 Brush/Shader 分配）
+                    if (!powerSave) {
+                        val glowRadius = size.height * 0.72f
+                        val glowCenter = Offset(size.width * 0.50f, size.height * 0.52f)
+                        val peak = (glowPeakAlpha * slotAlpha).coerceIn(0f, 1f)
+                        val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
+                        drawImage(
+                            image = glowBitmap,
+                            dstOffset = IntOffset(
+                                (glowCenter.x - glowRadius).roundToInt(),
+                                (glowCenter.y - glowRadius).roundToInt(),
+                            ),
+                            dstSize = IntSize(diameterPx, diameterPx),
+                            alpha = peak,
+                            colorFilter = glowColorFilter,
+                        )
+                    }
+                    // 2. 多卷系列「物理叠册」清晰阶梯书堆（与 ShelfSeriesModal 共用同一绘制函数，落位零突变）
+                    if (volumeCount > 1) {
+                        drawShelfSeriesRestingBackCards(
+                            leadLeft = 0f,
+                            leadTop = 0f,
+                            leadWidth = size.width,
+                            leadHeight = size.height,
+                            isCompactList = true,
+                            stackPalette = stackPalette,
+                            alpha = slotAlpha,
+                        )
+                    }
+                    // 3. 主封面预烘焙纯外缘柔影（与 ShelfSeriesModal / Hero [0.8] 100% 同源，彻底消除开合阴影跳变）
+                    if (!powerSave) {
+                        drawShelfLeadCoverRestingShadow(
+                            left = 0f,
+                            top = 0f,
+                            width = size.width,
+                            height = size.height,
+                            cornerRadiusPx = coverCorner.toPx(),
+                            isCompactList = true,
+                            isLight = isLight,
+                            alpha = slotAlpha,
+                        )
+                    }
                 },
         ) {
-            BookCover(
-                book = book,
-                palette = palette,
-                width = 54.dp,
-                height = 76.dp,
-                cornerRadius = 8.dp,
-            )
-        }
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            val cleanTitle = remember(book.title) { cleanBookTitle(book.title) }
-            Text(
-                text = cleanTitle,
-                color = palette.text,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "${book.author.ifBlank { "未知作者" }} · ${book.formatLabel} · ${book.chapters.size} 章",
-                color = palette.text.copy(alpha = if (isLight) 0.62f else 0.68f),
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val trackColor = palette.text.copy(alpha = if (isLight) 0.12f else 0.16f)
-                val progressFraction = book.progress.toFloat().coerceIn(0f, 1f)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(4.dp)
-                        .drawBehind {
-                            val r = size.height * 0.5f
-                            val radius = CornerRadius(r, r)
-                            drawRoundRect(color = trackColor, cornerRadius = radius)
-                            if (progressFraction > 0.005f) {
-                                drawRoundRect(
-                                    color = accentOnGlass,
-                                    size = Size(size.width * progressFraction, size.height),
-                                    cornerRadius = radius,
-                                )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        val slotAlpha = if (volumeCount > 1) {
+                            if (activeSeriesOverlayKeyState?.value == block.key) {
+                                seriesSlotAlpha().coerceIn(0f, 1f)
+                            } else {
+                                1f
                             }
-                        },
-                )
-                Text(
-                    text = "$progressPct%",
-                    color = palette.text.copy(alpha = if (isLight) 0.68f else 0.76f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
+                        } else {
+                            heroSlotAlpha(leadBook.id).coerceIn(0f, 1f)
+                        }
+                        if (slotAlpha <= 0.002f) return@drawWithContent
+                        if (slotAlpha >= 0.999f) {
+                            this@drawWithContent.drawContent()
+                            return@drawWithContent
+                        }
+                        val wPx = size.width.roundToInt()
+                        val hPx = size.height.roundToInt()
+                        if (wPx <= 0 || hPx <= 0) return@drawWithContent
+                        cardLayer.record(size = IntSize(wPx, hPx)) {
+                            this@drawWithContent.drawContent()
+                        }
+                        cardLayer.alpha = slotAlpha
+                        drawLayer(cardLayer)
+                    }
+                    .clip(coverShape)
+                    .border((0.7f + 1.1f * selectProgress).dp, coverRimColor, coverShape)
+                    .onPlaced { coords ->
+                        coverCoordsHolder[0] = coords
+                        onCoverPlaced?.invoke(coords)
+                    },
+            ) {
+                BookCover(
+                    book = leadBook,
+                    palette = palette,
+                    width = coverWidth,
+                    height = coverHeight,
+                    cornerRadius = coverCorner,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        Box(
+
+        Spacer(modifier = Modifier.width(20.dp))
+
+        // 右侧文字信息列高度严格锁齐 coverHeight：顶部眉标与封面顶边 0dp 齐平，底部状态/进度与封面底边 0dp 齐平
+        Column(
             modifier = Modifier
-                .size(40.dp)
-                .align(Alignment.CenterVertically),
-            contentAlignment = Alignment.Center,
+                .weight(1f)
+                .height(coverHeight),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            if (isSelectionMode) {
-                Icon(
-                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                    contentDescription = if (isSelected) "已选中" else "未选中",
-                    tint = if (isSelected) accentOnGlass else palette.muted,
-                    modifier = Modifier.size(22.dp),
-                )
-            } else {
-                IconButton(
-                    onClick = onEditMeta,
-                    modifier = Modifier.size(40.dp),
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "编辑书籍",
-                        tint = palette.text.copy(alpha = 0.64f),
-                        modifier = Modifier.size(18.dp),
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (volumeCount > 1) {
+                            val seriesEyebrow = authorClean ?: "${leadBook.formatLabel} · 系列合集"
+                            Text(
+                                text = seriesEyebrow,
+                                color = secondaryText,
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else {
+                            val eyebrow = when {
+                                authorClean != null && !authorClean.equals("本地 ${leadBook.formatLabel}", ignoreCase = true) ->
+                                    if (hasReadingProgress) "$authorClean · ${leadBook.formatLabel}" else authorClean
+                                authorClean != null ->
+                                    "$authorClean · ${leadBook.chapters.size} 章"
+                                else ->
+                                    "${leadBook.formatLabel} · ${leadBook.chapters.size} 章"
+                            }
+                            Text(
+                                text = eyebrow,
+                                color = secondaryText,
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    AnimatedContent(
+                        targetState = when {
+                            isSelectionMode -> 0
+                            volumeCount == 1 && onEditMeta != null -> 1
+                            else -> 2
+                        },
+                        transitionSpec = {
+                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.78f, animationSpec = tween(180, easing = FastOutSlowInEasing)))
+                                .togetherWith(
+                                    fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                        scaleOut(targetScale = 0.78f, animationSpec = tween(140, easing = FastOutSlowInEasing)),
+                                )
+                        },
+                        label = "shelfListTrailingMode",
+                    ) { trailingMode ->
+                        when (trailingMode) {
+                            0 -> {
+                                val badgeFill = if (isLight) palette.primary else accentOnGlass
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.size(22.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                            .border(
+                                                width = 1.4.dp,
+                                                color = palette.text.copy(alpha = 0.28f * (1f - selectProgress).coerceIn(0f, 1f)),
+                                                shape = CircleShape,
+                                            ),
+                                    )
+                                    if (selectProgress > 0.005f) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    alpha = selectProgress.coerceIn(0f, 1f)
+                                                    val s = 0.65f + 0.35f * selectProgress
+                                                    scaleX = s
+                                                    scaleY = s
+                                                }
+                                                .clip(CircleShape)
+                                                .background(badgeFill),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "已选中",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            1 -> {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 26.dp, height = 18.dp)
+                                        .clip(CircleShape)
+                                        .semantics { contentDescription = "编辑书籍" }
+                                        .clickable { onEditMeta?.invoke(leadBook) },
+                                    contentAlignment = Alignment.CenterEnd,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreHoriz,
+                                        contentDescription = null,
+                                        tint = palette.text.copy(alpha = if (isLight) 0.48f else 0.54f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = "查看系列",
+                                    tint = palette.text.copy(alpha = if (isLight) 0.40f else 0.48f),
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(7.dp))
+
+                Text(
+                    text = block.title,
+                    color = palette.text,
+                    fontSize = 17.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = subtitleLabel,
+                    color = subtitleText,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (hasReadingProgress) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = statusLabel,
+                            color = secondaryText,
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
+                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "$displayProgressPct%",
+                            color = rowAccent,
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    val trackColor = palette.text.copy(alpha = if (isLight) 0.10f else 0.13f)
+                    val progressStartColor = remember(rowAccent, isLight) {
+                        if (isLight) lerpColor(rowAccent, Color.White, 0.14f) else lerpColor(rowAccent, Color.White, 0.22f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.5.dp)
+                            .drawBehind {
+                                val r = size.height * 0.5f
+                                val radius = CornerRadius(r, r)
+                                drawRoundRect(color = trackColor, cornerRadius = radius)
+                                val fillW = (size.width * progressFraction).coerceAtLeast(size.height)
+                                drawRoundRect(
+                                    brush = Brush.horizontalGradient(
+                                        0.0f to progressStartColor,
+                                        1.0f to rowAccent,
+                                        startX = 0f,
+                                        endX = fillW,
+                                    ),
+                                    size = Size(fillW.coerceAtMost(size.width), size.height),
+                                    cornerRadius = radius,
+                                )
+                            },
                     )
+                }
+            } else {
+                // 未开始（0%）书籍：隐去空灰下载条，仅保留轻盈阅读状态 + 极简格式微标，让书单呼吸通透
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = statusLabel,
+                        color = mutedText,
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    val pillTint = chromaticCoverAccent
+                    val pillBg = pillTint?.copy(alpha = if (isLight) 0.10f else 0.14f)
+                        ?: palette.text.copy(alpha = if (isLight) 0.06f else 0.08f)
+                    val pillFg = pillTint ?: mutedText
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(pillBg)
+                            .padding(horizontal = 8.dp, vertical = 2.5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (volumeCount > 1) "共 $volumeCount 卷" else leadBook.formatLabel,
+                            color = pillFg,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }

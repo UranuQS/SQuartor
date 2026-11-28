@@ -33,10 +33,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
 import androidx.documentfile.provider.DocumentFile
+import androidx.lifecycle.lifecycleScope
+import com.squartor.reader.data.AppContentResolverHolder
+import com.squartor.reader.data.SafZipReader
+import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.reader.ReaderPreloadCache
 import com.squartor.reader.ui.screens.trimShelfCoverCache
 import com.squartor.reader.ui.state.AppViewModel
+import com.squartor.reader.ui.state.FolderScanCandidate
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -55,6 +60,13 @@ class MainActivity : ComponentActivity() {
     private var powerReceiverRegistered = false
     private var isPowerSaveState by mutableStateOf(false)
 
+    private data class ResolvedPickedSources(
+        val sources: List<String>,
+        val sourceUrisByPath: Map<String, String>,
+        val displayNamesByPath: Map<String, String>,
+        val forceManagedCopyPaths: Set<String>,
+    )
+
     private val pickBooksLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -69,15 +81,35 @@ class MainActivity : ComponentActivity() {
                     uris.add(clip.getItemAt(i).uri)
                 }
             }
-            val picked = resolvePickedUrisToFiles(uris)
+            val resolved = resolvePickedUrisToSources(uris, allowZeroCopySaf = true)
             runOnUiThread {
-                if (picked.isNotEmpty()) {
-                    viewModel.importFiles(picked)
+                if (resolved.sources.isNotEmpty()) {
+                    viewModel.importFiles(
+                        paths = resolved.sources,
+                        sourceUrisByPath = resolved.sourceUrisByPath,
+                        displayNamesByPath = resolved.displayNamesByPath,
+                        forceManagedCopyPaths = resolved.forceManagedCopyPaths,
+                    )
                 } else {
                     viewModel.cancelPreparingImport()
                 }
             }
         }.start()
+    }
+
+    private val pickRelinkFolderLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK || result.data?.data == null) return@registerForActivityResult
+        val treeUri = result.data!!.data!!
+        try {
+            contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        } catch (_: Throwable) {
+        }
+        viewModel.relinkManagedCopiesFromSafTree(treeUri)
     }
 
     private val pickFolderLauncher = registerForActivityResult(
@@ -92,29 +124,57 @@ class MainActivity : ComponentActivity() {
             )
         } catch (_: Throwable) {
         }
-        viewModel.notifyPreparingImport("正在扫描文件夹…")
+        val directDir = resolveRealDirectoryFromTreeUri(treeUri)
+        val rootDoc = DocumentFile.fromTreeUri(this, treeUri)
+        val folderName = (directDir?.name ?: rootDoc?.name ?: displayNameForUri(treeUri) ?: "所选文件夹")
+            .substringAfterLast(':')
+            .substringAfterLast('/')
+            .ifBlank { "所选文件夹" }
+
+        // 回到应用瞬间立刻展开居中形变选书列表，并在后台轻量收集元数据（不直接静默全量导入）
+        viewModel.openFolderScanPreview(folderName)
         Thread {
-            val picked = mutableListOf<String>()
-            val directDir = resolveRealDirectoryFromTreeUri(treeUri)
+            val found = mutableListOf<FolderScanCandidate>()
             if (directDir != null && directDir.isDirectory && directDir.canRead()) {
                 directDir.walkTopDown().maxDepth(6).forEach { file ->
                     if (file.isFile && isImportableBookName(file.name) && file.length() > 0L) {
-                        picked.add(file.absolutePath)
+                        val rel = runCatching {
+                            file.parentFile?.relativeToOrSelf(directDir)?.path
+                                ?.takeIf { it != "." }
+                                ?: ""
+                        }.getOrDefault("")
+                        val format = file.extension.lowercase().ifBlank { "book" }
+                        found.add(
+                            FolderScanCandidate(
+                                id = file.absolutePath,
+                                fileName = file.name,
+                                displayTitle = cleanBookTitle(file.nameWithoutExtension).ifBlank { file.nameWithoutExtension },
+                                format = format,
+                                sizeBytes = file.length(),
+                                relativePath = rel,
+                                localPath = file.absolutePath,
+                                documentUri = null,
+                            ),
+                        )
                     }
                 }
             }
-            if (picked.isEmpty()) {
-                val targetRoot = File(cacheDir, "picked_books/${System.currentTimeMillis()}").apply { mkdirs() }
-                DocumentFile.fromTreeUri(this, treeUri)?.let { rootDoc ->
-                    scanDocumentFileTree(rootDoc, targetRoot, picked, 0)
+            // Android 11+ 分区存储下直接 File 遍历不可见非媒体文件时，回退 SAF 单次游标批量扫描
+            if (found.isEmpty()) {
+                val rootTreeId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+                if (!rootTreeId.isNullOrBlank()) {
+                    querySafTreeCandidates(treeUri, rootTreeId, "", found, 0)
+                }
+                if (found.isEmpty() && rootDoc != null) {
+                    scanDocumentFileTreeCandidates(rootDoc, "", found, 0)
                 }
             }
+            val sorted = found.sortedWith(
+                compareBy<FolderScanCandidate> { it.relativePath.lowercase() }
+                    .thenBy { it.fileName.lowercase() },
+            )
             runOnUiThread {
-                if (picked.isNotEmpty()) {
-                    viewModel.importFiles(picked)
-                } else {
-                    viewModel.cancelPreparingImport()
-                }
+                viewModel.updateFolderScanCandidates(folderName, sorted)
             }
         }.start()
     }
@@ -153,39 +213,62 @@ class MainActivity : ComponentActivity() {
             ),
         )
         super.onCreate(savedInstanceState)
-        // Eagerly trigger ViewModel + SharedPreferences async load before Compose setup begins.
+        AppContentResolverHolder.init(applicationContext)
+        // Eagerly trigger ViewModel + SharedPreferences async load and CoverAssetCache static state init
+        // in the global snapshot before Compose enters its first composition snapshot.
         viewModel.books.value
+        com.squartor.reader.ui.glass.CoverAssetCache.versionTick
         WindowCompat.setDecorFitsSystemWindows(window, false)
         requestHighestRefreshRate()
         handleIncomingBookIntent(intent)
 
+        lifecycleScope.launch {
+            AppViewModel.relinkFolderRequests.collect {
+                launchRelinkFolderPicker()
+            }
+        }
+
+        val firstLoadedUiComposed = java.util.concurrent.atomic.AtomicBoolean(false)
         setContent {
             SQuartorRootApp(
                 viewModel = viewModel,
                 isPowerSave = isPowerSaveState,
                 onPickBookFiles = ::launchBookFilePicker,
                 onPickBookFolder = ::launchBookFolderPicker,
+                onConfirmFolderImport = ::confirmFolderImportCandidates,
                 onPickFontFile = ::launchFontFilePicker,
                 onSaveImageToGallery = ::saveImageBytesToGallery,
-            )
-        }
-
-        val contentView = findViewById<View>(android.R.id.content)
-        val isRobolectric = "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)
-        if (contentView != null && !isRobolectric) {
-            contentView.viewTreeObserver.addOnPreDrawListener(
-                object : ViewTreeObserver.OnPreDrawListener {
-                    override fun onPreDraw(): Boolean {
-                        val timedOut = SystemClock.uptimeMillis() - createUptimeMs >= 1050L
-                        val ready = !viewModel.loading.value && viewModel.startupPrewarmReady.value
-                        if (ready || timedOut) {
-                            contentView.viewTreeObserver.removeOnPreDrawListener(this)
-                            return true
-                        }
-                        return false
+                onStartupFirstFrameReady = {
+                    if (firstLoadedUiComposed.compareAndSet(false, true)) {
+                        findViewById<View>(android.R.id.content)?.postInvalidateOnAnimation()
                     }
                 },
             )
+        }
+
+        val isRobolectric = "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isRobolectric) {
+            // Android 12+：不注册 setOnExitAnimationListener，避免系统 StartingWindow 移除后再异步
+            // 把 SplashScreenView reparent 到 DecorView 引发「闪一下在读页 -> 瞬间回到图标 -> 再进在读页」竞态；
+            // 仅通过 onPreDraw 等 Compose 完成真实书目/主题色/封面缓存重组后放行，由 SystemUI 在 SurfaceFlinger 层原子淡出。
+            val contentView = findViewById<View>(android.R.id.content)
+            if (contentView != null) {
+                contentView.viewTreeObserver.addOnPreDrawListener(
+                    object : ViewTreeObserver.OnPreDrawListener {
+                        override fun onPreDraw(): Boolean {
+                            val timedOut = SystemClock.uptimeMillis() - createUptimeMs >= 1350L
+                            val ready = firstLoadedUiComposed.get() &&
+                                !viewModel.loading.value &&
+                                viewModel.startupPrewarmReady.value
+                            if (ready || timedOut) {
+                                contentView.viewTreeObserver.removeOnPreDrawListener(this)
+                                return true
+                            }
+                            return false
+                        }
+                    },
+                )
+            }
         }
     }
 
@@ -219,8 +302,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        viewModel.flushActiveReadingSessionIfAny(endSession = false, synchronousDiskWrite = true)
         viewModel.flushPendingPersistence()
         super.onPause()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        viewModel.notifyReaderUserActivity()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -230,12 +319,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val code = event.keyCode
+        if (code == android.view.KeyEvent.KEYCODE_VOLUME_UP ||
+            code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+        ) {
+            val handler = com.squartor.reader.ui.reader.ReaderVolumeKeyBridge.onVolumeKeyAction
+            if (handler != null) {
+                val isUp = code == android.view.KeyEvent.KEYCODE_VOLUME_UP
+                val isDownAction = event.action == android.view.KeyEvent.ACTION_DOWN
+                if ((isDownAction || event.action == android.view.KeyEvent.ACTION_UP) &&
+                    handler(isUp, isDownAction, event.repeatCount)
+                ) {
+                    viewModel.notifyReaderUserActivity()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         CoverAssetCache.trimMemory(level)
         trimShelfCoverCache(level)
         ReaderPreloadCache.trimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            SafZipReader.evictAll()
+        }
     }
 
     private fun launchBookFilePicker() {
@@ -268,6 +380,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun launchRelinkFolderPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+        }
+        try {
+            pickRelinkFolderLauncher.launch(intent)
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun launchFontFilePicker() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -282,6 +406,39 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingBookIntent(intent: Intent?) {
         if (intent == null) return
+        val previewDirPath = intent.getStringExtra("preview_dir")
+        if (!previewDirPath.isNullOrBlank()) {
+            val dir = File(previewDirPath)
+            val folderTitle = dir.name.ifBlank { "所选文件夹" }
+            viewModel.openFolderScanPreview(folderTitle)
+            Thread {
+                val candidates = if (dir.exists() && dir.isDirectory) {
+                    dir.walkTopDown().maxDepth(4)
+                        .filter { it.isFile && isImportableBookName(it.name) && it.length() > 0L }
+                        .sortedBy { it.name.lowercase() }
+                        .map { f ->
+                            val ext = f.extension.lowercase().ifEmpty { "epub" }
+                            val rawTitle = f.nameWithoutExtension.ifBlank { f.name }
+                            FolderScanCandidate(
+                                id = f.absolutePath,
+                                fileName = f.name,
+                                displayTitle = cleanBookTitle(rawTitle).ifBlank { rawTitle },
+                                format = ext,
+                                sizeBytes = f.length(),
+                                relativePath = f.parentFile?.takeIf { it.absolutePath != dir.absolutePath }?.name.orEmpty(),
+                                localPath = f.absolutePath,
+                            )
+                        }
+                        .toList()
+                } else {
+                    emptyList()
+                }
+                runOnUiThread {
+                    viewModel.updateFolderScanCandidates(folderTitle, candidates)
+                }
+            }.start()
+            return
+        }
         val importDirPath = intent.getStringExtra("import_dir")
         if (!importDirPath.isNullOrBlank()) {
             Thread {
@@ -292,7 +449,8 @@ class MainActivity : ComponentActivity() {
                         .map { it.absolutePath }
                         .toList()
                     if (files.isNotEmpty()) {
-                        runOnUiThread { viewModel.importFiles(files) }
+                        val folderName = dir.name
+                        runOnUiThread { viewModel.importFiles(files, sourceFolderName = folderName) }
                     }
                 }
             }.start()
@@ -310,23 +468,75 @@ class MainActivity : ComponentActivity() {
         } ?: return
 
         Thread {
-            val picked = resolvePickedUrisToFiles(listOf(uri))
-            if (picked.isNotEmpty()) {
-                runOnUiThread { viewModel.importFiles(picked) }
+            val resolved = resolvePickedUrisToSources(listOf(uri), allowZeroCopySaf = false)
+            if (resolved.sources.isNotEmpty()) {
+                runOnUiThread {
+                    viewModel.importFiles(
+                        paths = resolved.sources,
+                        sourceUrisByPath = resolved.sourceUrisByPath,
+                        displayNamesByPath = resolved.displayNamesByPath,
+                        forceManagedCopyPaths = resolved.forceManagedCopyPaths,
+                    )
+                }
             }
         }.start()
     }
 
-    private fun resolvePickedUrisToFiles(uris: List<Uri>): List<String> {
+    private fun hasPersistedReadPermissionForUri(uri: Uri): Boolean {
+        return runCatching {
+            val persisted = contentResolver.persistedUriPermissions
+            if (persisted.any { it.isReadPermission && it.uri == uri }) return true
+            if (DocumentsContract.isTreeUri(uri)) {
+                val targetTreeId = DocumentsContract.getTreeDocumentId(uri)
+                val targetAuthority = uri.authority
+                persisted.any { perm ->
+                    perm.isReadPermission &&
+                        perm.uri.authority == targetAuthority &&
+                        DocumentsContract.isTreeUri(perm.uri) &&
+                        runCatching { DocumentsContract.getTreeDocumentId(perm.uri) == targetTreeId }.getOrDefault(false)
+                }
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun resolvePickedUrisToSources(
+        uris: List<Uri>,
+        allowZeroCopySaf: Boolean,
+    ): ResolvedPickedSources {
         val picked = mutableListOf<String>()
+        val sourceUrisByPath = HashMap<String, String>()
+        val displayNamesByPath = HashMap<String, String>()
+        val forceManagedCopyPaths = HashSet<String>()
         val targetRoot by lazy {
             File(cacheDir, "picked_books/${System.currentTimeMillis()}").apply { mkdirs() }
         }
         for (uri in uris) {
             try {
+                var persistedOk = false
+                if (uri.scheme == "content") {
+                    persistedOk = runCatching {
+                        contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                        )
+                        true
+                    }.getOrDefault(false) || hasPersistedReadPermissionForUri(uri)
+                }
                 val realPath = resolveRealPathFromUri(uri)
                 if (realPath != null && File(realPath).exists() && File(realPath).length() > 0L) {
                     picked.add(realPath)
+                    sourceUrisByPath[realPath] = uri.toString()
+                    displayNamesByPath[realPath] = File(realPath).name
+                } else if (uri.scheme == "content" && allowZeroCopySaf && persistedOk) {
+                    val displayName = displayNameForUri(uri) ?: "book"
+                    if (isImportableBookName(displayName) || isImportableBookUri(uri)) {
+                        val uriStr = uri.toString()
+                        picked.add(uriStr)
+                        sourceUrisByPath[uriStr] = uriStr
+                        displayNamesByPath[uriStr] = displayNameForImport(uri, displayName)
+                    }
                 } else {
                     val displayName = displayNameForUri(uri) ?: "book"
                     if (isImportableBookName(displayName) || isImportableBookUri(uri)) {
@@ -336,6 +546,9 @@ class MainActivity : ComponentActivity() {
                         }
                         if (target.exists() && target.length() > 0L) {
                             picked.add(target.absolutePath)
+                            sourceUrisByPath[target.absolutePath] = uri.toString()
+                            displayNamesByPath[target.absolutePath] = target.name
+                            forceManagedCopyPaths.add(target.absolutePath)
                         } else {
                             target.delete()
                         }
@@ -344,7 +557,12 @@ class MainActivity : ComponentActivity() {
             } catch (_: Throwable) {
             }
         }
-        return picked
+        return ResolvedPickedSources(
+            sources = picked,
+            sourceUrisByPath = sourceUrisByPath,
+            displayNamesByPath = displayNamesByPath,
+            forceManagedCopyPaths = forceManagedCopyPaths,
+        )
     }
 
     private fun saveImageBytesToGallery(bytes: ByteArray, ext: String) {
@@ -385,32 +603,167 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    private fun scanDocumentFileTree(
+    private fun confirmFolderImportCandidates(selected: List<FolderScanCandidate>) {
+        val sourceFolderName = viewModel.folderScanPreview.value?.folderName
+        viewModel.dismissFolderScanPreview()
+        if (selected.isEmpty()) return
+        viewModel.notifyPreparingImport("正在读取所选书籍…")
+        Thread {
+            val resolvedPaths = mutableListOf<String>()
+            val sourceUrisByPath = HashMap<String, String>()
+            val displayNamesByPath = HashMap<String, String>()
+            val forceManagedCopyPaths = HashSet<String>()
+            for (cand in selected) {
+                val direct = cand.localPath
+                if (direct != null && File(direct).let { it.exists() && it.length() > 0L }) {
+                    resolvedPaths.add(direct)
+                    cand.documentUri?.let { sourceUrisByPath[direct] = it }
+                    displayNamesByPath[direct] = cand.fileName
+                    continue
+                }
+                val uriStr = cand.documentUri ?: continue
+                try {
+                    val uri = Uri.parse(uriStr)
+                    val realPath = resolveRealPathFromUri(uri)
+                    if (realPath != null && File(realPath).let { it.exists() && it.length() > 0L }) {
+                        resolvedPaths.add(realPath)
+                        sourceUrisByPath[realPath] = uriStr
+                        displayNamesByPath[realPath] = cand.fileName
+                    } else {
+                        // Zero-copy SAF tree import: pass content:// URI directly without copying to cacheDir/picked_books
+                        resolvedPaths.add(uriStr)
+                        sourceUrisByPath[uriStr] = uriStr
+                        displayNamesByPath[uriStr] = displayNameForImport(uri, cand.fileName)
+                        if (!hasPersistedReadPermissionForUri(uri)) {
+                            val persistedIndividual = runCatching {
+                                contentResolver.takePersistableUriPermission(
+                                    uri,
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                                )
+                                true
+                            }.getOrDefault(false)
+                            if (!persistedIndividual) {
+                                forceManagedCopyPaths.add(uriStr)
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            runOnUiThread {
+                if (resolvedPaths.isNotEmpty()) {
+                    viewModel.importFiles(
+                        paths = resolvedPaths,
+                        sourceFolderName = sourceFolderName,
+                        sourceUrisByPath = sourceUrisByPath,
+                        displayNamesByPath = displayNamesByPath,
+                        forceManagedCopyPaths = forceManagedCopyPaths,
+                    )
+                } else {
+                    viewModel.cancelPreparingImport()
+                }
+            }
+        }.start()
+    }
+
+    private fun querySafTreeCandidates(
+        treeUri: Uri,
+        parentDocId: String,
+        relPrefix: String,
+        out: MutableList<FolderScanCandidate>,
+        depth: Int,
+    ) {
+        if (depth > 6) return
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+        )
+        val subDirs = mutableListOf<Pair<String, String>>()
+        try {
+            contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE)
+                while (cursor.moveToNext()) {
+                    val docId = cursor.getString(idCol) ?: continue
+                    val name = cursor.getString(nameCol) ?: ""
+                    val mime = cursor.getString(mimeCol)?.lowercase() ?: ""
+                    val sizeBytes = if (cursor.isNull(sizeCol)) 0L else cursor.getLong(sizeCol)
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        if (name.isNotBlank()) {
+                            val nextPrefix = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                            subDirs.add(docId to nextPrefix)
+                        }
+                    } else {
+                        val isBook = isImportableBookName(name) || mime.contains("epub") || mime.startsWith("text/")
+                        if (isBook && sizeBytes > 0L) {
+                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                            val targetName = displayNameForImport(docUri, name)
+                            val dot = targetName.lastIndexOf('.')
+                            val rawTitle = if (dot > 0) targetName.substring(0, dot) else targetName
+                            val ext = if (dot > 0) targetName.substring(dot + 1).lowercase() else "book"
+                            out.add(
+                                FolderScanCandidate(
+                                    id = docUri.toString(),
+                                    fileName = targetName,
+                                    displayTitle = cleanBookTitle(rawTitle).ifBlank { rawTitle },
+                                    format = ext,
+                                    sizeBytes = sizeBytes,
+                                    relativePath = relPrefix,
+                                    localPath = null,
+                                    documentUri = docUri.toString(),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        for ((subId, subRel) in subDirs) {
+            querySafTreeCandidates(treeUri, subId, subRel, out, depth + 1)
+        }
+    }
+
+    private fun scanDocumentFileTreeCandidates(
         dir: DocumentFile,
-        targetDir: File,
-        picked: MutableList<String>,
+        relPrefix: String,
+        out: MutableList<FolderScanCandidate>,
         depth: Int,
     ) {
         if (depth > 6) return
         try {
             for (file in dir.listFiles()) {
                 if (file.isDirectory) {
-                    scanDocumentFileTree(file, targetDir, picked, depth + 1)
+                    val childName = file.name?.takeIf { it.isNotBlank() } ?: continue
+                    val nextPrefix = if (relPrefix.isEmpty()) childName else "$relPrefix/$childName"
+                    scanDocumentFileTreeCandidates(file, nextPrefix, out, depth + 1)
                 } else if (file.isFile) {
                     val name = file.name ?: ""
                     val mime = file.type?.lowercase() ?: ""
                     val isBook = isImportableBookName(name) || mime.contains("epub") || mime.startsWith("text/")
-                    if (isBook && file.length() > 0L) {
+                    val sizeBytes = file.length()
+                    if (isBook && sizeBytes > 0L) {
                         val targetName = displayNameForImport(file.uri, name)
-                        val output = uniqueTargetFile(targetDir, targetName)
-                        contentResolver.openInputStream(file.uri)?.use { input ->
-                            output.outputStream().use { out -> input.copyTo(out) }
-                        }
-                        if (output.exists() && output.length() > 0L) {
-                            picked.add(output.absolutePath)
-                        } else {
-                            output.delete()
-                        }
+                        val dot = targetName.lastIndexOf('.')
+                        val rawTitle = if (dot > 0) targetName.substring(0, dot) else targetName
+                        val ext = if (dot > 0) targetName.substring(dot + 1).lowercase() else "book"
+                        out.add(
+                            FolderScanCandidate(
+                                id = file.uri.toString(),
+                                fileName = targetName,
+                                displayTitle = cleanBookTitle(rawTitle).ifBlank { rawTitle },
+                                format = ext,
+                                sizeBytes = sizeBytes,
+                                relativePath = relPrefix,
+                                localPath = null,
+                                documentUri = file.uri.toString(),
+                            ),
+                        )
                     }
                 }
             }
@@ -552,9 +905,12 @@ class MainActivity : ComponentActivity() {
                     it.physicalHeight == currentMode.physicalHeight
             }
             .maxByOrNull { it.refreshRate } ?: return
-        window.attributes = window.attributes.apply {
-            preferredDisplayModeId = bestMode.modeId
-            preferredRefreshRate = bestMode.refreshRate
+        val attrs = window.attributes
+        if (attrs.preferredDisplayModeId != bestMode.modeId || attrs.preferredRefreshRate != bestMode.refreshRate) {
+            window.attributes = attrs.apply {
+                preferredDisplayModeId = bestMode.modeId
+                preferredRefreshRate = bestMode.refreshRate
+            }
         }
     }
 }

@@ -3,9 +3,12 @@ package com.squartor.reader.model
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalTime
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -30,11 +33,11 @@ enum class ReaderBackgroundId(val label: String) {
     warm("暖棕"),
     black("黑色"),
     paper("米白"),
-    green("护眼");
+    green("纯白");
 
     companion object {
         fun fromName(name: String?): ReaderBackgroundId =
-            entries.firstOrNull { it.name == name } ?: warm
+            entries.firstOrNull { it.name == name } ?: green
     }
 }
 
@@ -81,6 +84,196 @@ enum class AmbientGlowSource(val label: String) {
     companion object {
         fun fromName(name: String?): AmbientGlowSource =
             entries.firstOrNull { it.name == name } ?: bookCover
+    }
+}
+
+enum class ThemeColorSource(val label: String) {
+    bookCover("在读封面"),
+    wallpaper("系统壁纸"),
+    custom("自定义");
+
+    companion object {
+        fun fromName(name: String?): ThemeColorSource =
+            entries.firstOrNull { it.name == name } ?: bookCover
+    }
+}
+
+enum class LightWaterfallFilter(
+    val label: String,
+    val description: String,
+) {
+    duotone(
+        label = "双色调",
+        description = "冷暗主题色 × 暖奶油金高光（iPad 锁屏双色调同源），冷暖电影层次分明。",
+    ),
+    tritone(
+        label = "三色调极光",
+        description = "深宝石暗部 → 鲜活高饱和中调 → 暖象牙高光三段过渡，彻底防发灰。",
+    ),
+    tinted(
+        label = "柔彩滤光片",
+        description = "保留约 42% 书封原本鲜活色彩，叠加主题色玻璃滤光片统一氛围。",
+    ),
+    split(
+        label = "富士分离色调",
+        description = "保留书封淡雅自然本色，仅将暗部黑线染为主题色，日系胶片最耐看。",
+    ),
+    cinema(
+        label = "原彩影院柔幕",
+        description = "保留 100% 饱满动漫原彩不染色，叠加克制主题微光暗幕托起纯透玻璃。",
+    ),
+    aurora(
+        label = "顶彩瀑极光",
+        description = "顶部保留鲜活原彩书封，下半段经主角书大卡融化为多彩流体极光。",
+    );
+
+    companion object {
+        fun fromName(name: String?): LightWaterfallFilter =
+            entries.firstOrNull { it.name == name } ?: duotone
+    }
+}
+
+enum class LightWaterfallTransitionStyle(
+    val label: String,
+    val description: String,
+) {
+    auroraWave(
+        label = "极光波浪",
+        description = "宽幅舒缓的丝绸极光波浪持续横向漂移，柔润波峰轻垂、波谷自然溶入纯净底色。",
+    ),
+    prismCloud(
+        label = "棱镜光云",
+        description = "三团邻近色透明光云高低错落、差速横向交融，像柔光透过棱镜轻拂画布。",
+    );
+
+    companion object {
+        fun fromName(name: String?): LightWaterfallTransitionStyle =
+            entries.firstOrNull { it.name == name } ?: auroraWave
+    }
+}
+
+enum class StatsEchoCoverFilter(
+    val label: String,
+    val badgeLabel: String,
+    val description: String,
+) {
+    mangaBw(
+        label = "漫画黑白",
+        badgeLabel = "网点墨韵",
+        description = "以高反差漫画黑白、轻度网点纸纹与分镜墨线呈现外围封面，令中央全彩阅读拼图如彩页扉页般跃出。",
+    ),
+    softMist(
+        label = "柔雾淡彩",
+        badgeLabel = "轻雾层次",
+        description = "轻柔降低外围重复封面饱和度与明度，令中央带时长的核心阅读拼图自然跃出。",
+    ),
+    colorWash(
+        label = "主题水洗",
+        badgeLabel = "主题呼应",
+        description = "以当前全局主题色轻染外围重复封面，与「在读」页水洗氛围呼应，层次统一高级。",
+    ),
+    dimmed(
+        label = "暗幕聚光",
+        badgeLabel = "影院聚光",
+        description = "保留原色并压低外围明度，令中央核心阅读记录如舞台追光般鲜明醒目。",
+    ),
+    off(
+        label = "关闭",
+        badgeLabel = "100% 原彩",
+        description = "不对背景重复封面施加滤镜，统计海报墙所有区域统一呈现 100% 原彩书封。",
+    );
+
+    companion object {
+        fun fromName(name: String?): StatsEchoCoverFilter =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: mangaBw
+    }
+}
+
+enum class AppearanceOverride { none, light, dark }
+
+@Immutable
+data class BookReadingOverride(
+    val fontSize: Float,
+    val fontWeightValue: Int,
+    val lineHeight: Float,
+    val paragraphSpacing: Float,
+    val letterSpacing: Float,
+    val pageMargin: Float,
+    val verticalMargin: Float,
+    val firstLineIndent: Boolean,
+    val dimJapaneseText: Boolean,
+    val fontName: String,
+    val fontPath: String?,
+    val readingFlow: ReadingFlowMode,
+    val readerBackground: ReaderBackgroundId,
+    val autoNightPaper: Boolean,
+    val scopeBannerDismissed: Boolean = false,
+) {
+    fun diffCountAgainst(global: ReadingStyle): Int {
+        var count = 0
+        if (abs(fontSize - global.fontSize) > 0.01f) count++
+        if (fontWeightValue != global.fontWeightValue) count++
+        if (abs(lineHeight - global.lineHeight) > 0.005f) count++
+        if (abs(paragraphSpacing - global.paragraphSpacing) > 0.01f) count++
+        if (abs(letterSpacing - global.letterSpacing) > 0.005f) count++
+        if (abs(pageMargin - global.pageMargin) > 0.01f) count++
+        if (abs(verticalMargin - global.verticalMargin) > 0.01f) count++
+        if (firstLineIndent != global.firstLineIndent) count++
+        if (dimJapaneseText != global.dimJapaneseText) count++
+        val normFontName = fontName.trim()
+        val globalFontName = global.fontName?.trim().orEmpty()
+        val normFontPath = fontPath?.takeIf { it.isNotBlank() }
+        val globalFontPath = global.fontPath?.takeIf { it.isNotBlank() }
+        if (normFontName != globalFontName || normFontPath != globalFontPath) count++
+        if (readingFlow != global.readingFlow) count++
+        if (readerBackground != global.readerBackground) count++
+        if (autoNightPaper != global.autoNightPaper) count++
+        return count
+    }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("fontSize", fontSize.toDouble())
+        put("fontWeightValue", fontWeightValue)
+        put("lineHeight", lineHeight.toDouble())
+        put("paragraphSpacing", paragraphSpacing.toDouble())
+        put("letterSpacing", letterSpacing.toDouble())
+        put("pageMargin", pageMargin.toDouble())
+        put("verticalMargin", verticalMargin.toDouble())
+        put("firstLineIndent", firstLineIndent)
+        put("dimJapaneseText", dimJapaneseText)
+        put("fontName", fontName)
+        put("fontPath", fontPath ?: JSONObject.NULL)
+        put("readingFlow", readingFlow.name)
+        put("readerBackground", readerBackground.name)
+        put("autoNightPaper", autoNightPaper)
+        put("scopeBannerDismissed", scopeBannerDismissed)
+    }
+
+    companion object {
+        fun fromGlobal(global: ReadingStyle): BookReadingOverride = global.toBookReadingOverride()
+
+        fun fromJson(json: JSONObject?): BookReadingOverride? {
+            if (json == null) return null
+            val rawFontName = if (json.isNull("fontName")) "" else json.optString("fontName", "")
+            val rawFontPath = json.optString("fontPath").takeIf { it.isNotEmpty() && !json.isNull("fontPath") }
+            return BookReadingOverride(
+                fontSize = json.optDouble("fontSize", 20.0).toFloat().coerceIn(14f, 32f),
+                fontWeightValue = json.optInt("fontWeightValue", 400).coerceIn(100, 900),
+                lineHeight = json.optDouble("lineHeight", 1.85).toFloat().coerceIn(1.2f, 2.6f),
+                paragraphSpacing = json.optDouble("paragraphSpacing", 14.0).toFloat().coerceIn(0f, 30f),
+                letterSpacing = json.optDouble("letterSpacing", 0.4).toFloat().coerceIn(0f, 2f),
+                pageMargin = json.optDouble("pageMargin", 28.0).toFloat().coerceIn(0f, 52f),
+                verticalMargin = json.optDouble("verticalMargin", 48.0).toFloat().coerceIn(4f, 96f),
+                firstLineIndent = json.optBoolean("firstLineIndent", true),
+                dimJapaneseText = json.optBoolean("dimJapaneseText", false),
+                fontName = rawFontName,
+                fontPath = rawFontPath,
+                readingFlow = ReadingFlowMode.fromName(json.optString("readingFlow")),
+                readerBackground = ReaderBackgroundId.fromName(json.optString("readerBackground")),
+                autoNightPaper = json.optBoolean("autoNightPaper", true),
+                scopeBannerDismissed = json.optBoolean("scopeBannerDismissed", false),
+            )
+        }
     }
 }
 
@@ -252,10 +445,10 @@ val readerPalettes: Map<ReaderBackgroundId, ReaderPalette> = mapOf(
     ),
     ReaderBackgroundId.green to ReaderPalette(
         id = ReaderBackgroundId.green,
-        label = "护眼",
-        background = Color(0xFFDFEAD9),
-        text = Color(0xFF223026),
-        muted = Color(0xFF667564),
+        label = "纯白",
+        background = Color(0xFFFFFFFF),
+        text = Color(0xFF1A1A1E),
+        muted = Color(0xFF6E6E76),
     ),
 )
 
@@ -345,6 +538,61 @@ fun buildPaletteFromSeed(
     }
 }
 
+enum class SurfaceMaterialMode(
+    val displayName: String,
+    val badgeLabel: String,
+    val subtitle: String,
+) {
+    liquidGlass(
+        displayName = "液态玻璃",
+        badgeLabel = "旗舰推荐",
+        subtitle = "完整 iOS 实时折射、边缘光学曲率与动态液滴 Dock",
+    ),
+    frostedGlass(
+        displayName = "磨砂毛玻璃",
+        badgeLabel = "均衡流畅",
+        subtitle = "保留通透毛玻璃磨砂与全部弹簧动效，关闭高开销实时折射与水滴重录，GPU 负载减半",
+    ),
+    cleanMinimal(
+        displayName = "纯净质感",
+        badgeLabel = "极速省电",
+        subtitle = "零实时模糊与底图录制，高定瓷白 / 丝绒深灰微质感平面 + 精致阴影与完整形变动效",
+    );
+
+    val usesRealtimeBackdrop: Boolean
+        get() = this != cleanMinimal
+
+    val usesOpticalRefraction: Boolean
+        get() = this == liquidGlass
+
+    val usesDynamicDropletShaders: Boolean
+        get() = this == liquidGlass
+
+    fun isSupportedOnApi(sdkInt: Int): Boolean = when (this) {
+        liquidGlass -> sdkInt >= 33
+        frostedGlass -> sdkInt >= 31
+        cleanMinimal -> true
+    }
+
+    fun resolvedForRuntime(sdkInt: Int, systemPowerSave: Boolean): SurfaceMaterialMode {
+        if (systemPowerSave) return cleanMinimal
+        return when (this) {
+            liquidGlass -> when {
+                sdkInt >= 33 -> liquidGlass
+                sdkInt >= 31 -> frostedGlass
+                else -> cleanMinimal
+            }
+            frostedGlass -> if (sdkInt >= 31) frostedGlass else cleanMinimal
+            cleanMinimal -> cleanMinimal
+        }
+    }
+
+    companion object {
+        fun fromName(value: String?): SurfaceMaterialMode =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: liquidGlass
+    }
+}
+
 @Immutable
 data class ReadingStyle(
     val brightnessMode: AppBrightnessMode = AppBrightnessMode.system,
@@ -353,7 +601,7 @@ data class ReadingStyle(
     val autoNightPaper: Boolean = true,
     val appTheme: AppThemeId = AppThemeId.wine,
     val customThemeColorValue: Int? = null,
-    val readerBackground: ReaderBackgroundId = ReaderBackgroundId.warm,
+    val readerBackground: ReaderBackgroundId = ReaderBackgroundId.green,
     val fontSize: Float = 20f,
     val lineHeight: Float = 1.85f,
     val paragraphSpacing: Float = 14f,
@@ -361,7 +609,12 @@ data class ReadingStyle(
     val pageMargin: Float = 28f,
     val verticalMargin: Float = 48f,
     val readingFlow: ReadingFlowMode = ReadingFlowMode.paged,
+    val tapPageTurnEnabled: Boolean = true,
     val reverseTapPageTurn: Boolean = false,
+    val volumeKeyPageTurn: Boolean = false,
+    val reverseVolumeKeyPageTurn: Boolean = false,
+    val shelfViewMode: String = "ListView",
+    val shelfBrowseMode: String = "PagedFlip",
     val firstLineIndent: Boolean = true,
     val dimJapaneseText: Boolean = false,
     val pageTurnAnimation: Boolean = false,
@@ -372,13 +625,88 @@ data class ReadingStyle(
     val appFontPath: String? = null,
     val glassBlurLevel: Float = 0.5f,
     val glassDistortionLevel: Float = 0.5f,
+    val surfaceMaterialMode: SurfaceMaterialMode = SurfaceMaterialMode.liquidGlass,
+    val readerOverlayOpacity: Float = 0.50f,
+    val lightWaterfallFilter: LightWaterfallFilter = LightWaterfallFilter.duotone,
+    val lightWaterfallTransitionStyle: LightWaterfallTransitionStyle = LightWaterfallTransitionStyle.auroraWave,
+    val darkWaterfallFilter: LightWaterfallFilter = LightWaterfallFilter.cinema,
+    val darkWaterfallTransitionStyle: LightWaterfallTransitionStyle = LightWaterfallTransitionStyle.auroraWave,
+    val statsEchoCoverFilter: StatsEchoCoverFilter = StatsEchoCoverFilter.mangaBw,
     val ambientGlowSource: AmbientGlowSource = AmbientGlowSource.bookCover,
+    val defaultBookStorageMode: BookStorageMode = BookStorageMode.LINKED_URI,
+    val themeColorSource: ThemeColorSource = ThemeColorSource.bookCover,
+    val recentCustomColors: List<Int> = emptyList(),
+    val keepScreenOn: Boolean = true,
+    val trackReadingStats: Boolean = true,
+    val mangaEnhancePreset: String = "standard",
+    val mangaLoupeEnabled: Boolean = true,
+    val mangaRtlEnabled: Boolean = false,
+    val mangaDoublePageLandscape: Boolean = true,
+    val chineseScriptMode: String = "original",
 ) {
     val fontWeight: FontWeight
         get() = FontWeight(fontWeightValue.coerceIn(100, 900))
 
     val readerPalette: ReaderPalette
-        get() = readerPalettes[readerBackground] ?: readerPalettes[ReaderBackgroundId.warm]!!
+        get() = readerPalettes[readerBackground] ?: readerPalettes[ReaderBackgroundId.green]!!
+
+    fun activeWaterfallFilter(isLight: Boolean): LightWaterfallFilter =
+        if (isLight) lightWaterfallFilter else darkWaterfallFilter
+
+    fun activeWaterfallTransitionStyle(isLight: Boolean): LightWaterfallTransitionStyle =
+        if (isLight) lightWaterfallTransitionStyle else darkWaterfallTransitionStyle
+
+    fun withActiveWaterfallFilter(isLight: Boolean, filter: LightWaterfallFilter): ReadingStyle =
+        if (isLight) copy(lightWaterfallFilter = filter) else copy(darkWaterfallFilter = filter)
+
+    fun withActiveWaterfallTransitionStyle(
+        isLight: Boolean,
+        transitionStyle: LightWaterfallTransitionStyle,
+    ): ReadingStyle = if (isLight) {
+        copy(lightWaterfallTransitionStyle = transitionStyle)
+    } else {
+        copy(darkWaterfallTransitionStyle = transitionStyle)
+    }
+
+    fun applyOverride(override: BookReadingOverride?): ReadingStyle {
+        if (override == null) return this
+        return copy(
+            fontSize = override.fontSize,
+            fontWeightValue = override.fontWeightValue,
+            lineHeight = override.lineHeight,
+            paragraphSpacing = override.paragraphSpacing,
+            letterSpacing = override.letterSpacing,
+            pageMargin = override.pageMargin,
+            verticalMargin = override.verticalMargin,
+            firstLineIndent = override.firstLineIndent,
+            dimJapaneseText = override.dimJapaneseText,
+            fontName = override.fontName.takeIf { it.isNotBlank() },
+            fontPath = override.fontPath?.takeIf { it.isNotBlank() },
+            readingFlow = override.readingFlow,
+            readerBackground = override.readerBackground,
+            autoNightPaper = override.autoNightPaper,
+        )
+    }
+
+    fun withBookOverrideApplied(override: BookReadingOverride): ReadingStyle = applyOverride(override)
+
+    fun toBookReadingOverride(scopeBannerDismissed: Boolean = false): BookReadingOverride = BookReadingOverride(
+        fontSize = fontSize,
+        fontWeightValue = fontWeightValue,
+        lineHeight = lineHeight,
+        paragraphSpacing = paragraphSpacing,
+        letterSpacing = letterSpacing,
+        pageMargin = pageMargin,
+        verticalMargin = verticalMargin,
+        firstLineIndent = firstLineIndent,
+        dimJapaneseText = dimJapaneseText,
+        fontName = fontName.orEmpty(),
+        fontPath = fontPath?.takeIf { it.isNotBlank() },
+        readingFlow = readingFlow,
+        readerBackground = readerBackground,
+        autoNightPaper = autoNightPaper,
+        scopeBannerDismissed = scopeBannerDismissed,
+    )
 
     fun isScheduledLight(nowHour: Int = LocalTime.now().hour): Boolean {
         return if (dayStartHour < nightStartHour) {
@@ -407,16 +735,23 @@ data class ReadingStyle(
     }
 
     fun resolvePalette(isLight: Boolean, dynamicSeedColor: Color? = null): AppPalette {
-        val seed = customThemeColorValue?.let { Color(it) }
-            ?: if (appTheme == AppThemeId.wallpaper && dynamicSeedColor != null) dynamicSeedColor
-            else appTheme.seedColor
-        if (!isLight && customThemeColorValue == null && appTheme != AppThemeId.wallpaper) {
+        val seed = when (themeColorSource) {
+            ThemeColorSource.custom -> customThemeColorValue?.let { Color(it) } ?: appTheme.seedColor
+            ThemeColorSource.bookCover, ThemeColorSource.wallpaper ->
+                dynamicSeedColor ?: customThemeColorValue?.let { Color(it) } ?: appTheme.seedColor
+        }
+        if (!isLight && dynamicSeedColor == null && customThemeColorValue == null && appTheme != AppThemeId.wallpaper) {
             return darkAppPalettes[appTheme] ?: darkAppPalettes[AppThemeId.wine]!!
+        }
+        val label = when {
+            themeColorSource == ThemeColorSource.custom && customThemeColorValue != null -> ThemeColorSource.custom.label
+            dynamicSeedColor != null -> themeColorSource.label
+            else -> appTheme.label
         }
         return buildPaletteFromSeed(
             seed = seed,
             isLight = isLight,
-            label = appTheme.label,
+            label = label,
             id = appTheme,
         )
     }
@@ -436,7 +771,12 @@ data class ReadingStyle(
         put("pageMargin", pageMargin.toDouble())
         put("verticalMargin", verticalMargin.toDouble())
         put("readingFlow", readingFlow.name)
+        put("tapPageTurnEnabled", tapPageTurnEnabled)
         put("reverseTapPageTurn", reverseTapPageTurn)
+        put("volumeKeyPageTurn", volumeKeyPageTurn)
+        put("reverseVolumeKeyPageTurn", reverseVolumeKeyPageTurn)
+        put("shelfViewMode", shelfViewMode)
+        put("shelfBrowseMode", shelfBrowseMode)
         put("firstLineIndent", firstLineIndent)
         put("dimJapaneseText", dimJapaneseText)
         put("pageTurnAnimation", pageTurnAnimation)
@@ -447,43 +787,169 @@ data class ReadingStyle(
         put("appFontPath", appFontPath ?: JSONObject.NULL)
         put("glassBlurLevel", glassBlurLevel.toDouble())
         put("glassDistortionLevel", glassDistortionLevel.toDouble())
+        put("surfaceMaterialMode", surfaceMaterialMode.name)
+        put("readerOverlayOpacity", readerOverlayOpacity.toDouble())
+        put("lightWaterfallFilter", lightWaterfallFilter.name)
+        put("lightWaterfallTransitionStyle", lightWaterfallTransitionStyle.name)
+        put("darkWaterfallFilter", darkWaterfallFilter.name)
+        put("darkWaterfallTransitionStyle", darkWaterfallTransitionStyle.name)
+        put("statsEchoCoverFilter", statsEchoCoverFilter.name)
+        put("statsEchoCoverFilterSchemaVersion", 2)
         put("ambientGlowSource", ambientGlowSource.name)
+        put("defaultBookStorageMode", defaultBookStorageMode.name)
+        put("themeColorSource", themeColorSource.name)
+        put("recentCustomColors", JSONArray().apply { recentCustomColors.forEach { put(it) } })
+        put("keepScreenOn", keepScreenOn)
+        put("trackReadingStats", trackReadingStats)
+        put("mangaEnhancePreset", normalizeMangaEnhancePresetKey(mangaEnhancePreset))
+        put("mangaLoupeEnabled", mangaLoupeEnabled)
+        put("mangaRtlEnabled", mangaRtlEnabled)
+        put("mangaDoublePageLandscape", mangaDoublePageLandscape)
+        put("chineseScriptMode", normalizeChineseScriptModeKey(chineseScriptMode))
     }
 
     companion object {
-        fun fromJson(obj: JSONObject): ReadingStyle = ReadingStyle(
-            brightnessMode = AppBrightnessMode.fromName(obj.optString("brightnessMode")),
-            dayStartHour = obj.optInt("dayStartHour", 7).coerceIn(0, 23),
-            nightStartHour = obj.optInt("nightStartHour", 22).coerceIn(0, 23),
-            autoNightPaper = obj.optBoolean("autoNightPaper", true),
-            appTheme = AppThemeId.fromName(obj.optString("appTheme")),
-            customThemeColorValue = if (obj.isNull("customThemeColorValue") || !obj.has("customThemeColorValue")) null else obj.optInt("customThemeColorValue"),
-            readerBackground = ReaderBackgroundId.fromName(obj.optString("readerBackground")),
-            fontSize = obj.optDouble("fontSize", 20.0).toFloat().coerceIn(14f, 32f),
-            lineHeight = obj.optDouble("lineHeight", 1.85).toFloat().coerceIn(1.2f, 2.6f),
-            paragraphSpacing = obj.optDouble("paragraphSpacing", 14.0).toFloat().coerceIn(0f, 30f),
-            letterSpacing = obj.optDouble("letterSpacing", 0.4).toFloat().coerceIn(0f, 2f),
-            pageMargin = obj.optDouble("pageMargin", 28.0).toFloat().coerceIn(0f, 52f),
-            verticalMargin = obj.optDouble("verticalMargin", 48.0).toFloat().coerceIn(4f, 96f),
-            readingFlow = ReadingFlowMode.fromName(
-                name = obj.optString("readingFlow"),
-                legacyPageTurnAnimation = obj.optBoolean("pageTurnAnimation", false),
-            ),
-            reverseTapPageTurn = obj.optBoolean("reverseTapPageTurn", false),
-            firstLineIndent = obj.optBoolean("firstLineIndent", true),
-            dimJapaneseText = obj.optBoolean("dimJapaneseText", false),
-            pageTurnAnimation = obj.optBoolean("pageTurnAnimation", false),
-            fontWeightValue = obj.optInt("fontWeightValue", 400).coerceIn(100, 900),
-            fontName = obj.optString("fontName").takeIf { it.isNotEmpty() && !obj.isNull("fontName") },
-            fontPath = obj.optString("fontPath").takeIf { it.isNotEmpty() && !obj.isNull("fontPath") },
-            appFontName = obj.optString("appFontName").takeIf { it.isNotEmpty() && !obj.isNull("appFontName") },
-            appFontPath = obj.optString("appFontPath").takeIf { it.isNotEmpty() && !obj.isNull("appFontPath") },
-            glassBlurLevel = resolveGlassBlurFromJson(obj),
-            glassDistortionLevel = obj.optDouble("glassDistortionLevel", 0.5).let {
-                if (it.isNaN()) 0.5f else it.toFloat().coerceIn(0f, 1f)
-            },
-            ambientGlowSource = AmbientGlowSource.fromName(obj.optString("ambientGlowSource")),
-        )
+        fun fromJson(obj: JSONObject): ReadingStyle {
+            val rawAppThemeStr = obj.optString("appTheme").takeIf { obj.has("appTheme") && !obj.isNull("appTheme") && it.isNotEmpty() }
+            val appTheme = AppThemeId.fromName(rawAppThemeStr)
+            val rawCustomColor = if (obj.isNull("customThemeColorValue") || !obj.has("customThemeColorValue")) {
+                null
+            } else {
+                obj.optInt("customThemeColorValue")
+            }
+            val ambientGlowSource = AmbientGlowSource.fromName(obj.optString("ambientGlowSource"))
+            val (resolvedColorSource, resolvedCustomColor) = if (obj.has("themeColorSource") && !obj.isNull("themeColorSource")) {
+                ThemeColorSource.fromName(obj.optString("themeColorSource")) to rawCustomColor
+            } else {
+                when {
+                    rawCustomColor != null -> ThemeColorSource.custom to rawCustomColor
+                    rawAppThemeStr == null -> ThemeColorSource.bookCover to null
+                    appTheme == AppThemeId.wallpaper -> {
+                        val migratedSource = if (ambientGlowSource == AmbientGlowSource.appTheme) {
+                            ThemeColorSource.wallpaper
+                        } else {
+                            ThemeColorSource.bookCover
+                        }
+                        migratedSource to null
+                    }
+                    else -> ThemeColorSource.custom to appTheme.seedColor.toArgb()
+                }
+            }
+            val recentColors = buildList {
+                val arr = obj.optJSONArray("recentCustomColors")
+                if (arr != null) {
+                    val seen = HashSet<Int>()
+                    for (i in 0 until arr.length()) {
+                        val color = arr.optInt(i)
+                        if (seen.add(color)) {
+                            add(color)
+                            if (size >= 6) break
+                        }
+                    }
+                }
+            }
+            return ReadingStyle(
+                brightnessMode = AppBrightnessMode.fromName(obj.optString("brightnessMode")),
+                dayStartHour = obj.optInt("dayStartHour", 7).coerceIn(0, 23),
+                nightStartHour = obj.optInt("nightStartHour", 22).coerceIn(0, 23),
+                autoNightPaper = obj.optBoolean("autoNightPaper", true),
+                appTheme = appTheme,
+                customThemeColorValue = resolvedCustomColor,
+                readerBackground = ReaderBackgroundId.fromName(obj.optString("readerBackground")),
+                fontSize = obj.optDouble("fontSize", 20.0).toFloat().coerceIn(14f, 32f),
+                lineHeight = obj.optDouble("lineHeight", 1.85).toFloat().coerceIn(1.2f, 2.6f),
+                paragraphSpacing = obj.optDouble("paragraphSpacing", 14.0).toFloat().coerceIn(0f, 30f),
+                letterSpacing = obj.optDouble("letterSpacing", 0.4).toFloat().coerceIn(0f, 2f),
+                pageMargin = obj.optDouble("pageMargin", 28.0).toFloat().coerceIn(0f, 52f),
+                verticalMargin = obj.optDouble("verticalMargin", 48.0).toFloat().coerceIn(4f, 96f),
+                readingFlow = ReadingFlowMode.fromName(
+                    name = obj.optString("readingFlow"),
+                    legacyPageTurnAnimation = obj.optBoolean("pageTurnAnimation", false),
+                ),
+                tapPageTurnEnabled = obj.optBoolean("tapPageTurnEnabled", true),
+                reverseTapPageTurn = obj.optBoolean("reverseTapPageTurn", false),
+                volumeKeyPageTurn = obj.optBoolean("volumeKeyPageTurn", false),
+                reverseVolumeKeyPageTurn = obj.optBoolean("reverseVolumeKeyPageTurn", false),
+                shelfViewMode = obj.optString("shelfViewMode").ifBlank { "ListView" },
+                shelfBrowseMode = obj.optString("shelfBrowseMode").ifBlank { "PagedFlip" },
+                firstLineIndent = obj.optBoolean("firstLineIndent", true),
+                dimJapaneseText = obj.optBoolean("dimJapaneseText", false),
+                pageTurnAnimation = obj.optBoolean("pageTurnAnimation", false),
+                fontWeightValue = obj.optInt("fontWeightValue", 400).coerceIn(100, 900),
+                fontName = obj.optString("fontName").takeIf { it.isNotEmpty() && !obj.isNull("fontName") },
+                fontPath = obj.optString("fontPath").takeIf { it.isNotEmpty() && !obj.isNull("fontPath") },
+                appFontName = obj.optString("appFontName").takeIf { it.isNotEmpty() && !obj.isNull("appFontName") },
+                appFontPath = obj.optString("appFontPath").takeIf { it.isNotEmpty() && !obj.isNull("appFontPath") },
+                glassBlurLevel = resolveGlassBlurFromJson(obj),
+                glassDistortionLevel = obj.optDouble("glassDistortionLevel", 0.5).let {
+                    if (it.isNaN()) 0.5f else it.toFloat().coerceIn(0f, 1f)
+                },
+                surfaceMaterialMode = SurfaceMaterialMode.fromName(
+                    obj.optString("surfaceMaterialMode").takeIf { it.isNotEmpty() && !obj.isNull("surfaceMaterialMode") },
+                ),
+                readerOverlayOpacity = obj.optDouble("readerOverlayOpacity", 0.50).let {
+                    if (it.isNaN()) 0.50f else it.toFloat().coerceIn(0f, 1f)
+                },
+                lightWaterfallFilter = LightWaterfallFilter.fromName(
+                    obj.optString("lightWaterfallFilter").takeIf { it.isNotEmpty() && !obj.isNull("lightWaterfallFilter") },
+                ),
+                lightWaterfallTransitionStyle = LightWaterfallTransitionStyle.fromName(
+                    obj.optString("lightWaterfallTransitionStyle")
+                        .takeIf { it.isNotEmpty() && !obj.isNull("lightWaterfallTransitionStyle") },
+                ),
+                darkWaterfallFilter = obj.optString("darkWaterfallFilter")
+                    .takeIf { it.isNotEmpty() && !obj.isNull("darkWaterfallFilter") }
+                    ?.let { LightWaterfallFilter.fromName(it) }
+                    ?: LightWaterfallFilter.cinema,
+                darkWaterfallTransitionStyle = LightWaterfallTransitionStyle.fromName(
+                    obj.optString("darkWaterfallTransitionStyle")
+                        .takeIf { it.isNotEmpty() && !obj.isNull("darkWaterfallTransitionStyle") },
+                ),
+                statsEchoCoverFilter = run {
+                    val savedName = obj.optString("statsEchoCoverFilter")
+                        .takeIf { it.isNotEmpty() && !obj.isNull("statsEchoCoverFilter") }
+                    val schemaVer = obj.optInt("statsEchoCoverFilterSchemaVersion", 1)
+                    if (schemaVer < 2 && savedName.equals(StatsEchoCoverFilter.softMist.name, ignoreCase = true)) {
+                        StatsEchoCoverFilter.mangaBw
+                    } else {
+                        StatsEchoCoverFilter.fromName(savedName)
+                    }
+                },
+                ambientGlowSource = ambientGlowSource,
+                defaultBookStorageMode = obj.optString("defaultBookStorageMode")
+                    .takeIf { it.isNotEmpty() && !obj.isNull("defaultBookStorageMode") }
+                    ?.let { BookStorageMode.fromName(it) }
+                    ?: BookStorageMode.LINKED_URI,
+                themeColorSource = resolvedColorSource,
+                recentCustomColors = recentColors,
+                keepScreenOn = obj.optBoolean("keepScreenOn", true),
+                trackReadingStats = obj.optBoolean("trackReadingStats", true),
+                mangaEnhancePreset = normalizeMangaEnhancePresetKey(
+                    obj.optString("mangaEnhancePreset").takeIf { it.isNotEmpty() && !obj.isNull("mangaEnhancePreset") },
+                ),
+                mangaLoupeEnabled = obj.optBoolean("mangaLoupeEnabled", true),
+                mangaRtlEnabled = obj.optBoolean("mangaRtlEnabled", false),
+                mangaDoublePageLandscape = obj.optBoolean("mangaDoublePageLandscape", true),
+                chineseScriptMode = normalizeChineseScriptModeKey(
+                    obj.optString("chineseScriptMode").takeIf { it.isNotEmpty() && !obj.isNull("chineseScriptMode") },
+                ),
+            )
+        }
+
+        internal fun normalizeMangaEnhancePresetKey(raw: String?): String = when (raw?.trim()?.lowercase()) {
+            "off" -> "off"
+            "subtle" -> "subtle"
+            "crisp" -> "crisp"
+            "standard", null, "" -> "standard"
+            else -> "standard"
+        }
+
+        internal fun normalizeChineseScriptModeKey(raw: String?): String = when (raw?.trim()?.lowercase()) {
+            "simplified", "to_simplified", "tosimplified" -> "simplified"
+            "traditional", "to_traditional", "totraditional" -> "traditional"
+            "original", "none", null, "" -> "original"
+            else -> "original"
+        }
 
         private fun resolveGlassBlurFromJson(obj: JSONObject): Float {
             if (obj.has("glassBlurLevel") && !obj.isNull("glassBlurLevel")) {

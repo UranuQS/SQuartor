@@ -1,0 +1,249 @@
+package com.squartor.reader.ui.glass
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.squartor.reader.model.AppPalette
+
+/**
+ * Canonical edge-veil categories across Squartor:
+ * - [StatusBar]: Top status-bar atmospheric veil shielding status icons from scrolled content.
+ * - [SheetTop]: Floating sheet/modal top header fade (`8dp -> 74dp`, blur `9dp`).
+ * - [SheetBottom]: Floating sheet/modal bottom edge fade (`span 30dp`, `inset 6dp`).
+ * - [Footnote]: Compact footnote bubble scroll veil (`2dp -> 22dp`, blur `4dp`).
+ */
+enum class EdgeVeilKind {
+    StatusBar,
+    SheetTop,
+    SheetBottom,
+    Footnote,
+}
+
+@Immutable
+data class ScrollEdgeSpec(
+    val kind: EdgeVeilKind,
+    val topFadeStart: Dp,
+    val topFadeEnd: Dp,
+    val bottomFadeSpan: Dp,
+    val bottomFadeInset: Dp,
+    val maxBlur: Dp,
+)
+
+/**
+ * Single source of truth for scroll edge veil tokens across all modals, reader panels, and bubbles.
+ */
+object ScrollEdgeTokens {
+    val StatusBar = ScrollEdgeSpec(
+        kind = EdgeVeilKind.StatusBar,
+        topFadeStart = 0.dp,
+        topFadeEnd = 36.dp,
+        bottomFadeSpan = 0.dp,
+        bottomFadeInset = 0.dp,
+        maxBlur = 0.dp,
+    )
+
+    val SheetTop = ScrollEdgeSpec(
+        kind = EdgeVeilKind.SheetTop,
+        topFadeStart = 8.dp,
+        topFadeEnd = 74.dp,
+        bottomFadeSpan = 30.dp,
+        bottomFadeInset = 6.dp,
+        maxBlur = 9.dp,
+    )
+
+    val TocSheet = ScrollEdgeSpec(
+        kind = EdgeVeilKind.SheetTop,
+        topFadeStart = 8.dp,
+        topFadeEnd = 74.dp,
+        bottomFadeSpan = 34.dp,
+        bottomFadeInset = 6.dp,
+        maxBlur = 8.dp,
+    )
+
+    val SettingsSheet = ScrollEdgeSpec(
+        kind = EdgeVeilKind.SheetTop,
+        topFadeStart = 8.dp,
+        topFadeEnd = 104.dp,
+        bottomFadeSpan = 30.dp,
+        bottomFadeInset = 6.dp,
+        maxBlur = 8.dp,
+    )
+
+    val SheetBottom = ScrollEdgeSpec(
+        kind = EdgeVeilKind.SheetBottom,
+        topFadeStart = 0.dp,
+        topFadeEnd = 0.dp,
+        bottomFadeSpan = 30.dp,
+        bottomFadeInset = 6.dp,
+        maxBlur = 8.dp,
+    )
+
+    val Footnote = ScrollEdgeSpec(
+        kind = EdgeVeilKind.Footnote,
+        topFadeStart = 2.dp,
+        topFadeEnd = 22.dp,
+        bottomFadeSpan = 22.dp,
+        bottomFadeInset = 2.dp,
+        maxBlur = 4.dp,
+    )
+
+    fun forKind(kind: EdgeVeilKind): ScrollEdgeSpec = when (kind) {
+        EdgeVeilKind.StatusBar -> StatusBar
+        EdgeVeilKind.SheetTop -> SheetTop
+        EdgeVeilKind.SheetBottom -> SheetBottom
+        EdgeVeilKind.Footnote -> Footnote
+    }
+}
+
+/**
+ * Canonical app-wide top status-bar atmospheric fade veil (Light & Dark calibrated).
+ * Reuses the `Ios27UnifiedTopStatusScrim` 4-stop curve so all top-level screens
+ * (`ShelfScreen`, `ReadingNowScreen`, `StatsScreen`, `SettingsScreen`) share one identical gradient.
+ */
+@Composable
+fun StatusBarEdgeVeil(
+    topInset: Dp,
+    palette: AppPalette,
+    modifier: Modifier = Modifier,
+    alpha: Float = 1f,
+    extraFadeDp: Dp = 10.dp,
+    surfaceColor: Color = Color.Unspecified,
+    peakAlphaOverride: Float? = null,
+) {
+    val clampedAlpha = alpha.coerceIn(0f, 1f)
+    if (clampedAlpha <= 0.005f) return
+    val density = LocalDensity.current
+    val isLight = palette.isLight
+    val baseColor = if (surfaceColor.isSpecified) surfaceColor else palette.background
+    val totalHeight = topInset + extraFadeDp
+    val scrimBrush = remember(baseColor, isLight, topInset, extraFadeDp, peakAlphaOverride, density) {
+        val peakScale = if (peakAlphaOverride != null) {
+            val defaultPeak = if (isLight) 0.96f else 0.94f
+            (peakAlphaOverride.coerceIn(0f, 1f) / defaultPeak).coerceIn(0f, 1.04f)
+        } else {
+            1f
+        }
+        val topA = ((if (isLight) 0.96f else 0.94f) * peakScale).coerceIn(0f, 1f)
+        Brush.verticalGradient(
+            0.00f to baseColor.copy(alpha = topA),
+            0.22f to baseColor.copy(alpha = topA * 0.86f),
+            0.42f to baseColor.copy(alpha = topA * 0.62f),
+            0.60f to baseColor.copy(alpha = topA * 0.36f),
+            0.76f to baseColor.copy(alpha = topA * 0.16f),
+            0.90f to baseColor.copy(alpha = topA * 0.045f),
+            1.00f to Color.Transparent,
+        )
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(totalHeight)
+            .graphicsLayer { this.alpha = clampedAlpha }
+            .background(scrimBrush),
+    )
+}
+
+/**
+ * True when the root app shell (`MainAppShell`) mounts a unified cross-tab
+ * `MainUnifiedStatusBarEdgeVeilHost`, so individual top-level tabs skip their
+ * own duplicate status-bar scrims (subpages still render their own).
+ */
+val LocalRootHandlesStatusBarScrim = staticCompositionLocalOf { false }
+
+/**
+ * Draw-phase unified status-bar atmospheric fade veil that smoothly interpolates
+ * color, peak alpha, and extra fade height across horizontal tab transitions and
+ * 3D wall flips with zero per-frame recomposition.
+ */
+@Composable
+fun UnifiedStatusBarEdgeVeil(
+    topInset: Dp,
+    maxExtraFadeDp: Dp = 28.dp,
+    colorProvider: () -> Color,
+    peakAlphaProvider: () -> Float,
+    extraFadeDpProvider: () -> Dp,
+    modifier: Modifier = Modifier,
+) {
+    val maxHeight = topInset + maxExtraFadeDp
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(maxHeight)
+            .drawBehind {
+                val peakAlpha = peakAlphaProvider().coerceIn(0f, 1f)
+                if (peakAlpha <= 0.005f) return@drawBehind
+                val baseColor = colorProvider()
+                val topInsetPx = topInset.toPx().coerceAtLeast(0f)
+                val extraPx = extraFadeDpProvider().toPx().coerceAtLeast(0f)
+                val totalPx = (topInsetPx + extraPx).coerceAtLeast(1f).coerceAtMost(size.height)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.00f to baseColor.copy(alpha = peakAlpha),
+                        0.22f to baseColor.copy(alpha = peakAlpha * 0.86f),
+                        0.42f to baseColor.copy(alpha = peakAlpha * 0.62f),
+                        0.60f to baseColor.copy(alpha = peakAlpha * 0.36f),
+                        0.76f to baseColor.copy(alpha = peakAlpha * 0.16f),
+                        0.90f to baseColor.copy(alpha = peakAlpha * 0.045f),
+                        1.00f to Color.Transparent,
+                        startY = 0f,
+                        endY = totalPx,
+                    ),
+                    size = Size(size.width, totalPx),
+                )
+            },
+    )
+}
+
+/**
+ * Applies the unified AGSL progressive radial blur + S-curve alpha edge veil to any
+ * scrolling container using canonical [ScrollEdgeSpec] tokens.
+ */
+fun Modifier.scrollEdgeVeil(
+    spec: ScrollEdgeSpec = ScrollEdgeTokens.SheetTop,
+    enableTop: Boolean = spec.kind != EdgeVeilKind.SheetBottom,
+    enableBottom: Boolean = spec.kind != EdgeVeilKind.StatusBar,
+    topFadeEndOverride: Dp = Dp.Unspecified,
+    bottomFadeSpanOverride: Dp = Dp.Unspecified,
+    enabled: Boolean = true,
+): Modifier = unifiedScrollEdgeBlurFade(
+    enableTop = enableTop,
+    topFadeStart = spec.topFadeStart,
+    topFadeEnd = if (topFadeEndOverride != Dp.Unspecified) topFadeEndOverride else spec.topFadeEnd,
+    enableBottom = enableBottom,
+    bottomFadeSpan = if (bottomFadeSpanOverride != Dp.Unspecified) bottomFadeSpanOverride else spec.bottomFadeSpan,
+    bottomFadeInset = spec.bottomFadeInset,
+    maxBlur = spec.maxBlur,
+    enabled = enabled,
+    offsetYPx = 0f,
+    strength = 1f,
+)
+
+/**
+ * Convenience overload accepting an [EdgeVeilKind] directly.
+ */
+fun Modifier.scrollEdgeVeil(
+    kind: EdgeVeilKind,
+    enableTop: Boolean = kind != EdgeVeilKind.SheetBottom,
+    enableBottom: Boolean = kind != EdgeVeilKind.StatusBar,
+    enabled: Boolean = true,
+): Modifier = scrollEdgeVeil(
+    spec = ScrollEdgeTokens.forKind(kind),
+    enableTop = enableTop,
+    enableBottom = enableBottom,
+    enabled = enabled,
+)

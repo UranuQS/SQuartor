@@ -96,6 +96,18 @@ class BookModelsTest {
         assertEquals("2.0 KB", StorageStats.formatBytes(2048L))
         assertEquals("1.5 MB", StorageStats.formatBytes(1572864L))
 
+        val compatStats = StorageStats(booksBytes = 1024L, cacheBytes = 256L)
+        assertEquals(1280L, compatStats.totalBytes)
+        val detailedStats = StorageStats(
+            booksBytes = 1200L,
+            cacheBytes = 300L,
+            bookFilesBytes = 1000L,
+            coversAndFontsBytes = 200L,
+            tempAndRenderCacheBytes = 300L,
+            metadataBytes = 50L,
+        )
+        assertEquals(1550L, detailedStats.totalBytes)
+
         val font = ImportedFont.fromJson(ImportedFont(name = "霞鹜文楷", path = "/fonts/lxgw.ttf").toJson())
         assertEquals("霞鹜文楷", font.name)
         assertEquals("/fonts/lxgw.ttf", font.path)
@@ -104,5 +116,145 @@ class BookModelsTest {
         assertNotNull(ts)
         assertEquals("2026-11-12T21:30:00", formatIso8601(ts!!))
         assertNull(parseIso8601("null"))
+    }
+
+    @Test
+    fun bookEntry_storageModeDefaultsToManagedCopyForLegacyJsonAndRoundTripsNewFields() {
+        val legacyEntry = BookEntry.fromJson(
+            JSONObject().apply {
+                put("id", "legacy-1")
+                put("title", "旧书")
+            },
+        )
+        assertEquals(BookStorageMode.MANAGED_COPY, legacyEntry.storageMode)
+        assertNull(legacyEntry.sourceUri)
+        assertEquals(0L, legacyEntry.fileSizeBytes)
+
+        val linked = legacyEntry.copy(
+            storageMode = BookStorageMode.LINKED_URI,
+            sourceUri = "content://com.android.externalstorage.documents/document/primary%3ABooks%2Ftest.epub",
+            fileSizeBytes = 123456L,
+        )
+        val restored = BookEntry.fromJson(linked.toJson())
+        assertEquals(BookStorageMode.LINKED_URI, restored.storageMode)
+        assertEquals(linked.sourceUri, restored.sourceUri)
+        assertEquals(123456L, restored.fileSizeBytes)
+        assertNull(legacyEntry.readingOverride)
+    }
+
+    @Test
+    fun bookEntry_readingOverrideRoundTripsThroughJson() {
+        val override = BookReadingOverride(
+            fontSize = 23.5f,
+            fontWeightValue = 500,
+            lineHeight = 2.1f,
+            paragraphSpacing = 18f,
+            letterSpacing = 0.6f,
+            pageMargin = 24f,
+            verticalMargin = 40f,
+            firstLineIndent = false,
+            dimJapaneseText = true,
+            fontName = "霞鹜文楷",
+            fontPath = "/fonts/lxgw.ttf",
+            readingFlow = ReadingFlowMode.curl,
+            readerBackground = ReaderBackgroundId.paper,
+            autoNightPaper = false,
+        )
+        val entry = BookEntry(
+            id = "book-override-1",
+            title = "Test",
+            author = "Author",
+            format = BookFormat.epub,
+            bookDir = "/books/1",
+            sourcePath = "/sdcard/1.epub",
+            importedAtMillis = 1000L,
+            chapters = emptyList(),
+            readingOverride = override,
+        )
+        val restored = BookEntry.fromJson(entry.toJson())
+        assertEquals(override, restored.readingOverride)
+    }
+
+    @Test
+    fun bookBookmarkAndExtendedEntryFields_roundTripAndRemainBackwardCompatible() {
+        val bm = BookBookmark(
+            id = "bm-99",
+            chapterIndex = 3,
+            page = 7,
+            pageCount = 20,
+            progress = 0.35,
+            createdAtMillis = 1_700_000_000_000L,
+            snippet = "夜风吹过长街，灯火依次亮起。",
+            charOffset = 1234,
+            fingerprint = "夜风吹过长街灯火依次亮起",
+            customTitle = "重逢时刻",
+        )
+        val restoredBm = BookBookmark.fromJson(bm.toJson())
+        assertEquals(1234, restoredBm.charOffset)
+        assertEquals("夜风吹过长街灯火依次亮起", restoredBm.fingerprint)
+        assertEquals("重逢时刻", restoredBm.customTitle)
+
+        val legacyBm = BookBookmark.fromJson(
+            JSONObject("""{"id":"bm-legacy","chapterIndex":1,"page":2,"pageCount":5,"progress":0.4,"snippet":"旧书签"}"""),
+        )
+        assertEquals(-1, legacyBm.charOffset)
+        assertEquals("", legacyBm.fingerprint)
+        assertNull(legacyBm.customTitle)
+
+        val entry = BookEntry(
+            id = "book-ext-1",
+            title = "Ext",
+            author = "Author",
+            format = BookFormat.epub,
+            bookDir = "/books/ext",
+            sourcePath = "/sdcard/ext.epub",
+            importedAtMillis = 1000L,
+            chapters = emptyList(),
+            synopsis = "简介",
+            publisher = "出版社",
+            publishDate = "2026-01-01",
+            language = "zh-CN",
+            tags = listOf("科幻", "冒险"),
+            pureTextCharCount = 12000,
+            rating = 4.5f,
+            isFavorite = true,
+        )
+        val restoredEntry = BookEntry.fromJson(entry.toJson())
+        assertEquals("简介", restoredEntry.synopsis)
+        assertEquals("出版社", restoredEntry.publisher)
+        assertEquals("2026-01-01", restoredEntry.publishDate)
+        assertEquals("zh-CN", restoredEntry.language)
+        assertEquals(listOf("科幻", "冒险"), restoredEntry.tags)
+        assertEquals(12000, restoredEntry.pureTextCharCount)
+        assertEquals(4.5f, restoredEntry.rating)
+        assertEquals(true, restoredEntry.isFavorite)
+    }
+
+    @Test
+    fun readerAnnotationAndCharacterNote_roundTripJsonCleanly() {
+        val ann = ReaderAnnotation(
+            id = "a-1",
+            bookId = "b-1",
+            chapterIndex = 2,
+            startCharOffset = 100,
+            endCharOffset = 142,
+            quoteText = "夜风吹过长街",
+            style = AnnotationStyle.wavy,
+            colorArgb = 0xFFE07A7A.toInt(),
+            noteText = "伏笔回收",
+            createdAtMillis = 1_700_000_000_000L,
+            updatedAtMillis = 1_700_000_005_000L,
+        )
+        assertEquals(ann, ReaderAnnotation.fromJson(ann.toJson()))
+
+        val ch = CharacterNote(
+            id = "c-1",
+            bookId = "b-1",
+            name = "八奈见杏菜",
+            note = "金发青梅系女主角",
+            colorArgb = 0xFF6FA8DC.toInt(),
+            createdAtMillis = 1_700_000_000_000L,
+        )
+        assertEquals(ch, CharacterNote.fromJson(ch.toJson()))
     }
 }

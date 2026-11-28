@@ -1,10 +1,32 @@
 package com.squartor.reader.ui.screens
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
+import com.squartor.reader.ui.glass.LocalKyantBackdrop
+import com.squartor.reader.ui.glass.kyantLiquidGlassSurface
+import kotlin.math.abs
+import kotlin.math.tanh
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -14,6 +36,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
@@ -47,21 +70,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -81,6 +109,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -88,9 +117,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -111,6 +145,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -120,23 +155,125 @@ import com.squartor.reader.model.DEFAULT_SHELF_LABEL
 import com.squartor.reader.model.DEFAULT_SHELF_NAME
 import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.model.cleanBookTitle
+import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
+import com.squartor.reader.ui.glass.InWindowVitroModal
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.LiquidGlassDialog
+import com.squartor.reader.ui.glass.VitroGlassMorphingPanel
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
+import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27FilterPillTints
 import com.squartor.reader.ui.glass.ios27GlassSurface
-import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun ShelfFilterMorphPreview(
+    tabs: List<String>,
+    selectedTab: String,
+    books: List<BookEntry>,
+    palette: AppPalette,
+) {
+    val readingStyle = LocalReadingStyle.current
+    val isDarkGlass = !palette.isLight
+    val dockBlurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
+    val activeInnerCapsuleColor = remember(isDarkGlass, dockBlurLevel) {
+        if (!isDarkGlass) {
+            val lightEase = 0.12f * dockBlurLevel + 0.28f * dockBlurLevel * dockBlurLevel + 0.60f * dockBlurLevel * dockBlurLevel * dockBlurLevel
+            val a = (0.34f + lightEase * 0.48f).coerceIn(0.32f, 0.84f)
+            Color.White.copy(alpha = a)
+        } else {
+            val a = (0.09f + dockBlurLevel * 0.26f).coerceIn(0.09f, 0.36f)
+            Color(0xFFF0F2FA).copy(alpha = a)
+        }
+    }
+    val selectedPillTextColor = if (palette.isLight) {
+        palette.accentText
+    } else {
+        lerpColor(palette.primarySoft, Color.White, 0.20f)
+    }
+    val unselectedPillTextColor = if (palette.isLight) Color(0xFF44424A) else Color(0xFFE6E8F2)
+    val capsuleDensity = LocalDensity.current
+    val insetPx = with(capsuleDensity) { 3.dp.toPx() }
+    val visibleTabs = remember(tabs) { tabs.ifEmpty { listOf(DEFAULT_SHELF_NAME) } }
+    val selectedIdx = remember(visibleTabs, selectedTab) {
+        visibleTabs.indexOf(selectedTab).coerceAtLeast(0)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .padding(horizontal = 3.dp)
+            .clip(CircleShape)
+            .drawBehind {
+                val count = visibleTabs.size.coerceAtLeast(1)
+                val pillWidth = size.width / count.toFloat()
+                val pillLeft = pillWidth * selectedIdx
+                val pillH = (size.height - insetPx * 2f).coerceAtLeast(1f)
+                if (pillWidth > 2f) {
+                    val r = pillH * 0.5f
+                    if (!isDarkGlass && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                        com.squartor.reader.PrebakedOuterShadow.draw(
+                            scope = this,
+                            left = pillLeft,
+                            top = insetPx + 1.dp.toPx(),
+                            width = pillWidth,
+                            height = pillH,
+                            spreadPx = 3.5.dp.toPx(),
+                            tint = Color.Black,
+                            alpha = 0.055f,
+                            cornerRadiusPx = r,
+                        )
+                    }
+                    drawRoundRect(
+                        color = activeInnerCapsuleColor,
+                        topLeft = Offset(pillLeft, insetPx),
+                        size = Size(pillWidth, pillH),
+                        cornerRadius = CornerRadius(r, r),
+                    )
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        visibleTabs.forEach { tab ->
+            val isSelected = tab == selectedTab
+            val count = when (tab) {
+                DEFAULT_SHELF_NAME -> books.size
+                "在读" -> books.count { it.progress > 0.0 && it.progress < 0.999 }
+                "未读" -> books.count { it.progress <= 0.0 }
+                else -> books.count { it.shelfName == tab }
+            }
+            val label = if (tab == DEFAULT_SHELF_NAME) "$DEFAULT_SHELF_LABEL $count" else "$tab $count"
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(horizontal = 13.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                ShelfTabPillText(
+                    label = label,
+                    isSelected = isSelected,
+                    selectedColor = selectedPillTextColor,
+                    unselectedColor = unselectedPillTextColor,
+                )
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -151,256 +288,419 @@ internal fun ShelfFilterCapsuleTrack(
     suspendBlurState: State<Boolean>,
     onSelectTab: (String) -> Unit,
     onRequestDeleteShelf: (String) -> Unit,
+    suppressOuterGlass: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
-                // Unified iOS 27 Liquid Glass Capsule Track aligned with header left/right edges (20.dp)
-                val (_, accentPillTint) = ios27FilterPillTints(palette, readingStyle)
-                val isDarkGlass = !palette.isLight
-                val glassBlur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
-                val trackTintOverride = remember(palette, isDarkGlass, glassBlur) {
-                    if (isDarkGlass) {
-                        Color.White.copy(alpha = (0.06f + 0.06f * glassBlur).coerceIn(0.05f, 0.14f))
-                    } else {
-                        Color.White.copy(alpha = (0.72f + 0.14f * glassBlur).coerceIn(0.68f, 0.88f))
-                    }
-                }
-                val activeInnerCapsuleColor = remember(palette, accentPillTint, isDarkGlass) {
-                    if (isDarkGlass) {
-                        lerpColor(Color(0xFF2D3440), accentPillTint.copy(alpha = 1f), 0.28f).copy(alpha = 0.80f)
-                    } else {
-                        lerpColor(Color.White, accentPillTint.copy(alpha = 1f), 0.20f).copy(alpha = 0.88f)
-                    }
-                }
-                val activeInnerBorderColor = remember(isDarkGlass) {
-                    if (isDarkGlass) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.92f)
-                }
-                val selectedPillTextColor = if (palette.isLight) {
-                    accentOnGlass
-                } else {
-                    lerpColor(palette.primarySoft, Color.White, 0.68f)
-                }
-                val unselectedPillTextColor = palette.text.copy(alpha = if (palette.isLight) 0.72f else 0.84f)
-                val filterScrollState = rememberScrollState()
-                val tabBounds = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
-                val pillLeftAnim = remember { Animatable(0f) }
-                val pillWidthAnim = remember { Animatable(0f) }
-                var pillInitialized by remember { mutableStateOf(false) }
+    val powerSave = LocalPowerSaveMode.current
+    val kyantBackdrop = LocalKyantBackdrop.current
+    val scope = rememberCoroutineScope()
+    val useKyant = !powerSave &&
+        !suspendBlurState.value &&
+        kyantBackdrop != null &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
-                LaunchedEffect(selectedTab, tabs) {
-                    snapshotFlow { tabBounds[selectedTab] }.collectLatest { bounds ->
-                        if (bounds == null) return@collectLatest
-                        val (targetLeft, targetWidth) = bounds
-                        if (targetWidth <= 0f) return@collectLatest
-                        if (!pillInitialized) {
-                            pillLeftAnim.snapTo(targetLeft)
-                            pillWidthAnim.snapTo(targetWidth)
-                            pillInitialized = true
-                        } else {
-                            coroutineScope {
-                                launch {
-                                    pillLeftAnim.animateTo(
-                                        targetValue = targetLeft,
-                                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
-                                    )
-                                }
-                                launch {
-                                    pillWidthAnim.animateTo(
-                                        targetValue = targetWidth,
-                                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
-                                    )
-                                }
-                            }
-                        }
-                        val viewport = filterScrollState.viewportSize
-                        if (viewport > 0 && filterScrollState.maxValue > 0) {
-                            val edgePad = targetWidth * 0.25f
-                            val desiredMinScroll = (targetLeft + targetWidth + edgePad - viewport).roundToInt()
-                            val desiredMaxScroll = (targetLeft - edgePad).roundToInt()
-                            val curScroll = filterScrollState.value
-                            val scrollTarget = when {
-                                curScroll < desiredMinScroll -> desiredMinScroll.coerceIn(0, filterScrollState.maxValue)
-                                curScroll > desiredMaxScroll -> desiredMaxScroll.coerceIn(0, filterScrollState.maxValue)
-                                else -> curScroll
-                            }
-                            if (scrollTarget != curScroll) {
-                                filterScrollState.animateScrollTo(scrollTarget)
-                            }
-                        }
-                    }
-                }
+    // Unified iOS 27 Kyant0 Liquid Glass Segmented Capsule aligned with header left/right edges (20.dp)
+    val isDarkGlass = !palette.isLight
+    // 选中滑块与底部 Dock 栏静止选区（LiquidNavigationDock.atRestCapsuleFill）使用同一套无边框磨砂熏色配方
+    val dockBlurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
+    val activeInnerCapsuleColor = remember(isDarkGlass, dockBlurLevel) {
+        if (!isDarkGlass) {
+            val lightEase = 0.12f * dockBlurLevel + 0.28f * dockBlurLevel * dockBlurLevel + 0.60f * dockBlurLevel * dockBlurLevel * dockBlurLevel
+            val a = (0.34f + lightEase * 0.48f).coerceIn(0.32f, 0.84f)
+            Color.White.copy(alpha = a)
+        } else {
+            val a = (0.09f + dockBlurLevel * 0.26f).coerceIn(0.09f, 0.36f)
+            Color(0xFFF0F2FA).copy(alpha = a)
+        }
+    }
+    // 选中/未选中文字色与 Dock 栏 activeTint / inactiveColor 完全一致
+    val selectedPillTextColor = if (palette.isLight) {
+        palette.accentText
+    } else {
+        lerpColor(palette.primarySoft, Color.White, 0.20f)
+    }
+    val unselectedPillTextColor = if (palette.isLight) Color(0xFF44424A) else Color(0xFFE6E8F2)
+    val filterScrollState = rememberScrollState()
+    val tabBounds = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
+    val pillLeftAnim = remember { Animatable(0f) }
+    val pillWidthAnim = remember { Animatable(0f) }
+    val dropletLiftAnim = remember { Animatable(0f) }
+    var pillInitialized by remember { mutableStateOf(false) }
+    var isDraggingThumb by remember { mutableStateOf(false) }
+    var dragPreviewTab by remember { mutableStateOf<String?>(null) }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .height(44.dp),
-                ) {
-                    IsolatedRecomposeScope {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .ios27FloatingChromeElevation(
-                                    isLight = palette.isLight,
-                                    powerSave = LocalPowerSaveMode.current,
-                                )
-                                .ios27GlassSurface(
-                                    shape = CircleShape,
-                                    palette = palette,
-                                    style = readingStyle,
-                                    variant = Ios27GlassVariant.Chrome,
-                                    backdrop = tabPillBackdrop,
-                                    tintOverride = trackTintOverride,
-                                    isInteractive = false,
-                                    suspendVitroBlur = suspendBlurState.value,
-                                    showContrastBorder = false,
-                                    showFingerHighlight = false,
-                                ),
+    val latestTabs by rememberUpdatedState(tabs)
+    val latestSelectedTab by rememberUpdatedState(selectedTab)
+    val latestOnSelectTab by rememberUpdatedState(onSelectTab)
+    val effectiveHighlightedTab = dragPreviewTab ?: selectedTab
+
+    LaunchedEffect(selectedTab, tabs) {
+        snapshotFlow { tabBounds[selectedTab] }.collectLatest { bounds ->
+            if (bounds == null || isDraggingThumb) return@collectLatest
+            val (targetLeft, targetWidth) = bounds
+            if (targetWidth <= 0f) return@collectLatest
+            if (!pillInitialized) {
+                pillLeftAnim.snapTo(targetLeft)
+                pillWidthAnim.snapTo(targetWidth)
+                pillInitialized = true
+            } else {
+                coroutineScope {
+                    launch {
+                        pillLeftAnim.animateTo(
+                            targetValue = targetLeft,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 440f),
                         )
                     }
-                    val capsuleDensity = LocalDensity.current
-                    val capsuleWindowWidthPx = LocalWindowInfo.current.containerSize.width
-                    val defaultTrackWidthPx = remember(capsuleWindowWidthPx, capsuleDensity) {
-                        (capsuleWindowWidthPx - with(capsuleDensity) { 46.dp.roundToPx() }).coerceAtLeast(1)
+                    launch {
+                        pillWidthAnim.animateTo(
+                            targetValue = targetWidth,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 440f),
+                        )
                     }
-                    var trackInnerWidthPx by remember { mutableIntStateOf(defaultTrackWidthPx) }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 3.dp)
-                            .clip(CircleShape)
-                            .onSizeChanged { sz ->
-                                if (sz.width > 0 && trackInnerWidthPx != sz.width) {
-                                    trackInnerWidthPx = sz.width
-                                }
-                            },
-                    ) {
-                        val trackInnerWidth = with(capsuleDensity) { trackInnerWidthPx.toDp() }
-                        val fairTabMinWidth = if (tabs.isNotEmpty()) {
-                            (trackInnerWidth / tabs.size).coerceAtLeast(0.dp)
-                        } else {
-                            0.dp
-                        }
-                        CompositionLocalProvider(LocalOverscrollFactory provides null) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .horizontalScroll(filterScrollState)
-                                    .defaultMinSize(minWidth = trackInnerWidth)
-                                    .drawBehind {
-                                        val insetPx = 3.dp.toPx()
-                                        val pillH = (size.height - insetPx * 2f).coerceAtLeast(1f)
-                                        val currentBounds = tabBounds[selectedTab]
-                                        val pillLeft = if (pillInitialized) pillLeftAnim.value else (currentBounds?.first ?: 0f)
-                                        val pillWidth = if (pillInitialized) pillWidthAnim.value else (currentBounds?.second ?: 0f)
-                                        if (pillWidth > 2f) {
-                                            val r = pillH * 0.5f
-                                            drawRoundRect(
-                                                color = activeInnerCapsuleColor,
-                                                topLeft = Offset(pillLeft, insetPx),
-                                                size = Size(pillWidth, pillH),
-                                                cornerRadius = CornerRadius(r, r),
-                                            )
-                                            val strokePx = 0.85.dp.toPx()
-                                            drawRoundRect(
-                                                color = activeInnerBorderColor,
-                                                topLeft = Offset(pillLeft + strokePx * 0.5f, insetPx + strokePx * 0.5f),
-                                                size = Size(
-                                                    (pillWidth - strokePx).coerceAtLeast(1f),
-                                                    (pillH - strokePx).coerceAtLeast(1f),
-                                                ),
-                                                cornerRadius = CornerRadius(r, r),
-                                                style = Stroke(width = strokePx),
-                                            )
-                                        }
-                                    },
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                tabs.forEach { tab ->
-                                    key(tab) {
-                                        val isSelected = selectedTab == tab
-                                        val selectProgressState = animateFloatAsState(
-                                            targetValue = if (isSelected) 1f else 0f,
-                                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f),
-                                            label = "shelfTabSelectProgress",
-                                        )
-                                        val count = when (tab) {
-                                            DEFAULT_SHELF_NAME -> books.size
-                                            "在读" -> books.count { it.progress > 0.0 && it.progress < 0.999 }
-                                            "未读" -> books.count { it.progress <= 0.0 }
-                                            else -> books.count { it.shelfName == tab }
-                                        }
-                                        val label = if (tab == DEFAULT_SHELF_NAME) "$DEFAULT_SHELF_LABEL $count" else "$tab $count"
-                                        val isCustom = tab in customShelves
-                                        val tabInteraction = remember(tab) { MutableInteractionSource() }
-                                        val isTabPressed by tabInteraction.collectIsPressedAsState()
-                                        val tabPressScale by animateFloatAsState(
-                                            targetValue = if (isTabPressed) 0.95f else 1f,
-                                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 580f),
-                                            label = "shelfTabPressScale",
-                                        )
+                }
+            }
+            val viewport = filterScrollState.viewportSize
+            if (viewport > 0 && filterScrollState.maxValue > 0) {
+                val edgePad = targetWidth * 0.25f
+                val desiredMinScroll = (targetLeft + targetWidth + edgePad - viewport).roundToInt()
+                val desiredMaxScroll = (targetLeft - edgePad).roundToInt()
+                val curScroll = filterScrollState.value
+                val scrollTarget = when {
+                    curScroll < desiredMinScroll -> desiredMinScroll.coerceIn(0, filterScrollState.maxValue)
+                    curScroll > desiredMaxScroll -> desiredMaxScroll.coerceIn(0, filterScrollState.maxValue)
+                    else -> curScroll
+                }
+                if (scrollTarget != curScroll) {
+                    filterScrollState.animateScrollTo(scrollTarget)
+                }
+            }
+        }
+    }
 
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxHeight()
-                                                .defaultMinSize(minWidth = fairTabMinWidth)
-                                                .onPlaced { coords ->
-                                                    tabBounds[tab] = coords.positionInParent().x to coords.size.width.toFloat()
-                                                }
-                                                .graphicsLayer {
-                                                    scaleX = tabPressScale
-                                                    scaleY = tabPressScale
-                                                }
-                                                .combinedClickable(
-                                                    interactionSource = tabInteraction,
-                                                    indication = null,
-                                                    onClick = {
-                                                        if (selectedTab != tab) {
-                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        }
-                                                        onSelectTab(tab)
-                                                    },
-                                                    onLongClick = {
-                                                        if (isCustom) {
-                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                            onRequestDeleteShelf(tab)
-                                                        }
-                                                    },
+    val capsuleDensity = LocalDensity.current
+    val capsuleWindowWidthPx = LocalWindowInfo.current.containerSize.width
+    val defaultTrackWidthPx = remember(capsuleWindowWidthPx, capsuleDensity) {
+        (capsuleWindowWidthPx - with(capsuleDensity) { 46.dp.roundToPx() }).coerceAtLeast(1)
+    }
+    var trackInnerWidthPx by remember { mutableIntStateOf(defaultTrackWidthPx) }
+
+    fun resolveTabAtContentX(contentX: Float): String {
+        val list = latestTabs
+        if (list.isEmpty()) return latestSelectedTab
+        var bestTab = latestSelectedTab
+        var bestDist = Float.MAX_VALUE
+        for (tab in list) {
+            val b = tabBounds[tab] ?: continue
+            val cx = b.first + b.second * 0.5f
+            val dist = abs(contentX - cx)
+            if (dist < bestDist) {
+                bestDist = dist
+                bestTab = tab
+            }
+        }
+        return bestTab
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (suppressOuterGlass) Modifier else Modifier.padding(horizontal = 20.dp))
+            .height(44.dp),
+    ) {
+        val isolatedTrackPillBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(tabPillBackdrop)
+        if (!suppressOuterGlass) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
+                            from = tabPillBackdrop,
+                            to = isolatedTrackPillBackdrop,
+                        )
+                    }
+                    .ios27GlassSurface(
+                        shape = CircleShape,
+                        palette = palette,
+                        style = readingStyle,
+                        variant = Ios27GlassVariant.Chrome,
+                        backdrop = isolatedTrackPillBackdrop,
+                        isInteractive = false,
+                        showContrastBorder = false,
+                        isHidden = false,
+                        suspendVitroBlur = suspendBlurState.value,
+                        showFingerHighlight = false,
+                        forceNativeFrostedBlit = false,
+                    ),
+            )
+        }
+
+        val insetPx = with(capsuleDensity) { 3.dp.toPx() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 3.dp)
+                .onSizeChanged { sz ->
+                    if (sz.width > 0 && trackInnerWidthPx != sz.width) {
+                        trackInnerWidthPx = sz.width
+                    }
+                }
+                .pointerInput(tabs) {
+                    val touchSlopPx = viewConfiguration.touchSlop * 0.5f
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startX = down.position.x
+                        val startY = down.position.y
+                        val contentDownX = startX + filterScrollState.value
+                        val curSelBounds = tabBounds[latestSelectedTab]
+                        val startedOnSelectedPill = curSelBounds != null &&
+                            contentDownX >= curSelBounds.first - 12f &&
+                            contentDownX <= curSelBounds.first + curSelBounds.second + 12f
+                        // 默认 3 项未溢出时整条均可拖动；若有大量自定义分组需横滚时，按住当前选中滑块即可拖动切换
+                        val allowThumbDrag = filterScrollState.maxValue == 0 || startedOnSelectedPill
+                        if (!allowThumbDrag) return@awaitEachGesture
+
+                        var dragging = false
+                        var grabOffsetInPill = 0f
+                        var hoveredTab = latestSelectedTab
+
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (dragging) {
+                                    change.consume()
+                                    val targetTab = hoveredTab
+                                    val targetBounds = tabBounds[targetTab]
+                                    isDraggingThumb = false
+                                    dragPreviewTab = null
+                                    if (targetTab != latestSelectedTab) {
+                                        latestOnSelectTab(targetTab)
+                                    }
+                                    scope.launch {
+                                        launch {
+                                            dropletLiftAnim.animateTo(
+                                                0f,
+                                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+                                            )
+                                        }
+                                        if (targetBounds != null) {
+                                            launch {
+                                                pillLeftAnim.animateTo(
+                                                    targetBounds.first,
+                                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
                                                 )
-                                                .padding(horizontal = 13.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.graphicsLayer {
-                                                    val s = 1f + 0.025f * selectProgressState.value
-                                                    scaleX = s
-                                                    scaleY = s
-                                                },
-                                            ) {
-                                                ShelfTabPillText(
-                                                    label = label,
-                                                    isSelected = isSelected,
-                                                    selectedColor = selectedPillTextColor,
-                                                    unselectedColor = unselectedPillTextColor,
+                                            }
+                                            launch {
+                                                pillWidthAnim.animateTo(
+                                                    targetBounds.second,
+                                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
                                                 )
                                             }
                                         }
                                     }
                                 }
+                                break
+                            }
+                            val dx = change.position.x - startX
+                            val dy = change.position.y - startY
+                            if (!dragging && abs(dx) > touchSlopPx && abs(dx) >= abs(dy) * 0.85f) {
+                                dragging = true
+                                isDraggingThumb = true
+                                val currentLeft = pillLeftAnim.value
+                                val currentWidth = pillWidthAnim.value.coerceAtLeast(1f)
+                                grabOffsetInPill = if (startedOnSelectedPill) {
+                                    (contentDownX - currentLeft).coerceIn(currentWidth * 0.2f, currentWidth * 0.8f)
+                                } else {
+                                    currentWidth * 0.5f
+                                }
+                                hoveredTab = resolveTabAtContentX(change.position.x + filterScrollState.value)
+                                dragPreviewTab = hoveredTab
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                scope.launch {
+                                    dropletLiftAnim.animateTo(
+                                        1f,
+                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+                                    )
+                                }
+                            }
+                            if (dragging) {
+                                change.consume()
+                                val contentX = change.position.x + filterScrollState.value
+                                val nextTab = resolveTabAtContentX(contentX)
+                                if (nextTab != hoveredTab) {
+                                    hoveredTab = nextTab
+                                    dragPreviewTab = nextTab
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val nextWidth = tabBounds[nextTab]?.second
+                                    if (nextWidth != null && nextWidth > 1f) {
+                                        scope.launch {
+                                            pillWidthAnim.animateTo(
+                                                nextWidth,
+                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
+                                            )
+                                        }
+                                    }
+                                }
+                                val pillW = pillWidthAnim.value.coerceAtLeast(1f)
+                                val minLeft = tabBounds[latestTabs.firstOrNull()]?.first ?: 0f
+                                val lastBounds = tabBounds[latestTabs.lastOrNull()]
+                                val maxLeft = if (lastBounds != null) {
+                                    (lastBounds.first + lastBounds.second - pillW).coerceAtLeast(minLeft)
+                                } else {
+                                    (trackInnerWidthPx - pillW).coerceAtLeast(0f)
+                                }
+                                val rawLeft = contentX - grabOffsetInPill
+                                val dampedLeft = when {
+                                    rawLeft < minLeft -> {
+                                        val over = minLeft - rawLeft
+                                        minLeft - 14f * tanh(over / 42f)
+                                    }
+                                    rawLeft > maxLeft -> {
+                                        val over = rawLeft - maxLeft
+                                        maxLeft + 14f * tanh(over / 42f)
+                                    }
+                                    else -> rawLeft
+                                }
+                                scope.launch {
+                                    pillLeftAnim.snapTo(dampedLeft)
+                                }
+                            }
+                        }
+                    }
+                },
+        ) {
+            val trackInnerWidth = with(capsuleDensity) { trackInnerWidthPx.toDp() }
+            val fairTabMinWidth = if (tabs.isNotEmpty()) {
+                (trackInnerWidth / tabs.size).coerceAtLeast(0.dp)
+            } else {
+                0.dp
+            }
+            // 2. 标签层（纯磨砂滑块跟手滑动，移除凹透镜液泡变形伪影）
+            CompositionLocalProvider(LocalOverscrollFactory provides null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(1f)
+                        .clip(CircleShape)
+                        .horizontalScroll(filterScrollState, enabled = filterScrollState.maxValue > 0 && !isDraggingThumb)
+                        .defaultMinSize(minWidth = trackInnerWidth)
+                        .drawBehind {
+                            val pillH = (size.height - insetPx * 2f).coerceAtLeast(1f)
+                            val currentBounds = tabBounds[selectedTab]
+                            val pillLeft = if (pillInitialized) pillLeftAnim.value else (currentBounds?.first ?: 0f)
+                            val pillWidth = if (pillInitialized) pillWidthAnim.value else (currentBounds?.second ?: 0f)
+                            if (pillWidth > 2f) {
+                                val r = pillH * 0.5f
+                                if (!isDarkGlass && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                                    com.squartor.reader.PrebakedOuterShadow.draw(
+                                        scope = this,
+                                        left = pillLeft,
+                                        top = insetPx + 1.dp.toPx(),
+                                        width = pillWidth,
+                                        height = pillH,
+                                        spreadPx = 3.5.dp.toPx(),
+                                        tint = Color.Black,
+                                        alpha = 0.055f,
+                                        cornerRadiusPx = r,
+                                    )
+                                }
+                                drawRoundRect(
+                                    color = activeInnerCapsuleColor,
+                                    topLeft = Offset(pillLeft, insetPx),
+                                    size = Size(pillWidth, pillH),
+                                    cornerRadius = CornerRadius(r, r),
+                                )
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    tabs.forEach { tab ->
+                        key(tab) {
+                            val isSelected = effectiveHighlightedTab == tab
+                            val selectProgressState = animateFloatAsState(
+                                targetValue = if (isSelected) 1f else 0f,
+                                animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f),
+                                label = "shelfTabSelectProgress",
+                            )
+                            val count = when (tab) {
+                                DEFAULT_SHELF_NAME -> books.size
+                                "在读" -> books.count { it.progress > 0.0 && it.progress < 0.999 }
+                                "未读" -> books.count { it.progress <= 0.0 }
+                                else -> books.count { it.shelfName == tab }
+                            }
+                            val label = if (tab == DEFAULT_SHELF_NAME) "$DEFAULT_SHELF_LABEL $count" else "$tab $count"
+                            val isCustom = tab in customShelves
+                            val tabInteraction = remember(tab) { MutableInteractionSource() }
+                            val isTabPressed by tabInteraction.collectIsPressedAsState()
+                            val tabPressScale by animateFloatAsState(
+                                targetValue = if (isTabPressed && !isDraggingThumb) 0.95f else 1f,
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 580f),
+                                label = "shelfTabPressScale",
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .defaultMinSize(minWidth = fairTabMinWidth)
+                                    .onPlaced { coords ->
+                                        tabBounds[tab] = coords.positionInParent().x to coords.size.width.toFloat()
+                                    }
+                                    .graphicsLayer {
+                                        scaleX = tabPressScale
+                                        scaleY = tabPressScale
+                                    }
+                                    .combinedClickable(
+                                        interactionSource = tabInteraction,
+                                        indication = null,
+                                        onClick = {
+                                            if (selectedTab != tab) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            onSelectTab(tab)
+                                        },
+                                        onLongClick = {
+                                            if (isCustom) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onRequestDeleteShelf(tab)
+                                            }
+                                        },
+                                    )
+                                    .padding(horizontal = 13.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier.graphicsLayer {
+                                        val s = 1f + 0.025f * selectProgressState.value
+                                        scaleX = s
+                                        scaleY = s
+                                    },
+                                ) {
+                                    ShelfTabPillText(
+                                        label = label,
+                                        isSelected = isSelected,
+                                        selectedColor = selectedPillTextColor,
+                                        unselectedColor = unselectedPillTextColor,
+                                    )
+                                }
                             }
                         }
                     }
                 }
-
+            }
+        }
+    }
 }
 
 @Composable
 internal fun ShelfSeriesVolumeAndRenameDialogs(
     seriesActionTargetBookState: MutableState<BookEntry?>,
+    seriesActionAnchorRectState: MutableState<Rect?>,
     renamingSeriesBlock: ShelfBookBlock?,
     onDismissRename: () -> Unit,
     parentBlock: ShelfBookBlock?,
     palette: AppPalette,
+    activeScreenBackdrop: GlassBackdrop?,
     seriesTileCoverCoords: Map<String, LayoutCoordinates>,
     activeSeriesBlockKeyState: MutableState<String?>,
     seriesReorderModeState: MutableState<Boolean>,
@@ -408,135 +708,120 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
     onEditBook: (BookEntry) -> Unit,
     onRemoveFromSeries: (String) -> Unit,
     onGroupSeries: (Set<String>, String) -> Unit,
+    onActionMenuPresentingChanged: (Boolean) -> Unit = {},
+    onActionMenuOrbVisibilityChanged: (Float) -> Unit = {},
 ) {
-        // Single Volume Action Dialog from Series Grid Tile
-        seriesActionTargetBookState.value?.let { actionVolume ->
-            LiquidGlassDialog(
-                onDismissRequest = { seriesActionTargetBookState.value = null },
-                palette = palette,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = cleanBookTitle(actionVolume.title),
-                        color = palette.text,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${actionVolume.safeCurrentChapter.title} · ${(actionVolume.progress * 100).roundToInt()}%",
-                        color = palette.text.copy(alpha = if (palette.isLight) 0.62f else 0.70f),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    ShelfDialogPillButton(
-                        label = if (actionVolume.progress > 0.0) "继续阅读" else "开始阅读",
-                        palette = palette,
-                        isPrimary = true,
-                        onClick = {
-                            val volumeBounds = seriesTileCoverCoords[actionVolume.id]
-                                ?.takeIf { it.isAttached }
-                                ?.unclippedBoundsInRoot()
-                            seriesActionTargetBookState.value = null
-                            onLaunchBook(actionVolume, volumeBounds)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    ShelfDialogPillButton(
-                        label = "编辑书籍信息",
-                        palette = palette,
-                        isPrimary = false,
-                        onClick = {
-                            seriesActionTargetBookState.value = null
-                            onEditBook(actionVolume)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    ShelfDialogPillButton(
-                        label = "调整分卷排序",
-                        palette = palette,
-                        isPrimary = false,
-                        onClick = {
-                            seriesActionTargetBookState.value = null
-                            seriesReorderModeState.value = true
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    ShelfDialogPillButton(
-                        label = "移出当前系列",
-                        palette = palette,
-                        isPrimary = false,
-                        isDanger = true,
-                        onClick = {
-                            seriesActionTargetBookState.value = null
-                            onRemoveFromSeries(actionVolume.id)
-                            if ((parentBlock?.books?.size ?: 0) <= 2) {
-                                activeSeriesBlockKeyState.value = null
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        }
-
-        // Rename Series Dialog (Vitro iOS 27 Glass)
-        renamingSeriesBlock?.let { seriesBlock ->
-            var newSeriesName by remember(seriesBlock.key) { mutableStateOf(seriesBlock.title) }
-            LiquidGlassDialog(
-                onDismissRequest = onDismissRename,
-                palette = palette,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text(
-                        text = "重命名系列分组",
-                        color = palette.text,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    ShelfGlassTextField(
-                        value = newSeriesName,
-                        onValueChange = { newSeriesName = it },
-                        label = "系列名称",
-                        palette = palette,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                    ) {
-                        ShelfDialogPillButton(
-                            label = "取消",
-                            palette = palette,
-                            isPrimary = false,
-                            onClick = onDismissRename,
-                        )
-                        ShelfDialogPillButton(
-                            label = "保存",
-                            palette = palette,
-                            isPrimary = true,
-                            onClick = {
-                                val trimmed = newSeriesName.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    onGroupSeries(
-                                        seriesBlock.books.map { it.id }.toSet(),
-                                        trimmed,
-                                    )
-                                }
-                                onDismissRename()
-                                activeSeriesBlockKeyState.value = null
-                            },
-                        )
+    val haptics = LocalHapticFeedback.current
+    val effectiveBackdrop = if (LocalPowerSaveMode.current || !LocalSurfaceMaterialMode.current.usesRealtimeBackdrop) null else activeScreenBackdrop
+    var lastActionVolume by remember { mutableStateOf<BookEntry?>(null) }
+    val currentActionVolume = seriesActionTargetBookState.value
+    if (currentActionVolume != null) {
+        lastActionVolume = currentActionVolume
+    }
+    // Single Volume Action Compact Morphing Vitro Popover (anchors directly to tile `...` glass orb)
+    val volumeMenuItems = remember(lastActionVolume, parentBlock?.books?.size, palette.isLight, haptics) {
+        val actionVolume = lastActionVolume ?: return@remember emptyList()
+        listOf(
+            VitroGlassPopoverItem(
+                label = "编辑书籍信息",
+                icon = Icons.Rounded.Edit,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    seriesActionTargetBookState.value = null
+                    onEditBook(actionVolume)
+                },
+            ),
+            VitroGlassPopoverItem(
+                label = "移出当前系列",
+                icon = Icons.Rounded.DeleteOutline,
+                tint = Color(0xFFEF4444),
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    seriesActionTargetBookState.value = null
+                    onRemoveFromSeries(actionVolume.id)
+                    if ((parentBlock?.books?.size ?: 0) <= 2) {
+                        activeSeriesBlockKeyState.value = null
                     }
-                }
+                },
+            ),
+        )
+    }
+    VitroGlassPopoverMenu(
+        visible = currentActionVolume != null && volumeMenuItems.isNotEmpty(),
+        anchorBoundsInRoot = seriesActionAnchorRectState.value,
+        items = volumeMenuItems,
+        palette = palette,
+        onDismiss = { seriesActionTargetBookState.value = null },
+        backdrop = effectiveBackdrop,
+        width = 184.dp,
+        anchorCornerDp = 13.dp,
+        anchorIcon = Icons.Rounded.MoreHoriz,
+        anchorIconSize = 15.dp,
+        onPresentingChanged = onActionMenuPresentingChanged,
+        onOrbVisibilityChanged = onActionMenuOrbVisibilityChanged,
+    )
+
+    var lastRenamingBlock by remember { mutableStateOf<ShelfBookBlock?>(null) }
+    if (renamingSeriesBlock != null) {
+        lastRenamingBlock = renamingSeriesBlock
+    }
+    // Rename Series In-Window Vitro Modal
+    InWindowVitroModal(
+        visible = renamingSeriesBlock != null,
+        onDismissRequest = onDismissRename,
+        palette = palette,
+        backdrop = effectiveBackdrop,
+        zIndex = 60f,
+    ) {
+        lastRenamingBlock?.let { seriesBlock ->
+            var newSeriesName by remember(seriesBlock.key, renamingSeriesBlock != null) {
+                mutableStateOf(seriesBlock.title)
+            }
+            Text(
+                text = "重命名系列分组",
+                color = palette.text,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            ShelfGlassTextField(
+                value = newSeriesName,
+                onValueChange = { newSeriesName = it },
+                label = "系列名称",
+                palette = palette,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            ) {
+                ShelfDialogPillButton(
+                    label = "取消",
+                    palette = palette,
+                    isPrimary = false,
+                    onClick = onDismissRename,
+                )
+                ShelfDialogPillButton(
+                    label = "保存",
+                    palette = palette,
+                    isPrimary = true,
+                    onClick = {
+                        val trimmed = newSeriesName.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onGroupSeries(
+                                seriesBlock.books.map { it.id }.toSet(),
+                                trimmed,
+                            )
+                        }
+                        onDismissRename()
+                        activeSeriesBlockKeyState.value = null
+                    },
+                )
             }
         }
-
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ShelfManagementDialogsAndSheets(
     editingBook: BookEntry?,
@@ -551,8 +836,6 @@ internal fun ShelfManagementDialogsAndSheets(
     onShowMoveShelfSheetChange: (Boolean) -> Unit,
     showGroupSeriesDialog: Boolean,
     onShowGroupSeriesDialogChange: (Boolean) -> Unit,
-    showDeleteConfirmDialog: Boolean,
-    onShowDeleteConfirmDialogChange: (Boolean) -> Unit,
     selectedTab: String,
     onSelectedTabChange: (String) -> Unit,
     selectedBookIds: Set<String>,
@@ -571,468 +854,519 @@ internal fun ShelfManagementDialogsAndSheets(
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
-        // Edit Book Metadata Dialog (Vitro iOS 27 Glass)
-        editingBook?.let { target ->
-            var titleInput by remember(target.id) { mutableStateOf(target.title) }
-            var authorInput by remember(target.id) { mutableStateOf(target.author) }
+    val effectiveBackdrop = if (LocalPowerSaveMode.current || !LocalSurfaceMaterialMode.current.usesRealtimeBackdrop) null else activeScreenBackdrop
 
-            LiquidGlassDialog(
-                onDismissRequest = { onEditingBookChange(null) },
+    var lastEditingBook by remember { mutableStateOf<BookEntry?>(null) }
+    if (editingBook != null) {
+        lastEditingBook = editingBook
+    }
+    // Edit Book Metadata In-Window Vitro Modal
+    InWindowVitroModal(
+        visible = editingBook != null,
+        onDismissRequest = { onEditingBookChange(null) },
+        palette = palette,
+        backdrop = effectiveBackdrop,
+        zIndex = 60f,
+    ) {
+        lastEditingBook?.let { target ->
+            var titleInput by remember(target.id, editingBook != null) { mutableStateOf(target.title) }
+            var authorInput by remember(target.id, editingBook != null) { mutableStateOf(target.author) }
+
+            Text(
+                text = "编辑书籍信息",
+                color = palette.text,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            ShelfGlassTextField(
+                value = titleInput,
+                onValueChange = { titleInput = it },
+                label = "书名",
                 palette = palette,
+            )
+            ShelfGlassTextField(
+                value = authorInput,
+                onValueChange = { authorInput = it },
+                label = "作者",
+                palette = palette,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "编辑书籍信息",
-                        color = palette.text,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    ShelfGlassTextField(
-                        value = titleInput,
-                        onValueChange = { titleInput = it },
-                        label = "书名",
-                        palette = palette,
-                    )
-                    ShelfGlassTextField(
-                        value = authorInput,
-                        onValueChange = { authorInput = it },
-                        label = "作者",
-                        palette = palette,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                    ) {
-                        ShelfDialogPillButton(
-                            label = "取消",
-                            palette = palette,
-                            isPrimary = false,
-                            onClick = { onEditingBookChange(null) },
+                ShelfDialogPillButton(
+                    label = "取消",
+                    palette = palette,
+                    isPrimary = false,
+                    onClick = { onEditingBookChange(null) },
+                )
+                ShelfDialogPillButton(
+                    label = "保存",
+                    palette = palette,
+                    isPrimary = true,
+                    onClick = {
+                        onUpdateBookMeta(
+                            target.id,
+                            titleInput.trim().ifEmpty { target.title },
+                            authorInput.trim().ifEmpty { target.author },
                         )
-                        ShelfDialogPillButton(
-                            label = "保存",
-                            palette = palette,
-                            isPrimary = true,
-                            onClick = {
-                                onUpdateBookMeta(
-                                    target.id,
-                                    titleInput.trim().ifEmpty { target.title },
-                                    authorInput.trim().ifEmpty { target.author },
-                                )
-                                onEditingBookChange(null)
-                            },
-                        )
-                    }
+                        onEditingBookChange(null)
+                    },
+                )
+            }
+        }
+    }
+
+        // Create Shelf is now hosted directly inside ShelfHeaderMenus' unified top-left
+        // VitroGlassMorphingPanel for unbroken single-take ("一镜到底") morphing from the top-left capsule.
+
+        // Delete Custom Shelf Confirmation In-Window Vitro Modal
+        var lastShelfPendingDelete by remember { mutableStateOf<String?>(null) }
+        if (shelfPendingDelete != null) {
+            lastShelfPendingDelete = shelfPendingDelete
+        }
+        InWindowVitroModal(
+            visible = shelfPendingDelete != null,
+            onDismissRequest = { onShelfPendingDeleteChange(null) },
+            palette = palette,
+            backdrop = effectiveBackdrop,
+            zIndex = 60f,
+        ) {
+            lastShelfPendingDelete?.let { targetShelf ->
+                Text(
+                    text = "删除书架分类",
+                    color = palette.text,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "确定删除书架「$targetShelf」吗？书架内的书籍不会被删除，将回到全部书籍中。",
+                    color = palette.text.copy(alpha = if (palette.isLight) 0.68f else 0.74f),
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    ShelfDialogPillButton(
+                        label = "取消",
+                        palette = palette,
+                        isPrimary = false,
+                        onClick = { onShelfPendingDeleteChange(null) },
+                    )
+                    ShelfDialogPillButton(
+                        label = "删除",
+                        palette = palette,
+                        isPrimary = true,
+                        isDanger = true,
+                        onClick = {
+                            onDeleteShelf(targetShelf)
+                            if (selectedTab == targetShelf) {
+                                onSelectedTabChange(DEFAULT_SHELF_NAME)
+                            }
+                            onShelfPendingDeleteChange(null)
+                        },
+                    )
                 }
             }
         }
 
-        // Create Shelf In-Window Liquid Glass Modal (spring pop-out, live backdrop refraction)
-        if (createShelfRendered) {
-            var shelfNameInput by remember { mutableStateOf("") }
-            LaunchedEffect(showCreateShelfDialog) {
-                if (showCreateShelfDialog) {
-                    shelfNameInput = ""
-                }
-            }
-            BackHandler(enabled = showCreateShelfDialog) {
-                onShowCreateShelfDialogChange(false)
-            }
-            val createShelfTransition = updateTransition(
-                transitionState = createShelfVisibleState,
-                label = "shelfCreateDialogTransition",
+        // Move Selected Books to Shelf In-Window Vitro Bottom Sheet (hoisted above Dock bar)
+        InWindowVitroBottomSheet(
+            visible = showMoveShelfSheet,
+            onDismissRequest = { onShowMoveShelfSheetChange(false) },
+            palette = palette,
+            backdrop = effectiveBackdrop,
+            zIndex = 60f,
+            bottomPadding = 16.dp,
+        ) {
+            Text(
+                text = "移动 ${selectedBookIds.size} 本书至书架",
+                color = palette.text,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
             )
-            val modalScaleProgress by createShelfTransition.animateFloat(
-                transitionSpec = {
-                    if (targetState) {
-                        spring(dampingRatio = 0.78f, stiffness = 440f)
-                    } else {
-                        spring(dampingRatio = 0.96f, stiffness = 560f)
-                    }
-                },
-                label = "shelfCreateModalScale",
-            ) { shown -> if (shown) 1f else 0f }
-            val modalAlpha by createShelfTransition.animateFloat(
-                transitionSpec = {
-                    tween(durationMillis = if (targetState) 180 else 140)
-                },
-                label = "shelfCreateModalAlpha",
-            ) { shown -> if (shown) 1f else 0f }
-            val scrimInteraction = remember { MutableInteractionSource() }
-            val cardInteraction = remember { MutableInteractionSource() }
+            Spacer(modifier = Modifier.height(2.dp))
 
+            ShelfMoveOptionCard(
+                label = "默认书架（移出自定义分类）",
+                palette = palette,
+                backdrop = null,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onMoveBooksToShelf(selectedBookIds, null)
+                    onClearSelection()
+                    onShowMoveShelfSheetChange(false)
+                },
+            )
+
+            customShelves.forEach { shelf ->
+                ShelfMoveOptionCard(
+                    label = shelf,
+                    palette = palette,
+                    backdrop = null,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onMoveBooksToShelf(selectedBookIds, shelf)
+                        onClearSelection()
+                        onShowMoveShelfSheetChange(false)
+                    },
+                )
+            }
+
+            val newShelfBg = palette.primary.copy(alpha = if (palette.isLight) 0.94f else 0.90f)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .defaultMinSize(minHeight = 44.dp)
+                    .glassPressable(
+                        onClick = {
+                            onShowMoveShelfSheetChange(false)
+                            onShowCreateShelfDialogChange(true)
+                        },
+                        shape = CircleShape,
+                        tier = GlassPressTier.CapsuleItem,
+                        isDarkSurface = !palette.isLight,
+                    )
+                    .clip(CircleShape)
+                    .background(newShelfBg, CircleShape)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = "新建书架",
+                    color = Color.White,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+
+        // Group Selected Books as Series — Apple iOS 26 Nonlinear Bottom-Rising Liquid Glass Sheet
+        val selectedPreviewBooks = remember(selectedBookIds, books) {
+            books.filter { it.id in selectedBookIds }.take(3)
+        }
+        val defaultSeriesName = remember(selectedPreviewBooks) {
+            val firstSelected = selectedPreviewBooks.firstOrNull()
+            if (firstSelected != null) normalizeSeriesBaseTitle(firstSelected.title) else ""
+        }
+        var seriesNameInput by remember(defaultSeriesName, showGroupSeriesDialog) {
+            mutableStateOf(defaultSeriesName)
+        }
+        var lastSelectedCountForSeries by remember { mutableIntStateOf(0) }
+        if (selectedBookIds.isNotEmpty()) {
+            lastSelectedCountForSeries = selectedBookIds.size
+        }
+        val groupSeriesFocusRequester = remember { FocusRequester() }
+        val groupSeriesKeyboard = LocalSoftwareKeyboardController.current
+        LaunchedEffect(showGroupSeriesDialog) {
+            if (showGroupSeriesDialog) {
+                delay(110)
+                runCatching { groupSeriesFocusRequester.requestFocus() }
+                groupSeriesKeyboard?.show()
+            } else {
+                groupSeriesKeyboard?.hide()
+            }
+        }
+        val submitGroupSeries: () -> Unit = {
+            val trimmed = seriesNameInput.trim()
+            if (trimmed.isNotEmpty()) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onGroupSeries(selectedBookIds, trimmed)
+                onClearSelection()
+                onShowGroupSeriesDialogChange(false)
+            }
+        }
+        InWindowVitroBottomSheet(
+            visible = showGroupSeriesDialog,
+            onDismissRequest = { onShowGroupSeriesDialogChange(false) },
+            palette = palette,
+            backdrop = effectiveBackdrop,
+            zIndex = 62f,
+            bottomPadding = 12.dp,
+            showGrabber = true,
+            horizontalPadding = 18.dp,
+            verticalPadding = 14.dp,
+        ) {
+            val isLight = palette.isLight
+            val accent = if (isLight) lerpColor(palette.accentText, Color.Black, 0.14f) else palette.accentText
+            val selectionColors = remember(accent) {
+                TextSelectionColors(
+                    handleColor = accent,
+                    backgroundColor = accent.copy(alpha = 0.24f),
+                )
+            }
+            var inputFocused by remember { mutableStateOf(false) }
+            val trayBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.088f)
+            val neutralOrbBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.10f)
+            val canGroup = seriesNameInput.isNotBlank()
+
+            // Apple iOS 26 Sheet Navigation Header: [×]   合并为系列   [合并]
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(40f)
-                    .background(
-                        Color.Black.copy(alpha = (if (palette.isLight) 0.24f else 0.44f) * modalAlpha.coerceIn(0f, 1f)),
-                    )
-                    .clickable(
-                        interactionSource = scrimInteraction,
-                        indication = null,
-                    ) {
-                        onShowCreateShelfDialogChange(false)
-                    },
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .height(36.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .padding(horizontal = 24.dp)
-                        .imePadding()
-                        .widthIn(max = 360.dp)
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            val s = 0.86f + (1f - 0.86f) * modalScaleProgress
-                            scaleX = s
-                            scaleY = s
-                            alpha = modalAlpha.coerceIn(0f, 1f)
-                        }
-                        .clickable(
-                            interactionSource = cardInteraction,
-                            indication = null,
-                        ) {}
-                        .ios27GlassSurface(
-                            shape = RoundedCornerShape(28.dp),
-                            palette = palette,
-                            style = readingStyle,
-                            variant = Ios27GlassVariant.ReaderSheet,
-                            backdrop = activeScreenBackdrop,
-                            isInteractive = false,
-                            showContrastBorder = false,
+                        .align(Alignment.CenterStart)
+                        .size(34.dp)
+                        .glassPressable(
+                            onClick = { onShowGroupSeriesDialogChange(false) },
+                            shape = CircleShape,
+                            tier = GlassPressTier.CapsuleItem,
+                            isDarkSurface = !isLight,
                         )
-                        .padding(horizontal = 22.dp, vertical = 20.dp),
+                        .clip(CircleShape)
+                        .background(neutralOrbBg),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    CompositionLocalProvider(
-                        LocalVitroBackdrop provides null,
-                        LocalGlassDarkTheme provides !palette.isLight,
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Text(
-                                text = "新建书架分类",
-                                color = palette.text,
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            ShelfGlassTextField(
-                                value = shelfNameInput,
-                                onValueChange = { shelfNameInput = it },
-                                label = "书架名称",
-                                placeholder = "例如：轻小说、推理、待看",
-                                palette = palette,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                            ) {
-                                ShelfDialogPillButton(
-                                    label = "取消",
-                                    palette = palette,
-                                    isPrimary = false,
-                                    onClick = { onShowCreateShelfDialogChange(false) },
-                                )
-                                ShelfDialogPillButton(
-                                    label = "创建",
-                                    palette = palette,
-                                    isPrimary = true,
-                                    onClick = {
-                                        val trimmed = shelfNameInput.trim()
-                                        if (trimmed.isNotEmpty()) {
-                                            onAddShelf(trimmed)
-                                            onSelectedTabChange(trimmed)
-                                        }
-                                        onShowCreateShelfDialogChange(false)
-                                    },
-                                )
-                            }
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "取消",
+                        tint = palette.text.copy(alpha = 0.78f),
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
-            }
-        }
 
-        // Delete Custom Shelf Confirmation Dialog (Vitro iOS 27 Glass)
-        shelfPendingDelete?.let { targetShelf ->
-            LiquidGlassDialog(
-                onDismissRequest = { onShelfPendingDeleteChange(null) },
-                palette = palette,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text(
-                        text = "删除书架分类",
-                        color = palette.text,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "确定删除书架「$targetShelf」吗？书架内的书籍不会被删除，将回到全部书籍中。",
-                        color = palette.text.copy(alpha = if (palette.isLight) 0.68f else 0.74f),
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                    ) {
-                        ShelfDialogPillButton(
-                            label = "取消",
-                            palette = palette,
-                            isPrimary = false,
-                            onClick = { onShelfPendingDeleteChange(null) },
-                        )
-                        ShelfDialogPillButton(
-                            label = "删除",
-                            palette = palette,
-                            isPrimary = true,
-                            isDanger = true,
-                            onClick = {
-                                onDeleteShelf(targetShelf)
-                                if (selectedTab == targetShelf) {
-                                    onSelectedTabChange(DEFAULT_SHELF_NAME)
-                                }
-                                onShelfPendingDeleteChange(null)
+                Text(
+                    text = "合并为系列",
+                    color = palette.text,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .defaultMinSize(minHeight = 34.dp)
+                        .then(
+                            if (canGroup) {
+                                Modifier.glassPressable(
+                                    onClick = submitGroupSeries,
+                                    shape = CircleShape,
+                                    tier = GlassPressTier.CapsuleItem,
+                                    isDarkSurface = !isLight,
+                                )
+                            } else {
+                                Modifier
                             },
                         )
-                    }
+                        .clip(CircleShape)
+                        .background(
+                            if (canGroup) {
+                                palette.primary.copy(alpha = if (isLight) 0.94f else 0.90f)
+                            } else {
+                                palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)
+                            },
+                        )
+                        .padding(horizontal = 15.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "合并",
+                        color = if (canGroup) Color.White else palette.text.copy(alpha = 0.36f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
-        }
 
-        // Move Selected Books to Shelf Sheet (Vitro iOS 27 Glass)
-        if (showMoveShelfSheet) {
-            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-            val sheetBg = if (palette.isLight) {
-                Color(0xFFF6F7FB).copy(alpha = 0.92f)
-            } else {
-                Color(0xFF171822).copy(alpha = 0.92f)
-            }
-            val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-
-            ModalBottomSheet(
-                onDismissRequest = { onShowMoveShelfSheetChange(false) },
-                sheetState = sheetState,
-                shape = sheetShape,
-                containerColor = Color.Transparent,
-                dragHandle = null,
+            // Centered Tactile 3D Fanned Series Cover Preview Hero
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CompositionLocalProvider(
-                    LocalVitroBackdrop provides null,
-                    LocalGlassDarkTheme provides !palette.isLight,
+                val auraBrush = remember(palette.primary, isLight) {
+                    Brush.radialGradient(
+                        colors = listOf(
+                            palette.primary.copy(alpha = if (isLight) 0.15f else 0.24f),
+                            Color.Transparent,
+                        ),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(124.dp)
+                        .height(66.dp)
+                        .drawBehind {
+                            drawCircle(
+                                brush = auraBrush,
+                                radius = size.width * 0.52f,
+                                center = Offset(size.width * 0.5f, size.height * 0.56f),
+                            )
+                        },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(sheetShape)
-                            .background(sheetBg)
-                            .border(
-                                width = 0.5.dp,
-                                color = if (palette.isLight) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f),
-                                shape = sheetShape,
-                            ),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
+                    if (selectedPreviewBooks.isNotEmpty()) {
+                        val count = selectedPreviewBooks.size
+                        selectedPreviewBooks.forEachIndexed { idx, book ->
+                            val offsetX = when (count) {
+                                1 -> 0.dp
+                                2 -> if (idx == 0) (-12).dp else 12.dp
+                                else -> when (idx) {
+                                    0 -> (-20).dp
+                                    1 -> 0.dp
+                                    else -> 20.dp
+                                }
+                            }
+                            val offsetY = when (count) {
+                                3 -> if (idx == 1) (-2).dp else 2.dp
+                                else -> 0.dp
+                            }
+                            val angle = when (count) {
+                                1 -> 0f
+                                2 -> if (idx == 0) -7f else 7f
+                                else -> when (idx) {
+                                    0 -> -11f
+                                    1 -> 0f
+                                    else -> 11f
+                                }
+                            }
+                            val z = if (count == 3 && idx == 1) 2f else idx.toFloat()
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.CenterHorizontally)
-                                    .width(36.dp)
-                                    .height(5.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.text.copy(alpha = if (palette.isLight) 0.18f else 0.24f)),
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "移动 ${selectedBookIds.size} 本书至书架",
-                                color = palette.text,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-
-                            ShelfMoveOptionCard(
-                                label = "默认书架（移出自定义分类）",
-                                palette = palette,
-                                backdrop = null,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onMoveBooksToShelf(selectedBookIds, null)
-                                    onClearSelection()
-                                    onShowMoveShelfSheetChange(false)
-                                },
-                            )
-
-                            customShelves.forEach { shelf ->
-                                ShelfMoveOptionCard(
-                                    label = shelf,
-                                    palette = palette,
-                                    backdrop = null,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onMoveBooksToShelf(selectedBookIds, shelf)
-                                        onClearSelection()
-                                        onShowMoveShelfSheetChange(false)
-                                    },
-                                )
-                            }
-
-                            val newShelfInteraction = remember { MutableInteractionSource() }
-                            val newShelfGlassState = rememberSafeGlassEffectState(
-                                interactionSource = newShelfInteraction,
-                                active = showMoveShelfSheet,
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .align(Alignment.End)
-                                    .defaultMinSize(minHeight = 44.dp)
-                                    .ios27GlassSurface(
-                                        shape = CircleShape,
-                                        palette = palette,
-                                        style = readingStyle,
-                                        variant = Ios27GlassVariant.AccentPill,
-                                        backdrop = null,
-                                        isInteractive = true,
-                                        showContrastBorder = false,
-                                        state = newShelfGlassState,
-                                        interactionSource = newShelfInteraction,
-                                    )
-                                    .clickable(
-                                        interactionSource = newShelfInteraction,
-                                        indication = null,
-                                        onClick = {
-                                            onShowMoveShelfSheetChange(false)
-                                            onShowCreateShelfDialogChange(true)
-                                        },
-                                    )
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    .zIndex(z)
+                                    .offset(x = offsetX, y = offsetY)
+                                    .graphicsLayer {
+                                        rotationZ = angle
+                                        shadowElevation = 6.dp.toPx()
+                                        shape = RoundedCornerShape(6.dp)
+                                        clip = false
+                                    }
+                                    .border(
+                                        width = 0.6.dp,
+                                        color = if (isLight) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.22f),
+                                        shape = RoundedCornerShape(6.dp),
+                                    ),
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, tint = accentOnGlass, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "新建书架",
-                                    color = accentOnGlass,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                BookCover(
+                                    book = book,
+                                    palette = palette,
+                                    width = 38.dp,
+                                    height = 54.dp,
+                                    cornerRadius = 6.dp,
                                 )
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.primary.copy(alpha = if (isLight) 0.12f else 0.20f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CollectionsBookmark,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(22.dp),
+                            )
                         }
                     }
                 }
+                Text(
+                    text = "已选 $lastSelectedCountForSeries 本 · 归入同一系列封面堆叠",
+                    color = palette.text.copy(alpha = if (isLight) 0.56f else 0.64f),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
             }
-        }
 
-        // Group Selected Books as Series Dialog (Vitro iOS 27 Glass)
-        if (showGroupSeriesDialog) {
-            val defaultSeriesName = remember(selectedBookIds, books) {
-                val firstSelected = books.firstOrNull { it.id in selectedBookIds }
-                if (firstSelected != null) normalizeSeriesBaseTitle(firstSelected.title) else ""
-            }
-            var seriesNameInput by remember(defaultSeriesName) { mutableStateOf(defaultSeriesName) }
-
-            LiquidGlassDialog(
-                onDismissRequest = { onShowGroupSeriesDialogChange(false) },
-                palette = palette,
+            // Full-Width Apple iOS Grouped Input Capsule (generous space, zero glyph clipping)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(trayBg)
+                    .then(
+                        if (inputFocused) {
+                            Modifier.border(
+                                width = 1.dp,
+                                color = accent.copy(alpha = if (isLight) 0.45f else 0.58f),
+                                shape = RoundedCornerShape(16.dp),
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 15.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "合并为系列丛书",
-                        color = palette.text,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "将已选的 ${selectedBookIds.size} 本书归入同一个系列封面堆叠：",
-                        color = palette.text.copy(alpha = if (palette.isLight) 0.68f else 0.74f),
-                        fontSize = 13.sp,
-                    )
-                    ShelfGlassTextField(
-                        value = seriesNameInput,
-                        onValueChange = { seriesNameInput = it },
-                        label = "系列名称",
-                        palette = palette,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                    ) {
-                        ShelfDialogPillButton(
-                            label = "取消",
-                            palette = palette,
-                            isPrimary = false,
-                            onClick = { onShowGroupSeriesDialogChange(false) },
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clipToBounds(),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (seriesNameInput.isEmpty()) {
+                        Text(
+                            text = "输入系列丛书名称",
+                            color = palette.muted.copy(alpha = 0.72f),
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        ShelfDialogPillButton(
-                            label = "合并",
-                            palette = palette,
-                            isPrimary = true,
-                            onClick = {
-                                val trimmed = seriesNameInput.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onGroupSeries(selectedBookIds, trimmed)
-                                    onClearSelection()
-                                }
-                                onShowGroupSeriesDialogChange(false)
-                            },
+                    }
+                    CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
+                        BasicTextField(
+                            value = seriesNameInput,
+                            onValueChange = { seriesNameInput = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = palette.text,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            cursorBrush = SolidColor(accent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submitGroupSeries() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(groupSeriesFocusRequester)
+                                .onFocusChanged { inputFocused = it.isFocused },
+                        )
+                    }
+                }
+                if (seriesNameInput.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    val clearInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f))
+                            .clickable(
+                                interactionSource = clearInteraction,
+                                indication = null,
+                            ) { seriesNameInput = "" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "清空",
+                            tint = palette.text.copy(alpha = 0.58f),
+                            modifier = Modifier.size(14.dp),
                         )
                     }
                 }
             }
+            Spacer(modifier = Modifier.height(2.dp))
         }
-
-        // Delete Selected Books Confirmation Dialog (Vitro iOS 27 Glass)
-        if (showDeleteConfirmDialog) {
-            LiquidGlassDialog(
-                onDismissRequest = { onShowDeleteConfirmDialogChange(false) },
-                palette = palette,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text(
-                        text = "删除所选书籍",
-                        color = palette.text,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "确定从书架中移除已选择的 ${selectedBookIds.size} 本书籍吗？",
-                        color = palette.text.copy(alpha = if (palette.isLight) 0.68f else 0.74f),
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                    ) {
-                        ShelfDialogPillButton(
-                            label = "取消",
-                            palette = palette,
-                            isPrimary = false,
-                            onClick = { onShowDeleteConfirmDialogChange(false) },
-                        )
-                        ShelfDialogPillButton(
-                            label = "确认删除",
-                            palette = palette,
-                            isPrimary = true,
-                            isDanger = true,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onDeleteBooks(selectedBookIds)
-                                onClearSelection()
-                                onShowDeleteConfirmDialogChange(false)
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
 }
 
 @Composable
@@ -1091,26 +1425,24 @@ internal fun ShelfMoveOptionCard(
     backdrop: GlassBackdrop?,
     onClick: () -> Unit,
 ) {
-    val readingStyle = LocalReadingStyle.current
-    val interaction = remember { MutableInteractionSource() }
+    val optionBg = if (palette.isLight) {
+        Color.Black.copy(alpha = 0.048f)
+    } else {
+        Color.White.copy(alpha = 0.085f)
+    }
+    val shape = RoundedCornerShape(16.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 48.dp)
-            .ios27GlassSurface(
-                shape = RoundedCornerShape(16.dp),
-                palette = palette,
-                style = readingStyle,
-                variant = Ios27GlassVariant.Card,
-                backdrop = backdrop,
-                isInteractive = false,
-                showContrastBorder = false,
-            )
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
+            .glassPressable(
                 onClick = onClick,
+                shape = shape,
+                tier = GlassPressTier.CapsuleItem,
+                isDarkSurface = !palette.isLight,
             )
+            .clip(shape)
+            .background(optionBg, shape)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -1158,10 +1490,16 @@ internal fun ShelfGlassTextField(
                 .defaultMinSize(minHeight = 46.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(trayBg)
-                .border(
-                    width = if (isFocused) 1.dp else 0.5.dp,
-                    color = trayRim,
-                    shape = RoundedCornerShape(14.dp),
+                .then(
+                    if (isFocused) {
+                        Modifier.border(
+                            width = 1.dp,
+                            color = trayRim,
+                            shape = RoundedCornerShape(14.dp),
+                        )
+                    } else {
+                        Modifier
+                    },
                 )
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1179,20 +1517,28 @@ internal fun ShelfGlassTextField(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = palette.text,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Normal,
-                    ),
-                    cursorBrush = SolidColor(accent),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { isFocused = it.isFocused },
-                )
+                val selectionColors = remember(accent) {
+                    TextSelectionColors(
+                        handleColor = accent,
+                        backgroundColor = accent.copy(alpha = 0.24f),
+                    )
+                }
+                CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = palette.text,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Normal,
+                        ),
+                        cursorBrush = SolidColor(accent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { isFocused = it.isFocused },
+                    )
+                }
             }
             if (value.isNotEmpty()) {
                 Spacer(modifier = Modifier.width(6.dp))
@@ -1229,59 +1575,36 @@ internal fun ShelfDialogPillButton(
     onClick: () -> Unit,
 ) {
     val isLight = palette.isLight
-    val readingStyle = LocalReadingStyle.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 520f),
-        label = "shelfDialogPillPress",
-    )
-
-    val variant = if (isPrimary) Ios27GlassVariant.AccentPill else Ios27GlassVariant.SubtlePill
-    val dangerTint = Color(0xFFEF4444)
-    val tintOverride = if (isPrimary && isDanger) {
-        dangerTint.copy(alpha = if (isLight) 0.18f else 0.26f)
-    } else {
-        Color.Unspecified
+    val pillBg = when {
+        isPrimary && isDanger -> if (isLight) Color(0xFFE53935) else Color(0xFFFF453A)
+        isPrimary -> palette.primary.copy(alpha = if (isLight) 0.94f else 0.90f)
+        else -> if (isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.11f)
     }
     val textColor = when {
-        isPrimary && isDanger -> if (isLight) lerpColor(dangerTint, Color.Black, 0.15f) else Color(0xFFFF6B6B)
-        isPrimary -> if (isLight) lerpColor(palette.accentText, Color.Black, 0.18f) else palette.accentText
-        else -> palette.text.copy(alpha = if (isLight) 0.72f else 0.78f)
+        isPrimary -> Color.White
+        else -> palette.text.copy(alpha = if (isLight) 0.80f else 0.86f)
     }
 
-    // Never inherit LocalVitroBackdrop inside dialog/card buttons (prevents RenderThread nested glass SIGSEGV).
+    // Pure borderless Apple iOS 26 modal pill button (zero fallback hairline borders, atomic press scale).
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 44.dp)
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .ios27GlassSurface(
-                shape = CircleShape,
-                palette = palette,
-                style = readingStyle,
-                variant = variant,
-                backdrop = null,
-                tintOverride = tintOverride,
-                isInteractive = false,
-                showContrastBorder = false,
-            )
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
+            .glassPressable(
                 onClick = onClick,
+                shape = CircleShape,
+                tier = GlassPressTier.CapsuleItem,
+                isDarkSurface = !isLight,
             )
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .clip(CircleShape)
+            .background(pillBg, CircleShape)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             color = textColor,
-            fontSize = 13.5.sp,
-            fontWeight = if (isPrimary) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -1319,10 +1642,6 @@ internal fun ShelfSearchFilterSlot(
                             },
                     ) {
                         val searchInteraction = remember { MutableInteractionSource() }
-                        val searchGlassState = rememberSafeGlassEffectState(
-                            interactionSource = searchInteraction,
-                            active = targetSearchVisible,
-                        )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1341,11 +1660,12 @@ internal fun ShelfSearchFilterSlot(
                                         style = readingStyle,
                                         variant = Ios27GlassVariant.Chrome,
                                         backdrop = headerBackdrop,
-                                        isInteractive = true,
-                                        suspendVitroBlur = suspendBlurState.value,
+                                        isInteractive = false,
+                                        state = null,
+                                        interactionSource = null,
                                         showContrastBorder = false,
-                                        state = searchGlassState,
-                                        interactionSource = searchInteraction,
+                                        suspendVitroBlur = suspendBlurState.value,
+                                        showFingerHighlight = false,
                                     )
                                     .clickable(
                                         interactionSource = searchInteraction,
@@ -1438,7 +1758,18 @@ internal fun ShelfHeaderMenus(
     onSortOrbVisibilityChanged: (Float) -> Unit,
     viewMode: ShelfViewMode,
     onSelectViewMode: (ShelfViewMode) -> Unit,
-    selectedTab: String,
+    browseMode: ShelfBrowseMode,
+    onSelectBrowseMode: (ShelfBrowseMode) -> Unit,
+    selectedShelf: String,
+    onSelectShelf: (String) -> Unit,
+    onAddShelf: (String) -> Unit,
+    showCreateShelfDialog: Boolean,
+    onShowCreateShelfDialogChange: (Boolean) -> Unit,
+    showShelfMenu: Boolean,
+    onDismissShelfMenu: () -> Unit,
+    shelfAnchorRect: Rect?,
+    onShelfPresentingChanged: (Boolean) -> Unit,
+    onShelfOrbVisibilityChanged: (Float) -> Unit,
     customShelves: List<String>,
     onRequestDeleteShelf: (String) -> Unit,
     showMoreMenu: Boolean,
@@ -1446,10 +1777,329 @@ internal fun ShelfHeaderMenus(
     moreAnchorRect: Rect?,
     onMorePresentingChanged: (Boolean) -> Unit,
     onMoreOrbVisibilityChanged: (Float) -> Unit,
+    accentOnGlass: Color,
     palette: AppPalette,
     activeScreenBackdrop: GlassBackdrop?,
 ) {
     val haptics = LocalHapticFeedback.current
+            val headerCornerDp = 22.dp
+            // 顶部左侧书架切换 + 新建书架统一一镜到底液态玻璃形变容器（左上角胶囊 -> 菜单 -> 新建窗口 -> 缩回胶囊）
+            val isLight = palette.isLight
+            val density = LocalDensity.current
+            val windowWidthDp = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+            val createCardWidthDp = (windowWidthDp - 40.dp).coerceIn(280.dp, 360.dp)
+            val panelActive = showShelfMenu || showCreateShelfDialog
+            val morphedWidthDp by animateDpAsState(
+                targetValue = if (showCreateShelfDialog) createCardWidthDp else 218.dp,
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+                label = "shelfSwitcherCreateWidth",
+            )
+            val morphedCornerDp by animateDpAsState(
+                targetValue = if (showCreateShelfDialog) 28.dp else 24.dp,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                label = "shelfSwitcherCreateCorner",
+            )
+            var shelfNameInput by remember { mutableStateOf("") }
+            val createShelfFocusRequester = remember { FocusRequester() }
+            val createShelfKeyboard = LocalSoftwareKeyboardController.current
+            LaunchedEffect(showCreateShelfDialog) {
+                if (showCreateShelfDialog) {
+                    shelfNameInput = ""
+                    delay(100)
+                    runCatching { createShelfFocusRequester.requestFocus() }
+                    createShelfKeyboard?.show()
+                } else {
+                    createShelfKeyboard?.hide()
+                }
+            }
+            val readingStyle = LocalReadingStyle.current
+            val createTintOverride = remember(showCreateShelfDialog, isLight, readingStyle.glassBlurLevel) {
+                if (!showCreateShelfDialog) {
+                    Color.Unspecified
+                } else {
+                    val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
+                    if (isLight) {
+                        Color(0xFFF7F8FC).copy(alpha = (0.78f + blur * 0.14f).coerceIn(0.76f, 0.92f))
+                    } else {
+                        Color(0xFF1A1C24).copy(alpha = (0.78f + blur * 0.14f).coerceIn(0.76f, 0.92f))
+                    }
+                }
+            }
+            val dismissAllShelfPanel: () -> Unit = {
+                createShelfKeyboard?.hide()
+                onShowCreateShelfDialogChange(false)
+                onDismissShelfMenu()
+            }
+            val submitCreateShelf: () -> Unit = {
+                val trimmed = shelfNameInput.trim()
+                if (trimmed.isNotEmpty()) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onAddShelf(trimmed)
+                    onSelectShelf(trimmed)
+                    dismissAllShelfPanel()
+                }
+            }
+            VitroGlassMorphingPanel(
+                visible = panelActive,
+                anchorBoundsInRoot = shelfAnchorRect,
+                palette = palette,
+                onDismiss = dismissAllShelfPanel,
+                backdrop = activeScreenBackdrop,
+                width = morphedWidthDp,
+                horizontalMarginDp = 20.dp,
+                anchorCornerDp = headerCornerDp,
+                panelCornerDp = morphedCornerDp,
+                tintOverride = createTintOverride,
+                scrimAlpha = if (showCreateShelfDialog) (if (isLight) 0.16f else 0.36f) else 0f,
+                onPresentingChanged = { onShelfPresentingChanged(it) },
+                onOrbVisibilityChanged = { onShelfOrbVisibilityChanged(it) },
+            ) {
+                AnimatedContent(
+                    targetState = showCreateShelfDialog,
+                    transitionSpec = {
+                        (fadeIn(tween(170, delayMillis = 40)) + scaleIn(initialScale = 0.96f, animationSpec = tween(200)))
+                            .togetherWith(fadeOut(tween(110)))
+                            .using(
+                                SizeTransform(clip = true) { _, _ ->
+                                    spring(dampingRatio = 0.82f, stiffness = 420f)
+                                },
+                            )
+                    },
+                    label = "shelfMenuToCreateMorph",
+                ) { inCreateMode ->
+                    if (!inCreateMode) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                        ) {
+                            ShelfSwitcherMorphRow(
+                                label = "默认书架",
+                                icon = Icons.Rounded.CollectionsBookmark,
+                                selected = selectedShelf == DEFAULT_SHELF_NAME,
+                                palette = palette,
+                                accentColor = accentOnGlass,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectShelf(DEFAULT_SHELF_NAME)
+                                    onDismissShelfMenu()
+                                },
+                            )
+                            customShelves.forEach { shelf ->
+                                ShelfSwitcherMorphRow(
+                                    label = shelf,
+                                    icon = Icons.Rounded.FolderOpen,
+                                    selected = selectedShelf == shelf,
+                                    palette = palette,
+                                    accentColor = accentOnGlass,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectShelf(shelf)
+                                        onDismissShelfMenu()
+                                    },
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                                    .height(0.6.dp)
+                                    .background(palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)),
+                            )
+                            ShelfSwitcherMorphRow(
+                                label = "新建书架",
+                                icon = Icons.Rounded.Add,
+                                selected = false,
+                                palette = palette,
+                                accentColor = accentOnGlass,
+                                tintOverride = accentOnGlass,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onShowCreateShelfDialogChange(true)
+                                },
+                            )
+                        }
+                    } else {
+                        val accent = if (isLight) lerpColor(palette.accentText, Color.Black, 0.14f) else palette.accentText
+                        val selectionColors = remember(accent) {
+                            TextSelectionColors(
+                                handleColor = accent,
+                                backgroundColor = accent.copy(alpha = 0.24f),
+                            )
+                        }
+                        var fieldFocused by remember { mutableStateOf(false) }
+                        val trayBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.09f)
+                        val orbBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.10f)
+                        val canCreate = shelfNameInput.isNotBlank()
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(32.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .size(32.dp)
+                                        .glassPressable(
+                                            onClick = {
+                                                createShelfKeyboard?.hide()
+                                                if (showShelfMenu) {
+                                                    onShowCreateShelfDialogChange(false)
+                                                } else {
+                                                    dismissAllShelfPanel()
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            tier = GlassPressTier.CapsuleItem,
+                                            isDarkSurface = !isLight,
+                                        )
+                                        .clip(CircleShape)
+                                        .background(orbBg),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (showShelfMenu) Icons.Rounded.ChevronLeft else Icons.Rounded.Close,
+                                        contentDescription = if (showShelfMenu) "返回书架列表" else "取消",
+                                        tint = palette.text.copy(alpha = 0.78f),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+
+                                Text(
+                                    text = "新建书架",
+                                    color = palette.text,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    modifier = Modifier.align(Alignment.Center),
+                                )
+
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .defaultMinSize(minHeight = 32.dp)
+                                        .then(
+                                            if (canCreate) {
+                                                Modifier.glassPressable(
+                                                    onClick = submitCreateShelf,
+                                                    shape = CircleShape,
+                                                    tier = GlassPressTier.CapsuleItem,
+                                                    isDarkSurface = !isLight,
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (canCreate) {
+                                                palette.primary.copy(alpha = if (isLight) 0.94f else 0.90f)
+                                            } else {
+                                                palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)
+                                            },
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "创建",
+                                        color = if (canCreate) Color.White else palette.text.copy(alpha = 0.36f),
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 46.dp)
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .background(trayBg)
+                                    .then(
+                                        if (fieldFocused) {
+                                            Modifier.border(
+                                                width = 1.dp,
+                                                color = accent.copy(alpha = if (isLight) 0.45f else 0.58f),
+                                                shape = RoundedCornerShape(15.dp),
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clipToBounds(),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    if (shelfNameInput.isEmpty()) {
+                                        Text(
+                                            text = "例如：轻小说、推理、待看",
+                                            color = palette.muted.copy(alpha = 0.70f),
+                                            fontSize = 14.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
+                                        BasicTextField(
+                                            value = shelfNameInput,
+                                            onValueChange = { shelfNameInput = it },
+                                            singleLine = true,
+                                            textStyle = TextStyle(
+                                                color = palette.text,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            cursorBrush = SolidColor(accent),
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                            keyboardActions = KeyboardActions(onDone = { submitCreateShelf() }),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(createShelfFocusRequester)
+                                                .onFocusChanged { fieldFocused = it.isFocused },
+                                        )
+                                    }
+                                }
+                                if (shelfNameInput.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    val clearInteraction = remember { MutableInteractionSource() }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f))
+                                            .clickable(
+                                                interactionSource = clearInteraction,
+                                                indication = null,
+                                            ) { shelfNameInput = "" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "清空",
+                                            tint = palette.text.copy(alpha = 0.56f),
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // 4. 独立窗口内 VitroGlassPopoverMenu 悬浮层（处于滚动容器外部，保持非空 items 以支撑收起形变动画）
             val sortMenuItems = remember(sortMode, haptics) {
                 ShelfSortMode.entries.map { mode ->
@@ -1463,7 +2113,6 @@ internal fun ShelfHeaderMenus(
                     )
                 }
             }
-            val headerCornerDp = 22.dp
             VitroGlassPopoverMenu(
                 visible = showSortMenu,
                 anchorBoundsInRoot = sortAnchorRect,
@@ -1479,35 +2128,83 @@ internal fun ShelfHeaderMenus(
                 onOrbVisibilityChanged = { onSortOrbVisibilityChanged(it) },
             )
 
-            val moreMenuItems = remember(viewMode, selectedTab, customShelves, haptics) {
+            var deleteShelfArmed by remember { mutableStateOf(false) }
+            LaunchedEffect(selectedShelf, showMoreMenu) {
+                deleteShelfArmed = false
+            }
+            val moreMenuItems = remember(
+                viewMode,
+                browseMode,
+                selectedShelf,
+                customShelves,
+                deleteShelfArmed,
+                showMoreMenu,
+                haptics,
+            ) {
                 buildList {
-                    ShelfViewMode.entries.forEach { mode ->
-                        val modeIcon = when (mode) {
-                            ShelfViewMode.Grid3 -> Icons.Rounded.GridView
-                            ShelfViewMode.ListView -> Icons.AutoMirrored.Rounded.ViewList
-                        }
+                    add(
+                        VitroGlassPopoverItem(
+                            label = "视图样式",
+                            icon = if (viewMode == ShelfViewMode.Grid3) {
+                                Icons.Rounded.GridView
+                            } else {
+                                Icons.AutoMirrored.Rounded.ViewList
+                            },
+                            subItems = ShelfViewMode.entries.map { mode ->
+                                val modeIcon = when (mode) {
+                                    ShelfViewMode.Grid3 -> Icons.Rounded.GridView
+                                    ShelfViewMode.ListView -> Icons.AutoMirrored.Rounded.ViewList
+                                }
+                                VitroGlassPopoverItem(
+                                    label = mode.label,
+                                    selected = viewMode == mode,
+                                    icon = modeIcon,
+                                    onClick = {
+                                        deleteShelfArmed = false
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectViewMode(mode)
+                                    },
+                                )
+                            },
+                        ),
+                    )
+                    add(
+                        VitroGlassPopoverItem(
+                            label = "浏览方式",
+                            icon = Icons.Rounded.SwapVert,
+                            subItems = ShelfBrowseMode.entries.map { mode ->
+                                VitroGlassPopoverItem(
+                                    label = mode.label,
+                                    selected = browseMode == mode,
+                                    onClick = {
+                                        deleteShelfArmed = false
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectBrowseMode(mode)
+                                    },
+                                )
+                            },
+                        ),
+                    )
+                    if (selectedShelf in customShelves) {
+                        val armed = deleteShelfArmed
                         add(
                             VitroGlassPopoverItem(
-                                label = mode.label,
-                                selected = viewMode == mode,
-                                icon = modeIcon,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectViewMode(mode)
-                                },
-                            )
-                        )
-                    }
-                    if (selectedTab in customShelves) {
-                        add(
-                            VitroGlassPopoverItem(
-                                label = "删除「$selectedTab」",
+                                label = if (armed) "确认删除「$selectedShelf」" else "删除「$selectedShelf」",
                                 icon = Icons.Rounded.DeleteOutline,
                                 tint = Color(0xFFEF4444),
+                                dismissOnClick = armed,
+                                armedHighlight = armed,
                                 onClick = {
-                                    onRequestDeleteShelf(selectedTab)
+                                    if (!armed) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        deleteShelfArmed = true
+                                    } else {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        deleteShelfArmed = false
+                                        onRequestDeleteShelf(selectedShelf)
+                                    }
                                 },
-                            )
+                            ),
                         )
                     }
                 }
@@ -1526,4 +2223,68 @@ internal fun ShelfHeaderMenus(
                 onPresentingChanged = { onMorePresentingChanged(it) },
                 onOrbVisibilityChanged = { onMoreOrbVisibilityChanged(it) },
             )
+}
+
+@Composable
+private fun ShelfSwitcherMorphRow(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    palette: AppPalette,
+    accentColor: Color,
+    tintOverride: Color = Color.Unspecified,
+    onClick: () -> Unit,
+) {
+    val isLight = palette.isLight
+    val contentTint = when {
+        tintOverride != Color.Unspecified -> tintOverride
+        selected -> accentColor
+        else -> palette.text.copy(alpha = if (isLight) 0.88f else 0.92f)
+    }
+    val rowBg = if (selected) {
+        palette.primary.copy(alpha = if (isLight) 0.09f else 0.16f)
+    } else {
+        Color.Transparent
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 1.dp)
+            .defaultMinSize(minHeight = 42.dp)
+            .glassPressable(
+                onClick = onClick,
+                shape = RoundedCornerShape(14.dp),
+                tier = GlassPressTier.CapsuleItem,
+                isDarkSurface = !isLight,
+            )
+            .clip(RoundedCornerShape(14.dp))
+            .background(rowBg, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentTint,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = label,
+            color = contentTint,
+            fontSize = 14.5.sp,
+            fontWeight = if (selected || tintOverride != Color.Unspecified) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
 }

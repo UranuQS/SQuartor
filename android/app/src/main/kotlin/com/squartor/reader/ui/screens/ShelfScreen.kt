@@ -1,25 +1,37 @@
 package com.squartor.reader.ui.screens
 
+import android.os.Build
 import android.util.LruCache
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.squartor.reader.ui.glass.LocalKyantBackdrop
+import com.squartor.reader.ui.glass.ios27JellyDragRebound
+import com.squartor.reader.ui.glass.kyantLiquidGlassSurface
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,13 +61,16 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -77,18 +92,41 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -107,6 +145,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.squartor.reader.AmbientSubpageBackground
+import com.squartor.reader.LocalHomeShelfMorphState
+import com.squartor.reader.ShelfMorphCoverAnchor
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.DEFAULT_SHELF_LABEL
@@ -114,24 +154,35 @@ import com.squartor.reader.model.DEFAULT_SHELF_NAME
 import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.glass.HeroLandingSlotKind
+import com.squartor.reader.ui.glass.LocalAmbientFlowSeconds
+import com.squartor.reader.ui.glass.LocalAmbientGlowColorsState
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.Ios27UnifiedTopStatusScrim
+import com.squartor.reader.ui.glass.StatusBarEdgeVeil
 import com.squartor.reader.ui.glass.IsolatedAmbientGlassContainer
 import com.squartor.reader.ui.glass.LocalBookLaunchTracker
 import com.squartor.reader.ui.glass.LocalDockCenterIconCenterXPxState
 import com.squartor.reader.ui.glass.LocalPagerTransitioningState
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.LocalRootHandlesTopWaterfall
+import com.squartor.reader.ui.glass.LocalSharedWaterfallKyantBackdrop
+import com.squartor.reader.ui.glass.LocalSharedWaterfallVitroBackdrop
+import com.squartor.reader.ui.glass.LocalTabOvershootFractionState
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.vitroInteractiveCard
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
 import io.github.itshedimisawi.vitro.glassEffectContainer
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
@@ -139,6 +190,7 @@ import kotlinx.coroutines.flow.collectLatest
 @Composable
 fun ShelfScreen(
     books: List<BookEntry>,
+    recentImportArrival: com.squartor.reader.ui.state.BookImportArrival = com.squartor.reader.ui.state.BookImportArrival(),
     shelves: List<String>,
     palette: AppPalette,
     onOpenBook: (BookEntry) -> Unit,
@@ -153,7 +205,7 @@ fun ShelfScreen(
     onAddShelf: (String) -> Unit,
     onDeleteShelf: (String) -> Unit,
     onSelectionModeChanged: (Boolean) -> Unit = {},
-    onBatchStateChanged: (active: Boolean, allSelected: Boolean, hasSelection: Boolean) -> Unit = { _, _, _ -> },
+    onBatchStateChanged: (active: Boolean, allSelected: Boolean, hasSelection: Boolean, deleteArmed: Boolean) -> Unit = { _, _, _, _ -> },
     onRegisterBatchActions: ((ShelfBatchActions?) -> Unit)? = null,
     onSeriesSheetOpenChanged: (Boolean) -> Unit = {},
     onSeriesSheetRenderedChanged: (Boolean) -> Unit = {},
@@ -176,9 +228,13 @@ fun ShelfScreen(
     onRegisterBoundsResolver: (((String) -> Rect?) -> Unit)? = null,
     onRegisterClosingAlphaResolver: (((String) -> Float) -> Unit)? = null,
     onRegisterClipBoundsResolver: (((String) -> Rect?) -> Unit)? = null,
+    onRegisterSeriesLeadBookResolver: (((String) -> BookEntry?) -> Unit)? = null,
     isBooksLoading: Boolean = false,
     onVisualStateChanged: () -> Unit = {},
     onTransitionRunningChanged: (Boolean) -> Unit = {},
+    onGridModeChanged: (Boolean) -> Unit = {},
+    onPersistViewMode: (String) -> Unit = {},
+    onPersistBrowseMode: (String) -> Unit = {},
 ) {
     val latestAccelerateSeriesCloseParam = rememberUpdatedState(accelerateSeriesClose)
     val resolvedAccelerateSeriesCloseState = remember(accelerateSeriesCloseState) {
@@ -211,13 +267,37 @@ fun ShelfScreen(
     val softwareKeyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
     val powerSave = LocalPowerSaveMode.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val useRealtimeBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
     val rawScreenBackdrop = sharedBackdrop ?: rememberGlassBackdrop()
-    val screenBackdrop = if (powerSave) null else rawScreenBackdrop
+    val screenBackdrop = if (useRealtimeBackdrop) rawScreenBackdrop else null
 
+    var selectedShelf by rememberSaveable { mutableStateOf(DEFAULT_SHELF_NAME) }
     var selectedTab by rememberSaveable { mutableStateOf(DEFAULT_SHELF_NAME) }
-    var viewModeName by rememberSaveable { mutableStateOf(ShelfViewMode.Grid3.name) }
+    var viewModeName by rememberSaveable { mutableStateOf(readingStyle.shelfViewMode) }
+    LaunchedEffect(readingStyle.shelfViewMode) {
+        if (ShelfViewMode.entries.any { it.name == readingStyle.shelfViewMode } &&
+            viewModeName != readingStyle.shelfViewMode
+        ) {
+            viewModeName = readingStyle.shelfViewMode
+        }
+    }
     val viewMode = remember(viewModeName) {
-        ShelfViewMode.entries.firstOrNull { it.name == viewModeName } ?: ShelfViewMode.Grid3
+        ShelfViewMode.entries.firstOrNull { it.name == viewModeName } ?: ShelfViewMode.ListView
+    }
+    LaunchedEffect(viewMode) {
+        onGridModeChanged(viewMode == ShelfViewMode.Grid3)
+    }
+    var browseModeName by rememberSaveable { mutableStateOf(readingStyle.shelfBrowseMode) }
+    LaunchedEffect(readingStyle.shelfBrowseMode) {
+        if (ShelfBrowseMode.entries.any { it.name == readingStyle.shelfBrowseMode } &&
+            browseModeName != readingStyle.shelfBrowseMode
+        ) {
+            browseModeName = readingStyle.shelfBrowseMode
+        }
+    }
+    val browseMode = remember(browseModeName) {
+        ShelfBrowseMode.entries.firstOrNull { it.name == browseModeName } ?: ShelfBrowseMode.PagedFlip
     }
     var sortMode by rememberSaveable { mutableStateOf(ShelfSortMode.Recent) }
     var searchExpanded by remember { mutableStateOf(false) }
@@ -225,6 +305,7 @@ fun ShelfScreen(
 
     var selectedBookIds by remember { mutableStateOf(setOf<String>()) }
     var forceSelectionMode by remember { mutableStateOf(false) }
+    var batchDeleteArmed by remember { mutableStateOf(false) }
     val isSelectionMode = forceSelectionMode || selectedBookIds.isNotEmpty()
     val searchSlotHeightDp = 60.dp
     val targetSearchVisible = searchExpanded && !isSelectionMode
@@ -249,12 +330,15 @@ fun ShelfScreen(
         }
     }
 
+    var showShelfMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var shelfPopoverPresenting by remember { mutableStateOf(false) }
     var sortPopoverPresenting by remember { mutableStateOf(false) }
     var morePopoverPresenting by remember { mutableStateOf(false) }
-    // Continuous 0..1 presence of the header [≡]/[⋯] orbs driven by each popover's own handoff curve
+    // Continuous 0..1 presence of the header left/right pills driven by each popover's own handoff curve
     // (read only in the draw phase, never recomposes the header or regroups sibling glass nodes).
+    var shelfOrbVisibility by remember { mutableFloatStateOf(1f) }
     var sortOrbVisibility by remember { mutableFloatStateOf(1f) }
     var moreOrbVisibility by remember { mutableFloatStateOf(1f) }
     var sortOrbBouncing by remember { mutableStateOf(false) }
@@ -265,13 +349,15 @@ fun ShelfScreen(
     createShelfVisibleState.targetState = showCreateShelfDialog
     val createShelfRendered = createShelfVisibleState.currentState || createShelfVisibleState.targetState
     var shelfPendingDelete by remember { mutableStateOf<String?>(null) }
+    val shelfAnchorCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val sortAnchorCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val moreAnchorCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    var shelfAnchorRect by remember { mutableStateOf<Rect?>(null) }
     var sortAnchorRect by remember { mutableStateOf<Rect?>(null) }
     var moreAnchorRect by remember { mutableStateOf<Rect?>(null) }
     val activeSeriesBlockKeyState = remember { mutableStateOf<String?>(null) }
     val retainedSeriesBlockState = remember { mutableStateOf<ShelfBookBlock?>(null) }
-    var seriesOriginRect by remember { mutableStateOf<Rect?>(null) }
+    val seriesOriginRectState = remember { mutableStateOf<Rect?>(null) }
     val activeSeriesBoundsT = remember { mutableFloatStateOf(0f) }
     val activeSeriesSlotAlpha = remember { mutableFloatStateOf(1f) }
     val seriesLiveState = remember { SeriesModalLiveHolder() }
@@ -281,8 +367,6 @@ fun ShelfScreen(
     val seriesTileCoverCoords = remember { mutableMapOf<String, LayoutCoordinates>() }
     val seriesModalViewportCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
 
-    val currentRetainedSeriesBlock by rememberUpdatedState(retainedSeriesBlockState.value)
-    val currentActiveSeriesKey by rememberUpdatedState(activeSeriesBlockKeyState.value)
     val shelfOrderCooldownState = remember { mutableStateOf(false) }
     val shelfEffectiveSuspendBlurState = remember(resolvedSuspendChromeBlurState) {
         derivedStateOf {
@@ -292,8 +376,8 @@ fun ShelfScreen(
     val shelfPrefetchBusyProvider = remember {
         {
             resolvedIsReaderOverlayActiveState.value ||
-                currentActiveSeriesKey != null ||
-                currentRetainedSeriesBlock != null ||
+                activeSeriesBlockKeyState.value != null ||
+                retainedSeriesBlockState.value != null ||
                 shelfOrderCooldownState.value
         }
     }
@@ -302,7 +386,12 @@ fun ShelfScreen(
         onDispose { onRegisterSeriesDismiss(null) }
     }
 
-    DisposableEffect(onRegisterBoundsResolver, onRegisterClosingAlphaResolver, onRegisterClipBoundsResolver) {
+    DisposableEffect(
+        onRegisterBoundsResolver,
+        onRegisterClosingAlphaResolver,
+        onRegisterClipBoundsResolver,
+        onRegisterSeriesLeadBookResolver,
+    ) {
         onRegisterBoundsResolver?.invoke { bookId ->
             val seriesBlock = retainedSeriesBlockState.value
             if (seriesBlock != null) {
@@ -312,9 +401,12 @@ fun ShelfScreen(
                     ?: seriesLiveState.lastStackRect
                 if (activeSeriesBlockKeyState.value != null) {
                     liveTileRect ?: frozenTileRect ?: stackRect
+                } else if (seriesLiveState.dismissedByDoubleBack) {
+                    stackRect ?: frozenTileRect ?: liveTileRect
                 } else {
                     val sourceTile = frozenTileRect ?: liveTileRect
-                    val collapseWeight = smoothstepSeries(seriesLiveState.boundsT / 0.90f)
+                    val liveBoundsT = activeSeriesBoundsT.floatValue
+                    val collapseWeight = smoothstepSeries(((liveBoundsT - 0.15f) / 0.75f).coerceIn(0f, 1f))
                     when {
                         sourceTile != null && stackRect != null -> lerpRectBounds(stackRect, sourceTile, collapseWeight)
                         stackRect != null -> stackRect
@@ -334,7 +426,8 @@ fun ShelfScreen(
             val seriesBlock = retainedSeriesBlockState.value
             when {
                 activeSeriesBlockKeyState.value != null -> 1f
-                seriesBlock != null -> ((seriesLiveState.boundsT - 0.14f) / 0.42f).coerceIn(0f, 1f)
+                seriesLiveState.dismissedByDoubleBack -> 1f
+                seriesBlock != null -> ((activeSeriesBoundsT.floatValue - 0.54f) / 0.34f).coerceIn(0f, 1f)
                 seriesLiveState.collapsedToGrid -> 0f
                 else -> 1f
             }
@@ -342,10 +435,20 @@ fun ShelfScreen(
         onRegisterClipBoundsResolver?.invoke { _ ->
             val seriesBlock = retainedSeriesBlockState.value
             if (seriesBlock != null && activeSeriesBlockKeyState.value != null) {
+                com.squartor.reader.HeroSeriesModalEdgeFadeHolder.topEnabled = seriesLiveState.topEdgeBlurEnabled
+                com.squartor.reader.HeroSeriesModalEdgeFadeHolder.topStartPx = seriesLiveState.topEdgeFadeStartPx
+                com.squartor.reader.HeroSeriesModalEdgeFadeHolder.topEndPx = seriesLiveState.topEdgeFadeEndPx
+                com.squartor.reader.HeroSeriesModalEdgeFadeHolder.bottomEnabled = seriesLiveState.bottomEdgeBlurEnabled
+                com.squartor.reader.HeroSeriesModalEdgeFadeHolder.bottomSpanPx = seriesLiveState.bottomEdgeFadeSpanPx
+                com.squartor.reader.HeroSeriesModalEdgeFadeHolder.bottomInsetPx = seriesLiveState.bottomEdgeFadeInsetPx
+                com.squartor.reader.HeroSeriesModalEdgeFadeHolder.maxBlurPx = seriesLiveState.edgeMaxBlurPx
                 seriesModalViewportCoords[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
             } else {
                 null
             }
+        }
+        onRegisterSeriesLeadBookResolver?.invoke { _ ->
+            retainedSeriesBlockState.value?.books?.firstOrNull() ?: seriesLiveState.activeLeadBook
         }
         onDispose { }
     }
@@ -355,10 +458,13 @@ fun ShelfScreen(
             if (!activeNow) {
                 val hadSearchInput = searchExpanded || searchQuery.isNotEmpty() || searchExpandAnim.value > 0.001f
                 val hadTransientUi = hadSearchInput ||
+                    showShelfMenu ||
                     showSortMenu ||
                     showMoreMenu ||
+                    shelfPopoverPresenting ||
                     sortPopoverPresenting ||
                     morePopoverPresenting ||
+                    shelfOrbVisibility < 0.995f ||
                     sortOrbVisibility < 0.995f ||
                     moreOrbVisibility < 0.995f ||
                     sortOrbBouncing ||
@@ -368,7 +474,7 @@ fun ShelfScreen(
                     retainedSeriesBlockState.value != null ||
                     seriesLiveState.activeOverlayKeyState.value != null ||
                     seriesActionTargetBookState.value != null ||
-                    seriesOriginRect != null ||
+                    seriesOriginRectState.value != null ||
                     activeSeriesBoundsT.floatValue > 0.001f ||
                     activeSeriesSlotAlpha.floatValue < 0.995f ||
                     seriesLiveState.collapsedToGrid ||
@@ -380,10 +486,13 @@ fun ShelfScreen(
                     searchExpanded = false
                     searchQuery = ""
                     searchExpandAnim.snapTo(0f)
+                    showShelfMenu = false
                     showSortMenu = false
                     showMoreMenu = false
+                    shelfPopoverPresenting = false
                     sortPopoverPresenting = false
                     morePopoverPresenting = false
+                    shelfOrbVisibility = 1f
                     sortOrbVisibility = 1f
                     moreOrbVisibility = 1f
                     sortOrbBouncing = false
@@ -392,12 +501,14 @@ fun ShelfScreen(
                     activeSeriesBlockKeyState.value = null
                     retainedSeriesBlockState.value = null
                     seriesLiveState.activeOverlayKeyState.value = null
-                    seriesOriginRect = null
+                    seriesOriginRectState.value = null
                     activeSeriesBoundsT.floatValue = 0f
                     activeSeriesSlotAlpha.floatValue = 1f
                     seriesActionTargetBookState.value = null
                     seriesTileCoverCoords.clear()
                     seriesLiveState.collapsedToGrid = false
+                    seriesLiveState.dismissedByDoubleBack = false
+                    seriesLiveState.activeLeadBook = null
                     seriesLiveState.lastSeriesKey = null
                     seriesLiveState.lastStackRect = null
                     seriesLiveState.openTileRects.clear()
@@ -450,6 +561,7 @@ fun ShelfScreen(
         if (externalSearchToken > 0) {
             showSortMenu = false
             showMoreMenu = false
+            batchDeleteArmed = false
             forceSelectionMode = false
             selectedBookIds = emptySet()
             searchExpanded = true
@@ -471,23 +583,46 @@ fun ShelfScreen(
         }
     }
 
-    BackHandler(enabled = showSortMenu || showMoreMenu) {
+    BackHandler(enabled = resolvedIsActiveState.value && (showShelfMenu || showSortMenu || showMoreMenu)) {
+        showShelfMenu = false
         showSortMenu = false
         showMoreMenu = false
     }
 
-    BackHandler(enabled = isSelectionMode) {
-        forceSelectionMode = false
-        selectedBookIds = emptySet()
+    BackHandler(enabled = resolvedIsActiveState.value && isSelectionMode) {
+        if (batchDeleteArmed) {
+            batchDeleteArmed = false
+        } else {
+            forceSelectionMode = false
+            selectedBookIds = emptySet()
+        }
     }
 
-    BackHandler(enabled = searchExpanded && !isSelectionMode) {
+    BackHandler(enabled = resolvedIsActiveState.value && searchExpanded && !isSelectionMode) {
         searchQuery = ""
         searchExpanded = false
         focusManager.clearFocus()
     }
 
-    fun launchBook(book: BookEntry, coverBounds: Rect?) {
+    fun launchBook(
+        book: BookEntry,
+        coverBounds: Rect?,
+        slotKind: HeroLandingSlotKind = if (viewMode == ShelfViewMode.Grid3) {
+            HeroLandingSlotKind.ShelfGrid3
+        } else {
+            HeroLandingSlotKind.ShelfList
+        },
+    ) {
+        if (activeSeriesBlockKeyState.value == null && retainedSeriesBlockState.value != null) {
+            retainedSeriesBlockState.value = null
+            activeSeriesBoundsT.floatValue = 0f
+            activeSeriesSlotAlpha.floatValue = 1f
+            seriesLiveState.activeOverlayKeyState.value = null
+            seriesLiveState.dismissedByDoubleBack = false
+            seriesLiveState.activeLeadBook = null
+            seriesTileCoverCoords.clear()
+            seriesOriginRectState.value = null
+        }
         if (activeSeriesBlockKeyState.value != null && coverBounds != null && coverBounds.width >= 8f && coverBounds.height >= 8f) {
             seriesLiveState.openTileRects[book.id] = coverBounds
             seriesLiveState.collapsedToGrid = false
@@ -495,7 +630,7 @@ fun ShelfScreen(
             seriesLiveState.collapsedToGrid = false
         }
         if (launchTracker != null) {
-            launchTracker(book, coverBounds)
+            launchTracker(book, coverBounds, slotKind)
         } else {
             onOpenBook(book)
         }
@@ -504,13 +639,13 @@ fun ShelfScreen(
     var editingBook by remember { mutableStateOf<BookEntry?>(null) }
     var showMoveShelfSheet by remember { mutableStateOf(false) }
     var showGroupSeriesDialog by remember { mutableStateOf(false) }
-    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
     val customShelves = remember(shelves) {
         shelves.filter {
             it.isNotBlank() &&
                 it != DEFAULT_SHELF_NAME &&
                 it != DEFAULT_SHELF_LABEL &&
+                it != "默认书架" &&
                 it != "全部" &&
                 it != "在读" &&
                 it != "未读" &&
@@ -518,8 +653,19 @@ fun ShelfScreen(
         }.distinct()
     }
 
-    val tabs = remember(customShelves) {
-        listOf(DEFAULT_SHELF_NAME, "在读", "未读") + customShelves
+    LaunchedEffect(customShelves, selectedShelf) {
+        if (selectedShelf != DEFAULT_SHELF_NAME && selectedShelf !in customShelves) {
+            selectedShelf = DEFAULT_SHELF_NAME
+        }
+    }
+
+    val selectedShelfLabel = remember(selectedShelf) {
+        if (selectedShelf == DEFAULT_SHELF_NAME) "默认书架" else selectedShelf
+    }
+
+    // 底部筛选胶囊固定展示当前所在书架的三个状态属性：全部 / 在读 / 未读
+    val tabs = remember {
+        listOf(DEFAULT_SHELF_NAME, "在读", "未读")
     }
 
     LaunchedEffect(tabs, selectedTab) {
@@ -528,12 +674,20 @@ fun ShelfScreen(
         }
     }
 
-    val tabFilteredBooks = remember(books, selectedTab) {
+    val shelfScopedBooks = remember(books, selectedShelf) {
+        if (selectedShelf == DEFAULT_SHELF_NAME) {
+            books
+        } else {
+            books.filter { it.shelfName == selectedShelf }
+        }
+    }
+
+    val tabFilteredBooks = remember(shelfScopedBooks, selectedTab) {
         when (selectedTab) {
-            DEFAULT_SHELF_NAME, DEFAULT_SHELF_LABEL -> books
-            "在读" -> books.filter { it.progress > 0.0 && it.progress < 0.999 }
-            "未读" -> books.filter { it.progress <= 0.0 }
-            else -> books.filter { it.shelfName == selectedTab }
+            DEFAULT_SHELF_NAME, DEFAULT_SHELF_LABEL -> shelfScopedBooks
+            "在读" -> shelfScopedBooks.filter { it.progress > 0.0 && it.progress < 0.999 }
+            "未读" -> shelfScopedBooks.filter { it.progress <= 0.0 }
+            else -> shelfScopedBooks
         }
     }
 
@@ -612,21 +766,6 @@ fun ShelfScreen(
             .sorted()
     }
 
-    val sortedFlatBooks = remember(filteredBooks, sortMode, viewMode) {
-        if (viewMode != ShelfViewMode.ListView) {
-            emptyList()
-        } else {
-            when (sortMode) {
-                ShelfSortMode.Recent -> filteredBooks.sortedByDescending {
-                    it.lastReadAtMillis ?: it.importedAtMillis
-                }
-                ShelfSortMode.Title -> filteredBooks.sortedBy { cleanBookTitle(it.title) }
-                ShelfSortMode.Imported -> filteredBooks.sortedByDescending { it.importedAtMillis }
-                ShelfSortMode.Progress -> filteredBooks.sortedByDescending { it.progress }
-            }
-        }
-    }
-
     val latestAllBlocksByKeyState = rememberUpdatedState(allBlocksByKey)
     val activeSeriesBlockState = remember {
         derivedStateOf {
@@ -643,6 +782,11 @@ fun ShelfScreen(
             seriesLiveState.lastSeriesKey = activeSeriesBlock.key
         }
         val currentRetainedKey = retainedSeriesBlockState.value?.key
+            ?: if (seriesLiveState.dismissedByDoubleBack && resolvedIsReaderOverlayActiveState.value) {
+                seriesLiveState.lastSeriesKey
+            } else {
+                null
+            }
         if (seriesLiveState.activeOverlayKeyState.value != currentRetainedKey) {
             seriesLiveState.activeOverlayKeyState.value = currentRetainedKey
         }
@@ -670,39 +814,62 @@ fun ShelfScreen(
     val currentSelectedBookIds by rememberUpdatedState(selectedBookIds)
     val currentOnSelectionModeChanged by rememberUpdatedState(onSelectionModeChanged)
     val currentOnBatchStateChanged by rememberUpdatedState(onBatchStateChanged)
-    LaunchedEffect(isSelectionMode, batchAllSelected, batchHasSelection) {
+    val currentBatchDeleteArmed by rememberUpdatedState(batchDeleteArmed)
+    LaunchedEffect(selectedBookIds, isSelectionMode) {
+        if (batchDeleteArmed && (!isSelectionMode || selectedBookIds.isEmpty())) {
+            batchDeleteArmed = false
+        }
+    }
+    LaunchedEffect(isSelectionMode, batchAllSelected, batchHasSelection, batchDeleteArmed) {
         currentOnSelectionModeChanged(isSelectionMode)
-        currentOnBatchStateChanged(isSelectionMode, batchAllSelected, batchHasSelection)
+        currentOnBatchStateChanged(isSelectionMode, batchAllSelected, batchHasSelection, batchDeleteArmed)
     }
     DisposableEffect(onRegisterBatchActions) {
         onRegisterBatchActions?.invoke(
             ShelfBatchActions(
                 onSelectAll = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    batchDeleteArmed = false
+                    forceSelectionMode = true
                     selectedBookIds = if (currentBatchAllSelected) emptySet() else currentBatchAllVisibleIds
                 },
                 onMoveToShelf = {
                     if (currentSelectedBookIds.isNotEmpty()) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        batchDeleteArmed = false
                         showMoveShelfSheet = true
                     }
                 },
                 onMergeSeries = {
                     if (currentSelectedBookIds.isNotEmpty()) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        batchDeleteArmed = false
                         showGroupSeriesDialog = true
                     }
                 },
                 onDelete = {
-                    if (currentSelectedBookIds.isNotEmpty()) {
+                    val targets = currentSelectedBookIds
+                    if (targets.isNotEmpty()) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        showDeleteConfirmDialog = true
+                        if (!currentBatchDeleteArmed) {
+                            batchDeleteArmed = true
+                        } else {
+                            batchDeleteArmed = false
+                            forceSelectionMode = false
+                            selectedBookIds = emptySet()
+                            onDeleteBooks(targets)
+                        }
                     }
                 },
                 onExit = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    forceSelectionMode = false
-                    selectedBookIds = emptySet()
+                    if (currentBatchDeleteArmed) {
+                        batchDeleteArmed = false
+                    } else {
+                        batchDeleteArmed = false
+                        forceSelectionMode = false
+                        selectedBookIds = emptySet()
+                    }
                 },
             ),
         )
@@ -731,6 +898,7 @@ fun ShelfScreen(
     }
 
     fun toggleBlockSelection(block: ShelfBookBlock) {
+        batchDeleteArmed = false
         val ids = block.books.map { it.id }.toSet()
         val allSelected = ids.all { it in selectedBookIds }
         selectedBookIds = if (allSelected) {
@@ -741,40 +909,33 @@ fun ShelfScreen(
     }
 
     val shelfDensity = LocalDensity.current
-    val tabGridStates = remember { mutableMapOf<String, LazyGridState>() }
-    val tabListStates = remember { mutableMapOf<String, LazyListState>() }
-    val currentGridState = tabGridStates.getOrPut(selectedTab) {
-        LazyGridState(
-            prefetchStrategy = TransitionGatedGridPrefetchStrategy(shelfPrefetchBusyProvider),
-        )
-    }
-    val currentListState = tabListStates.getOrPut(selectedTab) { LazyListState() }
+    val tabPagerHandles = remember { mutableMapOf<String, ShelfBookGridPagerHandle>() }
+    val tabListPagerHandles = remember { mutableMapOf<String, ShelfBookGridPagerHandle>() }
+    val currentTabCacheKey = "$selectedShelf::$selectedTab"
+    val currentGridPagerHandle = tabPagerHandles.getOrPut(currentTabCacheKey) { ShelfBookGridPagerHandle() }
+    val currentListPagerHandle = tabListPagerHandles.getOrPut(currentTabCacheKey) { ShelfBookGridPagerHandle() }
+    val currentPagerHandle = if (viewMode == ShelfViewMode.ListView) currentListPagerHandle else currentGridPagerHandle
     var gridFilterResetInitialized by remember { mutableStateOf(false) }
-    LaunchedEffect(sortMode, searchQuery) {
+    LaunchedEffect(sortMode, searchQuery, selectedShelf) {
         if (!gridFilterResetInitialized) {
             gridFilterResetInitialized = true
             return@LaunchedEffect
         }
-        tabGridStates.values.forEach { state ->
-            if (state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0) {
-                state.scrollToItem(0)
-            }
-        }
+        tabPagerHandles.values.forEach { it.resetToFirstPage() }
+        tabListPagerHandles.values.forEach { it.resetToFirstPage() }
     }
-    val isScrolled by remember(viewMode, currentGridState, currentListState) {
+    val isScrolled by remember(currentPagerHandle) {
         derivedStateOf {
-            if (viewMode == ShelfViewMode.ListView) {
-                currentListState.firstVisibleItemIndex > 0 || currentListState.firstVisibleItemScrollOffset > 28
-            } else {
-                currentGridState.firstVisibleItemIndex > 0 || currentGridState.firstVisibleItemScrollOffset > 28
-            }
+            currentPagerHandle.settledPage > 0 ||
+                currentPagerHandle.transitioningFromPage != null ||
+                currentPagerHandle.isDraggingOrRebounding
         }
     }
     val statusTopInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     val cutoutTopInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
     val topInset = maxOf(statusTopInset, cutoutTopInset)
     val bottomInset = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-    val topEdgeClearance = topInset + 10.dp + 44.dp + 8.dp + 44.dp + 10.dp
+    val topEdgeClearance = topInset + 10.dp + 44.dp + 16.dp + 44.dp + 10.dp
     val dockBottom = (bottomInset.value * 0.65f + 16f).coerceIn(24f, 32f).dp
     val dockPillTopFromBottom = dockBottom + 62.dp
     val bottomClearanceDp = (bottomInset.value * 0.65f + 104f).coerceIn(108f, 132f).dp
@@ -788,33 +949,45 @@ fun ShelfScreen(
                 bottomClearanceDp + searchSlotHeightDp * searchExpandAnim.value.coerceIn(0f, 1f)
         }
     }
-    val accentOnGlass = if (palette.isLight) {
-        lerpColor(palette.accentText, Color.Black, 0.18f)
-    } else {
-        lerpColor(palette.accentText, Color.White, 0.10f)
-    }
+    val accentOnGlass = com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette)
 
-    val shelfSwitchKey = remember(tabs, selectedTab, viewMode) {
+    // Omit sortMode from ShelfTabSwitchKey so switching sort order updates the active pager IN-PLACE
+    // with smooth synchronous slot glide animations instead of tearing down/crossfading duplicate-order pages.
+    val shelfSwitchKey = remember(tabs, selectedTab, viewMode, browseMode, selectedShelf) {
         ShelfTabSwitchKey(
             tabIndex = tabs.indexOf(selectedTab).coerceAtLeast(0),
             selectedTab = selectedTab,
             viewMode = viewMode,
+            browseMode = browseMode,
+            selectedShelf = selectedShelf,
         )
     }
-    val blocksByTabCache = remember { HashMap<String, List<ShelfBookBlock>>(4) }
-    val flatBooksByTabCache = remember { HashMap<String, List<BookEntry>>(4) }
+    val blocksByTabCache = remember { HashMap<String, List<ShelfBookBlock>>(8) }
     if (filteredBooks.isNotEmpty()) {
-        blocksByTabCache[selectedTab] = sortedBlocks
-        flatBooksByTabCache[selectedTab] = sortedFlatBooks
+        blocksByTabCache[currentTabCacheKey] = sortedBlocks
     } else {
-        blocksByTabCache.remove(selectedTab)
-        flatBooksByTabCache.remove(selectedTab)
+        blocksByTabCache.remove(currentTabCacheKey)
     }
     val latestSortedBlocksState = rememberUpdatedState(sortedBlocks)
-    val latestSortedFlatBooksState = rememberUpdatedState(sortedFlatBooks)
     val latestShelfSwitchKeyState = rememberUpdatedState(shelfSwitchKey)
     val readSeriesBoundsT = remember { { activeSeriesBoundsT.floatValue } }
-    val readSeriesSlotAlpha = remember { { activeSeriesSlotAlpha.floatValue } }
+    val readSeriesSlotAlpha = remember {
+        {
+            if (seriesLiveState.dismissedByDoubleBack && resolvedIsReaderOverlayActiveState.value) {
+                0f
+            } else {
+                activeSeriesSlotAlpha.floatValue
+            }
+        }
+    }
+    LaunchedEffect(resolvedIsReaderOverlayActiveState) {
+        snapshotFlow { resolvedIsReaderOverlayActiveState.value }.collect { activeOverlay ->
+            if (!activeOverlay && seriesLiveState.dismissedByDoubleBack) {
+                seriesLiveState.dismissedByDoubleBack = false
+                seriesLiveState.activeLeadBook = null
+            }
+        }
+    }
 
     val suspendShelfChromeBlurState = remember(resolvedSuspendChromeBlurState) {
         derivedStateOf {
@@ -868,11 +1041,15 @@ fun ShelfScreen(
             }
         }
     }
-    val headerBackdrop = screenBackdrop
-    val tabPillBackdrop = screenBackdrop
+    // 保留根级 rootBackdrop / rootKyantBackdrop（含书架背景 + 滚动/拖拽到顶栏下方的书籍卡片），
+    // 供顶部胶囊、搜索栏、分段筛选栏、排序/更多菜单及系列弹窗全区域实时液态玻璃折射
+    val rootVitroBackdrop = LocalVitroBackdrop.current
+    val rootKyantBackdropForChrome = LocalKyantBackdrop.current
+    val headerBackdrop = if (!powerSave) (rootVitroBackdrop ?: screenBackdrop) else null
+    val tabPillBackdrop = headerBackdrop
 
     CompositionLocalProvider(
-        LocalVitroBackdrop provides activeScreenBackdrop,
+        LocalVitroBackdrop provides (rootVitroBackdrop ?: activeScreenBackdrop),
         LocalGlassDarkTheme provides !palette.isLight,
     ) {
         val isAmbientAnimatingState = remember(
@@ -895,6 +1072,8 @@ fun ShelfScreen(
         val shelfRootWidthDp = with(shelfDensity) { shelfRootWidthPx.toDp() }
         val shelfRootHeightDp = with(shelfDensity) { shelfRootHeightPx.toDp() }
         val latestIsSelectionMode by rememberUpdatedState(isSelectionMode)
+        val currentOnSeriesSheetOpenChanged by rememberUpdatedState(onSeriesSheetOpenChanged)
+        val currentOnSeriesSheetRenderedChanged by rememberUpdatedState(onSeriesSheetRenderedChanged)
         val gridOnBlockPlaced = remember {
             { block: ShelfBookBlock, coords: LayoutCoordinates ->
                 shelfBlockOriginCoords[block.key] = coords
@@ -909,8 +1088,24 @@ fun ShelfScreen(
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     toggleBlockSelection(block)
                 } else if (block.books.size > 1) {
-                    seriesOriginRect = bounds
+                    // Frame-0 atomic hollowing + synchronous MainShelfSeriesModalSlot mount:
+                    // hide tapped stack & arm open/rendered callbacks immediately (no 1-frame SideEffect lag).
+                    activeSeriesSlotAlpha.floatValue = 0f
+                    activeSeriesBoundsT.floatValue = 0f
+                    seriesLiveState.collapsedToGrid = false
+                    seriesLiveState.dismissedByDoubleBack = false
+                    seriesLiveState.lastSeriesKey = block.key
+                    if (bounds != null && bounds.width >= 8f && bounds.height >= 8f) {
+                        seriesLiveState.lastStackRect = bounds
+                    }
+                    seriesLiveState.activeOverlayKeyState.value = block.key
+                    seriesOriginRectState.value = bounds
+                    retainedSeriesBlockState.value = block
                     activeSeriesBlockKeyState.value = block.key
+                    reportedSeriesOpen[0] = true
+                    reportedSeriesRendered[0] = true
+                    currentOnSeriesSheetOpenChanged(true)
+                    currentOnSeriesSheetRenderedChanged(true)
                 } else {
                     launchBook(block.books.first(), bounds)
                 }
@@ -919,6 +1114,7 @@ fun ShelfScreen(
         val gridOnBlockLongClick = remember(haptics) {
             { block: ShelfBookBlock ->
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                forceSelectionMode = true
                 toggleBlockSelection(block)
             }
         }
@@ -936,22 +1132,133 @@ fun ShelfScreen(
                     }
                 },
         ) {
-            val seriesBackdropFillAlphaState = animateFloatAsState(
-                targetValue = if (activeSeriesBlockKeyState.value != null) 1f else 0f,
-                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-                label = "seriesBackdropSyncAlpha",
+            val shelfKyantBackdrop = rememberLayerBackdrop()
+            val effectiveShelfKyantBackdrop = shelfKyantBackdrop
+            val useKyantShelfChrome = !powerSave &&
+                surfaceMaterial.usesDynamicDropletShaders &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            val shelfCanvasBackground = if (palette.isLight) Color(0xFFF5F5F7) else Color(0xFF0A0B0F)
+            val waterfallVersionTick = CoverAssetCache.homeVersionTick + CoverAssetCache.versionTick
+            // 方案 2 精装画廊纯净画布：彻底移除全屏模糊书封底图，仅在顶部状态栏至筛选栏区间铺一缕极淡的抽象天光渐变，
+            // 让每本书自身的封面微光、精装书脊与物理叠册成为视觉焦点。
+            val shelfHeroCoverBook = remember(books) {
+                books
+                    .asSequence()
+                    .filter { !it.coverPath.isNullOrBlank() }
+                    .sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
+                    .firstOrNull()
+            }
+            val topSkylightAccent = remember(shelfHeroCoverBook?.id, shelfHeroCoverBook?.coverPath, waterfallVersionTick, palette.primary) {
+                CoverAssetCache.getExtractedCoverColor(shelfHeroCoverBook) ?: palette.primary
+            }
+            val topSkylightBrush = remember(topSkylightAccent, palette.isLight) {
+                val peakAlpha = if (palette.isLight) 0.085f else 0.135f
+                Brush.verticalGradient(
+                    0.00f to topSkylightAccent.copy(alpha = peakAlpha),
+                    0.52f to topSkylightAccent.copy(alpha = peakAlpha * 0.36f),
+                    1.00f to Color.Transparent,
+                )
+            }
+            // 1. 书架舞台级 Vitro Backdrop（CompositingStrategy.Auto 零额外 VRAM FBO）+ 顶区专属硬件预模糊：
+            //    始终绑定书架自身画布与滚动封面，供页内内联分段筛选栏与搜索栏走单趟 AGSL/毛玻璃渲染
+            //    （彻底消除 Vitro AppearanceFollower 切主题 450ms 浅色滞留闪变，且零瀑布流串色）。
+            val needLocalShelfKyant = useKyantShelfChrome && rootKyantBackdropForChrome == null
+            val shelfStageVitroBackdrop = activeScreenBackdrop
+            val shelfHomeMorphState = LocalHomeShelfMorphState.current
+            val shelfReadingStyle = LocalReadingStyle.current
+            val shelfIsRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
+            val shelfPreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
+                blurLevel = shelfReadingStyle.glassBlurLevel,
+                material = surfaceMaterial,
+                enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
+                liquidPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale,
             )
-            // 1. 书架独立页面 Backdrop 隔离底层氛围光 + 透明滚动层，退出系列弹窗时与 Dock 上移严格同步淡入，杜绝氛围光先闪现
+            val shelfPreBlurDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
+                blurLevel = shelfReadingStyle.glassBlurLevel,
+                material = surfaceMaterial,
+                enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
+            )
+            val useShelfTopPreBlur = useRealtimeBackdrop &&
+                !shelfIsRobolectric &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                shelfStageVitroBackdrop != null &&
+                shelfPreBlurScale > 0f &&
+                shelfPreBlurDp > 0.01f
+            val shelfTopPreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(
+                enabled = useShelfTopPreBlur,
+            )
+            val shelfStageCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+            val shelfRootPagerTransState = LocalPagerTransitioningState.current
+            val shelfChromeVitroBackdrop = if (useShelfTopPreBlur && shelfTopPreBlur.backdrop != null) {
+                shelfTopPreBlur.backdrop
+            } else {
+                shelfStageVitroBackdrop
+            }
+            val parentPreBlurredHolders = com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops.current
+            val parentPreBlurredLayers = com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers.current
+            val shelfPreBlurredHolders = remember(useShelfTopPreBlur, shelfTopPreBlur, parentPreBlurredHolders) {
+                if (useShelfTopPreBlur && shelfTopPreBlur.backdrop != null) {
+                    parentPreBlurredHolders + shelfTopPreBlur
+                } else {
+                    parentPreBlurredHolders
+                }
+            }
+            val shelfPreBlurredLayers = remember(useShelfTopPreBlur, shelfTopPreBlur, parentPreBlurredLayers) {
+                if (useShelfTopPreBlur && shelfTopPreBlur.backdrop != null) {
+                    parentPreBlurredLayers + shelfTopPreBlur.outputLayer
+                } else {
+                    parentPreBlurredLayers
+                }
+            }
+            Box(
+                modifier = Modifier.fillMaxSize(),
+            ) {
             IsolatedAmbientGlassContainer(
-                backdrop = activeScreenBackdrop,
-                paletteBackgroundColor = palette.background,
-                fillFullHeightBackdropAlpha = { seriesBackdropFillAlphaState.value.coerceIn(0f, 1f) },
+                backdrop = shelfStageVitroBackdrop,
+                paletteBackgroundColor = shelfCanvasBackground,
+                isolateBottomGlow = false,
+                skipCornerGlowAndIsolation = false,
+                skipTopBackgroundFill = true,
+                fillFullHeightBackdropAlpha = { 0f },
+                modifier = (if (needLocalShelfKyant) Modifier.layerBackdrop(shelfKyantBackdrop) else Modifier)
+                    .onGloballyPositioned { coords ->
+                        shelfStageCoordsRef[0] = coords
+                    }
+                    .drawWithContent {
+                        this@drawWithContent.drawContent()
+                        if (useShelfTopPreBlur && shelfStageVitroBackdrop != null) {
+                            val topSig = ((((if (palette.isLight) 1L else 0L) * 31L +
+                                palette.primary.toArgb().toLong()) * 31L +
+                                surfaceMaterial.ordinal.toLong()) * 31L) +
+                                (shelfPreBlurDp * 100f).roundToInt().toLong()
+                            val forceImmediate = shelfRootPagerTransState?.value == true ||
+                                !resolvedIsVisibleState.value
+                            shelfTopPreBlur.bakeTopRegion(
+                                drawScope = this,
+                                sourceBackdrop = shelfStageVitroBackdrop,
+                                fullResBlurPx = shelfPreBlurDp.dp.toPx(),
+                                downsampleScale = shelfPreBlurScale,
+                                heightFraction = 0.28f,
+                                sourceCoords = shelfStageCoordsRef[0],
+                                minBakeIntervalMs = if (forceImmediate) 0L else 16L,
+                                contentSignature = topSig,
+                            )
+                        }
+                    },
                 ambientBackground = {
-                    AmbientSubpageBackground(
-                        palette = palette,
-                        topOnlyWhenPagerTransitioning = true,
-                        isAnimatingState = isAmbientAnimatingState,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(shelfCanvasBackground),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(topEdgeClearance + 44.dp)
+                                .background(topSkylightBrush),
+                        )
+                    }
                 },
             ) {
             val shelfSwitchTransition = updateTransition(
@@ -963,16 +1270,20 @@ fun ShelfScreen(
                     shelfSwitchTransition.currentState != shelfSwitchTransition.targetState ||
                         shelfSwitchTransition.isRunning ||
                         searchExpandAnim.isRunning ||
+                        showShelfMenu ||
                         showSortMenu ||
                         showMoreMenu ||
+                        shelfPopoverPresenting ||
                         sortPopoverPresenting ||
                         morePopoverPresenting ||
+                        shelfOrbVisibility < 0.995f ||
                         sortOrbVisibility < 0.995f ||
                         moreOrbVisibility < 0.995f ||
                         sortOrbBouncing ||
                         moreOrbBouncing ||
                         searchIconAnimating ||
-                        currentGridState.isScrollInProgress ||
+                        currentPagerHandle.isDraggingOrRebounding ||
+                        currentPagerHandle.transitioningFromPage != null ||
                         activeSeriesBlockKeyState.value != null ||
                         retainedSeriesBlockState.value != null
                 }
@@ -989,6 +1300,8 @@ fun ShelfScreen(
             var shelfVisualEffectInitialized by remember { mutableStateOf(false) }
             LaunchedEffect(
                 viewModeName,
+                browseModeName,
+                selectedShelf,
                 selectedTab,
                 sortMode,
                 searchExpanded,
@@ -1002,6 +1315,28 @@ fun ShelfScreen(
                 }
                 onVisualStateChanged()
             }
+            val isLightTheme = palette.isLight
+            val shelfTabOvershootState = LocalTabOvershootFractionState.current
+
+            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(0.2f),
+            ) {
+            val shelfGridMorphLayer = rememberGraphicsLayer()
+            val shelfGridCacheState = remember {
+                object {
+                    var valid = false
+                    var w = 0
+                    var h = 0
+                    var light = false
+                    var sig = 0
+                }
+            }
+            val shelfPagerTransitioningState = LocalPagerTransitioningState.current
+            val shelfGridContentBaseSig = ((shelfSwitchKey.hashCode() * 31 + waterfallVersionTick) * 31 +
+                System.identityHashCode(books)) * 31 + currentPagerHandle.settledPage
             shelfSwitchTransition.AnimatedContent(
                 transitionSpec = {
                     if (!resolvedIsVisibleState.value) {
@@ -1010,19 +1345,17 @@ fun ShelfScreen(
                         val tabDir = targetState.tabIndex.compareTo(initialState.tabIndex)
                         if (tabDir != 0) {
                             val slideSpec = spring<IntOffset>(
-                                dampingRatio = 0.88f,
-                                stiffness = 420f,
+                                dampingRatio = 0.82f,
+                                stiffness = 460f,
+                                visibilityThreshold = IntOffset(1, 1),
                             )
+                            // 采用 100% 不透明度纯水平位移切换分类页，避免 fadeIn/fadeOut 半透明交叉时底层瀑布流透过书籍封面闪现
                             if (tabDir > 0) {
-                                (slideInHorizontally(slideSpec) { w -> (w * 0.22f).roundToInt() } +
-                                    fadeIn(animationSpec = tween(220))) togetherWith
-                                    (slideOutHorizontally(slideSpec) { w -> -(w * 0.16f).roundToInt() } +
-                                        fadeOut(animationSpec = tween(150)))
+                                slideInHorizontally(slideSpec) { w -> w } togetherWith
+                                    slideOutHorizontally(slideSpec) { w -> -w }
                             } else {
-                                (slideInHorizontally(slideSpec) { w -> -(w * 0.22f).roundToInt() } +
-                                    fadeIn(animationSpec = tween(220))) togetherWith
-                                    (slideOutHorizontally(slideSpec) { w -> (w * 0.16f).roundToInt() } +
-                                        fadeOut(animationSpec = tween(150)))
+                                slideInHorizontally(slideSpec) { w -> -w } togetherWith
+                                    slideOutHorizontally(slideSpec) { w -> w }
                             }
                         } else {
                             (fadeIn(animationSpec = tween(210)) +
@@ -1032,34 +1365,72 @@ fun ShelfScreen(
                     }
                 },
                 modifier = Modifier
-                    .fillMaxSize(),
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val morph = shelfHomeMorphState
+                        if (morph != null && morph.isActiveState.value) {
+                            val clampedT = morph.morphTState.value.coerceIn(0f, 1f)
+                            val rawA = ((clampedT - 0.30f) / 0.70f).coerceIn(0f, 1f)
+                            val smoothA = rawA * rawA * (3f - 2f * rawA)
+                            alpha = smoothA
+                            val s = 0.965f + 0.035f * smoothA
+                            scaleX = s
+                            scaleY = s
+                            translationY = (1f - smoothA) * with(shelfDensity) { 28.dp.toPx() }
+                            translationX = 0f
+                        } else {
+                            alpha = 1f
+                            scaleX = 1f
+                            scaleY = 1f
+                            translationY = 0f
+                            translationX = (shelfTabOvershootState?.value ?: 0f) * size.width
+                        }
+                    }
+                    .drawWithContent {
+                        val morph = shelfHomeMorphState
+                        if (morph != null && morph.isActiveState.value) {
+                            val clampedT = morph.morphTState.value.coerceIn(0f, 1f)
+                            if (clampedT <= 0.30f) return@drawWithContent
+                            val wPx = size.width.roundToInt()
+                            val hPx = size.height.roundToInt()
+                            val sig = shelfGridContentBaseSig
+                            if (wPx > 0 && hPx > 0) {
+                                if (!shelfGridCacheState.valid ||
+                                    shelfGridCacheState.w != wPx ||
+                                    shelfGridCacheState.h != hPx ||
+                                    shelfGridCacheState.light != isLightTheme ||
+                                    shelfGridCacheState.sig != sig
+                                ) {
+                                    shelfGridMorphLayer.record(size = androidx.compose.ui.unit.IntSize(wPx, hPx)) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    shelfGridCacheState.valid = true
+                                    shelfGridCacheState.w = wPx
+                                    shelfGridCacheState.h = hPx
+                                    shelfGridCacheState.light = isLightTheme
+                                    shelfGridCacheState.sig = sig
+                                }
+                                drawLayer(shelfGridMorphLayer)
+                                return@drawWithContent
+                            }
+                        }
+                        this@drawWithContent.drawContent()
+                    },
             ) { renderTarget ->
-                val targetGridState = tabGridStates.getOrPut(renderTarget.selectedTab) {
-                    LazyGridState(
-                        prefetchStrategy = TransitionGatedGridPrefetchStrategy(shelfPrefetchBusyProvider),
-                    )
+                val renderCacheKey = "${renderTarget.selectedShelf}::${renderTarget.selectedTab}"
+                val targetPagerHandle = tabPagerHandles.getOrPut(renderCacheKey) {
+                    ShelfBookGridPagerHandle()
                 }
-                val targetListState = tabListStates.getOrPut(renderTarget.selectedTab) {
-                    LazyListState(
-                        prefetchStrategy = TransitionGatedListPrefetchStrategy(shelfPrefetchBusyProvider),
-                    )
+                val targetListPagerHandle = tabListPagerHandles.getOrPut(renderCacheKey) {
+                    ShelfBookGridPagerHandle()
                 }
                 val isCurrentRenderTarget = renderTarget == latestShelfSwitchKeyState.value
                 val renderBlocks = if (isCurrentRenderTarget) {
                     latestSortedBlocksState.value
                 } else {
-                    blocksByTabCache[renderTarget.selectedTab] ?: emptyList()
+                    blocksByTabCache[renderCacheKey] ?: emptyList()
                 }
-                val renderFlatBooks = if (isCurrentRenderTarget) {
-                    latestSortedFlatBooksState.value
-                } else {
-                    flatBooksByTabCache[renderTarget.selectedTab] ?: emptyList()
-                }
-                val renderIsEmpty = if (renderTarget.viewMode == ShelfViewMode.ListView) {
-                    renderFlatBooks.isEmpty()
-                } else {
-                    renderBlocks.isEmpty()
-                }
+                val renderIsEmpty = renderBlocks.isEmpty()
                 if (renderIsEmpty) {
                     if (isBooksLoading && books.isEmpty()) {
                         Spacer(modifier = Modifier.fillMaxSize())
@@ -1068,7 +1439,7 @@ fun ShelfScreen(
                         EmptyShelfPlaceholder(
                             palette = palette,
                             backdrop = null,
-                            isAllShelf = renderTarget.selectedTab == DEFAULT_SHELF_NAME,
+                            isAllShelf = renderTarget.selectedShelf == DEFAULT_SHELF_NAME && renderTarget.selectedTab == DEFAULT_SHELF_NAME,
                             hasSearchQuery = searchQuery.isNotBlank(),
                             onClearSearch = { searchQuery = "" },
                             onImportFiles = onImportFilesClick,
@@ -1086,106 +1457,106 @@ fun ShelfScreen(
                 } else {
                     when (renderTarget.viewMode) {
                         ShelfViewMode.Grid3 -> {
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(2),
-                                state = targetGridState,
-                                contentPadding = gridContentPadding,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
-                                modifier = Modifier.fillMaxSize(),
-                            ) {
-                                items(renderBlocks, key = { it.key }) { block ->
-                                    val blockSelected = block.books.all { it.id in selectedBookIds }
-                                    val partiallySelected = !blockSelected && block.books.any { it.id in selectedBookIds }
-                                    val onCoverPlacedItem = remember(block.key, isCurrentRenderTarget) {
-                                        if (isCurrentRenderTarget) {
-                                            { coords: LayoutCoordinates -> gridOnBlockPlaced(block, coords) }
-                                        } else {
-                                            null
-                                        }
-                                    }
-                                    val onClickItem = remember(block) {
-                                        { bounds: Rect? -> gridOnBlockClick(block, bounds) }
-                                    }
-                                    val onLongClickItem = remember(block) {
-                                        { gridOnBlockLongClick(block) }
-                                    }
-                                    ShelfGrid3Item(
-                                        block = block,
-                                        palette = palette,
-                                        isSelectionMode = isSelectionMode,
-                                        isSelected = blockSelected,
-                                        isPartial = partiallySelected,
-                                        activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
-                                        seriesSlotAlpha = readSeriesSlotAlpha,
-                                        onCoverPlaced = onCoverPlacedItem,
-                                        onClick = onClickItem,
-                                        onLongClick = onLongClickItem,
-                                    )
-                                }
+                            if (renderTarget.browseMode == ShelfBrowseMode.ContinuousScroll) {
+                                ShelfGridContinuousScroll(
+                                    blocks = renderBlocks,
+                                    containerWidthDp = shelfRootWidthDp,
+                                    containerHeightDp = shelfRootHeightDp,
+                                    topInset = topInset,
+                                    topEdgeClearance = topEdgeClearance,
+                                    searchSlotHeightDp = searchSlotHeightDp,
+                                    searchExpandFractionProvider = { searchExpandAnim.value },
+                                    dockPillTopFromBottom = dockPillTopFromBottom,
+                                    palette = palette,
+                                    isSelectionMode = isSelectionMode,
+                                    selectedBookIds = selectedBookIds,
+                                    isActiveRenderTarget = isCurrentRenderTarget,
+                                    activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
+                                    seriesSlotAlpha = readSeriesSlotAlpha,
+                                    onBlockPlaced = gridOnBlockPlaced,
+                                    onBlockClick = gridOnBlockClick,
+                                    onBlockLongClick = gridOnBlockLongClick,
+                                )
+                            } else {
+                                ShelfBookGridPager(
+                                    blocks = renderBlocks,
+                                    recentImportArrival = recentImportArrival,
+                                    handle = targetPagerHandle,
+                                    containerWidthDp = shelfRootWidthDp,
+                                    containerHeightDp = shelfRootHeightDp,
+                                    shelfBoxTopInRootPx = shelfRootTopInRootPx,
+                                    topEdgeClearance = topEdgeClearance,
+                                    searchSlotHeightDp = searchSlotHeightDp,
+                                    searchExpandFractionProvider = { searchExpandAnim.value },
+                                    dockPillTopFromBottom = dockPillTopFromBottom,
+                                    topInset = topInset,
+                                    bottomInset = bottomInset,
+                                    palette = palette,
+                                    isSelectionMode = isSelectionMode,
+                                    selectedBookIds = selectedBookIds,
+                                    isActiveRenderTarget = isCurrentRenderTarget,
+                                    activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
+                                    seriesSlotAlpha = readSeriesSlotAlpha,
+                                    onBlockPlaced = gridOnBlockPlaced,
+                                    onBlockClick = gridOnBlockClick,
+                                    onBlockLongClick = gridOnBlockLongClick,
+                                    onVisualStateChanged = onVisualStateChanged,
+                                )
                             }
                         }
 
                         ShelfViewMode.ListView -> {
-                            LazyColumn(
-                                state = targetListState,
-                                contentPadding = gridContentPadding,
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxSize(),
-                            ) {
-                                items(renderFlatBooks, key = { it.id }) { book ->
-                                    val selected = book.id in selectedBookIds
-                                    val onCoverPlacedItem = remember(book.id) {
-                                        { coords: LayoutCoordinates ->
-                                            shelfCoverCoords[book.id] = coords
-                                        }
-                                    }
-                                    val onClickItem = remember(book, isSelectionMode, selected) {
-                                        { bounds: Rect? ->
-                                            if (isSelectionMode) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                selectedBookIds = if (selected) {
-                                                    selectedBookIds - book.id
-                                                } else {
-                                                    selectedBookIds + book.id
-                                                }
-                                            } else {
-                                                launchBook(book, bounds)
-                                            }
-                                        }
-                                    }
-                                    val onLongClickItem = remember(book.id, selected) {
-                                        {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            selectedBookIds = if (selected) {
-                                                selectedBookIds - book.id
-                                            } else {
-                                                selectedBookIds + book.id
-                                            }
-                                        }
-                                    }
-                                    val onEditMetaItem = remember(book) {
-                                        { editingBook = book }
-                                    }
-                                    ShelfPlacementListItemBox(
-                                        suppressPlacementState = suppressGridPlacementState,
-                                    ) {
-                                        ShelfListRowItem(
-                                            book = book,
-                                            palette = palette,
-                                            isSelectionMode = isSelectionMode,
-                                            isSelected = selected,
-                                            onCoverPlaced = onCoverPlacedItem,
-                                            onClick = onClickItem,
-                                            onLongClick = onLongClickItem,
-                                            onEditMeta = onEditMetaItem,
-                                        )
-                                    }
-                                }
+                            val onEditMetaItem = remember {
+                                { book: BookEntry -> editingBook = book }
+                            }
+                            if (renderTarget.browseMode == ShelfBrowseMode.ContinuousScroll) {
+                                ShelfListContinuousScroll(
+                                    blocks = renderBlocks,
+                                    containerHeightDp = shelfRootHeightDp,
+                                    topInset = topInset,
+                                    topEdgeClearance = topEdgeClearance,
+                                    searchSlotHeightDp = searchSlotHeightDp,
+                                    searchExpandFractionProvider = { searchExpandAnim.value },
+                                    dockPillTopFromBottom = dockPillTopFromBottom,
+                                    palette = palette,
+                                    isSelectionMode = isSelectionMode,
+                                    selectedBookIds = selectedBookIds,
+                                    isActiveRenderTarget = isCurrentRenderTarget,
+                                    activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
+                                    seriesSlotAlpha = readSeriesSlotAlpha,
+                                    onBlockPlaced = gridOnBlockPlaced,
+                                    onBlockClick = gridOnBlockClick,
+                                    onBlockLongClick = gridOnBlockLongClick,
+                                    onEditMeta = onEditMetaItem,
+                                )
+                            } else {
+                                ShelfListVerticalPager(
+                                    blocks = renderBlocks,
+                                    recentImportArrival = recentImportArrival,
+                                    handle = targetListPagerHandle,
+                                    containerHeightDp = shelfRootHeightDp,
+                                    topEdgeClearance = topEdgeClearance,
+                                    searchSlotHeightDp = searchSlotHeightDp,
+                                    searchExpandFractionProvider = { searchExpandAnim.value },
+                                    dockPillTopFromBottom = dockPillTopFromBottom,
+                                    palette = palette,
+                                    isSelectionMode = isSelectionMode,
+                                    selectedBookIds = selectedBookIds,
+                                    isActiveRenderTarget = isCurrentRenderTarget,
+                                    activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
+                                    seriesSlotAlpha = readSeriesSlotAlpha,
+                                    onBlockPlaced = gridOnBlockPlaced,
+                                    onBlockClick = gridOnBlockClick,
+                                    onBlockLongClick = gridOnBlockLongClick,
+                                    onEditMeta = onEditMetaItem,
+                                    onVisualStateChanged = onVisualStateChanged,
+                                    topInset = topInset,
+                                )
                             }
                         }
                     }
                 }
+            }
             }
             }
 
@@ -1196,18 +1567,27 @@ fun ShelfScreen(
                     sharedChevronHost.tab1.visible = false
                 }
             }
+            }
+            }
 
-            // 1.5 统一顶部状态栏氛围遮罩：严格限定在状态栏区（按钮顶边之前完全淡至 0% 透明），绝不覆盖按钮
-            Ios27UnifiedTopStatusScrim(
-                topInset = topInset,
-                palette = palette,
-                extraFadeDp = 10.dp,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .zIndex(1.1f),
-            )
+            // 1.5 状态栏柔和渐隐遮罩（统一 StatusBarEdgeVeil；当根壳 MainUnifiedStatusBarEdgeVeilHost 接管时跳过防叠层）
+            if (!com.squartor.reader.ui.glass.LocalRootHandlesStatusBarScrim.current) {
+                StatusBarEdgeVeil(
+                    topInset = topInset,
+                    palette = palette,
+                    extraFadeDp = 36.dp,
+                    surfaceColor = shelfCanvasBackground,
+                    peakAlphaOverride = if (palette.isLight) 0.42f else 0.38f,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .zIndex(1.1f),
+                )
+            }
 
-            // 2. 悬浮在 Backdrop 之上的 iOS 27 顶部玻璃控制栏 + 搜索滤书条 + 平滑胶囊标签栏
+            // 2. 悬浮在 Kyant0 Backdrop 之上的 iOS 27 Beta 1 顶部液态玻璃控制栏 + 搜索滤书条 + 可拖动分段胶囊栏
+            CompositionLocalProvider(
+                LocalKyantBackdrop provides (if (useKyantShelfChrome) effectiveShelfKyantBackdrop else null),
+            ) {
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1215,273 +1595,470 @@ fun ShelfScreen(
                     .fillMaxWidth()
                     .padding(top = topInset + 10.dp),
             ) {
-                // Left [书架] title capsule stays an independent Vitro glass node, while the right
-                // action Row ([🔍], [≡], [⋯]) shares glassEffectContainer(spacing = 6.dp) so resting
-                // buttons with 8.dp spacing stay separated and fuse smoothly on >= 3.dp elastic drag.
                 run {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .height(44.dp)
-                            .zIndex(2f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    val topPillHeight = 44.dp
+                    val titleFontSp = 19.5.sp
+                    val titleHorizPad = 15.5.dp
+                    val onExitSelectionClick = remember(haptics) {
+                        {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            batchDeleteArmed = false
+                            forceSelectionMode = false
+                            selectedBookIds = emptySet()
+                        }
+                    }
+                    val wholeActionPillVisibilityProvider = remember {
+                        {
+                            val sortVis = if (showSortMenu) 0f else sortOrbVisibility
+                            val moreVis = if (showMoreMenu) 0f else moreOrbVisibility
+                            minOf(sortVis, moreVis)
+                        }
+                    }
+                    val leftShelfPillVisibilityProvider = remember {
+                        {
+                            if (showShelfMenu || showCreateShelfDialog) 0f else shelfOrbVisibility
+                        }
+                    }
+                    val onShelfPillPlaced = remember {
+                        { coords: LayoutCoordinates ->
+                            shelfAnchorCoords[0] = coords
+                        }
+                    }
+                    val onShelfPillClick = remember {
+                        {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            shelfAnchorRect = shelfAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                            showSortMenu = false
+                            showMoreMenu = false
+                            showShelfMenu = true
+                        }
+                    }
+                    val onSearchButtonClick = remember<() -> Unit>(
+                        haptics,
+                        focusManager,
+                        softwareKeyboardController,
                     ) {
-                        val topPillHeight = 44.dp
-                        val titleFontSp = 20.5.sp
-                        val titleHorizPad = 15.dp
-                        val onExitSelectionClick = remember(haptics) {
-                            {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                forceSelectionMode = false
-                                selectedBookIds = emptySet()
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .heightIn(min = 44.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (isSelectionMode) {
-                                FrostedCircleIconButton(
-                                    icon = Icons.Rounded.Close,
-                                    contentDescription = "退出多选",
-                                    palette = palette,
-                                    backdrop = headerBackdrop,
-                                    size = topPillHeight,
-                                    suspendBlurState = shelfEffectiveSuspendBlurState,
-                                    onClick = onExitSelectionClick,
-                                )
-                            }
-
-                            val headerLightTintOverride = remember(palette.isLight) {
-                                if (palette.isLight) Color.White.copy(alpha = 0.80f) else Color.Unspecified
-                            }
-                            Box(
-                                modifier = Modifier.height(topPillHeight),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                IsolatedRecomposeScope {
-                                    Box(
-                                        modifier = Modifier
-                                            .matchParentSize()
-                                            .ios27FloatingChromeElevation(
-                                                isLight = palette.isLight,
-                                                powerSave = powerSave,
-                                            )
-                                            .ios27GlassSurface(
-                                                shape = CircleShape,
-                                                palette = palette,
-                                                style = readingStyle,
-                                                variant = Ios27GlassVariant.Chrome,
-                                                backdrop = headerBackdrop,
-                                                tintOverride = headerLightTintOverride,
-                                                isInteractive = false,
-                                                suspendVitroBlur = shelfEffectiveSuspendBlurState.value,
-                                                showContrastBorder = false,
-                                                showFingerHighlight = false,
-                                            ),
-                                    )
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .padding(horizontal = titleHorizPad),
-                                ) {
-                                    Text(
-                                        text = if (isSelectionMode) "已选 ${selectedBookIds.size} 本" else "书架",
-                                        color = palette.text,
-                                        fontSize = titleFontSp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = (-0.4).sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (!isSelectionMode) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(1.dp)
-                                                .height(11.dp)
-                                                .background(palette.text.copy(alpha = if (palette.isLight) 0.16f else 0.22f)),
-                                        )
-                                        Text(
-                                            text = "${filteredBooks.size} 本",
-                                            color = palette.text.copy(alpha = if (palette.isLight) 0.66f else 0.72f),
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        val sortOrbVisibilityProvider = remember {
-                            { if (showSortMenu) 0f else sortOrbVisibility }
-                        }
-                        val moreOrbVisibilityProvider = remember {
-                            { if (showMoreMenu) 0f else moreOrbVisibility }
-                        }
-                        val actionPillTintOverride = remember(palette.isLight) {
-                            if (palette.isLight) Color.White.copy(alpha = 0.80f) else Color.Unspecified
-                        }
-                        // iOS 27 Beta 1 合并式顶部功能玻璃胶囊（[ 🔍  ≡  ⋯ ] 一体化胶囊，浅色模式下带柔和外投影与清晰轮廓）
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.height(topPillHeight),
-                        ) {
-                            IsolatedRecomposeScope {
-                                Box(
-                                    modifier = Modifier
-                                        .matchParentSize()
-                                        .ios27FloatingChromeElevation(
-                                            isLight = palette.isLight,
-                                            powerSave = powerSave,
-                                        )
-                                        .ios27GlassSurface(
-                                            shape = CircleShape,
-                                            palette = palette,
-                                            style = readingStyle,
-                                            variant = Ios27GlassVariant.Chrome,
-                                            backdrop = headerBackdrop,
-                                            tintOverride = actionPillTintOverride,
-                                            isInteractive = false,
-                                            suspendVitroBlur = shelfEffectiveSuspendBlurState.value,
-                                            showContrastBorder = false,
-                                            showFingerHighlight = false,
-                                        ),
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .padding(horizontal = if (isSelectionMode) 2.dp else 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                if (!isSelectionMode) {
-                                    val onSearchButtonClick = remember<() -> Unit>(
-                                        haptics,
-                                        focusManager,
-                                        softwareKeyboardController,
-                                    ) {
-                                        {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            if (searchExpanded) {
-                                                searchQuery = ""
-                                                searchExpanded = false
-                                                focusManager.clearFocus(force = true)
-                                                softwareKeyboardController?.hide()
-                                            } else {
-                                                searchExpanded = true
-                                            }
-                                        }
-                                    }
-                                    val onSortAnchorPlaced = remember {
-                                        { coords: LayoutCoordinates -> sortAnchorCoords[0] = coords }
-                                    }
-                                    val onSortButtonClick = remember {
-                                        {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            sortAnchorRect = sortAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
-                                            showMoreMenu = false
-                                            showSortMenu = true
-                                        }
-                                    }
-                                    ShelfUnifiedActionPillButton(
-                                        icon = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
-                                        contentDescription = if (searchExpanded) "收起搜索" else "搜索书架",
-                                        tint = if (searchExpanded || searchQuery.isNotBlank()) accentOnGlass else palette.text,
-                                        isLight = palette.isLight,
-                                        animateIconChange = true,
-                                        onClick = onSearchButtonClick,
-                                    )
-
-                                    Box(
-                                        modifier = Modifier.onPlaced(onSortAnchorPlaced),
-                                    ) {
-                                        ShelfUnifiedActionPillButton(
-                                            icon = Icons.AutoMirrored.Rounded.Sort,
-                                            contentDescription = "排序方式",
-                                            tint = palette.text,
-                                            isLight = palette.isLight,
-                                            hidden = sortPopoverPresenting || showSortMenu,
-                                            orbVisibility = sortOrbVisibilityProvider,
-                                            onClick = onSortButtonClick,
-                                        )
-                                    }
-                                }
-
-                                val onMoreAnchorPlaced = remember {
-                                    { coords: LayoutCoordinates -> moreAnchorCoords[0] = coords }
-                                }
-                                val onMoreButtonClick = remember {
-                                    {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        moreAnchorRect = moreAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
-                                        showSortMenu = false
-                                        showMoreMenu = true
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier.onPlaced(onMoreAnchorPlaced),
-                                ) {
-                                    ShelfUnifiedActionPillButton(
-                                        icon = Icons.Rounded.MoreHoriz,
-                                        contentDescription = "更多操作",
-                                        tint = palette.text,
-                                        isLight = palette.isLight,
-                                        hidden = morePopoverPresenting || showMoreMenu,
-                                        orbVisibility = moreOrbVisibilityProvider,
-                                        onClick = onMoreButtonClick,
-                                    )
-                                }
+                        {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (searchExpanded) {
+                                searchQuery = ""
+                                searchExpanded = false
+                                focusManager.clearFocus(force = true)
+                                softwareKeyboardController?.hide()
+                            } else {
+                                searchExpanded = true
                             }
                         }
                     }
+                    val onWholeActionPillPlaced = remember {
+                        { coords: LayoutCoordinates ->
+                            sortAnchorCoords[0] = coords
+                            moreAnchorCoords[0] = coords
+                        }
+                    }
+                    val onSortButtonClick = remember {
+                        {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            sortAnchorRect = sortAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                            showShelfMenu = false
+                            showMoreMenu = false
+                            showSortMenu = true
+                        }
+                    }
+                    val onMoreButtonClick = remember {
+                        {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            moreAnchorRect = moreAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                            showShelfMenu = false
+                            showSortMenu = false
+                            showMoreMenu = true
+                        }
+                    }
+                    val actionPillItems = buildList {
+                        if (!isSelectionMode) {
+                            add(
+                                ShelfActionPillItem(
+                                    key = "search",
+                                    icon = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                                    contentDescription = if (searchExpanded) "收起搜索" else "搜索书架",
+                                    tint = if (searchExpanded || searchQuery.isNotBlank()) accentOnGlass else palette.text,
+                                    animateIconChange = true,
+                                    onClick = onSearchButtonClick,
+                                ),
+                            )
+                            add(
+                                ShelfActionPillItem(
+                                    key = "sort",
+                                    icon = Icons.AutoMirrored.Rounded.Sort,
+                                    contentDescription = "排序方式",
+                                    tint = palette.text,
+                                    onClick = onSortButtonClick,
+                                ),
+                            )
+                        }
+                        add(
+                            ShelfActionPillItem(
+                                key = "more",
+                                icon = Icons.Rounded.MoreHoriz,
+                                contentDescription = "更多操作",
+                                tint = palette.text,
+                                onClick = onMoreButtonClick,
+                            ),
+                        )
+                    }
+                    val leftShelfPillHidden = showShelfMenu || showCreateShelfDialog || shelfPopoverPresenting
+                    val actionPillHidden = showSortMenu || sortPopoverPresenting || showMoreMenu || morePopoverPresenting
+                    val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
+                    val renderSecondaryChrome: @Composable (GlassBackdrop?, com.kyant.backdrop.Backdrop?) -> Unit = { vitroBg, kyantBg ->
+                        CompositionLocalProvider(
+                            LocalKyantBackdrop provides kyantBg,
+                            com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides shelfPreBlurredHolders,
+                            com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides shelfPreBlurredLayers,
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                ShelfSearchFilterSlot(
+                                    targetSearchVisible = targetSearchVisible,
+                                    searchExpandAnim = searchExpandAnim,
+                                    searchQuery = searchQuery,
+                                    onSearchQueryChange = { searchQuery = it },
+                                    focusRequester = focusRequester,
+                                    palette = palette,
+                                    accentOnGlass = accentOnGlass,
+                                    headerBackdrop = vitroBg,
+                                    suspendBlurState = shelfEffectiveSuspendBlurState,
+                                )
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                ShelfFilterCapsuleTrack(
+                                    tabs = tabs,
+                                    selectedTab = selectedTab,
+                                    customShelves = emptyList(),
+                                    books = shelfScopedBooks,
+                                    palette = palette,
+                                    accentOnGlass = accentOnGlass,
+                                    tabPillBackdrop = vitroBg,
+                                    suspendBlurState = shelfEffectiveSuspendBlurState,
+                                    onSelectTab = { tab ->
+                                        selectedTab = tab
+                                        forceSelectionMode = false
+                                        selectedBookIds = emptySet()
+                                    },
+                                    onRequestDeleteShelf = { tab ->
+                                        shelfPendingDelete = tab
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    val renderSeriesModal: @Composable (GlassBackdrop?) -> Unit = { modalBackdrop ->
+                        ShelfSeriesModalOverlay(
+                            activeSeriesBlockState = activeSeriesBlockState,
+                            retainedSeriesBlockState = retainedSeriesBlockState,
+                            activeSeriesBlockKeyState = activeSeriesBlockKeyState,
+                            seriesOriginRect = null,
+                            seriesOriginRectState = seriesOriginRectState,
+                            isFromCompactList = viewMode == ShelfViewMode.ListView,
+                            onClearSeriesOriginRect = { seriesOriginRectState.value = null },
+                            activeSeriesBoundsT = activeSeriesBoundsT,
+                            activeSeriesSlotAlpha = activeSeriesSlotAlpha,
+                            seriesLiveState = seriesLiveState,
+                            seriesActionTargetBookState = seriesActionTargetBookState,
+                            shelfBlockOriginCoords = shelfBlockOriginCoords,
+                            seriesTileCoverCoords = seriesTileCoverCoords,
+                            seriesModalViewportCoords = seriesModalViewportCoords,
+                            preparedThumbCache = preparedThumbCache,
+                            sortedBlocks = sortedBlocks,
+                            resolvedAccelerateSeriesCloseState = resolvedAccelerateSeriesCloseState,
+                            resolvedIsReaderOverlayActiveState = resolvedIsReaderOverlayActiveState,
+                            activeScreenBackdrop = modalBackdrop,
+                            palette = palette,
+                            accentOnGlass = accentOnGlass,
+                            topInset = topInset,
+                            bottomInset = bottomInset,
+                            powerSave = powerSave,
+                            onReorderSeriesBooks = onReorderSeriesBooks,
+                            onRemoveFromSeries = onRemoveFromSeries,
+                            onGroupSeries = onGroupSeries,
+                            onLaunchBook = { b, r, k -> launchBook(b, r, k) },
+                            onEditBook = { editingBook = it },
+                        )
+                    }
+                    val renderShelfDialogs: @Composable (GlassBackdrop?) -> Unit = { modalBackdrop ->
+                        ShelfManagementDialogsAndSheets(
+                            editingBook = editingBook,
+                            onEditingBookChange = { editingBook = it },
+                            createShelfRendered = createShelfRendered,
+                            showCreateShelfDialog = showCreateShelfDialog,
+                            onShowCreateShelfDialogChange = { show ->
+                                if (show) {
+                                    shelfAnchorRect = shelfAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                                }
+                                showCreateShelfDialog = show
+                            },
+                            createShelfVisibleState = createShelfVisibleState,
+                            shelfPendingDelete = shelfPendingDelete,
+                            onShelfPendingDeleteChange = { shelfPendingDelete = it },
+                            showMoveShelfSheet = showMoveShelfSheet,
+                            onShowMoveShelfSheetChange = { showMoveShelfSheet = it },
+                            showGroupSeriesDialog = showGroupSeriesDialog,
+                            onShowGroupSeriesDialogChange = { showGroupSeriesDialog = it },
+                            selectedTab = selectedShelf,
+                            onSelectedTabChange = { selectedShelf = it },
+                            selectedBookIds = selectedBookIds,
+                            onClearSelection = {
+                                batchDeleteArmed = false
+                                forceSelectionMode = false
+                                selectedBookIds = emptySet()
+                            },
+                            books = books,
+                            customShelves = customShelves,
+                            palette = palette,
+                            accentOnGlass = accentOnGlass,
+                            activeScreenBackdrop = if (!useRealtimeBackdrop) null else modalBackdrop,
+                            onUpdateBookMeta = onUpdateBookMeta,
+                            onAddShelf = onAddShelf,
+                            onDeleteShelf = onDeleteShelf,
+                            onMoveBooksToShelf = onMoveBooksToShelf,
+                            onGroupSeries = onGroupSeries,
+                            onDeleteBooks = onDeleteBooks,
+                        )
+                    }
+                    if (sharedTopChromeHost != null) {
+                        val chromeVitro = if (!useRealtimeBackdrop) null else (rootVitroBackdrop ?: activeScreenBackdrop)
+                        val latestRenderSeriesModal = rememberUpdatedState(renderSeriesModal)
+                        val latestRenderShelfDialogs = rememberUpdatedState(renderShelfDialogs)
+                        val latestChromeVitro = rememberUpdatedState(chromeVitro)
+                        val latestFilterMorphProps = rememberUpdatedState(
+                            Triple(tabs, selectedTab, shelfScopedBooks),
+                        )
+                        val stableFilterTrackMorphSlot = remember(sharedTopChromeHost) {
+                            @Composable { livePalette: AppPalette ->
+                                val triple = latestFilterMorphProps.value
+                                ShelfFilterMorphPreview(
+                                    tabs = triple.first,
+                                    selectedTab = triple.second,
+                                    books = triple.third,
+                                    palette = livePalette,
+                                )
+                            }
+                        }
+                        val stableSeriesModalSlot = remember(sharedTopChromeHost) {
+                            @Composable {
+                                latestRenderSeriesModal.value(latestChromeVitro.value)
+                            }
+                        }
+                        val stableShelfDialogsSlot = remember(sharedTopChromeHost) {
+                            @Composable {
+                                latestRenderShelfDialogs.value(latestChromeVitro.value)
+                            }
+                        }
+                        // Read ALL dialog states in the composition body BEFORE SideEffect so Compose
+                        // subscribes ShelfScreen to every dialog transition (reads exclusively inside
+                        // SideEffect do NOT trigger recomposition, which previously prevented `合并系列` /
+                        // `移至书架` / `编辑` from mounting `MainShelfDialogsSlot` until another state changed!).
+                        val hasActiveShelfDialog = editingBook != null ||
+                            createShelfRendered ||
+                            shelfPendingDelete != null ||
+                            showMoveShelfSheet ||
+                            showGroupSeriesDialog
+                        SideEffect {
+                            sharedTopChromeHost.tab1AccentColor = accentOnGlass
+                            sharedTopChromeHost.tab1CountText = "${filteredBooks.size} 本"
+                            sharedTopChromeHost.tab1ShelfLabel = selectedShelfLabel
+                            sharedTopChromeHost.tab1OnLeftPillClick = onShelfPillClick
+                            sharedTopChromeHost.tab1OnLeftPillPlaced = onShelfPillPlaced
+                            sharedTopChromeHost.tab1LeftPillHidden = leftShelfPillHidden
+                            sharedTopChromeHost.tab1LeftPillVisibilityProvider = leftShelfPillVisibilityProvider
+                            sharedTopChromeHost.tab1IsSelectionMode = isSelectionMode
+                            sharedTopChromeHost.tab1SelectedCount = selectedBookIds.size
+                            sharedTopChromeHost.tab1OnExitSelection = onExitSelectionClick
+                            sharedTopChromeHost.tab1ActionItems = actionPillItems
+                            sharedTopChromeHost.tab1ActionPillHidden = actionPillHidden
+                            sharedTopChromeHost.tab1ActionPillVisibilityProvider = wholeActionPillVisibilityProvider
+                            sharedTopChromeHost.tab1OnActionPillPlaced = onWholeActionPillPlaced
+                            sharedTopChromeHost.tab1MenuOpen = showShelfMenu || showCreateShelfDialog || showSortMenu || showMoreMenu
+                            if (sharedTopChromeHost.tab1FilterTrackMorphContent !== stableFilterTrackMorphSlot) {
+                                sharedTopChromeHost.tab1FilterTrackMorphContent = stableFilterTrackMorphSlot
+                            }
+                            sharedTopChromeHost.tab1FilterContentSignature =
+                                (((((selectedShelf.hashCode() * 31 + selectedTab.hashCode()) * 31 + shelfScopedBooks.size) * 31 + tabs.size) * 31) +
+                                    if (palette.isLight) 1 else 0) * 31 + palette.primary.toArgb()
+                            if (sharedTopChromeHost.tab1SeriesModalContent !== stableSeriesModalSlot) {
+                                sharedTopChromeHost.tab1SeriesModalContent = stableSeriesModalSlot
+                            }
+                            if (sharedTopChromeHost.tab1DialogsContent !== stableShelfDialogsSlot) {
+                                sharedTopChromeHost.tab1DialogsContent = stableShelfDialogsSlot
+                            }
+                            sharedTopChromeHost.tab1HasActiveDialog = hasActiveShelfDialog
+                        }
+                        DisposableEffect(sharedTopChromeHost) {
+                            onDispose {
+                                sharedTopChromeHost.tab1FilterTrackMorphContent = null
+                                sharedTopChromeHost.tab1SeriesModalContent = null
+                                sharedTopChromeHost.tab1DialogsContent = null
+                                sharedTopChromeHost.tab1HasActiveDialog = false
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(topPillHeight))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawWithContent {
+                                    if (shelfHomeMorphState?.isActiveState?.value != true) {
+                                        drawContent()
+                                    }
+                                },
+                        ) {
+                            renderSecondaryChrome(
+                                shelfChromeVitroBackdrop,
+                                if (useKyantShelfChrome) (rootKyantBackdropForChrome ?: effectiveShelfKyantBackdrop) else null,
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .height(topPillHeight)
+                                .zIndex(2f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .heightIn(min = 44.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AnimatedVisibility(
+                                    visible = isSelectionMode,
+                                    enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                        expandHorizontally(
+                                            expandFrom = Alignment.Start,
+                                            animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                        ) +
+                                        scaleIn(initialScale = 0.82f, animationSpec = tween(180, easing = FastOutSlowInEasing)),
+                                    exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                        shrinkHorizontally(
+                                            shrinkTowards = Alignment.Start,
+                                            animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                        ) +
+                                        scaleOut(targetScale = 0.82f, animationSpec = tween(140, easing = FastOutSlowInEasing)),
+                                ) {
+                                    FrostedCircleIconButton(
+                                        icon = Icons.Rounded.Close,
+                                        contentDescription = "退出多选",
+                                        palette = palette,
+                                        backdrop = headerBackdrop,
+                                        size = topPillHeight,
+                                        suspendBlurState = shelfEffectiveSuspendBlurState,
+                                        onClick = onExitSelectionClick,
+                                    )
+                                }
+
+                                val standaloneLeftVis = if (!isSelectionMode) leftShelfPillVisibilityProvider().coerceIn(0f, 1f) else 1f
+                                val standaloneLeftAlpha = if (leftShelfPillHidden && standaloneLeftVis <= 0.01f) 0f else standaloneLeftVis
+                                Box(
+                                    modifier = Modifier
+                                        .height(topPillHeight)
+                                        .onPlaced { coords ->
+                                            if (!isSelectionMode) {
+                                                onShelfPillPlaced(coords)
+                                            }
+                                        }
+                                        .graphicsLayer { alpha = standaloneLeftAlpha }
+                                        .vitroInteractiveCard(
+                                            shape = CircleShape,
+                                            variant = Ios27GlassVariant.Chrome,
+                                            palette = palette,
+                                            backdrop = headerBackdrop,
+                                            disableVitroBackdrop = headerBackdrop == null || shelfEffectiveSuspendBlurState.value || (leftShelfPillHidden && standaloneLeftVis <= 0.01f),
+                                            verticalOnly = false,
+                                            maxPullDp = 24.dp,
+                                            useLayoutOffset = true,
+                                            pressScaleTarget = 1.06f,
+                                            showFingerHighlight = true,
+                                            onClick = if (!isSelectionMode && !leftShelfPillHidden) onShelfPillClick else null,
+                                        ),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .padding(start = titleHorizPad, end = if (!isSelectionMode) 11.dp else titleHorizPad),
+                                    ) {
+                                        if (!isSelectionMode) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(accentOnGlass),
+                                            )
+                                        }
+                                        Text(
+                                            text = if (isSelectionMode) "已选 ${selectedBookIds.size} 本" else "书架",
+                                            color = palette.text,
+                                            fontSize = titleFontSp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = (-0.4).sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (!isSelectionMode) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.dp)
+                                                    .height(11.dp)
+                                                    .background(palette.text.copy(alpha = if (palette.isLight) 0.16f else 0.22f)),
+                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                Text(
+                                                    text = selectedShelfLabel,
+                                                    color = palette.text.copy(alpha = if (palette.isLight) 0.70f else 0.78f),
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                    contentDescription = "切换书架",
+                                                    tint = palette.text.copy(alpha = if (palette.isLight) 0.56f else 0.66f),
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            ShelfUnifiedActionPillBar(
+                                items = actionPillItems,
+                                palette = palette,
+                                height = topPillHeight,
+                                vitroBackdrop = headerBackdrop,
+                                suspended = shelfEffectiveSuspendBlurState.value,
+                                wholePillVisibility = wholeActionPillVisibilityProvider,
+                                wholePillHidden = actionPillHidden,
+                                onWholePillPlaced = onWholeActionPillPlaced,
+                            )
+                        }
+                        renderSecondaryChrome(
+                            headerBackdrop,
+                            if (useKyantShelfChrome) effectiveShelfKyantBackdrop else null,
+                        )
+                    }
                 }
-
-                ShelfSearchFilterSlot(
-                    targetSearchVisible = targetSearchVisible,
-                    searchExpandAnim = searchExpandAnim,
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    focusRequester = focusRequester,
-                    palette = palette,
-                    accentOnGlass = accentOnGlass,
-                    headerBackdrop = headerBackdrop,
-                    suspendBlurState = shelfEffectiveSuspendBlurState,
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                ShelfFilterCapsuleTrack(
-                    tabs = tabs,
-                    selectedTab = selectedTab,
-                    customShelves = customShelves,
-                    books = books,
-                    palette = palette,
-                    accentOnGlass = accentOnGlass,
-                    tabPillBackdrop = tabPillBackdrop,
-                    suspendBlurState = shelfEffectiveSuspendBlurState,
-                    onSelectTab = { tab ->
-                        selectedTab = tab
-                        forceSelectionMode = false
-                        selectedBookIds = emptySet()
-                    },
-                    onRequestDeleteShelf = { tab ->
-                        shelfPendingDelete = tab
-                    },
-                )
+            }
             }
 
             ShelfHeaderMenus(
@@ -1493,83 +2070,125 @@ fun ShelfScreen(
                 onSortPresentingChanged = { sortPopoverPresenting = it },
                 onSortOrbVisibilityChanged = { sortOrbVisibility = it },
                 viewMode = viewMode,
-                onSelectViewMode = { viewModeName = it.name },
-                selectedTab = selectedTab,
+                onSelectViewMode = {
+                    viewModeName = it.name
+                    onPersistViewMode(it.name)
+                },
+                browseMode = browseMode,
+                onSelectBrowseMode = {
+                    browseModeName = it.name
+                    onPersistBrowseMode(it.name)
+                },
+                selectedShelf = selectedShelf,
+                onSelectShelf = { shelf ->
+                    selectedShelf = shelf
+                    selectedTab = DEFAULT_SHELF_NAME
+                    batchDeleteArmed = false
+                    forceSelectionMode = false
+                    selectedBookIds = emptySet()
+                },
+                onAddShelf = onAddShelf,
+                showCreateShelfDialog = showCreateShelfDialog,
+                onShowCreateShelfDialogChange = { show ->
+                    if (show) {
+                        shelfAnchorRect = shelfAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot() ?: shelfAnchorRect
+                    }
+                    showCreateShelfDialog = show
+                },
+                showShelfMenu = showShelfMenu,
+                onDismissShelfMenu = { showShelfMenu = false },
+                shelfAnchorRect = shelfAnchorRect,
+                onShelfPresentingChanged = { shelfPopoverPresenting = it },
+                onShelfOrbVisibilityChanged = { shelfOrbVisibility = it },
                 customShelves = customShelves,
-                onRequestDeleteShelf = { shelfPendingDelete = it },
+                onRequestDeleteShelf = { targetShelf ->
+                    onDeleteShelf(targetShelf)
+                    if (selectedShelf == targetShelf) {
+                        selectedShelf = DEFAULT_SHELF_NAME
+                    }
+                    if (selectedTab == targetShelf) {
+                        selectedTab = DEFAULT_SHELF_NAME
+                    }
+                },
                 showMoreMenu = showMoreMenu,
                 onDismissMoreMenu = { showMoreMenu = false },
                 moreAnchorRect = moreAnchorRect,
                 onMorePresentingChanged = { morePopoverPresenting = it },
                 onMoreOrbVisibilityChanged = { moreOrbVisibility = it },
+                accentOnGlass = accentOnGlass,
                 palette = palette,
-                activeScreenBackdrop = activeScreenBackdrop,
+                activeScreenBackdrop = if (powerSave) null else (rootVitroBackdrop ?: activeScreenBackdrop),
             )
         }
 
-        ShelfSeriesModalOverlay(
-            activeSeriesBlockState = activeSeriesBlockState,
-            retainedSeriesBlockState = retainedSeriesBlockState,
-            activeSeriesBlockKeyState = activeSeriesBlockKeyState,
-            seriesOriginRect = seriesOriginRect,
-            onClearSeriesOriginRect = { seriesOriginRect = null },
-            activeSeriesBoundsT = activeSeriesBoundsT,
-            activeSeriesSlotAlpha = activeSeriesSlotAlpha,
-            seriesLiveState = seriesLiveState,
-            seriesActionTargetBookState = seriesActionTargetBookState,
-            shelfBlockOriginCoords = shelfBlockOriginCoords,
-            seriesTileCoverCoords = seriesTileCoverCoords,
-            seriesModalViewportCoords = seriesModalViewportCoords,
-            preparedThumbCache = preparedThumbCache,
-            sortedBlocks = sortedBlocks,
-            resolvedAccelerateSeriesCloseState = resolvedAccelerateSeriesCloseState,
-            resolvedIsReaderOverlayActiveState = resolvedIsReaderOverlayActiveState,
-            activeScreenBackdrop = activeScreenBackdrop,
-            palette = palette,
-            accentOnGlass = accentOnGlass,
-            topInset = topInset,
-            bottomInset = bottomInset,
-            powerSave = powerSave,
-            onReorderSeriesBooks = onReorderSeriesBooks,
-            onRemoveFromSeries = onRemoveFromSeries,
-            onGroupSeries = onGroupSeries,
-            onLaunchBook = ::launchBook,
-            onEditBook = { editingBook = it },
-        )
+        if (com.squartor.reader.LocalSharedTopChromeHost.current == null) {
+            ShelfSeriesModalOverlay(
+                activeSeriesBlockState = activeSeriesBlockState,
+                retainedSeriesBlockState = retainedSeriesBlockState,
+                activeSeriesBlockKeyState = activeSeriesBlockKeyState,
+                seriesOriginRect = null,
+                seriesOriginRectState = seriesOriginRectState,
+                isFromCompactList = viewMode == ShelfViewMode.ListView,
+                onClearSeriesOriginRect = { seriesOriginRectState.value = null },
+                activeSeriesBoundsT = activeSeriesBoundsT,
+                activeSeriesSlotAlpha = activeSeriesSlotAlpha,
+                seriesLiveState = seriesLiveState,
+                seriesActionTargetBookState = seriesActionTargetBookState,
+                shelfBlockOriginCoords = shelfBlockOriginCoords,
+                seriesTileCoverCoords = seriesTileCoverCoords,
+                seriesModalViewportCoords = seriesModalViewportCoords,
+                preparedThumbCache = preparedThumbCache,
+                sortedBlocks = sortedBlocks,
+                resolvedAccelerateSeriesCloseState = resolvedAccelerateSeriesCloseState,
+                resolvedIsReaderOverlayActiveState = resolvedIsReaderOverlayActiveState,
+                activeScreenBackdrop = if (powerSave) null else (rootVitroBackdrop ?: activeScreenBackdrop),
+                palette = palette,
+                accentOnGlass = accentOnGlass,
+                topInset = topInset,
+                bottomInset = bottomInset,
+                powerSave = powerSave,
+                onReorderSeriesBooks = onReorderSeriesBooks,
+                onRemoveFromSeries = onRemoveFromSeries,
+                onGroupSeries = onGroupSeries,
+                onLaunchBook = { b, r, k -> launchBook(b, r, k) },
+                onEditBook = { editingBook = it },
+            )
+        }
 
-        ShelfManagementDialogsAndSheets(
-            editingBook = editingBook,
-            onEditingBookChange = { editingBook = it },
-            createShelfRendered = createShelfRendered,
-            showCreateShelfDialog = showCreateShelfDialog,
-            onShowCreateShelfDialogChange = { showCreateShelfDialog = it },
-            createShelfVisibleState = createShelfVisibleState,
-            shelfPendingDelete = shelfPendingDelete,
-            onShelfPendingDeleteChange = { shelfPendingDelete = it },
-            showMoveShelfSheet = showMoveShelfSheet,
-            onShowMoveShelfSheetChange = { showMoveShelfSheet = it },
-            showGroupSeriesDialog = showGroupSeriesDialog,
-            onShowGroupSeriesDialogChange = { showGroupSeriesDialog = it },
-            showDeleteConfirmDialog = showDeleteConfirmDialog,
-            onShowDeleteConfirmDialogChange = { showDeleteConfirmDialog = it },
-            selectedTab = selectedTab,
-            onSelectedTabChange = { selectedTab = it },
-            selectedBookIds = selectedBookIds,
-            onClearSelection = {
-                forceSelectionMode = false
-                selectedBookIds = emptySet()
-            },
-            books = books,
-            customShelves = customShelves,
-            palette = palette,
-            accentOnGlass = accentOnGlass,
-            activeScreenBackdrop = activeScreenBackdrop,
-            onUpdateBookMeta = onUpdateBookMeta,
-            onAddShelf = onAddShelf,
-            onDeleteShelf = onDeleteShelf,
-            onMoveBooksToShelf = onMoveBooksToShelf,
-            onGroupSeries = onGroupSeries,
-            onDeleteBooks = onDeleteBooks,
-        )
+        if (com.squartor.reader.LocalSharedTopChromeHost.current == null) {
+            ShelfManagementDialogsAndSheets(
+                editingBook = editingBook,
+                onEditingBookChange = { editingBook = it },
+                createShelfRendered = createShelfRendered,
+                showCreateShelfDialog = showCreateShelfDialog,
+                onShowCreateShelfDialogChange = { showCreateShelfDialog = it },
+                createShelfVisibleState = createShelfVisibleState,
+                shelfPendingDelete = shelfPendingDelete,
+                onShelfPendingDeleteChange = { shelfPendingDelete = it },
+                showMoveShelfSheet = showMoveShelfSheet,
+                onShowMoveShelfSheetChange = { showMoveShelfSheet = it },
+                showGroupSeriesDialog = showGroupSeriesDialog,
+                onShowGroupSeriesDialogChange = { showGroupSeriesDialog = it },
+                selectedTab = selectedShelf,
+                onSelectedTabChange = { selectedShelf = it },
+                selectedBookIds = selectedBookIds,
+                onClearSelection = {
+                    batchDeleteArmed = false
+                    forceSelectionMode = false
+                    selectedBookIds = emptySet()
+                },
+                books = books,
+                customShelves = customShelves,
+                palette = palette,
+                accentOnGlass = accentOnGlass,
+                activeScreenBackdrop = null,
+                onUpdateBookMeta = onUpdateBookMeta,
+                onAddShelf = onAddShelf,
+                onDeleteShelf = onDeleteShelf,
+                onMoveBooksToShelf = onMoveBooksToShelf,
+                onGroupSeries = onGroupSeries,
+                onDeleteBooks = onDeleteBooks,
+            )
+        }
     }
 }

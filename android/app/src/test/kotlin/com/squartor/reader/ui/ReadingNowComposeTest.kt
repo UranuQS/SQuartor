@@ -79,7 +79,7 @@ import com.squartor.reader.model.StorageStats
 import com.squartor.reader.model.buildPaletteFromSeed
 import com.squartor.reader.model.darkAppPalettes
 import com.squartor.reader.ui.glass.DockContextualAction
-import com.squartor.reader.ui.glass.FlClashNavigationDock
+import com.squartor.reader.ui.glass.LiquidNavigationDock
 import com.squartor.reader.ui.glass.GeminiCornerGlowBrushCache
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalAmbientGlowColors
@@ -439,21 +439,15 @@ class ReadingNowComposeTest {
         }
         composeRule.waitForIdle()
 
-        // Gallery books are books 1..4 (book 0 is Hero); Page 1 shows books 1..3 (3 per vertical page), title only, no "1 / 2" clutter
+        // Gallery shows fixed top 3 recent books (book 0 is Hero; books 1..3 shown in recent row), no bottom chevron or page flip
         composeRule.onNodeWithText("测试书名_1").assertIsDisplayed()
         composeRule.onNodeWithText("测试书名_2").assertIsDisplayed()
         composeRule.onNodeWithText("测试书名_3").assertIsDisplayed()
+        composeRule.onAllNodesWithText("测试书名_4").assertCountEquals(0)
         composeRule.onAllNodesWithText("1 / 2").assertCountEquals(0)
-        // Recent cards no longer render percentage badges ("42%")
         composeRule.onAllNodesWithText("42%").assertCountEquals(0)
-
-        // Tap upward theme-colored cue to flip cleanly to Page 2 showing book 4
-        composeRule.onNodeWithContentDescription("上翻查看更多最近阅读").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("测试书名_4").assertIsDisplayed()
-        composeRule.onAllNodesWithText("2 / 2").assertCountEquals(0)
-        composeRule.onNodeWithContentDescription("返回首页最近阅读").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("上翻查看更多最近阅读").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("返回首页最近阅读").assertCountEquals(0)
     }
 
     @Test
@@ -535,72 +529,25 @@ class ReadingNowComposeTest {
         }
         composeRule.waitForIdle()
 
-        // Resting state: liquid glass header capsule is displayed; Page 1 shows books 1..3; Page 2 is hidden offscreen
+        // Resting state: liquid glass header capsule is displayed; static top-3 row stays fixed (no vertical drag paging)
         composeRule.onNodeWithText("最近阅读").assertIsDisplayed()
         composeRule.onNodeWithText("跟手测试书_1").assertIsDisplayed()
+        composeRule.onNodeWithText("跟手测试书_2").assertIsDisplayed()
+        composeRule.onNodeWithText("跟手测试书_3").assertIsDisplayed()
         composeRule.onAllNodesWithText("跟手测试书_4").assertCountEquals(0)
-
         val initialBook1Top = composeRule.onNodeWithText("跟手测试书_1").getUnclippedBoundsInRoot().top
-        composeRule.mainClock.autoAdvance = false
-
-        // Drag upward WITHOUT releasing: Page 1 follows finger UP and Page 2 ("跟手测试书_4") glides UP into preview
         composeRule.onNodeWithText("跟手测试书_2").performTouchInput {
             down(center)
-            moveBy(Offset(0f, -15f))
-            moveBy(Offset(0f, -65f))
-        }
-        composeRule.mainClock.advanceTimeByFrame()
-
-        val dragMidBook1Top = composeRule.onNodeWithText("跟手测试书_1").getUnclippedBoundsInRoot().top
-        assertTrue(
-            "Expected active card to move up during drag: $dragMidBook1Top < $initialBook1Top",
-            dragMidBook1Top < initialBook1Top,
-        )
-        composeRule.onAllNodesWithText("跟手测试书_4").assertCountEquals(1)
-        val previewStep1Top = composeRule.onNodeWithText("跟手测试书_4").getUnclippedBoundsInRoot().top
-
-        // Drag further up still holding finger: both groups follow further upward
-        composeRule.onNodeWithText("跟手测试书_2").performTouchInput {
             moveBy(Offset(0f, -80f))
-        }
-        composeRule.mainClock.advanceTimeByFrame()
-        val previewStep2Top = composeRule.onNodeWithText("跟手测试书_4").getUnclippedBoundsInRoot().top
-        assertTrue(
-            "Expected preview group to track higher as finger continues dragging up: $previewStep2Top < $previewStep1Top",
-            previewStep2Top < previewStep1Top,
-        )
-        assertTrue("Expected preview book to enter screen viewport ($previewStep2Top < 900.dp)", previewStep2Top < 900.dp)
-
-        // Release -> completes smooth flip to Page 2 cleanly
-        composeRule.onNodeWithText("跟手测试书_2").performTouchInput {
             up()
         }
-        composeRule.mainClock.autoAdvance = true
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("跟手测试书_4").assertIsDisplayed()
-        composeRule.onAllNodesWithText("跟手测试书_1").assertCountEquals(0)
-
-        // Now from Page 2, drag downward WITHOUT releasing -> Page 1 descends back as live preview!
-        composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithText("跟手测试书_4").performTouchInput {
-            down(center)
-            moveBy(Offset(0f, 15f))
-            moveBy(Offset(0f, 95f))
-        }
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onAllNodesWithText("跟手测试书_1").assertCountEquals(1)
-        val backPreviewTop = composeRule.onNodeWithText("跟手测试书_1").getUnclippedBoundsInRoot().top
-        assertTrue(
-            "Expected Page 1 preview to stay above Page 2 during downward drag ($backPreviewTop < 900.dp)",
-            backPreviewTop < composeRule.onNodeWithText("跟手测试书_4").getUnclippedBoundsInRoot().top,
+        assertEquals(
+            initialBook1Top.value,
+            composeRule.onNodeWithText("跟手测试书_1").getUnclippedBoundsInRoot().top.value,
+            0.5f,
         )
-
-        composeRule.onNodeWithText("跟手测试书_4").performTouchInput {
-            up()
-        }
-        composeRule.mainClock.autoAdvance = true
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("跟手测试书_1").assertIsDisplayed()
+        composeRule.onAllNodesWithText("跟手测试书_4").assertCountEquals(0)
     }
 
     @Test
@@ -614,12 +561,9 @@ class ReadingNowComposeTest {
                 progress = if (idx == 0) 0.2 else 0.55,
             )
         }
-        var dragSpanPx = 0f
         composeRule.setContent {
             val backdrop = rememberGlassBackdrop()
             val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
-            val density = LocalDensity.current
-            dragSpanPx = with(density) { 56.dp.toPx() }
             CompositionLocalProvider(
                 LocalReadingStyle provides ReadingStyle(),
                 LocalVitroBackdrop provides backdrop,
@@ -641,53 +585,12 @@ class ReadingNowComposeTest {
             }
         }
         composeRule.waitForIdle()
-
         val pillTopBeforeDrag = composeRule.onNodeWithText("最近阅读").getUnclippedBoundsInRoot().top
-        composeRule.mainClock.autoAdvance = false
-
-        // Moderate 56dp upward drag while holding finger -> Page 2 must already emerge clearly ABOVE Dock
-        composeRule.onNodeWithText("跟手预览书_2").performTouchInput {
-            down(center)
-            moveBy(Offset(0f, -10f))
-            moveBy(Offset(0f, -dragSpanPx))
-        }
-        composeRule.mainClock.advanceTimeByFrame()
-
-        val pillTopDuringDrag = composeRule.onNodeWithText("最近阅读").getUnclippedBoundsInRoot().top
-        assertEquals(
-            "Floating 最近阅读 liquid glass capsule must stay anchored while cards slide beneath it",
-            pillTopBeforeDrag.value,
-            pillTopDuringDrag.value,
-            0.5f,
-        )
-        composeRule.onAllNodesWithText("跟手预览书_4").assertCountEquals(1)
-        val previewMidTop = composeRule.onNodeWithText("跟手预览书_4").getUnclippedBoundsInRoot().top
-        assertTrue(
-            "Expected Page 2 preview to appear visibly above the Dock even on moderate 56dp drag ($previewMidTop < 780.dp)",
-            previewMidTop < 780.dp,
-        )
-
-        // Release and verify smooth flip to Page 2
-        composeRule.onNodeWithText("跟手预览书_2").performTouchInput { up() }
-        composeRule.mainClock.autoAdvance = true
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("跟手预览书_4").assertIsDisplayed()
-
-        // Moderate 64dp downward drag from Page 2 -> Page 1 immediately peeks down below upper lip
-        composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithText("跟手预览书_4").performTouchInput {
-            down(center)
-            moveBy(Offset(0f, 10f))
-            moveBy(Offset(0f, dragSpanPx * 1.15f))
-        }
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onAllNodesWithText("跟手预览书_1").assertCountEquals(1)
-        val backTop = composeRule.onNodeWithText("跟手预览书_1").getUnclippedBoundsInRoot().top
-        val page2Top = composeRule.onNodeWithText("跟手预览书_4").getUnclippedBoundsInRoot().top
-        assertTrue("Expected Page 1 preview above Page 2 during downward drag ($backTop < $page2Top)", backTop < page2Top)
-        composeRule.onNodeWithText("跟手预览书_4").performTouchInput { up() }
-        composeRule.mainClock.autoAdvance = true
-        composeRule.waitForIdle()
+        composeRule.onNodeWithText("跟手预览书_1").assertIsDisplayed()
+        composeRule.onNodeWithText("跟手预览书_2").assertIsDisplayed()
+        composeRule.onNodeWithText("跟手预览书_3").assertIsDisplayed()
+        composeRule.onAllNodesWithText("跟手预览书_4").assertCountEquals(0)
+        assertTrue(pillTopBeforeDrag.value > 250f)
     }
 
     @Test
@@ -725,16 +628,11 @@ class ReadingNowComposeTest {
             }
         }
         composeRule.waitForIdle()
-
         composeRule.onNodeWithText("翻页提示书_1").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("上翻查看更多最近阅读").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("翻页提示书_4").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("返回首页最近阅读").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("翻页提示书_1").assertIsDisplayed()
+        composeRule.onNodeWithText("翻页提示书_2").assertIsDisplayed()
+        composeRule.onNodeWithText("翻页提示书_3").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("上翻查看更多最近阅读").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("返回首页最近阅读").assertCountEquals(0)
     }
 
     @Test
@@ -851,7 +749,7 @@ class ReadingNowComposeTest {
                         onOpenStats = {},
                         onToggleBrightness = {},
                     )
-                    FlClashNavigationDock(
+                    LiquidNavigationDock(
                         selectedIndex = 0,
                         palette = palette,
                         hidden = false,
@@ -925,36 +823,11 @@ class ReadingNowComposeTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("打断测试书_1").assertIsDisplayed()
-
-        // 1. Mid-flip chevron interruption: start Page 0 -> Page 1, reverse mid-flight back to Page 0
-        composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithContentDescription("上翻查看更多最近阅读").performClick()
-        composeRule.mainClock.advanceTimeBy(120L)
-        composeRule.onNodeWithContentDescription("返回首页最近阅读").performClick()
-        composeRule.mainClock.autoAdvance = true
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription("上翻查看更多最近阅读").assertIsDisplayed()
-        composeRule.onNodeWithText("打断测试书_1").assertIsDisplayed()
-
-        // 2. Mid-flip vertical drag interruption directly inside lower "最近阅读" area:
-        //    start Page 0 -> Page 1, grab moving stage mid-flight below pill and drag downward -> returns to Page 0
-        composeRule.mainClock.autoAdvance = false
-        val pillBounds = composeRule.onNodeWithText("最近阅读").getUnclippedBoundsInRoot()
-        composeRule.onNodeWithContentDescription("上翻查看更多最近阅读").performClick()
-        composeRule.mainClock.advanceTimeBy(80L)
-        composeRule.onRoot().performTouchInput {
-            val startPt = Offset(centerX, (pillBounds.bottom + 80.dp).toPx())
-            down(startPt)
-            moveBy(Offset(0f, 140f))
-            moveBy(Offset(0f, 160f))
-            up()
-        }
-        composeRule.mainClock.autoAdvance = true
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription("上翻查看更多最近阅读").assertIsDisplayed()
-        composeRule.onNodeWithText("打断测试书_1").assertIsDisplayed()
+        composeRule.onNodeWithText("打断测试书_2").assertIsDisplayed()
+        composeRule.onNodeWithText("打断测试书_3").assertIsDisplayed()
+        composeRule.onAllNodesWithText("打断测试书_4").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("上翻查看更多最近阅读").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("返回首页最近阅读").assertCountEquals(0)
     }
 
     @Test

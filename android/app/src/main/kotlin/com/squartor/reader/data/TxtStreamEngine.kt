@@ -1,13 +1,18 @@
 package com.squartor.reader.data
 
+import android.content.ContentResolver
+import android.net.Uri
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
+import com.squartor.reader.model.BookStorageMode
 import com.squartor.reader.model.ReaderChapter
 import com.squartor.reader.model.cleanBookTitle
 import org.jsoup.Jsoup
 import java.io.File
+import java.io.FileInputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import kotlin.math.min
@@ -67,19 +72,39 @@ object TxtStreamEngine {
         sourceFile: File,
         bookDir: File,
         id: String,
+        storageMode: BookStorageMode = BookStorageMode.MANAGED_COPY,
+        sourceUri: String? = null,
+        displayNameOverride: String? = null,
     ): BookEntry {
         bookDir.mkdirs()
         val persistentFile = File(bookDir, "book.txt")
-        val targetTxt = try {
+        val canLinkDirectly = storageMode == BookStorageMode.LINKED_URI &&
+            sourceFile.exists() &&
+            sourceFile.isFile &&
+            sourceFile.canRead()
+        val targetTxt = if (canLinkDirectly) {
+            sourceFile
+        } else {
             if (sourceFile.canonicalPath != persistentFile.canonicalPath) {
                 sourceFile.copyTo(persistentFile, overwrite = true)
             }
-            if (persistentFile.exists() && persistentFile.length() > 0L) persistentFile else sourceFile
-        } catch (_: Throwable) {
-            sourceFile
+            if (!persistentFile.exists() || persistentFile.length() <= 0L) {
+                throw IllegalStateException("Failed to copy TXT into managed book directory")
+            }
+            persistentFile
+        }
+        val resolvedStorageMode = if (
+            runCatching { targetTxt.canonicalPath == persistentFile.canonicalPath }.getOrDefault(false)
+        ) {
+            BookStorageMode.MANAGED_COPY
+        } else {
+            BookStorageMode.LINKED_URI
         }
 
-        val bookTitle = cleanBookTitle(sourceFile.nameWithoutExtension)
+        val fallbackName = displayNameOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?.substringBeforeLast('.')
+            ?: sourceFile.nameWithoutExtension
+        val bookTitle = cleanBookTitle(fallbackName)
         val (chapters, totalWords) = parseChaptersWithWordCount(targetTxt, bookTitle)
 
         return BookEntry(
@@ -92,6 +117,70 @@ object TxtStreamEngine {
             importedAtMillis = System.currentTimeMillis(),
             chapters = chapters,
             wordCount = totalWords.takeIf { it > 0 },
+            storageMode = resolvedStorageMode,
+            sourceUri = sourceUri,
+            fileSizeBytes = targetTxt.length().coerceAtLeast(0L),
+        )
+    }
+
+    /**
+     * Zero-copy SAF `content://` TXT import.
+     * When [storageMode] is [BookStorageMode.LINKED_URI], indexes chapter byte offsets directly
+     * from [uri] without creating `bookDir/book.txt` (0 bytes of book payload stored internally).
+     */
+    fun importTxtFromUri(
+        uri: Uri,
+        displayName: String,
+        bookDir: File,
+        id: String,
+        storageMode: BookStorageMode = BookStorageMode.LINKED_URI,
+        contentResolver: ContentResolver? = AppContentResolverHolder.getContentResolver(),
+    ): BookEntry {
+        val resolver = contentResolver
+            ?: throw IllegalStateException("ContentResolver not initialized for SAF TXT import")
+        bookDir.mkdirs()
+        val uriString = uri.toString()
+        val fallbackName = displayName.substringBeforeLast('.').ifBlank { displayName.ifBlank { "未命名书籍" } }
+        val bookTitle = cleanBookTitle(fallbackName)
+
+        if (storageMode == BookStorageMode.MANAGED_COPY) {
+            val persistentFile = File(bookDir, "book.txt")
+            resolver.openInputStream(uri)?.use { input ->
+                persistentFile.outputStream().use { out -> input.copyTo(out) }
+            } ?: throw IllegalStateException("Failed to open InputStream for SAF TXT URI: $uriString")
+            if (!persistentFile.exists() || persistentFile.length() <= 0L) {
+                throw IllegalStateException("Copied TXT from SAF URI is empty: $uriString")
+            }
+            return importTxt(
+                sourceFile = persistentFile,
+                bookDir = bookDir,
+                id = id,
+                storageMode = BookStorageMode.MANAGED_COPY,
+                sourceUri = uriString,
+                displayNameOverride = displayName,
+            )
+        }
+
+        val rawBytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Failed to open InputStream for SAF TXT URI: $uriString")
+        val (chapters, totalWords) = parseChaptersWithWordCountFromBytes(
+            rawBytes = rawBytes,
+            sourcePathKey = uriString,
+            fallbackTitle = bookTitle,
+        )
+        return BookEntry(
+            id = id,
+            title = bookTitle,
+            author = "本地 TXT",
+            format = BookFormat.txt,
+            bookDir = bookDir.absolutePath,
+            sourcePath = uriString,
+            importedAtMillis = System.currentTimeMillis(),
+            chapters = chapters,
+            wordCount = totalWords.takeIf { it > 0 },
+            storageMode = BookStorageMode.LINKED_URI,
+            sourceUri = uriString,
+            fileSizeBytes = rawBytes.size.toLong(),
         )
     }
 
@@ -99,7 +188,9 @@ object TxtStreamEngine {
         sourceFile: File,
         bookDir: File,
         id: String,
-    ): BookEntry = importTxt(sourceFile, bookDir, id)
+        storageMode: BookStorageMode = BookStorageMode.MANAGED_COPY,
+        sourceUri: String? = null,
+    ): BookEntry = importTxt(sourceFile, bookDir, id, storageMode, sourceUri)
 
     fun parseChapters(
         sourceFile: File,
@@ -114,11 +205,23 @@ object TxtStreamEngine {
             return emptyList<ReaderChapter>() to 0
         }
         val rawBytes = sourceFile.readBytes()
+        return parseChaptersWithWordCountFromBytes(
+            rawBytes = rawBytes,
+            sourcePathKey = sourceFile.absolutePath,
+            fallbackTitle = fallbackTitle,
+        )
+    }
+
+    private fun parseChaptersWithWordCountFromBytes(
+        rawBytes: ByteArray,
+        sourcePathKey: String,
+        fallbackTitle: String,
+    ): Pair<List<ReaderChapter>, Int> {
         if (rawBytes.isEmpty()) {
             val emptyChapter = ReaderChapter(
                 title = fallbackTitle.ifBlank { "正文" },
                 href = "txt-0",
-                filePath = "sq-txt://${sourceFile.absolutePath}#0",
+                filePath = "sq-txt://$sourcePathKey#0",
                 anchor = "0:0",
                 wordCount = 0,
             )
@@ -126,7 +229,7 @@ object TxtStreamEngine {
         }
 
         val charset = detectCharset(rawBytes)
-        cacheCharset(sourceFile.absolutePath, charset)
+        cacheCharset(sourcePathKey, charset)
         val bomSkip = bomByteLength(rawBytes)
 
         data class RawSpan(
@@ -259,19 +362,18 @@ object TxtStreamEngine {
             )
         }
 
-        val absPath = sourceFile.absolutePath
         var totalWords = 0
         val chapters = spans.mapIndexed { index, span ->
             totalWords += span.wordCount
             ReaderChapter(
                 title = span.title,
                 href = "txt-$index",
-                filePath = "sq-txt://$absPath#$index",
+                filePath = "sq-txt://$sourcePathKey#$index",
                 anchor = "${span.startByte}:${span.endByte}",
                 wordCount = span.wordCount.takeIf { it > 0 },
             )
         }
-        cacheFallbackChapters(absPath, chapters)
+        cacheFallbackChapters(sourcePathKey, chapters)
         return chapters to totalWords
     }
 
@@ -320,9 +422,19 @@ object TxtStreamEngine {
         fallbackChapterIndex: Int? = null,
         fallbackTxtPath: String = "",
     ): String {
-        val file = resolveTxtFile(txtPath)
-            ?: fallbackTxtPath.takeIf { it.isNotBlank() }?.let(::resolveTxtFile)
+        val resolvedSource = resolveTxtSource(txtPath)
+            ?: fallbackTxtPath.takeIf { it.isNotBlank() }?.let(::resolveTxtSource)
             ?: return ""
+        if (AppContentResolverHolder.isContentUri(resolvedSource)) {
+            return readChapterTextFromContentUri(
+                uriString = resolvedSource,
+                anchor = anchor,
+                chapterTitle = chapterTitle,
+                fallbackChapterIndex = fallbackChapterIndex,
+            )
+        }
+        val file = File(resolvedSource)
+        if (!file.exists() || !file.isFile) return ""
         val charset = getOrDetectCharset(file)
 
         val byteRange = parseByteRangeAnchor(anchor, file.length())
@@ -354,6 +466,56 @@ object TxtStreamEngine {
             }
             val fullText = String(file.readBytes(), charset)
             formatChapterText(fullText, chapterTitle)
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun readChapterTextFromContentUri(
+        uriString: String,
+        anchor: String?,
+        chapterTitle: String?,
+        fallbackChapterIndex: Int?,
+    ): String {
+        val resolver = AppContentResolverHolder.getContentResolver() ?: return ""
+        val uri = Uri.parse(uriString)
+        val totalLen = queryContentUriSize(resolver, uri)
+        val charset = getOrDetectCharsetForUri(resolver, uri, uriString)
+
+        if (totalLen > 0L) {
+            val byteRange = parseByteRangeAnchor(anchor, totalLen)
+            if (byteRange != null) {
+                val rawSlice = readByteSliceFromUri(resolver, uri, byteRange.first, byteRange.second)
+                if (rawSlice.isNotEmpty()) {
+                    return formatChapterText(String(rawSlice, charset), chapterTitle)
+                }
+            }
+        }
+
+        return try {
+            val fullBytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return ""
+            val chapters = synchronized(this) { fallbackChaptersCache[uriString] }
+                ?: parseChaptersWithWordCountFromBytes(fullBytes, uriString, chapterTitle ?: "正文").first
+            val matchedChapter = when {
+                fallbackChapterIndex != null && fallbackChapterIndex in chapters.indices ->
+                    chapters[fallbackChapterIndex]
+                !chapterTitle.isNullOrBlank() ->
+                    chapters.firstOrNull { it.title == chapterTitle.trim() }
+                        ?: chapters.firstOrNull {
+                            normalizeHeadingTitle(it.title) == normalizeHeadingTitle(chapterTitle)
+                        }
+                else -> chapters.firstOrNull()
+            }
+            val matchedRange = matchedChapter?.let { parseByteRangeAnchor(it.anchor, fullBytes.size.toLong()) }
+            if (matchedRange != null) {
+                val start = matchedRange.first.toInt().coerceIn(0, fullBytes.size)
+                val end = matchedRange.second.toInt().coerceIn(start, fullBytes.size)
+                return formatChapterText(
+                    String(fullBytes, start, end - start, charset),
+                    chapterTitle ?: matchedChapter.title,
+                )
+            }
+            formatChapterText(String(fullBytes, charset), chapterTitle)
         } catch (_: Throwable) {
             ""
         }
@@ -658,19 +820,31 @@ object TxtStreamEngine {
         return fallbackTxtPath.ifEmpty { raw } to indexFromHref
     }
 
+    internal fun resolveTxtSource(txtPath: String): String? {
+        val cleanPath = txtPath
+            .removePrefix("sq-txt://")
+            .substringBefore('#')
+            .trim()
+        if (AppContentResolverHolder.isContentUri(cleanPath)) {
+            return if (AppContentResolverHolder.getContentResolver() != null) cleanPath else null
+        }
+        return resolveTxtFile(cleanPath)?.absolutePath
+    }
+
     private fun resolveTxtFile(txtPath: String): File? {
         val cleanPath = txtPath
             .removePrefix("sq-txt://")
             .substringBefore('#')
             .trim()
+        if (AppContentResolverHolder.isContentUri(cleanPath)) return null
         if (cleanPath.isNotEmpty()) {
             val direct = File(cleanPath)
-            if (direct.exists() && direct.isFile) return direct
+            if (direct.exists() && direct.isFile && direct.canRead()) return direct
             val siblingLocal = direct.parentFile?.let { File(it, "book.txt") }
-            if (siblingLocal != null && siblingLocal.exists() && siblingLocal.isFile) return siblingLocal
+            if (siblingLocal != null && siblingLocal.exists() && siblingLocal.isFile && siblingLocal.canRead()) return siblingLocal
         }
         val fileName = File(cleanPath).name
-        if (fileName.isNotEmpty()) {
+        if (fileName.isNotEmpty() && !fileName.equals("book.txt", ignoreCase = true)) {
             val candidateDirs = listOf(
                 "/storage/emulated/0/Download",
                 "/sdcard/Download",
@@ -680,12 +854,94 @@ object TxtStreamEngine {
             )
             for (dir in candidateDirs) {
                 val candidate = File(dir, fileName)
-                if (candidate.exists() && candidate.isFile) {
+                if (candidate.exists() && candidate.isFile && candidate.canRead()) {
                     return candidate
                 }
             }
         }
         return null
+    }
+
+    private fun queryContentUriSize(resolver: ContentResolver, uri: Uri): Long {
+        return runCatching {
+            resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                val stat = pfd.statSize
+                if (stat >= 0L) return@use stat
+                FileInputStream(pfd.fileDescriptor).use { fis ->
+                    fis.channel.size()
+                }
+            } ?: -1L
+        }.getOrDefault(-1L)
+    }
+
+    private fun readChannelSlice(channel: FileChannel, start: Long, end: Long): ByteArray {
+        val length = (end - start).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        if (length <= 0) return ByteArray(0)
+        val out = ByteArray(length)
+        val buf = ByteBuffer.wrap(out)
+        var pos = start
+        while (buf.hasRemaining()) {
+            val read = channel.read(buf, pos)
+            if (read <= 0) break
+            pos += read
+        }
+        val totalRead = buf.position()
+        return if (totalRead == length) out else out.copyOf(totalRead)
+    }
+
+    private fun readByteSliceFromUri(resolver: ContentResolver, uri: Uri, start: Long, end: Long): ByteArray {
+        val length = (end - start).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        if (length <= 0) return ByteArray(0)
+        val channelResult = runCatching {
+            resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                FileInputStream(pfd.fileDescriptor).use { fis ->
+                    readChannelSlice(fis.channel, start, end)
+                }
+            }
+        }.getOrNull()
+        if (channelResult != null) return channelResult
+
+        return runCatching {
+            resolver.openInputStream(uri)?.use { input ->
+                var remainingSkip = start
+                val skipBuf = ByteArray(8192)
+                while (remainingSkip > 0L) {
+                    val skipped = input.skip(remainingSkip)
+                    if (skipped > 0L) {
+                        remainingSkip -= skipped
+                    } else {
+                        val toRead = min(remainingSkip, skipBuf.size.toLong()).toInt()
+                        val read = input.read(skipBuf, 0, toRead)
+                        if (read <= 0) return@use ByteArray(0)
+                        remainingSkip -= read
+                    }
+                }
+                val out = ByteArray(length)
+                var totalRead = 0
+                while (totalRead < length) {
+                    val read = input.read(out, totalRead, length - totalRead)
+                    if (read <= 0) break
+                    totalRead += read
+                }
+                if (totalRead == length) out else out.copyOf(totalRead)
+            } ?: ByteArray(0)
+        }.getOrDefault(ByteArray(0))
+    }
+
+    private fun getOrDetectCharsetForUri(
+        resolver: ContentResolver,
+        uri: Uri,
+        uriString: String,
+    ): Charset {
+        synchronized(this) {
+            charsetCache[uriString]?.let { return it }
+        }
+        val sample = readByteSliceFromUri(resolver, uri, 0L, SAMPLE_SIZE.toLong())
+        val detected = if (sample.isNotEmpty()) detectCharset(sample) else Charsets.UTF_8
+        synchronized(this) {
+            charsetCache[uriString] = detected
+        }
+        return detected
     }
 
     private fun bomByteLength(bytes: ByteArray, length: Int = bytes.size): Int {
@@ -776,5 +1032,163 @@ object TxtStreamEngine {
             fallbackChaptersCache[file.absolutePath]?.let { return it }
         }
         return parseChapters(file)
+    }
+
+    internal fun openResolvedTxtFile(txtPath: String): File? = resolveTxtFile(txtPath)
+
+    internal suspend fun streamBookChapterBlocks(
+        book: BookEntry,
+        onChapter: suspend (chapterIndex: Int, chapter: ReaderChapter, blocks: List<EpubBlock>) -> Unit,
+    ) {
+        val fallbackSrc = book.sourcePath.ifBlank { book.sourceUri.orEmpty() }
+        val resolvedSource = resolveTxtSource(fallbackSrc)
+            ?: book.chapters.firstOrNull()?.let { resolveTxtSource(parseTxtFilePath(it, fallbackSrc).first) }
+            ?: return
+
+        if (AppContentResolverHolder.isContentUri(resolvedSource)) {
+            val resolver = AppContentResolverHolder.getContentResolver() ?: return
+            val uri = Uri.parse(resolvedSource)
+            val charset = getOrDetectCharsetForUri(resolver, uri, resolvedSource)
+            val pfd = runCatching { resolver.openFileDescriptor(uri, "r") }.getOrNull()
+            if (pfd != null) {
+                pfd.use { descriptor ->
+                    FileInputStream(descriptor.fileDescriptor).use { fis ->
+                        val channel = fis.channel
+                        val fileLength = runCatching { channel.size() }.getOrDefault(descriptor.statSize)
+                        for ((index, chapter) in book.chapters.withIndex()) {
+                            val byteRange = if (fileLength > 0L) parseByteRangeAnchor(chapter.anchor, fileLength) else null
+                            val chapterText = if (byteRange != null) {
+                                val slice = readChannelSlice(channel, byteRange.first, byteRange.second)
+                                if (slice.isEmpty()) "" else formatChapterText(String(slice, charset), chapter.title)
+                            } else {
+                                val (parsedPath, parsedIdx) = parseTxtFilePath(chapter, resolvedSource)
+                                readChapterText(
+                                    txtPath = parsedPath,
+                                    anchor = chapter.anchor,
+                                    chapterTitle = chapter.title,
+                                    fallbackChapterIndex = parsedIdx ?: index,
+                                    fallbackTxtPath = resolvedSource,
+                                )
+                            }
+                            onChapter(index, chapter, buildChapterBlocks(chapter.title, chapterText))
+                        }
+                    }
+                }
+                return
+            }
+            for ((index, chapter) in book.chapters.withIndex()) {
+                val (parsedPath, parsedIdx) = parseTxtFilePath(chapter, resolvedSource)
+                val chapterText = readChapterText(
+                    txtPath = parsedPath,
+                    anchor = chapter.anchor,
+                    chapterTitle = chapter.title,
+                    fallbackChapterIndex = parsedIdx ?: index,
+                    fallbackTxtPath = resolvedSource,
+                )
+                onChapter(index, chapter, buildChapterBlocks(chapter.title, chapterText))
+            }
+            return
+        }
+
+        val file = File(resolvedSource)
+        if (!file.exists() || !file.isFile) return
+        val charset = getOrDetectCharset(file)
+        val fileLength = file.length()
+        for ((index, chapter) in book.chapters.withIndex()) {
+            val byteRange = parseByteRangeAnchor(chapter.anchor, fileLength)
+            val chapterText = if (byteRange != null) {
+                val slice = readByteSlice(file, byteRange.first, byteRange.second)
+                if (slice.isEmpty()) "" else formatChapterText(String(slice, charset), chapter.title)
+            } else {
+                val (parsedPath, parsedIdx) = parseTxtFilePath(chapter, book.sourcePath)
+                readChapterText(
+                    txtPath = parsedPath,
+                    anchor = chapter.anchor,
+                    chapterTitle = chapter.title,
+                    fallbackChapterIndex = parsedIdx ?: index,
+                    fallbackTxtPath = book.sourcePath,
+                )
+            }
+            onChapter(index, chapter, buildChapterBlocks(chapter.title, chapterText))
+        }
+    }
+
+    private fun buildChapterBlocks(title: String, chapterText: String): List<EpubBlock> {
+        val blocks = mutableListOf<EpubBlock>()
+        if (title.isNotBlank()) {
+            blocks.add(EpubBlock(kind = "heading", text = title.trim()))
+        }
+        if (chapterText.isNotBlank()) {
+            for (line in chapterText.split('\n')) {
+                val trimmed = line.trim()
+                if (trimmed.isNotEmpty()) {
+                    blocks.add(EpubBlock(kind = "paragraph", text = trimmed))
+                }
+            }
+        }
+        return blocks
+    }
+
+    internal fun countSourceTextChars(sourcePathOrUri: String): Pair<Int, Int> {
+        val resolved = resolveTxtSource(sourcePathOrUri) ?: return 0 to 0
+        if (AppContentResolverHolder.isContentUri(resolved)) {
+            val resolver = AppContentResolverHolder.getContentResolver() ?: return 0 to 0
+            val uri = Uri.parse(resolved)
+            val charset = getOrDetectCharsetForUri(resolver, uri, resolved)
+            var totalChars = 0
+            var pureChars = 0
+            runCatching {
+                resolver.openInputStream(uri)?.bufferedReader(charset)?.use { reader ->
+                    val buf = CharArray(8192)
+                    while (true) {
+                        val read = reader.read(buf)
+                        if (read <= 0) break
+                        for (i in 0 until read) {
+                            val ch = buf[i]
+                            if (!ch.isWhitespace()) {
+                                totalChars++
+                                if (isPureTextChar(ch)) {
+                                    pureChars++
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return totalChars to pureChars
+        }
+        return countFileTextChars(File(resolved))
+    }
+
+    internal fun countFileTextChars(file: File): Pair<Int, Int> {
+        if (!file.exists() || !file.isFile || !file.canRead()) return 0 to 0
+        val charset = getOrDetectCharset(file)
+        var totalChars = 0
+        var pureChars = 0
+        file.inputStream().bufferedReader(charset).use { reader ->
+            val buf = CharArray(8192)
+            while (true) {
+                val read = reader.read(buf)
+                if (read <= 0) break
+                for (i in 0 until read) {
+                    val ch = buf[i]
+                    if (!ch.isWhitespace()) {
+                        totalChars++
+                        if (isPureTextChar(ch)) {
+                            pureChars++
+                        }
+                    }
+                }
+            }
+        }
+        return totalChars to pureChars
+    }
+
+    internal fun isPureTextChar(ch: Char): Boolean {
+        val code = ch.code
+        if (code in 0x3400..0x9FFF || code in 0xF900..0xFAFF) return true // CJK ideographs
+        if (code in 0x3041..0x309F || code in 0x30A1..0x30FF) return true // Hiragana / Katakana
+        if (code in 0xAC00..0xD7AF) return true // Hangul
+        return Character.isLetterOrDigit(ch)
     }
 }
