@@ -8,15 +8,19 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -444,15 +448,15 @@ internal fun ReaderPageViewport(
                             },
                         ),
                 ) {
-                val isPagedViewport = style.readingFlow.isPaged || (!isMangaMode && style.verticalWriting)
+                val isPagedViewport = style.readingFlow.isPaged
                 if (isPagedViewport) {
                 val useCurlStage = style.readingFlow == ReadingFlowMode.curl &&
-                    !isMangaRtl &&
                     mangaSpreadSlots.isEmpty()
                 if (useCurlStage && curlController != null) {
                     ReaderCurlPageStage(
                         curlController = curlController,
                         overlayActive = !allowsViewportScroll,
+                        isRtl = isMangaRtl,
                         pagerState = pagerState,
                         pagerWindowState = pagerWindowState,
                         liveChapterPageLookup = liveChapterPageLookup,
@@ -717,6 +721,177 @@ internal fun ReaderPageViewport(
                         }
                     }
                 }
+                }
+            } else if (!isMangaMode && style.verticalWriting) {
+                // 文字竖排连续滚动模式：从右向左无缝横向卷轴流
+                val scrollContentPadding = resolveReaderScrollContentPadding(
+                    isMangaMode = false,
+                    pageMarginDp = style.pageMargin.dp,
+                    effectiveTopPadding = effectiveTopPadding,
+                    safeBottom = safeBottom,
+                )
+                val lastStreamChapter = scrollStreamItems.lastOrNull()?.chapterIndex ?: currentChapterIndex
+                val isAtScrollBookEnd = lastStreamChapter >= chapterCount - 1
+                val composeDensity = LocalDensity.current
+                val verticalColGapPx = with(composeDensity) { (style.fontSize * 0.65f).dp.toPx().coerceAtLeast(10f) }
+                LazyRow(
+                    state = scrollListState,
+                    reverseLayout = true,
+                    userScrollEnabled = allowsViewportScroll,
+                    contentPadding = PaddingValues(
+                        start = scrollContentPadding.horizontalDp,
+                        end = scrollContentPadding.horizontalDp,
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(
+                        items = scrollStreamItems,
+                        key = { it.key },
+                        contentType = { item ->
+                            when (item) {
+                                is ScrollStreamItem.ChapterDivider -> "v-divider"
+                                is ScrollStreamItem.PageBlock -> "v-page"
+                                is ScrollStreamItem.MangaPlaceholder -> "v-placeholder"
+                            }
+                        },
+                    ) { item ->
+                        when (item) {
+                            is ScrollStreamItem.MangaPlaceholder -> {
+                                Box(modifier = Modifier.fillMaxHeight().width(0.dp))
+                            }
+
+                            is ScrollStreamItem.ChapterDivider -> {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .padding(
+                                            start = 18.dp,
+                                            end = 18.dp,
+                                            top = scrollContentPadding.topDp,
+                                            bottom = scrollContentPadding.bottomDp,
+                                        ),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .width(0.6.dp)
+                                            .background(readerPaper.text.copy(alpha = 0.14f)),
+                                    )
+                                    Text(
+                                        text = "第\n${item.chapterIndex + 1}\n章",
+                                        color = readerPaper.muted.copy(alpha = 0.70f),
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .width(0.6.dp)
+                                            .background(readerPaper.text.copy(alpha = 0.14f)),
+                                    )
+                                }
+                            }
+
+                            is ScrollStreamItem.PageBlock -> {
+                                val hasImage = item.page.elements.any { it is PageElement.ImageSlice }
+                                val verticalData = item.page.elements.firstNotNullOfOrNull { (it as? PageElement.TextSlice)?.verticalData }
+                                val trimLeftPx = if (!hasImage && verticalData != null && verticalData.columns.isNotEmpty()) {
+                                    val minColX = verticalData.columns.minOf { it.x }
+                                    (minColX - verticalColGapPx).coerceAtLeast(0f)
+                                } else {
+                                    0f
+                                }
+                                val minDisplayWidthPx = (contentWidthPx * 0.22f).coerceAtLeast(verticalColGapPx * 3f)
+                                val displayWidthPx = (contentWidthPx.toFloat() - trimLeftPx)
+                                    .coerceIn(minDisplayWidthPx, contentWidthPx.toFloat().coerceAtLeast(minDisplayWidthPx))
+                                val blockBookmarked = CurlFooterConfig.bookmarkKey(
+                                    item.chapterIndex,
+                                    item.pageIndexInChapter,
+                                ) in bookmarkedPageKeys
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .width(with(composeDensity) { displayWidthPx.toDp() }),
+                                ) {
+                                    StaticLayoutPageCanvas(
+                                        page = item.page,
+                                        style = style,
+                                        bodyPaint = bodyPaint,
+                                        titlePaint = titlePaint,
+                                        mutedColor = readerPaper.muted,
+                                        footnoteAccentArgb = footnoteAccentArgb,
+                                        horizontalMarginPx = (-trimLeftPx).toInt(),
+                                        topMarginPx = topMarginPx,
+                                        contentWidthPx = contentWidthPx,
+                                        loadImageBytes = loadImageBytes,
+                                        onImageDecoded = onImageDecoded,
+                                        hiddenImageSrc = hiddenImageSrc,
+                                        hiddenFootnoteCenter = null,
+                                        onImageTapRootX = onImageTapRootX,
+                                        onImageLongPress = onImageLongPress,
+                                        cacheTextLayer = true,
+                                        searchHighlight = searchHighlight,
+                                        imagePulse = imagePulse,
+                                        highlightAccentColor = bookmarkAccentColor,
+                                        isPaperDark = isPaperDark,
+                                        pageAnnotations = pageAnnotations,
+                                        pageCharacterNotes = pageCharacterNotes,
+                                        activeSelectionRange = activeSelectionRange,
+                                        activeSelectionChapterIndex = resolvedSelectionChapter,
+                                        selectionBloomProgress = selectionBloomProgress,
+                                        selectionBloomOrigin = selectionBloomOrigin,
+                                        ttsHighlightRange = ttsHighlightRange,
+                                        ttsHighlightChapterIndex = resolvedTtsChapter,
+                                        onTapAnnotation = onTapAnnotation,
+                                        onTapCharacterNote = onTapCharacterNote,
+                                        onLongPressText = onLongPressText,
+                                        onDragSelectionHandle = onDragSelectionHandle,
+                                        onDragSelectionHandleEnd = onDragSelectionHandleEnd,
+                                        isMangaMode = false,
+                                        isScrollPage = true,
+                                        mangaLoupeState = mangaLoupeState,
+                                        readerRootCoordsHolder = readerRootCoordsHolder,
+                                        isLoupeAllowed = isLoupeAllowed,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    PaperRibbonBookmark(
+                                        isBookmarked = blockBookmarked,
+                                        accentColor = bookmarkAccentColor,
+                                        isPaperDark = isPaperDark,
+                                        animateToken = bookmarkAnimateToken,
+                                        isActiveSlot = true,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(end = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (isAtScrollBookEnd) {
+                        item(key = "book-vertical-scroll-end-marker") {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 28.dp),
+                            ) {
+                                Text(
+                                    text = "｜\n全\n书\n完\n｜",
+                                    color = readerPaper.muted.copy(alpha = 0.65f),
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
                 }
             } else {
                 // 滚动模式 (Seamless 3-chapter continuous Vertical Scroll stream like iOS Books)

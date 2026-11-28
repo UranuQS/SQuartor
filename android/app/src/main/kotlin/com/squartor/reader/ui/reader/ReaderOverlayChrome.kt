@@ -634,10 +634,10 @@ internal fun BoxScope.ReaderOverlayChromeHost(
         val hostMaxWidth = maxWidth
         val hostMaxHeight = maxHeight
         val defaultSheetWidthDp = minOf(352.dp, (hostMaxWidth - 24.dp).coerceAtLeast(260.dp))
-        val tocSheetHeightDp = (hostMaxHeight * 0.64f)
-            .coerceIn(400.dp, 620.dp)
-            .coerceAtMost((hostMaxHeight - safeTop - dockBottomDp - 138.dp).coerceAtLeast(320.dp))
-        // Match TOC tall height cleanly; low blur + full-hide slider drag keep live reading text crisp.
+        val tocSheetHeightDp = (hostMaxHeight * 0.69f)
+            .coerceIn(460.dp, 660.dp)
+            .coerceAtMost((hostMaxHeight - safeTop - dockBottomDp - 130.dp).coerceAtLeast(360.dp))
+        // Match TOC tall height cleanly; balanced 3-tab Aa fills cleanly without scrolling overflow.
         val settingsSheetHeightDp = tocSheetHeightDp
         val fullSheetWidthDp = minOf(392.dp, (hostMaxWidth - 20.dp).coerceAtLeast(280.dp))
         val fullSheetHeightDp = (hostMaxHeight - safeTop - dockBottomDp - 20.dp)

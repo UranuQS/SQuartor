@@ -253,6 +253,9 @@ internal fun AppViewModel.importFilesImpl(
     }
 
     val preferredStorageMode = _style.value.defaultBookStorageMode
+    val targetCustomShelf = activeImportCustomShelf.get()?.takeIf {
+        it.isNotBlank() && it != DEFAULT_SHELF_NAME && it in _shelves.value
+    }
     val previousImportJob = importJob
     importClearJob?.cancel()
     val sessionToken = importSessionSeq.incrementAndGet()
@@ -363,6 +366,7 @@ internal fun AppViewModel.importFilesImpl(
                 books = parsedBooks,
                 sessionToken = sessionToken,
                 sourceFolderName = sourceFolderName,
+                targetShelfName = targetCustomShelf,
             )
             val finalAdded = accepted.size
             importedCount.set(finalAdded)
@@ -452,6 +456,36 @@ internal fun AppViewModel.addShelfImpl(name: String) {
     _shelves.value = next
     viewModelScope.launch(Dispatchers.IO) {
         repository.saveShelves(next)
+    }
+}
+
+internal fun AppViewModel.renameShelfImpl(oldName: String, newName: String) {
+    val trimmedOld = oldName.trim()
+    val trimmedNew = newName.trim()
+    if (trimmedOld.isEmpty() || trimmedOld == DEFAULT_SHELF_NAME) return
+    if (trimmedNew.isEmpty() || trimmedNew == DEFAULT_SHELF_NAME || trimmedNew == trimmedOld) return
+    val currentShelves = _shelves.value
+    val oldIndex = currentShelves.indexOf(trimmedOld)
+    if (oldIndex < 0 || currentShelves.contains(trimmedNew)) return
+
+    val nextShelves = currentShelves.toMutableList().apply { this[oldIndex] = trimmedNew }
+    _shelves.value = nextShelves
+    if (activeImportCustomShelf.get() == trimmedOld) {
+        activeImportCustomShelf.set(trimmedNew)
+    }
+
+    val nextBooks = synchronized(patchLock) {
+        val currentBooks = consumePendingPatchesLocked(_books.value)
+        currentBooks.map { book ->
+            if (book.shelfName == trimmedOld) book.copy(shelfName = trimmedNew) else book
+        }.also { _books.value = it }
+    }
+
+    booksSaveJob?.cancel()
+    pendingBooksToSave = null
+    viewModelScope.launch(Dispatchers.IO) {
+        repository.saveShelves(nextShelves)
+        repository.saveBooks(nextBooks)
     }
 }
 
@@ -929,19 +963,34 @@ private fun AppViewModel.storeImportedBooksBatchImpl(
     books: List<BookEntry>,
     sessionToken: Int,
     sourceFolderName: String? = null,
+    targetShelfName: String? = null,
 ): List<BookEntry> {
     if (books.isEmpty()) return emptyList()
+    val normalizedTargetShelf = targetShelfName?.trim()?.takeIf {
+        it.isNotEmpty() && it != DEFAULT_SHELF_NAME
+    }
     val acceptedRaw = mutableListOf<BookEntry>()
     val skippedDups = mutableListOf<BookEntry>()
+    val reassignedExistingIds = mutableSetOf<String>()
     synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
-        val existingKeys = currentBooks.mapTo(HashSet()) { BookRepository.duplicateKey(it) }
+        val existingByKey = HashMap<String, BookEntry>(currentBooks.size * 2)
+        for (existing in currentBooks) {
+            existingByKey.putIfAbsent(BookRepository.duplicateKey(existing), existing)
+        }
+        val seenNewKeys = HashSet<String>()
         for (book in books) {
             val key = BookRepository.duplicateKey(book)
-            if (existingKeys.add(key)) {
-                acceptedRaw.add(book)
+            val existing = existingByKey[key]
+            if (existing == null && seenNewKeys.add(key)) {
+                acceptedRaw.add(
+                    if (normalizedTargetShelf != null) book.copy(shelfName = normalizedTargetShelf) else book,
+                )
             } else {
                 skippedDups.add(book)
+                if (existing != null && normalizedTargetShelf != null && existing.shelfName == null) {
+                    reassignedExistingIds.add(existing.id)
+                }
             }
         }
     }
@@ -956,7 +1005,7 @@ private fun AppViewModel.storeImportedBooksBatchImpl(
             repository.deleteBookFiles(dup)
         }
     }
-    if (acceptedRaw.isEmpty()) return emptyList()
+    if (acceptedRaw.isEmpty() && reassignedExistingIds.isEmpty()) return emptyList()
 
     val cohesiveSeries = resolveCohesiveFolderSeriesOverride(acceptedRaw, sourceFolderName)
     val accepted = if (cohesiveSeries != null) {
@@ -967,12 +1016,23 @@ private fun AppViewModel.storeImportedBooksBatchImpl(
         acceptedRaw
     }
 
+    val updatedExisting = mutableListOf<BookEntry>()
     synchronized(patchLock) {
-        val currentBooks = consumePendingPatchesLocked(_books.value)
+        val currentBooks = consumePendingPatchesLocked(_books.value).map { book ->
+            if (normalizedTargetShelf != null && book.id in reassignedExistingIds) {
+                book.copy(shelfName = normalizedTargetShelf).also { updatedExisting.add(it) }
+            } else {
+                book
+            }
+        }
         val arrSeq = importArrivalSeq.incrementAndGet()
+        val arrivedIds = HashSet<String>(accepted.size + updatedExisting.size).apply {
+            accepted.forEach { add(it.id) }
+            updatedExisting.forEach { add(it.id) }
+        }
         _recentImportArrival.value = BookImportArrival(
             seq = arrSeq,
-            bookIds = accepted.mapTo(HashSet()) { it.id },
+            bookIds = arrivedIds,
         )
         _books.value = accepted + currentBooks
     }
@@ -984,7 +1044,7 @@ private fun AppViewModel.storeImportedBooksBatchImpl(
             _recentImportArrival.value = BookImportArrival()
         }
     }
-    return accepted
+    return accepted + updatedExisting
 }
 
 internal fun AppViewModel.deduplicateBooksWithStatsImpl(

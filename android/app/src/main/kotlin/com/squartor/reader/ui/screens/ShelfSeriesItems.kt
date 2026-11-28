@@ -1,10 +1,15 @@
 package com.squartor.reader.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -390,6 +395,9 @@ internal fun SeriesVolumeGridTile(
                     )
                 }
             }
+            val initiallyHadProgress = remember(book.id) { book.progress > 0.0 }
+            val latestCoverAlpha by rememberUpdatedState(coverAlpha)
+            val latestHeroSlotAlpha by rememberUpdatedState(heroSlotAlpha)
             if (book.progress > 0.0) {
                 val targetProgressFraction = book.progress.toFloat().coerceIn(0.06f, 1f)
                 val animatedProgressFraction by animateFloatAsState(
@@ -397,23 +405,32 @@ internal fun SeriesVolumeGridTile(
                     animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
                     label = "seriesTileProgressFrac",
                 )
+                val initialVisible = initiallyHadProgress &&
+                    latestCoverAlpha >= 0.5f &&
+                    latestHeroSlotAlpha(book.id) >= 0.5f
                 val barRevealAlpha = remember(book.id) {
-                    Animatable(if (coverAlpha >= 0.5f) 1f else 0f)
+                    Animatable(if (initialVisible) 1f else 0f)
                 }
-                var wasHiddenForHero by remember(book.id) { mutableStateOf(coverAlpha < 0.5f) }
-                LaunchedEffect(coverAlpha >= 0.5f) {
-                    if (coverAlpha < 0.5f) {
-                        wasHiddenForHero = true
-                        barRevealAlpha.snapTo(0f)
-                    } else if (wasHiddenForHero) {
-                        wasHiddenForHero = false
-                        barRevealAlpha.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                        )
-                    } else {
-                        barRevealAlpha.snapTo(1f)
+                LaunchedEffect(book.id) {
+                    var needsSmoothReveal = !initialVisible
+                    snapshotFlow {
+                        latestCoverAlpha >= 0.5f && latestHeroSlotAlpha(book.id) >= 0.5f
                     }
+                        .distinctUntilChanged()
+                        .collect { visibleNow ->
+                            if (!visibleNow) {
+                                needsSmoothReveal = true
+                                barRevealAlpha.snapTo(0f)
+                            } else if (needsSmoothReveal) {
+                                needsSmoothReveal = false
+                                barRevealAlpha.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                                )
+                            } else {
+                                barRevealAlpha.snapTo(1f)
+                            }
+                        }
                 }
                 val primaryColor = palette.primary
                 Box(
@@ -422,7 +439,7 @@ internal fun SeriesVolumeGridTile(
                         .fillMaxWidth()
                         .height(3.dp)
                         .drawBehind {
-                            val a = (coverAlpha * barRevealAlpha.value * currentChromeAlphaProvider()).coerceIn(0f, 1f)
+                            val a = (latestCoverAlpha * barRevealAlpha.value * currentChromeAlphaProvider()).coerceIn(0f, 1f)
                             if (a > 0.002f) {
                                 drawRect(color = Color.Black.copy(alpha = 0.34f * a))
                                 drawRect(
@@ -451,20 +468,30 @@ internal fun SeriesVolumeGridTile(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = when {
-                    progressPct >= 100 -> "已读完"
-                    progressPct > 0 -> "已读 $progressPct%"
-                    else -> "未读"
+            val statusText = when {
+                progressPct >= 100 -> "已读完"
+                progressPct > 0 -> "已读 $progressPct%"
+                else -> "未读"
+            }
+            AnimatedContent(
+                targetState = statusText,
+                transitionSpec = {
+                    fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(140, easing = FastOutSlowInEasing))
                 },
-                color = if (progressPct in 1..99) {
-                    accentOnGlass
-                } else {
-                    palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
-                },
-                fontSize = 10.5.sp,
-                maxLines = 1,
-            )
+                label = "seriesTileStatusFade",
+            ) { labelText ->
+                Text(
+                    text = labelText,
+                    color = if (progressPct in 1..99) {
+                        accentOnGlass
+                    } else {
+                        palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
+                    },
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

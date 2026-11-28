@@ -894,7 +894,9 @@ internal fun MainTabsStageContent(
                 viewModel.updateBookMeta(id, title, author, coverFile)
             },
             onAddShelf = viewModel::addShelf,
+            onRenameShelf = viewModel::renameShelf,
             onDeleteShelf = viewModel::deleteShelf,
+            onActiveShelfChanged = viewModel::setActiveImportCustomShelf,
             onSelectionModeChanged = { shelfSelectionModeState.value = it },
             onBatchStateChanged = { active, allSelected, hasSelection, singleSelected, deleteArmed ->
                 shelfSelectionModeState.value = active
@@ -925,6 +927,7 @@ internal fun MainTabsStageContent(
             },
             onUpdateShelfViewMode = viewModel::updateShelfViewMode,
             onUpdateShelfBrowseMode = viewModel::updateShelfBrowseMode,
+            onUpdateSeriesDrawerGridMode = viewModel::updateSeriesDrawerGridMode,
             onTransitionRunningChanged = { running ->
                 shelfTransitionRunningState.value = running
                 if (!running && settledDisplayTabState.intValue == 1) {
@@ -1191,7 +1194,9 @@ private class ShelfTabCallbacks(
     val onRemoveFromSeries: (String) -> Unit,
     val onUpdateBookMeta: (String, String, String, java.io.File?) -> Unit,
     val onAddShelf: (String) -> Unit,
+    val onRenameShelf: (String, String) -> Unit,
     val onDeleteShelf: (String) -> Unit,
+    val onActiveShelfChanged: (String?) -> Unit,
     val onSelectionModeChanged: (Boolean) -> Unit,
     val onBatchStateChanged: (Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
     val onRegisterBatchActions: (ShelfBatchActions?) -> Unit,
@@ -1206,6 +1211,7 @@ private class ShelfTabCallbacks(
     val onGridModeChanged: (Boolean) -> Unit,
     val onUpdateShelfViewMode: (String) -> Unit,
     val onUpdateShelfBrowseMode: (String) -> Unit,
+    val onUpdateSeriesDrawerGridMode: (Boolean) -> Unit,
     val onTransitionRunningChanged: (Boolean) -> Unit,
 )
 
@@ -1674,7 +1680,9 @@ private fun Tab1ShelfHost(
         onRemoveFromSeries = callbacks.onRemoveFromSeries,
         onUpdateBookMeta = callbacks.onUpdateBookMeta,
         onAddShelf = callbacks.onAddShelf,
+        onRenameShelf = callbacks.onRenameShelf,
         onDeleteShelf = callbacks.onDeleteShelf,
+        onActiveShelfChanged = callbacks.onActiveShelfChanged,
         onSelectionModeChanged = callbacks.onSelectionModeChanged,
         onBatchStateChanged = callbacks.onBatchStateChanged,
         onRegisterBatchActions = callbacks.onRegisterBatchActions,
@@ -1698,6 +1706,7 @@ private fun Tab1ShelfHost(
         onGridModeChanged = callbacks.onGridModeChanged,
         onPersistViewMode = callbacks.onUpdateShelfViewMode,
         onPersistBrowseMode = callbacks.onUpdateShelfBrowseMode,
+        onPersistSeriesDrawerGridMode = callbacks.onUpdateSeriesDrawerGridMode,
         onTransitionRunningChanged = callbacks.onTransitionRunningChanged,
     )
 }

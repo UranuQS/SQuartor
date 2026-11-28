@@ -1785,9 +1785,9 @@ private fun InWindowVitroModalCore(
         } else {
             val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
             if (!palette.isLight) {
-                Color(0xFF1E2028).copy(alpha = (0.80f + blur * 0.12f).coerceIn(0.78f, 0.94f))
+                Color(0xFF1A1D26).copy(alpha = (0.44f + blur * 0.20f).coerceIn(0.42f, 0.68f))
             } else {
-                Color(0xFFF6F7FB).copy(alpha = (0.84f + blur * 0.10f).coerceIn(0.82f, 0.95f))
+                Color(0xFFF7F8FC).copy(alpha = (0.48f + blur * 0.20f).coerceIn(0.46f, 0.72f))
             }
         }
     }
@@ -1800,7 +1800,7 @@ private fun InWindowVitroModalCore(
             .fillMaxSize()
             .zIndex(zIndex)
             .background(
-                Color.Black.copy(alpha = (if (palette.isLight) 0.28f else 0.48f) * alphaProgress.coerceIn(0f, 1f)),
+                Color.Black.copy(alpha = (if (palette.isLight) 0.20f else 0.36f) * alphaProgress.coerceIn(0f, 1f)),
             )
             .clickable(
                 interactionSource = scrimInteraction,
@@ -2012,9 +2012,9 @@ private fun InWindowVitroBottomSheetCore(
         } else {
             val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
             if (!palette.isLight) {
-                Color(0xFF1A1C24).copy(alpha = (0.78f + blur * 0.14f).coerceIn(0.76f, 0.92f))
+                Color(0xFF1A1D26).copy(alpha = (0.42f + blur * 0.20f).coerceIn(0.40f, 0.66f))
             } else {
-                Color(0xFFF7F8FC).copy(alpha = (0.78f + blur * 0.14f).coerceIn(0.76f, 0.92f))
+                Color(0xFFF7F8FC).copy(alpha = (0.46f + blur * 0.20f).coerceIn(0.44f, 0.70f))
             }
         }
     }
@@ -2055,7 +2055,7 @@ private fun InWindowVitroBottomSheetCore(
             .zIndex(zIndex)
             .background(
                 Color.Black.copy(
-                    alpha = (if (palette.isLight) 0.28f else 0.48f) *
+                    alpha = (if (palette.isLight) 0.20f else 0.36f) *
                         alphaProgress.coerceIn(0f, 1f) *
                         (1f - (dragOffsetAnim.value / (dismissThresholdPx * 2.6f)).coerceIn(0f, 0.65f)),
                 ),

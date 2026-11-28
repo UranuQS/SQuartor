@@ -815,6 +815,7 @@ internal fun rememberReaderCurlController(
 internal fun ReaderCurlPageStage(
     curlController: ReaderCurlController,
     overlayActive: Boolean,
+    isRtl: Boolean = false,
     pagerState: PagerState,
     pagerWindowState: PagerWindowState,
     liveChapterPageLookup: ((Int) -> ComposedPage?)? = null,
@@ -853,6 +854,7 @@ internal fun ReaderCurlPageStage(
     onDragSelectionHandleEnd: (() -> Unit)? = null,
 ) {
     val currentOverlayActive by rememberUpdatedState(overlayActive)
+    val currentIsRtl by rememberUpdatedState(isRtl)
     val slots = pagerWindowState.slots
     curlController.totalSlots = slots.size.coerceAtLeast(1)
     curlController.isAtBookStart = slots.firstOrNull()?.let {
@@ -1042,16 +1044,25 @@ internal fun ReaderCurlPageStage(
             .drawBehind {
                 val overscroll = curlController.boundaryOverscrollX
                 if (!curlController.isCurling && overscroll > 0.5f) {
-                    drawRect(
-                        color = bookEdgeBackdropColor,
-                        topLeft = Offset.Zero,
-                        size = Size(overscroll + 4f, size.height),
-                    )
-                    drawRect(
-                        brush = foldEdgeShadowBrush,
-                        topLeft = Offset((overscroll - 14.dp.toPx()).coerceAtLeast(0f), 0f),
-                        size = Size(14.dp.toPx().coerceAtMost(overscroll), size.height),
-                    )
+                    if (isRtl) {
+                        val edgeLeft = (size.width - overscroll - 4f).coerceAtLeast(0f)
+                        drawRect(
+                            color = bookEdgeBackdropColor,
+                            topLeft = Offset(edgeLeft, 0f),
+                            size = Size(overscroll + 4f, size.height),
+                        )
+                    } else {
+                        drawRect(
+                            color = bookEdgeBackdropColor,
+                            topLeft = Offset.Zero,
+                            size = Size(overscroll + 4f, size.height),
+                        )
+                        drawRect(
+                            brush = foldEdgeShadowBrush,
+                            topLeft = Offset((overscroll - 14.dp.toPx()).coerceAtLeast(0f), 0f),
+                            size = Size(14.dp.toPx().coerceAtMost(overscroll), size.height),
+                        )
+                    }
                 }
             }
             .pointerInput(curlController) {
@@ -1060,6 +1071,9 @@ internal fun ReaderCurlPageStage(
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     if (currentOverlayActive) return@awaitEachGesture
                     val startPos = down.position
+                    val rtlOnDown = currentIsRtl
+                    fun mapPoint(p: Offset): Offset =
+                        if (rtlOnDown) Offset(size.width.toFloat() - p.x, p.y) else p
                     val tracker = VelocityTracker()
                     tracker.addPosition(down.uptimeMillis, startPos)
                     var dragging = false
@@ -1083,8 +1097,8 @@ internal fun ReaderCurlPageStage(
                         if (!change.pressed) {
                             if (dragging) {
                                 change.consume()
-                                val vel = tracker.calculateVelocity().x
-                                curlController.finishInteractiveDrag(vel)
+                                val rawVel = tracker.calculateVelocity().x
+                                curlController.finishInteractiveDrag(if (rtlOnDown) -rawVel else rawVel)
                             } else if (boundaryDragging) {
                                 change.consume()
                                 if (abs(lastDx) > size.width * 0.16f) {
@@ -1097,11 +1111,15 @@ internal fun ReaderCurlPageStage(
                             val dist = hypot(dx, dy)
                             if (dist > touchSlop * 0.75f) {
                                 if (abs(dx) >= abs(dy) * 0.35f) {
-                                    val forward = if (abs(dx) >= 4f) dx < 0f else startPos.x >= size.width * 0.5f
+                                    val forward = if (abs(dx) >= 4f) {
+                                        if (rtlOnDown) dx > 0f else dx < 0f
+                                    } else {
+                                        if (rtlOnDown) startPos.x < size.width * 0.5f else startPos.x >= size.width * 0.5f
+                                    }
                                     val started = curlController.startInteractiveDrag(
                                         forward = forward,
-                                        startOffset = startPos,
-                                        initialTouch = change.position,
+                                        startOffset = mapPoint(startPos),
+                                        initialTouch = mapPoint(change.position),
                                     )
                                     if (started) {
                                         dragging = true
@@ -1117,7 +1135,7 @@ internal fun ReaderCurlPageStage(
                             }
                         } else if (dragging) {
                             change.consume()
-                            curlController.updateInteractiveDrag(change.position)
+                            curlController.updateInteractiveDrag(mapPoint(change.position))
                         } else {
                             change.consume()
                         }
@@ -1231,7 +1249,11 @@ internal fun ReaderCurlPageStage(
                     .fillMaxSize()
                     .zIndex(1f)
                     .graphicsLayer {
-                        translationX = if (!curlController.isCurling) curlController.boundaryOverscrollX else 0f
+                        translationX = if (!curlController.isCurling) {
+                            if (isRtl) -curlController.boundaryOverscrollX else curlController.boundaryOverscrollX
+                        } else {
+                            0f
+                        }
                     }
                     .drawWithContent {
                         if (!curlController.isCurling) {
@@ -1369,94 +1391,119 @@ internal fun ReaderCurlPageStage(
                         val pullStrength = (distAF / (size.width * 0.35f)).coerceIn(0f, 1f)
                         val spanH = hypot(size.width, size.height) * 2.2f
 
-                        // A. Unrolled Front Page outside curlRegionPath
-                        clipPath(curlRegionPath, clipOp = ClipOp.Difference) {
-                            drawLayer(frontLayer)
-
-                            val frontShadowW = (14f * densityVal * pullStrength).coerceAtLeast(3f * densityVal)
-                            withTransform({
-                                translate(left = creaseAnchorX, top = creaseAnchorY)
-                                rotate(degrees = foldAngleDeg, pivot = Offset.Zero)
-                                translate(left = -frontShadowW, top = -spanH * 0.5f)
-                                scale(scaleX = frontShadowW, scaleY = spanH, pivot = Offset.Zero)
-                            }) {
-                                drawRect(
-                                    brush = foldEdgeShadowBrush,
-                                    topLeft = Offset.Zero,
-                                    size = Size(1f, 1f),
-                                    alpha = pullStrength,
-                                )
-                            }
-                        }
-
-                        // B. Revealed Under / Next Page inside curlRegionPath + directional cast shadow
-                        clipPath(curlRegionPath) {
-                            if (activeUnderSlotIdx != null) {
-                                drawLayer(underLayer)
+                        val mirrorPivot = Offset(size.width * 0.5f, 0f)
+                        fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPageLayerCorrectly(layer: GraphicsLayer) {
+                            if (isRtl) {
+                                withTransform({
+                                    scale(scaleX = -1f, scaleY = 1f, pivot = mirrorPivot)
+                                }) {
+                                    drawLayer(layer)
+                                }
                             } else {
-                                drawRect(color = bookEdgeBackdropColor)
+                                drawLayer(layer)
+                            }
+                        }
+
+                        fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCompositeInternal() {
+                            // A. Unrolled Front Page outside curlRegionPath
+                            clipPath(curlRegionPath, clipOp = ClipOp.Difference) {
+                                drawPageLayerCorrectly(frontLayer)
+
+                                val frontShadowW = (14f * densityVal * pullStrength).coerceAtLeast(3f * densityVal)
+                                withTransform({
+                                    translate(left = creaseAnchorX, top = creaseAnchorY)
+                                    rotate(degrees = foldAngleDeg, pivot = Offset.Zero)
+                                    translate(left = -frontShadowW, top = -spanH * 0.5f)
+                                    scale(scaleX = frontShadowW, scaleY = spanH, pivot = Offset.Zero)
+                                }) {
+                                    drawRect(
+                                        brush = foldEdgeShadowBrush,
+                                        topLeft = Offset.Zero,
+                                        size = Size(1f, 1f),
+                                        alpha = pullStrength,
+                                    )
+                                }
                             }
 
-                            val underShadowW = (36f * densityVal * pullStrength).coerceAtLeast(8f * densityVal)
-                            withTransform({
-                                translate(left = creaseAnchorX, top = creaseAnchorY)
-                                rotate(degrees = foldAngleDeg, pivot = Offset.Zero)
-                                translate(left = -2f * densityVal, top = -spanH * 0.5f)
-                                scale(scaleX = underShadowW, scaleY = spanH, pivot = Offset.Zero)
-                            }) {
+                            // B. Revealed Under / Next Page inside curlRegionPath + directional cast shadow
+                            clipPath(curlRegionPath) {
+                                if (activeUnderSlotIdx != null) {
+                                    drawPageLayerCorrectly(underLayer)
+                                } else {
+                                    drawRect(color = bookEdgeBackdropColor)
+                                }
+
+                                val underShadowW = (36f * densityVal * pullStrength).coerceAtLeast(8f * densityVal)
+                                withTransform({
+                                    translate(left = creaseAnchorX, top = creaseAnchorY)
+                                    rotate(degrees = foldAngleDeg, pivot = Offset.Zero)
+                                    translate(left = -2f * densityVal, top = -spanH * 0.5f)
+                                    scale(scaleX = underShadowW, scaleY = spanH, pivot = Offset.Zero)
+                                }) {
+                                    drawRect(
+                                        brush = underCastShadowBrush,
+                                        topLeft = Offset.Zero,
+                                        size = Size(1f, 1f),
+                                        alpha = pullStrength,
+                                    )
+                                }
+                            }
+
+                            // C. Curled Backface: matte charcoal/paper base + mirrored page + cylindrical shading
+                            clipPath(backfacePath) {
+                                drawRect(color = backfaceTint)
+                                pts.writeReflectionMatrix(reflectionMatrix.values)
+                                withTransform({
+                                    transform(reflectionMatrix)
+                                }) {
+                                    drawPageLayerCorrectly(frontLayer)
+                                }
                                 drawRect(
-                                    brush = underCastShadowBrush,
-                                    topLeft = Offset.Zero,
-                                    size = Size(1f, 1f),
-                                    alpha = pullStrength,
+                                    color = backfaceTint.copy(alpha = if (isDarkPaper) 0.68f else 0.72f),
+                                )
+
+                                withTransform({
+                                    translate(left = creaseAnchorX, top = creaseAnchorY)
+                                    rotate(degrees = foldAngleDeg, pivot = Offset.Zero)
+                                    translate(left = -backfaceDepth, top = -spanH * 0.5f)
+                                    scale(scaleX = backfaceDepth, scaleY = spanH, pivot = Offset.Zero)
+                                }) {
+                                    drawRect(
+                                        brush = backfaceRollBrush,
+                                        topLeft = Offset.Zero,
+                                        size = Size(1f, 1f),
+                                        alpha = pullStrength,
+                                    )
+                                }
+                            }
+
+                            // Subtle lifted matte paper edge rim so curled contour reads cleanly on dark/light paper
+                            val rimAlpha = 0.09f * pullStrength
+                            if (rimAlpha > 0.005f) {
+                                val rimStroke = 1f * densityVal
+                                drawLine(
+                                    color = rimColor.copy(alpha = rimAlpha),
+                                    start = pts.b,
+                                    end = pts.a,
+                                    strokeWidth = rimStroke,
+                                )
+                                drawLine(
+                                    color = rimColor.copy(alpha = rimAlpha),
+                                    start = pts.a,
+                                    end = pts.k,
+                                    strokeWidth = rimStroke,
                                 )
                             }
                         }
 
-                        // C. Curled Backface: matte charcoal/paper base + mirrored page + cylindrical shading
-                        clipPath(backfacePath) {
-                            drawRect(color = backfaceTint)
-                            pts.writeReflectionMatrix(reflectionMatrix.values)
+                        if (isRtl) {
                             withTransform({
-                                transform(reflectionMatrix)
+                                scale(scaleX = -1f, scaleY = 1f, pivot = mirrorPivot)
                             }) {
-                                drawLayer(frontLayer)
+                                drawCompositeInternal()
                             }
-                            drawRect(
-                                color = backfaceTint.copy(alpha = if (isDarkPaper) 0.68f else 0.72f),
-                            )
-
-                            withTransform({
-                                translate(left = creaseAnchorX, top = creaseAnchorY)
-                                rotate(degrees = foldAngleDeg, pivot = Offset.Zero)
-                                translate(left = -backfaceDepth, top = -spanH * 0.5f)
-                                scale(scaleX = backfaceDepth, scaleY = spanH, pivot = Offset.Zero)
-                            }) {
-                                drawRect(
-                                    brush = backfaceRollBrush,
-                                    topLeft = Offset.Zero,
-                                    size = Size(1f, 1f),
-                                    alpha = pullStrength,
-                                )
-                            }
-                        }
-
-                        // Subtle lifted matte paper edge rim so curled contour reads cleanly on dark/light paper
-                        val rimAlpha = 0.09f * pullStrength
-                        if (rimAlpha > 0.005f) {
-                            val rimStroke = 1f * densityVal
-                            drawLine(
-                                color = rimColor.copy(alpha = rimAlpha),
-                                start = pts.b,
-                                end = pts.a,
-                                strokeWidth = rimStroke,
-                            )
-                            drawLine(
-                                color = rimColor.copy(alpha = rimAlpha),
-                                start = pts.a,
-                                end = pts.k,
-                                strokeWidth = rimStroke,
-                            )
+                        } else {
+                            drawCompositeInternal()
                         }
                     },
             )

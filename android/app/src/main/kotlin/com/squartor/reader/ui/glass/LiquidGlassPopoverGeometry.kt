@@ -238,6 +238,39 @@ internal class VitroPopoverMorphSprings(
         }
     }
 
+    /**
+     * Morphing panel (e.g., shelf switcher dropdown) closing choreography:
+     * - Optical outer rim fades out early while width is still shrinking so it never creates a wider ghost border around a narrower anchor pill.
+     * - Glass surface fades cleanly down to the anchor size.
+     * - Underlying anchor pill only fades back in once the panel has shrunk close to the pill's actual rect.
+     */
+    fun resolveMorphPanelOrbVisibility(): Float = when {
+        visibleState.value -> 0f
+        arrivedAtStart -> 1f
+        else -> {
+            val raw = ((0.06f - collapseMetric()) / 0.052f).coerceIn(0f, 1f)
+            raw * raw * (3f - 2f * raw)
+        }
+    }
+
+    fun resolveMorphPanelSurfaceAlpha(): Float = when {
+        visibleState.value -> 1f
+        arrivedAtStart -> 0f
+        else -> {
+            val raw = ((collapseMetric() - 0.025f) / 0.12f).coerceIn(0f, 1f)
+            raw * raw * (3f - 2f * raw)
+        }
+    }
+
+    fun resolveMorphPanelRimAlpha(): Float = when {
+        visibleState.value -> 1f
+        arrivedAtStart -> 0f
+        else -> {
+            val raw = ((collapseMetric() - 0.08f) / 0.18f).coerceIn(0f, 1f)
+            raw * raw * (3f - 2f * raw)
+        }
+    }
+
     fun resolveElevationFactor(
         hasItems: Boolean = true,
         hasBorderlessAnchor: Boolean = false,
@@ -1002,7 +1035,7 @@ internal fun VitroGlassMorphingPanelCore(
             }
         }
         LaunchedEffect(visible, arrivedAtStart) {
-            snapshotFlow { springs.resolveOrbVisibilityFraction() }
+            snapshotFlow { springs.resolveMorphPanelOrbVisibility() }
                 .distinctUntilChanged()
                 .collect { frac ->
                     currentOnOrbVisibilityChanged?.invoke(frac)
@@ -1123,11 +1156,11 @@ internal fun VitroGlassMorphingPanelCore(
 
                 // [1] Live Vitro Liquid Glass morphing surface
                 val morphingBoundsState = remember { mutableStateOf(false) }
-                val paneHiddenState = remember(springs) { derivedStateOf { springs.resolveSurfaceAlpha() <= 0.004f } }
+                val paneHiddenState = remember(springs) { derivedStateOf { springs.resolveMorphPanelSurfaceAlpha() <= 0.004f } }
                 VitroPopoverGlassPane(
                     glassShape = dynamicGlassShape,
-                    surfaceAlphaProvider = { springs.resolveSurfaceAlpha() },
-                    elevationFactorProvider = { springs.resolveSurfaceAlpha() },
+                    surfaceAlphaProvider = { springs.resolveMorphPanelSurfaceAlpha() },
+                    elevationFactorProvider = { springs.resolveMorphPanelRimAlpha() },
                     isMorphingBoundsState = morphingBoundsState,
                     isPaneHiddenState = paneHiddenState,
                     isDark = isDark,
@@ -1222,7 +1255,7 @@ internal fun VitroGlassMorphingPanelCore(
                 // [3] Crisp optical glass rim border sized identically to the morphing glass pane
                 Box(
                     modifier = Modifier
-                        .graphicsLayer { alpha = springs.resolveSurfaceAlpha() }
+                        .graphicsLayer { alpha = springs.resolveMorphPanelRimAlpha() }
                         .border(width = 0.85.dp, brush = opticalRimBrush, shape = dynamicGlassShape),
                 )
             },

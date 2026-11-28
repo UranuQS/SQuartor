@@ -1372,9 +1372,8 @@ internal fun rememberReaderPaginationPipeline(
             )
         }
     }
-    // Curl stage is single-page LTR only; route RTL manga or landscape dual-page spreads cleanly via HorizontalPager.
+    // Curl stage supports both LTR and RTL (vertical writing / RTL manga); only landscape dual-page spreads route via HorizontalPager.
     val useCurlStage = style.readingFlow == ReadingFlowMode.curl &&
-        !isMangaRtlActive &&
         activeMangaSpreadSlots.isEmpty()
 
     fun buildPagerWindow(centerChapter: Int, targetPageInCenter: Int): PagerWindowState {

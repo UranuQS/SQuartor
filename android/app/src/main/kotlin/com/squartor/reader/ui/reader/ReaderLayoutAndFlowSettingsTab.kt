@@ -249,7 +249,7 @@ internal fun ReaderSettingsLayoutTab(
             },
         )
 
-        // 1.6 Side-by-side borderless toggles: 首行缩进 + 淡化假名 + 文字竖排
+        // 1.6 Spacious 2-column toggles (首行缩进 + 淡化日文) + full-width 文字竖排 card
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -268,7 +268,7 @@ internal fun ReaderSettingsLayoutTab(
                 modifier = Modifier.weight(1f),
             )
             ReaderMiniToggleChip(
-                title = "淡化假名",
+                title = "淡化日文",
                 checked = effectiveStyle.dimJapaneseText,
                 palette = palette,
                 glass = glass,
@@ -278,8 +278,12 @@ internal fun ReaderSettingsLayoutTab(
                 },
                 modifier = Modifier.weight(1f),
             )
-            ReaderMiniToggleChip(
+        }
+
+        Box(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = ghostOthersAlpha }) {
+            ReaderCompactSwitchPill(
                 title = "文字竖排",
+                subtitle = "右起左翻传统直排 · 支持覆盖 / 平移 / 仿真 / 滚动",
                 checked = effectiveStyle.verticalWriting,
                 palette = palette,
                 glass = glass,
@@ -287,7 +291,6 @@ internal fun ReaderSettingsLayoutTab(
                 onCheckedChange = { checked ->
                     updateOverridableStyle { it.copy(verticalWriting = checked) }
                 },
-                modifier = Modifier.weight(1f),
             )
         }
     }
@@ -372,8 +375,8 @@ internal fun ReaderSettingsFlowTab(
             ) {
                 ReaderCompactSwitchPill(
                     title = "反转点击翻页",
-                    subtitle = if (isMangaMode && globalStyle.mangaRtlEnabled) {
-                        "当前已启用日漫右翻，开启此项将再次互换左右区"
+                    subtitle = if (effectiveStyle.verticalWriting || (isMangaMode && globalStyle.mangaRtlEnabled)) {
+                        "当前已启用右起左翻，开启此项将再次互换左右区"
                     } else {
                         "左右翻页区域互换，方便单手握持"
                     },

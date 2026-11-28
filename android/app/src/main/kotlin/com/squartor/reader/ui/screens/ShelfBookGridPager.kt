@@ -862,8 +862,8 @@ internal fun EmptyShelfPlaceholder(
             Text(
                 text = when {
                     hasSearchQuery -> "试试切换其他书架标签，或调整书名与作者关键词。"
-                    isAllShelf -> "支持 EPUB 与 TXT 本地直读，自动识别系列分卷并保留插画与原书排版。"
-                    else -> "长按任意书籍即可将它移动到当前自定义书架分类。"
+                    isAllShelf -> "支持 EPUB、PDF、CBZ、MOBI 与 TXT 本地直读，自动识别系列分卷并保留插画与原书排版。"
+                    else -> "可直接导入书籍到当前书架（同步收录于默认书架），或长按已有书籍移入此分类。"
                 },
                 color = palette.text.copy(alpha = if (isLight) 0.58f else 0.66f),
                 fontSize = 13.sp,

@@ -388,15 +388,18 @@ private fun rememberRawIos27Glass(
         // 12.dp perimeter bevel, 26.dp refraction depth, 1.0f zero-warp resting magnification
         // (slightly deeper 14.dp / 28.dp on large ReaderSheet panes).
         val refractionHeightDp = when (variant) {
-            Ios27GlassVariant.ReaderSheet -> 14.dp
+            Ios27GlassVariant.ReaderSheet -> 16.dp
             else -> 12.dp
         }
         val refractionAmountDp = when (variant) {
-            Ios27GlassVariant.ReaderSheet -> 28.dp
+            Ios27GlassVariant.ReaderSheet -> 32.dp
             else -> 26.dp
         }
         val magnification = 1.0f
-        val highlight = baseHighlight
+        val highlight = when (variant) {
+            Ios27GlassVariant.ReaderSheet -> (baseHighlight * 1.10f).coerceAtMost(1.10f)
+            else -> baseHighlight
+        }
         val brightness = when (variant) {
             Ios27GlassVariant.ReaderSheet -> if (isDark) {
                 (baseBrightness + 0.06f).coerceAtMost(0.70f)
@@ -1109,7 +1112,6 @@ fun Modifier.ios27GlassSurface(
     val useSinglePassAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
         !forceHeroFastFrostedBlit &&
-        !forceModalSheetFastBlit &&
         !forceNativeFrostedBlit &&
         preBlurredHolder != null &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU

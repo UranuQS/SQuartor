@@ -2391,6 +2391,7 @@ internal fun ShelfHeaderMenus(
     selectedShelf: String,
     onSelectShelf: (String) -> Unit,
     onAddShelf: (String) -> Unit,
+    onRenameShelf: (String, String) -> Unit = { _, _ -> },
     showCreateShelfDialog: Boolean,
     onShowCreateShelfDialogChange: (Boolean) -> Unit,
     showShelfMenu: Boolean,
@@ -2416,23 +2417,31 @@ internal fun ShelfHeaderMenus(
             val density = LocalDensity.current
             val windowWidthDp = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
             val createCardWidthDp = (windowWidthDp - 40.dp).coerceIn(280.dp, 360.dp)
-            val panelActive = showShelfMenu || showCreateShelfDialog
+            var showRenameShelfDialog by remember { mutableStateOf(false) }
+            val inEditorMode = showCreateShelfDialog || showRenameShelfDialog
+            val isRenameMode = showRenameShelfDialog && !showCreateShelfDialog && selectedShelf != DEFAULT_SHELF_NAME
+            val panelActive = showShelfMenu || inEditorMode
             val morphedWidthDp by animateDpAsState(
-                targetValue = if (showCreateShelfDialog) createCardWidthDp else 218.dp,
+                targetValue = if (inEditorMode) createCardWidthDp else 218.dp,
                 animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
                 label = "shelfSwitcherCreateWidth",
             )
             val morphedCornerDp by animateDpAsState(
-                targetValue = if (showCreateShelfDialog) 28.dp else 24.dp,
+                targetValue = if (inEditorMode) 28.dp else 24.dp,
                 animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
                 label = "shelfSwitcherCreateCorner",
             )
             var shelfNameInput by remember { mutableStateOf("") }
             val createShelfFocusRequester = remember { FocusRequester() }
             val createShelfKeyboard = LocalSoftwareKeyboardController.current
-            LaunchedEffect(showCreateShelfDialog) {
+            LaunchedEffect(showCreateShelfDialog, showRenameShelfDialog) {
                 if (showCreateShelfDialog) {
                     shelfNameInput = ""
+                    delay(100)
+                    runCatching { createShelfFocusRequester.requestFocus() }
+                    createShelfKeyboard?.show()
+                } else if (showRenameShelfDialog) {
+                    shelfNameInput = selectedShelf
                     delay(100)
                     runCatching { createShelfFocusRequester.requestFocus() }
                     createShelfKeyboard?.show()
@@ -2441,8 +2450,8 @@ internal fun ShelfHeaderMenus(
                 }
             }
             val readingStyle = LocalReadingStyle.current
-            val createTintOverride = remember(showCreateShelfDialog, isLight, readingStyle.glassBlurLevel) {
-                if (!showCreateShelfDialog) {
+            val createTintOverride = remember(inEditorMode, isLight, readingStyle.glassBlurLevel) {
+                if (!inEditorMode) {
                     Color.Unspecified
                 } else {
                     val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
@@ -2455,12 +2464,24 @@ internal fun ShelfHeaderMenus(
             }
             val dismissAllShelfPanel: () -> Unit = {
                 createShelfKeyboard?.hide()
+                showRenameShelfDialog = false
                 onShowCreateShelfDialogChange(false)
                 onDismissShelfMenu()
             }
-            val submitCreateShelf: () -> Unit = {
+            val submitShelfEditor: () -> Unit = {
                 val trimmed = shelfNameInput.trim()
-                if (trimmed.isNotEmpty()) {
+                if (isRenameMode) {
+                    val isValidRename = trimmed.isNotEmpty() &&
+                        trimmed != DEFAULT_SHELF_NAME &&
+                        trimmed != selectedShelf &&
+                        trimmed !in customShelves
+                    if (isValidRename) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onRenameShelf(selectedShelf, trimmed)
+                        onSelectShelf(trimmed)
+                        dismissAllShelfPanel()
+                    }
+                } else if (trimmed.isNotEmpty() && trimmed != DEFAULT_SHELF_NAME) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onAddShelf(trimmed)
                     onSelectShelf(trimmed)
@@ -2478,12 +2499,12 @@ internal fun ShelfHeaderMenus(
                 anchorCornerDp = headerCornerDp,
                 panelCornerDp = morphedCornerDp,
                 tintOverride = createTintOverride,
-                scrimAlpha = if (showCreateShelfDialog) (if (isLight) 0.16f else 0.36f) else 0f,
+                scrimAlpha = if (inEditorMode) (if (isLight) 0.16f else 0.36f) else 0f,
                 onPresentingChanged = { onShelfPresentingChanged(it) },
                 onOrbVisibilityChanged = { onShelfOrbVisibilityChanged(it) },
             ) {
                 AnimatedContent(
-                    targetState = showCreateShelfDialog,
+                    targetState = inEditorMode,
                     transitionSpec = {
                         (fadeIn(tween(170, delayMillis = 40)) + scaleIn(initialScale = 0.96f, animationSpec = tween(200)))
                             .togetherWith(fadeOut(tween(110)))
@@ -2494,8 +2515,8 @@ internal fun ShelfHeaderMenus(
                             )
                     },
                     label = "shelfMenuToCreateMorph",
-                ) { inCreateMode ->
-                    if (!inCreateMode) {
+                ) { editingShelf ->
+                    if (!editingShelf) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2534,6 +2555,19 @@ internal fun ShelfHeaderMenus(
                                     .height(0.6.dp)
                                     .background(palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)),
                             )
+                            if (selectedShelf != DEFAULT_SHELF_NAME && selectedShelf in customShelves) {
+                                ShelfSwitcherMorphRow(
+                                    label = "修改书架名",
+                                    icon = Icons.Rounded.Edit,
+                                    selected = false,
+                                    palette = palette,
+                                    accentColor = accentOnGlass,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showRenameShelfDialog = true
+                                    },
+                                )
+                            }
                             ShelfSwitcherMorphRow(
                                 label = "新建书架",
                                 icon = Icons.Rounded.Add,
@@ -2543,6 +2577,7 @@ internal fun ShelfHeaderMenus(
                                 tintOverride = accentOnGlass,
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showRenameShelfDialog = false
                                     onShowCreateShelfDialogChange(true)
                                 },
                             )
@@ -2558,7 +2593,15 @@ internal fun ShelfHeaderMenus(
                         var fieldFocused by remember { mutableStateOf(false) }
                         val trayBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.09f)
                         val orbBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.10f)
-                        val canCreate = shelfNameInput.isNotBlank()
+                        val trimmedInput = shelfNameInput.trim()
+                        val canSubmit = if (isRenameMode) {
+                            trimmedInput.isNotEmpty() &&
+                                trimmedInput != DEFAULT_SHELF_NAME &&
+                                trimmedInput != selectedShelf &&
+                                trimmedInput !in customShelves
+                        } else {
+                            trimmedInput.isNotEmpty() && trimmedInput != DEFAULT_SHELF_NAME
+                        }
 
                         Column(
                             modifier = Modifier
@@ -2579,6 +2622,7 @@ internal fun ShelfHeaderMenus(
                                             onClick = {
                                                 createShelfKeyboard?.hide()
                                                 if (showShelfMenu) {
+                                                    showRenameShelfDialog = false
                                                     onShowCreateShelfDialogChange(false)
                                                 } else {
                                                     dismissAllShelfPanel()
@@ -2601,7 +2645,7 @@ internal fun ShelfHeaderMenus(
                                 }
 
                                 Text(
-                                    text = "新建书架",
+                                    text = if (isRenameMode) "修改书架名" else "新建书架",
                                     color = palette.text,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,
@@ -2614,9 +2658,9 @@ internal fun ShelfHeaderMenus(
                                         .align(Alignment.CenterEnd)
                                         .defaultMinSize(minHeight = 32.dp)
                                         .then(
-                                            if (canCreate) {
+                                            if (canSubmit) {
                                                 Modifier.glassPressable(
-                                                    onClick = submitCreateShelf,
+                                                    onClick = submitShelfEditor,
                                                     shape = CircleShape,
                                                     tier = GlassPressTier.CapsuleItem,
                                                     isDarkSurface = !isLight,
@@ -2627,7 +2671,7 @@ internal fun ShelfHeaderMenus(
                                         )
                                         .clip(CircleShape)
                                         .background(
-                                            if (canCreate) {
+                                            if (canSubmit) {
                                                 palette.primary.copy(alpha = if (isLight) 0.94f else 0.90f)
                                             } else {
                                                 palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)
@@ -2637,8 +2681,8 @@ internal fun ShelfHeaderMenus(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = "创建",
-                                        color = if (canCreate) Color.White else palette.text.copy(alpha = 0.36f),
+                                        text = if (isRenameMode) "保存" else "创建",
+                                        color = if (canSubmit) Color.White else palette.text.copy(alpha = 0.36f),
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -2673,7 +2717,7 @@ internal fun ShelfHeaderMenus(
                                 ) {
                                     if (shelfNameInput.isEmpty()) {
                                         Text(
-                                            text = "例如：轻小说、推理、待看",
+                                            text = if (isRenameMode) "输入新的书架名称" else "例如：轻小说、推理、待看",
                                             color = palette.muted.copy(alpha = 0.70f),
                                             fontSize = 14.5.sp,
                                             maxLines = 1,
@@ -2692,7 +2736,7 @@ internal fun ShelfHeaderMenus(
                                             ),
                                             cursorBrush = SolidColor(accent),
                                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                            keyboardActions = KeyboardActions(onDone = { submitCreateShelf() }),
+                                            keyboardActions = KeyboardActions(onDone = { submitShelfEditor() }),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .focusRequester(createShelfFocusRequester)

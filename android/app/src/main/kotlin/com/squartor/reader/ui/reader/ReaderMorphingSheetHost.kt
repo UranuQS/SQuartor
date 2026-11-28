@@ -603,7 +603,6 @@ private fun ReaderMorphGlassShell(
                                 isHidden = false,
                                 disableAcrossBlur = isMorphingBounds,
                                 showFingerHighlight = false,
-                                forceNativeFrostedBlit = com.squartor.reader.ui.glass.RenderPerfLabState.fastModalSheetBlit,
                             )
                             .drawWithContent {
                                 drawContent()

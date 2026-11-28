@@ -168,6 +168,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val audiobookState: StateFlow<AudiobookPlaybackState> = audiobookManager.state
 
     internal val lastReaderActivityElapsedMs = AtomicLong(0L)
+    internal val activeImportCustomShelf = java.util.concurrent.atomic.AtomicReference<String?>(null)
+
+    fun setActiveImportCustomShelf(shelfName: String?) {
+        activeImportCustomShelf.set(
+            shelfName?.trim()?.takeIf { it.isNotEmpty() && it != com.squartor.reader.model.DEFAULT_SHELF_NAME },
+        )
+    }
 
     internal val _cloudSyncSettings = MutableStateFlow(CloudSyncSettings())
     val cloudSyncSettings: StateFlow<CloudSyncSettings> = _cloudSyncSettings.asStateFlow()
@@ -475,6 +482,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val current = _style.value
         if (current.shelfBrowseMode != modeName) {
             updateStyle(current.copy(shelfBrowseMode = modeName))
+        }
+    }
+
+    fun updateSeriesDrawerGridMode(isGridMode: Boolean) {
+        val current = _style.value
+        if (current.seriesDrawerGridMode != isGridMode) {
+            updateStyle(current.copy(seriesDrawerGridMode = isGridMode))
         }
     }
 
@@ -794,6 +808,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteBooks(ids: Set<String>) = deleteBooksImpl(ids)
 
     fun addShelf(name: String) = addShelfImpl(name)
+
+    fun renameShelf(oldName: String, newName: String) = renameShelfImpl(oldName, newName)
 
     fun deleteShelf(name: String) = deleteShelfImpl(name)
 

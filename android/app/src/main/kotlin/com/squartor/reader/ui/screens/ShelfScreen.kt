@@ -203,7 +203,9 @@ fun ShelfScreen(
     onRemoveFromSeries: (String) -> Unit,
     onUpdateBookMeta: (String, String, String, java.io.File?) -> Unit,
     onAddShelf: (String) -> Unit,
+    onRenameShelf: (String, String) -> Unit = { _, _ -> },
     onDeleteShelf: (String) -> Unit,
+    onActiveShelfChanged: (String?) -> Unit = {},
     onSelectionModeChanged: (Boolean) -> Unit = {},
     onBatchStateChanged: (active: Boolean, allSelected: Boolean, hasSelection: Boolean, singleSelected: Boolean, deleteArmed: Boolean) -> Unit = { _, _, _, _, _ -> },
     onRegisterBatchActions: ((ShelfBatchActions?) -> Unit)? = null,
@@ -235,6 +237,7 @@ fun ShelfScreen(
     onGridModeChanged: (Boolean) -> Unit = {},
     onPersistViewMode: (String) -> Unit = {},
     onPersistBrowseMode: (String) -> Unit = {},
+    onPersistSeriesDrawerGridMode: (Boolean) -> Unit = {},
 ) {
     val latestAccelerateSeriesCloseParam = rememberUpdatedState(accelerateSeriesClose)
     val resolvedAccelerateSeriesCloseState = remember(accelerateSeriesCloseState) {
@@ -657,6 +660,16 @@ fun ShelfScreen(
         if (selectedShelf != DEFAULT_SHELF_NAME && selectedShelf !in customShelves) {
             selectedShelf = DEFAULT_SHELF_NAME
         }
+    }
+
+    val currentActiveShelfCallback by rememberUpdatedState(onActiveShelfChanged)
+    LaunchedEffect(resolvedIsActiveState.value, selectedShelf) {
+        val target = if (resolvedIsActiveState.value && selectedShelf != DEFAULT_SHELF_NAME) {
+            selectedShelf
+        } else {
+            null
+        }
+        currentActiveShelfCallback(target)
     }
 
     val selectedShelfLabel = remember(selectedShelf) {
@@ -1827,6 +1840,7 @@ fun ShelfScreen(
                             onGroupSeries = onGroupSeries,
                             onLaunchBook = { b, r, k -> launchBook(b, r, k) },
                             onEditBook = { editingBook = it },
+                            onPersistSeriesDrawerGridMode = onPersistSeriesDrawerGridMode,
                         )
                     }
                     val renderShelfDialogs: @Composable (GlassBackdrop?) -> Unit = { modalBackdrop ->
@@ -2133,6 +2147,7 @@ fun ShelfScreen(
                     selectedBookIds = emptySet()
                 },
                 onAddShelf = onAddShelf,
+                onRenameShelf = onRenameShelf,
                 showCreateShelfDialog = showCreateShelfDialog,
                 onShowCreateShelfDialogChange = { show ->
                     if (show) {
@@ -2197,6 +2212,7 @@ fun ShelfScreen(
                 onGroupSeries = onGroupSeries,
                 onLaunchBook = { b, r, k -> launchBook(b, r, k) },
                 onEditBook = { editingBook = it },
+                onPersistSeriesDrawerGridMode = onPersistSeriesDrawerGridMode,
             )
         }
 

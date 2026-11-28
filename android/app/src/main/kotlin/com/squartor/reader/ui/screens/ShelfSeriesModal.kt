@@ -109,6 +109,7 @@ internal fun ShelfSeriesModalOverlay(
     onGroupSeries: (Set<String>, String) -> Unit,
     onLaunchBook: (BookEntry, Rect?, HeroLandingSlotKind) -> Unit,
     onEditBook: (BookEntry) -> Unit,
+    onPersistSeriesDrawerGridMode: (Boolean) -> Unit = {},
 ) {
     val subModalUiState = rememberSeriesSubModalUiState()
     IsolatedRecomposeScope {
@@ -141,7 +142,13 @@ internal fun ShelfSeriesModalOverlay(
                 seriesActionTargetBookState.value = null
             }
         }
-        var seriesDrawerGridMode by rememberSaveable { mutableStateOf(true) }
+        val persistedSeriesGridMode = LocalReadingStyle.current.seriesDrawerGridMode
+        var seriesDrawerGridMode by rememberSaveable { mutableStateOf(persistedSeriesGridMode) }
+        LaunchedEffect(persistedSeriesGridMode) {
+            if (seriesDrawerGridMode != persistedSeriesGridMode) {
+                seriesDrawerGridMode = persistedSeriesGridMode
+            }
+        }
         val isSeriesOpen = activeSeriesBlock != null
         val dismissedDuringReaderCloseState = remember(activeRetainedKey) { mutableStateOf(false) }
 
@@ -410,9 +417,9 @@ internal fun ShelfSeriesModalOverlay(
                 val seriesSheetTint = remember(palette.isLight, readingStyle.glassBlurLevel) {
                     val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
                     if (!palette.isLight) {
-                        Color(0xFF1E2028).copy(alpha = (0.58f + blur * 0.22f).coerceIn(0.56f, 0.84f))
+                        Color(0xFF1A1D26).copy(alpha = (0.34f + blur * 0.20f).coerceIn(0.32f, 0.58f))
                     } else {
-                        Color(0xFFF6F7FB).copy(alpha = (0.64f + blur * 0.22f).coerceIn(0.62f, 0.88f))
+                        Color(0xFFF6F8FC).copy(alpha = (0.40f + blur * 0.20f).coerceIn(0.38f, 0.64f))
                     }
                 }
 
@@ -619,7 +626,11 @@ internal fun ShelfSeriesModalOverlay(
                                     drawerBlock = drawerBlock,
                                     isSeriesOpen = isSeriesOpen,
                                     seriesDrawerGridMode = seriesDrawerGridMode,
-                                    onToggleGridMode = { seriesDrawerGridMode = !seriesDrawerGridMode },
+                                    onToggleGridMode = {
+                                        val next = !seriesDrawerGridMode
+                                        seriesDrawerGridMode = next
+                                        onPersistSeriesDrawerGridMode(next)
+                                    },
                                     morphState = morphState,
                                     modalGridState = modalGridState,
                                     modalListState = modalListState,

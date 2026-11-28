@@ -150,6 +150,9 @@ half4 main(float2 coord) {
 
     color = mix(pale, deep, uDark);
     color = mix(color, uTint.rgb, uTint.a);
+    // Preserve crisp grazing optical glass specular rim even on tinted modal/reader sheets.
+    float rimRestore = edge * (uDark > 0.5 ? 0.24 : 0.30) * uTint.a;
+    color += float3(rimRestore);
     color *= 1.0 - uDimming;
     color = clamp(color, 0.0, 1.0);
 

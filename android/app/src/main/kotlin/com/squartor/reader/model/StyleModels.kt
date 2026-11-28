@@ -648,6 +648,7 @@ data class ReadingStyle(
     val mangaRtlEnabled: Boolean = false,
     val mangaDoublePageLandscape: Boolean = true,
     val chineseScriptMode: String = "original",
+    val seriesDrawerGridMode: Boolean = true,
 ) {
     val fontWeight: FontWeight
         get() = FontWeight(fontWeightValue.coerceIn(100, 900))
@@ -814,6 +815,7 @@ data class ReadingStyle(
         put("mangaRtlEnabled", mangaRtlEnabled)
         put("mangaDoublePageLandscape", mangaDoublePageLandscape)
         put("chineseScriptMode", normalizeChineseScriptModeKey(chineseScriptMode))
+        put("seriesDrawerGridMode", seriesDrawerGridMode)
     }
 
     companion object {
@@ -942,6 +944,7 @@ data class ReadingStyle(
                 chineseScriptMode = normalizeChineseScriptModeKey(
                     obj.optString("chineseScriptMode").takeIf { it.isNotEmpty() && !obj.isNull("chineseScriptMode") },
                 ),
+                seriesDrawerGridMode = obj.optBoolean("seriesDrawerGridMode", true),
             )
         }
 
