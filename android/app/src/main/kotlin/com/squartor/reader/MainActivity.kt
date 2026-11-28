@@ -546,7 +546,9 @@ class MainActivity : ComponentActivity() {
                         }
                         if (target.exists() && target.length() > 0L) {
                             picked.add(target.absolutePath)
-                            sourceUrisByPath[target.absolutePath] = uri.toString()
+                            if (persistedOk) {
+                                sourceUrisByPath[target.absolutePath] = uri.toString()
+                            }
                             displayNamesByPath[target.absolutePath] = target.name
                             forceManagedCopyPaths.add(target.absolutePath)
                         } else {

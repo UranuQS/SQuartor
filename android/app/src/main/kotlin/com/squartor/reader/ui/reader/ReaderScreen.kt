@@ -213,8 +213,15 @@ fun ReaderScreen(
     val detectedImageBook = contentState.detectedImageBook
 
     // 检测 EPUB 3 固定版式（pre-paginated 图文/课本/画册），保留原书底图+内嵌字体+绝对坐标排版
-    val epubArchiveSource = remember(book.id, book.sourcePath, book.sourceUri, book.bookDir) {
-        book.sourceUri?.takeIf { it.isNotBlank() } ?: book.sourcePath
+    val epubArchiveSource = remember(book.id, book.sourcePath, book.sourceUri, book.bookDir, book.storageMode) {
+        val localSourceExists = book.sourcePath.isNotBlank() &&
+            !book.sourcePath.startsWith("content://") &&
+            java.io.File(book.sourcePath).exists()
+        if (localSourceExists) {
+            book.sourcePath
+        } else {
+            book.sourceUri?.takeIf { it.isNotBlank() } ?: book.sourcePath
+        }
     }
     val fixedLayoutMeta by produceState<EpubFixedLayoutMetadata?>(
         initialValue = if (book.format == BookFormat.epub) {

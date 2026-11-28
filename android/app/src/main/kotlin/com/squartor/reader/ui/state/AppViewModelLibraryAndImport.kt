@@ -272,6 +272,8 @@ internal fun AppViewModel.importFilesImpl(
     )
 
     importJob = viewModelScope.launch(Dispatchers.IO) {
+        // 等待冷启动书库索引加载完成，避免外部应用（如 QQ）拉起导入时被 initialLoad 覆盖或落盘丢失
+        initialLoadJob?.join()
         previousImportJob?.join()
         if (importSessionSeq.get() != sessionToken) return@launch
         val importedCount = AtomicInteger(0)
@@ -365,7 +367,7 @@ internal fun AppViewModel.importFilesImpl(
                 }
                 booksSaveJob?.cancel()
                 pendingBooksToSave = null
-                repository.saveBooks(snapshotToSave)
+                repository.saveBooksSync(snapshotToSave)
             }
             runCatching { repository.cleanupTransientPickerCaches(maxAgeMillis = 0L) }
             val latestBooks = _books.value

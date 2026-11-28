@@ -252,13 +252,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
     internal var booksIndexValid = false
+    internal var initialLoadJob: Job? = null
 
     init {
         loadInitialState()
     }
 
     fun loadInitialState() {
-        viewModelScope.launch(Dispatchers.IO) {
+        initialLoadJob = viewModelScope.launch(Dispatchers.IO) {
             _loading.value = true
             var initialBooks: List<BookEntry> = emptyList()
             var loadSucceeded = false
