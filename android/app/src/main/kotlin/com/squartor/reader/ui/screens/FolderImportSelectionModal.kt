@@ -740,7 +740,7 @@ internal fun FolderImportSelectionModal(
                                             .padding(horizontal = 16.dp, vertical = 76.dp),
                                     ) {
                                         Text(
-                                            text = "该文件夹下未找到可导入的 EPUB / TXT 书籍",
+                                            text = "该文件夹下未找到可导入的 EPUB / PDF / TXT 书籍",
                                             color = textMuted,
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.Medium,

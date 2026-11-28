@@ -28,29 +28,33 @@ object ChapterTextProvider {
         chapterIndex: Int,
     ): String = withContext(Dispatchers.IO) {
         val ch = book.chapters.getOrNull(chapterIndex) ?: return@withContext ""
-        val blocks: List<ReaderBlockItem> = if (book.format == BookFormat.epub) {
-            val raw = EpubStreamEngine.readChapterBlocks(ch, book.sourcePath)
-            raw.map {
-                ReaderBlockItem(
-                    kind = it.kind,
-                    text = it.text,
-                    imageSrc = it.imageSrc,
-                    inlineSpans = it.inlineSpans,
-                    align = it.align,
-                    noIndent = it.noIndent,
-                )
+        val blocks: List<ReaderBlockItem> = when (book.format) {
+            BookFormat.epub -> {
+                val raw = EpubStreamEngine.readChapterBlocks(ch, book.sourcePath)
+                raw.map {
+                    ReaderBlockItem(
+                        kind = it.kind,
+                        text = it.text,
+                        imageSrc = it.imageSrc,
+                        inlineSpans = it.inlineSpans,
+                        align = it.align,
+                        noIndent = it.noIndent,
+                    )
+                }
             }
-        } else {
-            val txtContent = TxtStreamEngine.readChapterText(
-                chapter = ch,
-                fallbackTxtPath = book.sourcePath,
-                fallbackBookDir = book.bookDir,
-                fallbackSourceUri = book.sourceUri,
-            )
-            txtContent.lines()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .map { ReaderBlockItem(kind = "paragraph", text = it) }
+            BookFormat.pdf -> emptyList()
+            BookFormat.txt -> {
+                val txtContent = TxtStreamEngine.readChapterText(
+                    chapter = ch,
+                    fallbackTxtPath = book.sourcePath,
+                    fallbackBookDir = book.bookDir,
+                    fallbackSourceUri = book.sourceUri,
+                )
+                txtContent.lines()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .map { ReaderBlockItem(kind = "paragraph", text = it) }
+            }
         }
         if (blocks.isEmpty()) return@withContext ""
         NativeStaticLayoutPager.extractChapterLogicalText(

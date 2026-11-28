@@ -70,12 +70,14 @@ internal fun ReaderVolumeKeyBridgeEffect(
     interaction: ReaderInteractionState,
     pagination: ReaderPaginationRuntime,
     fixedLayoutState: FixedLayoutReaderState? = null,
+    pdfReaderState: PdfReaderState? = null,
 ) {
     val latestVolumeKeyPageTurn by rememberUpdatedState(style.volumeKeyPageTurn)
     val latestReverseVolumeKeyPageTurn by rememberUpdatedState(style.reverseVolumeKeyPageTurn)
     val latestIsMangaRtl by rememberUpdatedState(fixedLayoutState?.meta?.pageProgressionRtl ?: isMangaRtlActive)
     val latestIsClosing by rememberUpdatedState(isClosing)
     val latestFixedLayoutState by rememberUpdatedState(fixedLayoutState)
+    val latestPdfReaderState by rememberUpdatedState(pdfReaderState)
     var lastVolumeKeyTurnUptimeMs by remember { mutableLongStateOf(0L) }
 
     SideEffect {
@@ -100,8 +102,11 @@ internal fun ReaderVolumeKeyBridgeEffect(
                             reverseVolumeKeyPageTurn = latestReverseVolumeKeyPageTurn,
                             isMangaRtl = latestIsMangaRtl,
                         )
+                        val pdf = latestPdfReaderState
                         val fxl = latestFixedLayoutState
-                        if (fxl != null) {
+                        if (pdf != null) {
+                            if (goNext) pdf.goToNextPage() else pdf.goToPreviousPage()
+                        } else if (fxl != null) {
                             if (goNext) fxl.goToNextPage() else fxl.goToPreviousPage()
                         } else if (goNext) {
                             pagination.goToNextPageOrChapter(0.78f)

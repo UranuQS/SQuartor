@@ -356,7 +356,7 @@ class MainActivity : ComponentActivity() {
             type = "*/*"
             putExtra(
                 Intent.EXTRA_MIME_TYPES,
-                arrayOf("application/epub+zip", "text/plain", "application/octet-stream", "*/*"),
+                arrayOf("application/epub+zip", "application/pdf", "text/plain", "application/octet-stream", "*/*"),
             )
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -701,7 +701,7 @@ class MainActivity : ComponentActivity() {
                             subDirs.add(docId to nextPrefix)
                         }
                     } else {
-                        val isBook = isImportableBookName(name) || mime.contains("epub") || mime.startsWith("text/")
+                        val isBook = isImportableBookName(name) || mime.contains("epub") || mime.contains("pdf") || mime.startsWith("text/")
                         if (isBook && sizeBytes > 0L) {
                             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                             val targetName = displayNameForImport(docUri, name)
@@ -747,7 +747,7 @@ class MainActivity : ComponentActivity() {
                 } else if (file.isFile) {
                     val name = file.name ?: ""
                     val mime = file.type?.lowercase() ?: ""
-                    val isBook = isImportableBookName(name) || mime.contains("epub") || mime.startsWith("text/")
+                    val isBook = isImportableBookName(name) || mime.contains("epub") || mime.contains("pdf") || mime.startsWith("text/")
                     val sizeBytes = file.length()
                     if (isBook && sizeBytes > 0L) {
                         val targetName = displayNameForImport(file.uri, name)
@@ -834,6 +834,7 @@ class MainActivity : ComponentActivity() {
         val lowerMime = contentResolver.getType(uri)?.lowercase() ?: ""
         return when {
             lowerMime.contains("epub") -> "$name.epub"
+            lowerMime.contains("pdf") -> "$name.pdf"
             lowerMime.startsWith("text/") -> "$name.txt"
             else -> name
         }
@@ -858,12 +859,17 @@ class MainActivity : ComponentActivity() {
     private fun isImportableBookUri(uri: Uri): Boolean {
         val value = uri.toString().lowercase()
         val type = contentResolver.getType(uri)?.lowercase() ?: ""
-        return value.contains(".epub") || value.contains(".txt") || type.contains("epub") || type.startsWith("text/")
+        return value.contains(".epub") ||
+            value.contains(".pdf") ||
+            value.contains(".txt") ||
+            type.contains("epub") ||
+            type.contains("pdf") ||
+            type.startsWith("text/")
     }
 
     private fun isImportableBookName(name: String): Boolean {
         val lower = name.lowercase()
-        return lower.endsWith(".epub") || lower.endsWith(".txt")
+        return lower.endsWith(".epub") || lower.endsWith(".pdf") || lower.endsWith(".txt")
     }
 
     private fun uniqueTargetFile(targetDir: File, displayName: String): File {

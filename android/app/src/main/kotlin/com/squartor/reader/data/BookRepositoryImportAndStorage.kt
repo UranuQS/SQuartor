@@ -43,9 +43,11 @@ internal object BookRepositoryImportAndStorage {
     ): BookEntry? {
         if (!file.exists() || !file.isFile || file.length() <= 0L) return null
         val lowerName = file.name.lowercase()
-        val isEpub = lowerName.endsWith(".epub") || (!lowerName.endsWith(".txt") && hasZipMagic(file))
-        val isTxt = lowerName.endsWith(".txt")
-        if (!isEpub && !isTxt) return null
+        val isPdf = lowerName.endsWith(".pdf") ||
+            (!lowerName.endsWith(".epub") && !lowerName.endsWith(".txt") && PdfStreamEngine.hasPdfMagic(file))
+        val isEpub = !isPdf && (lowerName.endsWith(".epub") || (!lowerName.endsWith(".txt") && hasZipMagic(file)))
+        val isTxt = !isPdf && !isEpub && lowerName.endsWith(".txt")
+        if (!isEpub && !isTxt && !isPdf) return null
 
         val effectiveMode = if (isTransientPickerCacheFile(repo, file)) {
             BookStorageMode.MANAGED_COPY
@@ -55,10 +57,10 @@ internal object BookRepositoryImportAndStorage {
         val id = BookRepository.newBookId()
         val bookDir = File(repo.booksRootDir, id).apply { mkdirs() }
         return try {
-            val entry = if (isEpub) {
-                EpubStreamEngine.importEpub(file, bookDir, id, storageMode = effectiveMode, sourceUri = sourceUri)
-            } else {
-                TxtStreamEngine.importTxt(file, bookDir, id, storageMode = effectiveMode, sourceUri = sourceUri)
+            val entry = when {
+                isPdf -> PdfStreamEngine.importPdf(file, bookDir, id, storageMode = effectiveMode, sourceUri = sourceUri)
+                isEpub -> EpubStreamEngine.importEpub(file, bookDir, id, storageMode = effectiveMode, sourceUri = sourceUri)
+                else -> TxtStreamEngine.importTxt(file, bookDir, id, storageMode = effectiveMode, sourceUri = sourceUri)
             }
             cleanupRedundantBookFiles(bookDir)
             entry
@@ -81,17 +83,22 @@ internal object BookRepositoryImportAndStorage {
         val resolvedName = displayName.trim().ifEmpty { queryDisplayNameForUri(repo, uri) ?: "book" }
         val lowerName = resolvedName.lowercase()
         val mime = runCatching { resolver.getType(uri)?.lowercase().orEmpty() }.getOrDefault("")
-        val isEpub = lowerName.endsWith(".epub") ||
-            mime.contains("epub") ||
-            (!lowerName.endsWith(".txt") && hasZipMagicUri(repo, uri))
-        val isTxt = !isEpub && (lowerName.endsWith(".txt") || mime.startsWith("text/"))
-        if (!isEpub && !isTxt) return null
+        val isPdf = lowerName.endsWith(".pdf") ||
+            mime.contains("pdf") ||
+            (!lowerName.endsWith(".epub") && !lowerName.endsWith(".txt") && PdfStreamEngine.hasPdfMagicUri(resolver, uri))
+        val isEpub = !isPdf && (
+            lowerName.endsWith(".epub") ||
+                mime.contains("epub") ||
+                (!lowerName.endsWith(".txt") && hasZipMagicUri(repo, uri))
+            )
+        val isTxt = !isPdf && !isEpub && (lowerName.endsWith(".txt") || mime.startsWith("text/"))
+        if (!isEpub && !isTxt && !isPdf) return null
 
         val id = BookRepository.newBookId()
         val bookDir = File(repo.booksRootDir, id).apply { mkdirs() }
         return try {
-            val entry = if (isEpub) {
-                EpubStreamEngine.importEpubFromUri(
+            val entry = when {
+                isPdf -> PdfStreamEngine.importPdfFromUri(
                     uri = uri,
                     displayName = resolvedName,
                     bookDir = bookDir,
@@ -99,8 +106,15 @@ internal object BookRepositoryImportAndStorage {
                     storageMode = storageMode,
                     contentResolver = resolver,
                 )
-            } else {
-                TxtStreamEngine.importTxtFromUri(
+                isEpub -> EpubStreamEngine.importEpubFromUri(
+                    uri = uri,
+                    displayName = resolvedName,
+                    bookDir = bookDir,
+                    id = id,
+                    storageMode = storageMode,
+                    contentResolver = resolver,
+                )
+                else -> TxtStreamEngine.importTxtFromUri(
                     uri = uri,
                     displayName = resolvedName,
                     bookDir = bookDir,
@@ -251,7 +265,7 @@ internal object BookRepositoryImportAndStorage {
         val seenFiles = HashSet<String>(resolvedBooks.size)
         for (book in resolvedBooks) {
             if (book.bookDir.isBlank()) continue
-            val localName = if (book.format == BookFormat.epub) "book.epub" else "book.txt"
+            val localName = book.format.managedFileName()
             val localCopy = File(book.bookDir, localName)
             if (localCopy.exists() && localCopy.isFile) {
                 val len = localCopy.length().coerceAtLeast(0L)
@@ -361,7 +375,7 @@ internal object BookRepositoryImportAndStorage {
                             coversAndFontsBytes += fLen
                             thisBookPrivateBytes += fLen
                         }
-                        nameLower == "book.epub" || nameLower == "book.txt" -> {
+                        nameLower == "book.epub" || nameLower == "book.txt" || nameLower == "book.pdf" -> {
                             bookFilesBytes += fLen
                             thisBookPrivateBytes += fLen
                         }
@@ -479,6 +493,7 @@ internal object BookRepositoryImportAndStorage {
     ) {
         EpubStreamEngine.clearCache()
         TxtStreamEngine.clearCache()
+        PdfStreamEngine.clearCache()
 
         listOfNotNull(
             repo.context.cacheDir,
@@ -746,7 +761,7 @@ internal object BookRepositoryImportAndStorage {
             if (book.bookDir.isBlank()) {
                 return@map book
             }
-            val localFileName = if (book.format == BookFormat.epub) "book.epub" else "book.txt"
+            val localFileName = book.format.managedFileName()
             val localCopy = File(book.bookDir, localFileName)
             if (!localCopy.exists() || !localCopy.isFile || localCopy.length() <= 0L) {
                 return@map book
@@ -817,7 +832,7 @@ internal object BookRepositoryImportAndStorage {
         val targets = mutableListOf<ManagedTarget>()
         for (book in books) {
             if (book.bookDir.isBlank()) continue
-            val localFileName = if (book.format == BookFormat.epub) "book.epub" else "book.txt"
+            val localFileName = book.format.managedFileName()
             val localCopy = File(book.bookDir, localFileName)
             if (localCopy.exists() && localCopy.isFile) {
                 val len = localCopy.length()
@@ -934,7 +949,12 @@ internal object BookRepositoryImportAndStorage {
                     val fragment = fp.substringAfter('#', idx.toString())
                     "sq-txt://$safUri#$fragment"
                 }
+                fp.startsWith("sq-pdf://") -> {
+                    val fragment = fp.substringAfterLast('#', idx.toString())
+                    "sq-pdf://$safUri#$fragment"
+                }
                 book.format == BookFormat.epub -> "sq-epub://$safUri#${ch.href}"
+                book.format == BookFormat.pdf -> "sq-pdf://$safUri#$idx"
                 else -> "sq-txt://$safUri#$idx"
             }
             ch.copy(filePath = nextFilePath)
@@ -965,7 +985,12 @@ internal object BookRepositoryImportAndStorage {
                     val fragment = fp.substringAfter('#', idx.toString())
                     "sq-txt://$extAbs#$fragment"
                 }
+                fp.startsWith("sq-pdf://") -> {
+                    val fragment = fp.substringAfterLast('#', idx.toString())
+                    "sq-pdf://$extAbs#$fragment"
+                }
                 book.format == BookFormat.epub -> "sq-epub://$extAbs#${ch.href}"
+                book.format == BookFormat.pdf -> "sq-pdf://$extAbs#$idx"
                 else -> "sq-txt://$extAbs#$idx"
             }
             ch.copy(filePath = nextFilePath)
@@ -988,11 +1013,7 @@ internal object BookRepositoryImportAndStorage {
             var current = book
             if (current.bookDir.isNotBlank()) {
                 val bookDirFile = File(current.bookDir)
-                val localFileName = if (current.format == BookFormat.epub) {
-                    "book.epub"
-                } else {
-                    "book.txt"
-                }
+                val localFileName = current.format.managedFileName()
                 val localCopy = File(bookDirFile, localFileName)
                 val isContentSource = AppContentResolverHolder.isContentUri(current.sourcePath)
                 val sourceMissing = when {
@@ -1281,7 +1302,7 @@ internal object BookRepositoryImportAndStorage {
                     reader.entries.isNotEmpty()
                 }
             }.getOrDefault(false)
-            BookFormat.txt -> runCatching {
+            BookFormat.txt, BookFormat.pdf -> runCatching {
                 repo.context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
                     FileInputStream(pfd.fileDescriptor).use { fis ->
                         fis.channel.size() > 0L
@@ -1343,6 +1364,7 @@ internal object BookRepositoryImportAndStorage {
                         val lower = name.lowercase()
                         val fmt = when {
                             lower.endsWith(".epub") || mime.contains("epub") -> BookFormat.epub
+                            lower.endsWith(".pdf") || mime.contains("pdf") -> BookFormat.pdf
                             lower.endsWith(".txt") || mime.startsWith("text/") -> BookFormat.txt
                             else -> null
                         }
@@ -1374,6 +1396,7 @@ internal object BookRepositoryImportAndStorage {
                     val mime = child.type?.lowercase().orEmpty()
                     val fmt = when {
                         lower.endsWith(".epub") || mime.contains("epub") -> BookFormat.epub
+                        lower.endsWith(".pdf") || mime.contains("pdf") -> BookFormat.pdf
                         lower.endsWith(".txt") || mime.startsWith("text/") -> BookFormat.txt
                         else -> null
                     }
@@ -1407,6 +1430,7 @@ internal object BookRepositoryImportAndStorage {
                         lower.startsWith("custom_cover") ||
                         lower == "book.epub" ||
                         lower == "book.txt" ||
+                        lower == "book.pdf" ||
                         lower == BookRepository.ANNOTATIONS_FILE_NAME ||
                         lower == BookRepository.CHARACTERS_FILE_NAME
                     if (!keep) {

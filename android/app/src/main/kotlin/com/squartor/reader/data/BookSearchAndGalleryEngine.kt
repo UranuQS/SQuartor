@@ -117,6 +117,18 @@ object BookSearchAndGalleryEngine {
                         pureTextCharCount = pureChars,
                     )
                 }
+
+                BookFormat.pdf -> {
+                    BookExtendedMeta(
+                        synopsis = book.synopsis,
+                        publisher = book.publisher,
+                        publishDate = book.publishDate,
+                        language = book.language,
+                        tags = book.tags,
+                        totalCharCount = 0,
+                        pureTextCharCount = 0,
+                    )
+                }
             }
         }
         metaCache.put(key, computed)
@@ -347,6 +359,7 @@ object BookSearchAndGalleryEngine {
                 BookFormat.txt -> TxtStreamEngine.streamBookChapterBlocks(book) { idx, ch, blocks ->
                     scanBlocks(idx, ch.title, blocks)
                 }
+                BookFormat.pdf -> Unit
             }
 
             if (occurrenceCount <= 0 || firstChapterIndex < 0) {
@@ -517,6 +530,7 @@ object BookSearchAndGalleryEngine {
                     emitProgressIfNeeded()
                 }
             }
+            BookFormat.pdf -> Unit
         }
 
         if (lastEmittedSize != hits.size || lastEmittedSize < 0) {

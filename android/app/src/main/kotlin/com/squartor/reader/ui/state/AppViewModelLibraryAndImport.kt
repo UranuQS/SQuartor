@@ -174,7 +174,8 @@ internal fun AppViewModel.importFolderImpl(directory: File) {
     val collected = directory.walkTopDown().maxDepth(6)
         .filter { file ->
             val lower = file.name.lowercase()
-            file.isFile && file.length() > 0L && (lower.endsWith(".epub") || lower.endsWith(".txt"))
+            file.isFile && file.length() > 0L &&
+                (lower.endsWith(".epub") || lower.endsWith(".pdf") || lower.endsWith(".txt"))
         }
         .map { it.absolutePath }
         .toList()
@@ -224,7 +225,9 @@ internal fun AppViewModel.importFilesImpl(
         } else {
             val file = File(trimmed)
             val lower = file.name.lowercase()
-            if (file.exists() && file.isFile && (lower.endsWith(".epub") || lower.endsWith(".txt"))) {
+            if (file.exists() && file.isFile &&
+                (lower.endsWith(".epub") || lower.endsWith(".pdf") || lower.endsWith(".txt"))
+            ) {
                 validSources.add(file.absolutePath)
             } else {
                 rejectedLocalFiles.add(file)
@@ -242,7 +245,7 @@ internal fun AppViewModel.importFilesImpl(
         }
         cancelPreparingImport()
         if (paths.isNotEmpty()) {
-            _errorMessage.value = "未找到可导入的 EPUB 或 TXT 书籍文件"
+            _errorMessage.value = "未找到可导入的 EPUB、PDF 或 TXT 书籍文件"
         }
         return
     }

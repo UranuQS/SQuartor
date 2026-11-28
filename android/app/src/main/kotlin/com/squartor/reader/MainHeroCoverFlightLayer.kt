@@ -378,7 +378,31 @@ internal fun rememberHeroSeamlessCoverFlightState(
             } else {
                 null
             }
-            if (fxlMeta != null && effectiveReaderStyle.readingFlow.isPaged) {
+            if (readerBook.format == BookFormat.pdf && effectiveReaderStyle.readingFlow.isPaged) {
+                val pdfHeroId = "pdf-cover-${readerBook.id}"
+                val pdfAspect = (com.squartor.reader.data.PdfStreamEngine.getCachedDefaultAspect(readerBook.sourcePath)
+                    ?: coverAspect).coerceIn(0.45f, 1.85f)
+                val pdfThumb = CoverAssetCache.getThumb(readerBook.id)
+                if (pdfThumb != null && ReaderImageCache.getBitmap(pdfHeroId) == null) {
+                    ReaderImageCache.putBitmap(pdfHeroId, pdfThumb)
+                }
+                if (ReaderImageCache.getBitmap(pdfHeroId) != null) {
+                    HeroCoverTarget(
+                        imageSrc = pdfHeroId,
+                        rect = computeFixedLayoutPagedCardRect(
+                            screenWidthPx = screenW.roundToInt(),
+                            screenHeightPx = screenH.roundToInt(),
+                            topPadPx = with(rootDensity) { (heroCoverSafeTopDp + 20.dp).toPx() },
+                            bottomPadPx = with(rootDensity) { (heroCoverSafeBottomDp + 28.dp).toPx() },
+                            horizontalPadPx = with(rootDensity) { 8.dp.toPx() },
+                            pageAspect = pdfAspect,
+                        ),
+                        cornerRadiusDp = 3f,
+                    )
+                } else {
+                    null
+                }
+            } else if (fxlMeta != null && effectiveReaderStyle.readingFlow.isPaged) {
                 val fxlHeroId = "fxl-cover-${readerBook.id}"
                 val pageW = fxlMeta.defaultViewportWidth.takeIf { it > 0 } ?: 1024
                 val pageH = fxlMeta.defaultViewportHeight.takeIf { it > 0 } ?: 1448

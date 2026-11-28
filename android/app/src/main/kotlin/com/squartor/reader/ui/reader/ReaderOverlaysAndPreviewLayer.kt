@@ -414,6 +414,7 @@ internal fun BoxScope.ReaderChromeMountHost(
     onOpenListenFromStrip: (Rect?) -> Unit,
     onCycleTtsSpeed: () -> Unit,
     fixedLayoutState: FixedLayoutReaderState? = null,
+    pdfReaderState: PdfReaderState? = null,
 ) {
     // Truly lazy Reader Chrome mount: defer the entire 1,000-line HUD/Dock/Sheets tree until the user
     // actually taps to reveal Chrome OR TTS/Audiobook is active (eliminating the 24.8ms post-Hero-settle
@@ -481,7 +482,17 @@ internal fun BoxScope.ReaderChromeMountHost(
         chromeDisplaySnapshot.book = book
     }
     if (chromeLiveSyncActive) {
-        if (fixedLayoutState != null) {
+        if (pdfReaderState != null) {
+            val pdfPg = pdfReaderState.currentPageIndex
+            chromeDisplaySnapshot.displayChapterIndex = pdfPg
+            chromeDisplaySnapshot.displayChapterTitle = pdfReaderState.displayPageTitle
+            chromeDisplaySnapshot.currentPageIndex = pdfPg
+            chromeDisplaySnapshot.pageCount = pdfReaderState.totalPages
+            chromeDisplaySnapshot.overallProgress = pdfReaderState.overallProgress
+            chromeDisplaySnapshot.hasBookmarkHere = book.bookmarks.any { it.chapterIndex == pdfPg }
+            chromeDisplaySnapshot.returnToPositionLabel = null
+            chromeDisplaySnapshot.totalReadSeconds = totalReadSeconds
+        } else if (fixedLayoutState != null) {
             val (fxlCh, fxlPgInCh, _) = fixedLayoutState.mappedChapterTuple
             chromeDisplaySnapshot.displayChapterIndex = fxlCh
             chromeDisplaySnapshot.displayChapterTitle = fixedLayoutState.displayPageTitle
@@ -521,7 +532,9 @@ internal fun BoxScope.ReaderChromeMountHost(
         chromeCallbacks.onTocShowsBookmarksChange = { interaction.tocShowsBookmarks = it }
         chromeCallbacks.onToggleCurrentPageBookmark = { onToggleCurrentPageBookmark() }
         chromeCallbacks.onRequestExternalJump = { ch, pg ->
-            if (fixedLayoutState != null) {
+            if (pdfReaderState != null) {
+                pdfReaderState.jumpToPage(ch, animated = false)
+            } else if (fixedLayoutState != null) {
                 fixedLayoutState.jumpToChapter(ch, pg)
             } else {
                 pagination.recordJumpOriginIfNeeded()
@@ -529,7 +542,9 @@ internal fun BoxScope.ReaderChromeMountHost(
             }
         }
         chromeCallbacks.onSelectBookmark = { bm ->
-            if (fixedLayoutState != null) {
+            if (pdfReaderState != null) {
+                pdfReaderState.jumpToPage(bm.chapterIndex, animated = false)
+            } else if (fixedLayoutState != null) {
                 fixedLayoutState.jumpToChapter(bm.chapterIndex, bm.page)
             } else {
                 pagination.jumpToBookmark(bm)
@@ -618,7 +633,9 @@ internal fun BoxScope.ReaderChromeMountHost(
             }
         }
         chromeCallbacks.onPageWheelJumpToPage = { targetPg ->
-            if (fixedLayoutState != null) {
+            if (pdfReaderState != null) {
+                pdfReaderState.jumpToPage(targetPg, animated = false)
+            } else if (fixedLayoutState != null) {
                 fixedLayoutState.jumpToSpinePage(targetPg, animated = false)
             } else {
                 pagination.recordJumpOriginIfNeeded()
@@ -626,7 +643,9 @@ internal fun BoxScope.ReaderChromeMountHost(
             }
         }
         chromeCallbacks.onPageWheelSelectChapter = { chIdx ->
-            if (fixedLayoutState != null) {
+            if (pdfReaderState != null) {
+                pdfReaderState.jumpToPage(chIdx, animated = false)
+            } else if (fixedLayoutState != null) {
                 fixedLayoutState.jumpToChapter(chIdx, 0)
             } else {
                 pagination.recordJumpOriginIfNeeded()

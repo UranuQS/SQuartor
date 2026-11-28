@@ -1150,36 +1150,40 @@ internal fun HeroLandingChromeDecorationLayer(
 
 internal fun readBookChapterBlocksSync(targetBook: BookEntry, chIdx: Int): List<ReaderBlockItem> {
     val ch = targetBook.chapters.getOrNull(chIdx)
-    return if (targetBook.format == BookFormat.epub) {
-        val blocks = if (ch != null) {
-            EpubStreamEngine.readChapterBlocks(ch, targetBook.sourcePath)
-        } else {
-            emptyList()
+    return when (targetBook.format) {
+        BookFormat.epub -> {
+            val blocks = if (ch != null) {
+                EpubStreamEngine.readChapterBlocks(ch, targetBook.sourcePath)
+            } else {
+                emptyList()
+            }
+            blocks.map {
+                ReaderBlockItem(
+                    kind = it.kind,
+                    text = it.text,
+                    imageSrc = it.imageSrc,
+                    inlineSpans = it.inlineSpans,
+                    align = it.align,
+                    noIndent = it.noIndent,
+                )
+            }
         }
-        blocks.map {
-            ReaderBlockItem(
-                kind = it.kind,
-                text = it.text,
-                imageSrc = it.imageSrc,
-                inlineSpans = it.inlineSpans,
-                align = it.align,
-                noIndent = it.noIndent,
-            )
+        BookFormat.pdf -> emptyList()
+        BookFormat.txt -> {
+            val txtContent = if (ch != null) {
+                TxtStreamEngine.readChapterText(
+                    chapter = ch,
+                    fallbackTxtPath = targetBook.sourcePath,
+                    fallbackBookDir = targetBook.bookDir,
+                    fallbackSourceUri = targetBook.sourceUri,
+                )
+            } else {
+                ""
+            }
+            txtContent.lines()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map { ReaderBlockItem(kind = "paragraph", text = it) }
         }
-    } else {
-        val txtContent = if (ch != null) {
-            TxtStreamEngine.readChapterText(
-                chapter = ch,
-                fallbackTxtPath = targetBook.sourcePath,
-                fallbackBookDir = targetBook.bookDir,
-                fallbackSourceUri = targetBook.sourceUri,
-            )
-        } else {
-            ""
-        }
-        txtContent.lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .map { ReaderBlockItem(kind = "paragraph", text = it) }
     }
 }

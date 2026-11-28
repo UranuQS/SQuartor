@@ -258,6 +258,17 @@ fun ReaderScreen(
     }
     val activeFixedLayoutMeta = fixedLayoutMeta?.takeIf { it.isFixedLayout && it.spineEntryHrefs.isNotEmpty() }
     val isFixedLayoutBook = activeFixedLayoutMeta != null
+    val isPdfBook = book.format == BookFormat.pdf
+    val pdfReaderState = if (isPdfBook) {
+        rememberPdfReaderState(
+            book = book,
+            style = style,
+            onProgressChanged = onProgressChanged,
+        )
+    } else {
+        null
+    }
+    val isCustomPageBook = isFixedLayoutBook || isPdfBook
     val fixedLayoutState = if (activeFixedLayoutMeta != null) {
         rememberFixedLayoutReaderState(
             book = book,
@@ -443,9 +454,9 @@ fun ReaderScreen(
             localTtsController = localTtsController,
             loadChapterBlocks = loadChapterBlocks,
             loadImageBytes = loadImageBytes,
-            onFirstContentReady = { if (!isFixedLayoutBook) onFirstContentReady() },
+            onFirstContentReady = { if (!isCustomPageBook) onFirstContentReady() },
             onProgressChanged = { ch, pg, cnt, prog ->
-                if (!isFixedLayoutBook) {
+                if (!isCustomPageBook) {
                     onProgressChanged(ch, pg, cnt, prog)
                 }
             },
@@ -508,7 +519,7 @@ fun ReaderScreen(
         }
         val lastReportedHeroCoverRef = remember(book.id) { arrayOfNulls<Pair<String?, Rect?>>(1) }
         SideEffect {
-            if (!isFixedLayoutBook && currentCoverCheckPage != null) {
+            if (!isCustomPageBook && currentCoverCheckPage != null) {
                 val pair = currentResolvedCoverTarget?.imageSrc to currentResolvedCoverTarget?.rect
                 if (lastReportedHeroCoverRef[0] != pair) {
                     lastReportedHeroCoverRef[0] = pair
@@ -516,8 +527,8 @@ fun ReaderScreen(
                 }
             }
         }
-        LaunchedEffect(isFixedLayoutBook, currentResolvedCoverTarget, currentCoverCheckPage != null) {
-            if (!isFixedLayoutBook && currentCoverCheckPage != null) {
+        LaunchedEffect(isCustomPageBook, currentResolvedCoverTarget, currentCoverCheckPage != null) {
+            if (!isCustomPageBook && currentCoverCheckPage != null) {
                 val pair = currentResolvedCoverTarget?.imageSrc to currentResolvedCoverTarget?.rect
                 if (lastReportedHeroCoverRef[0] != pair) {
                     lastReportedHeroCoverRef[0] = pair
@@ -603,6 +614,32 @@ fun ReaderScreen(
         }
 
         fun toggleCurrentPageBookmark() {
+            if (pdfReaderState != null) {
+                val pgIdx = pdfReaderState.currentPageIndex
+                val existing = book.bookmarks.firstOrNull { it.chapterIndex == pgIdx }
+                interaction.bookmarkPulseSeq += 1
+                if (existing != null) {
+                    onRemoveBookmark(existing.id)
+                } else {
+                    val snippet = pdfReaderState.displayPageTitle
+                    if (onAddBookmark != null) {
+                        onAddBookmark(pgIdx, 0, 1, pdfReaderState.overallProgress, snippet, 0, "")
+                    } else {
+                        onToggleBookmark(
+                            BookBookmark(
+                                id = "${book.id}_pdf_$pgIdx",
+                                chapterIndex = pgIdx,
+                                page = 0,
+                                pageCount = 1,
+                                progress = pdfReaderState.overallProgress,
+                                createdAtMillis = System.currentTimeMillis(),
+                                snippet = snippet,
+                            ),
+                        )
+                    }
+                }
+                return
+            }
             if (fixedLayoutState != null) {
                 val (fxlCh, fxlPgInCh, fxlPagesInCh) = fixedLayoutState.mappedChapterTuple
                 val existing = book.bookmarks.firstOrNull { it.chapterIndex == fxlCh && it.page == fxlPgInCh }
@@ -1069,16 +1106,17 @@ fun ReaderScreen(
             interaction = interaction,
             pagination = pagination,
             fixedLayoutState = fixedLayoutState,
+            pdfReaderState = pdfReaderState,
         )
 
         val readerStaticPageSig = ((((((book.id.hashCode().toLong() * 31L +
-            (fixedLayoutState?.displayChapterIndex ?: pagination.displayChapterIndex).toLong()) * 31L +
-            (fixedLayoutState?.currentSpineIndex ?: pagination.currentPageIndex).toLong()) * 31L +
+            (pdfReaderState?.currentPageIndex ?: fixedLayoutState?.displayChapterIndex ?: pagination.displayChapterIndex).toLong()) * 31L +
+            (pdfReaderState?.currentPageIndex ?: fixedLayoutState?.currentSpineIndex ?: pagination.currentPageIndex).toLong()) * 31L +
             (if (isPaperDark) 1L else 0L)) * 31L +
             readerPaper.background.toArgb().toLong()) * 31L +
             style.hashCode().toLong()) * 31L +
             surfaceMaterial.ordinal.toLong()) * 31L +
-            (if (isFixedLayoutBook) 1L else 0L)
+            (if (isCustomPageBook) 1L else 0L)
 
         CompositionLocalProvider(
             LocalGlassDarkTheme provides isPaperDark,
@@ -1089,7 +1127,52 @@ fun ReaderScreen(
             LocalReadingStyle provides style,
             LocalReaderMangaMode provides detectedImageBook,
         ) {
-            if (fixedLayoutState != null) {
+            if (pdfReaderState != null) {
+                PdfReaderStageLayer(
+                    book = book,
+                    style = style,
+                    readerPaper = readerPaper,
+                    effectiveGlassPalette = effectiveGlassPalette,
+                    isPaperDark = isPaperDark,
+                    activeReaderBackdrop = persistentReaderBackdrop,
+                    immersiveReady = immersiveReady,
+                    isClosing = isClosing,
+                    heroHiddenCoverSrc = heroHiddenCoverSrc,
+                    onHeroCoverTargetChanged = latestOnHeroCoverTargetChanged,
+                    clockText = clockText,
+                    screenWidthPx = screenWidthPx,
+                    screenHeightPx = screenHeightPx,
+                    navBarBottom = navBarBottom,
+                    safeTop = safeTop,
+                    safeBottom = safeBottom,
+                    view = view,
+                    interaction = interaction,
+                    pdfState = pdfReaderState,
+                    onFirstContentReady = onFirstContentReady,
+                    onPostBackdropDraw = if (useReaderSharedPreBlur && hasActiveReaderGlassOverlay && persistentReaderBackdrop != null) {
+                        val readerPageStatic = !pdfReaderState.pagerState.isScrollInProgress &&
+                            !pdfReaderState.scrollListState.isScrollInProgress &&
+                            pdfReaderState.zoomScale <= 1.02f &&
+                            immersiveReady &&
+                            !isClosing
+                        { scope ->
+                            with(scope) {
+                                readerPreBlur.bakeFrom(
+                                    drawScope = this,
+                                    sourceBackdrop = persistentReaderBackdrop,
+                                    fullResBlurPx = readerPreBlurFullResDp.dp.toPx(),
+                                    downsampleScale = readerPreBlurScale,
+                                    sourceCoords = readerRootCoordsHolder[0],
+                                    minBakeIntervalMs = if (readerPageStatic || labReaderFreezeSheet) 60_000L else 0L,
+                                    contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                )
+            } else if (fixedLayoutState != null) {
                 FixedLayoutEpubStageLayer(
                     book = book,
                     style = style,
@@ -1264,6 +1347,7 @@ fun ReaderScreen(
                 onOpenListenFromStrip = { rect -> openListenPageFromStrip(rect) },
                 onCycleTtsSpeed = { cycleTtsSpeed() },
                 fixedLayoutState = fixedLayoutState,
+                pdfReaderState = pdfReaderState,
             )
 
             // Layers 7.5 & 7.8: "Previously On" 3-day Recap Card + Text Selection / Highlights / Offline Dictionary
