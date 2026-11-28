@@ -65,6 +65,7 @@ object BookMangaDetector {
      *   3. A single >500-word credit/colophon page (`proseChapterCount < 2`) cannot veto.
      */
     fun isDefinitelyProseBook(book: BookEntry): Boolean {
+        if (book.format == BookFormat.cbz) return false
         if (book.format != BookFormat.epub) return true
         val chapters = book.chapters
         val hasVerifiedChapterWordCounts = chapters.any { (it.wordCount ?: 0) > 0 }
@@ -106,6 +107,7 @@ object BookMangaDetector {
      *    - `pureTextCharCount != null && pureTextCharCount <= 300 && chapters.size >= 8`.
      */
     fun isMangaBook(book: BookEntry): Boolean {
+        if (book.format == BookFormat.cbz) return true
         if (book.format != BookFormat.epub) return false
         if (isDefinitelyProseBook(book)) return false
 
@@ -172,6 +174,7 @@ object BookMangaDetector {
         book: BookEntry,
         observedSignals: Map<Int, ChapterContentSignal>,
     ): Boolean {
+        if (book.format == BookFormat.cbz) return true
         if (book.format != BookFormat.epub) return false
         if (isDefinitelyProseBook(book)) return false
 

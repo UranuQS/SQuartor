@@ -117,7 +117,11 @@ private fun rememberHeroReaderSessionCallbacks(
     val loadImageBytes = remember {
         suspend { src: String ->
             withContext(Dispatchers.IO) {
-                EpubStreamEngine.readEpubImageBytes(src)
+                if (src.startsWith("sq-cbz://", ignoreCase = true)) {
+                    com.squartor.reader.data.CbzStreamEngine.readCbzImageBytes(src)
+                } else {
+                    EpubStreamEngine.readEpubImageBytes(src)
+                }
             }
         }
     }

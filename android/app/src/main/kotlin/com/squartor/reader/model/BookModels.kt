@@ -10,12 +10,13 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 enum class BookFormat {
-    epub, txt, pdf;
+    epub, txt, pdf, cbz;
 
     fun managedFileName(): String = when (this) {
         epub -> "book.epub"
         txt -> "book.txt"
         pdf -> "book.pdf"
+        cbz -> "book.cbz"
     }
 
     companion object {
@@ -315,6 +316,7 @@ data class BookEntry(
             BookFormat.epub -> "EPUB"
             BookFormat.txt -> "TXT"
             BookFormat.pdf -> "PDF"
+            BookFormat.cbz -> "CBZ"
         }
 
     val safeCurrentChapter: ReaderChapter

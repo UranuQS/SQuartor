@@ -42,7 +42,7 @@ object ChapterTextProvider {
                     )
                 }
             }
-            BookFormat.pdf -> emptyList()
+            BookFormat.pdf, BookFormat.cbz -> emptyList()
             BookFormat.txt -> {
                 val txtContent = TxtStreamEngine.readChapterText(
                     chapter = ch,

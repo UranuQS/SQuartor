@@ -102,6 +102,7 @@ internal object ReaderGalleryThumbCache {
         return withContext(Dispatchers.IO) {
             val bytes = ReaderImageCache.getBytes(src) ?: when {
                 src.startsWith("sq-epub://", ignoreCase = true) -> EpubStreamEngine.readEpubImageBytes(src)
+                src.startsWith("sq-cbz://", ignoreCase = true) -> com.squartor.reader.data.CbzStreamEngine.readCbzImageBytes(src)
                 src.startsWith("data:image", ignoreCase = true) -> {
                     val comma = src.indexOf(',')
                     if (comma > 0) runCatching { Base64.decode(src.substring(comma + 1), Base64.DEFAULT) }.getOrNull() else null

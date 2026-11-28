@@ -118,7 +118,7 @@ object BookSearchAndGalleryEngine {
                     )
                 }
 
-                BookFormat.pdf -> {
+                BookFormat.pdf, BookFormat.cbz -> {
                     BookExtendedMeta(
                         synopsis = book.synopsis,
                         publisher = book.publisher,
@@ -136,6 +136,9 @@ object BookSearchAndGalleryEngine {
     }
 
     suspend fun listBookImages(book: BookEntry): List<BookImageItem> {
+        if (book.format == BookFormat.cbz) {
+            return CbzStreamEngine.listCbzGalleryImages(book)
+        }
         if (book.format != BookFormat.epub) return emptyList()
         val key = bookCacheKey(book)
         imageCache.get(key)?.let { return it }
@@ -359,7 +362,7 @@ object BookSearchAndGalleryEngine {
                 BookFormat.txt -> TxtStreamEngine.streamBookChapterBlocks(book) { idx, ch, blocks ->
                     scanBlocks(idx, ch.title, blocks)
                 }
-                BookFormat.pdf -> Unit
+                BookFormat.pdf, BookFormat.cbz -> Unit
             }
 
             if (occurrenceCount <= 0 || firstChapterIndex < 0) {
@@ -530,7 +533,7 @@ object BookSearchAndGalleryEngine {
                     emitProgressIfNeeded()
                 }
             }
-            BookFormat.pdf -> Unit
+            BookFormat.pdf, BookFormat.cbz -> Unit
         }
 
         if (lastEmittedSize != hits.size || lastEmittedSize < 0) {

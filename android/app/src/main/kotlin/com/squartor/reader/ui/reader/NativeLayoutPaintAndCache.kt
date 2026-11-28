@@ -856,6 +856,9 @@ internal object NativeLayoutPaintAndCache {
                 imageSrc.startsWith("sq-epub://", ignoreCase = true) -> {
                     com.squartor.reader.data.EpubStreamEngine.readEpubImageBoundsRatio(imageSrc)
                 }
+                imageSrc.startsWith("sq-cbz://", ignoreCase = true) -> {
+                    com.squartor.reader.data.CbzStreamEngine.readCbzImageBoundsRatio(imageSrc)
+                }
                 imageSrc.startsWith("file://", ignoreCase = true) -> {
                     val path = UriOrFilePath(imageSrc.removePrefix("file://"))
                     decodeBoundsRatioFromFile(path)

@@ -1168,6 +1168,28 @@ internal fun readBookChapterBlocksSync(targetBook: BookEntry, chIdx: Int): List<
                 )
             }
         }
+        BookFormat.cbz -> {
+            val blocks = if (ch != null) {
+                com.squartor.reader.data.CbzStreamEngine.readChapterBlocks(
+                    chapter = ch,
+                    fallbackCbzPath = targetBook.sourcePath,
+                    fallbackBookDir = targetBook.bookDir,
+                    fallbackSourceUri = targetBook.sourceUri,
+                )
+            } else {
+                emptyList()
+            }
+            blocks.map {
+                ReaderBlockItem(
+                    kind = it.kind,
+                    text = it.text,
+                    imageSrc = it.imageSrc,
+                    inlineSpans = it.inlineSpans,
+                    align = it.align,
+                    noIndent = it.noIndent,
+                )
+            }
+        }
         BookFormat.pdf -> emptyList()
         BookFormat.txt -> {
             val txtContent = if (ch != null) {
