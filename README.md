@@ -98,16 +98,6 @@
 
 ---
 
-## 📈 Star History
-
-<p align="center">
-  <a href="https://star-history.com/#UranuQS/SQuartor&Date">
-    <img src="https://api.star-history.com/svg?repos=UranuQS/SQuartor&type=Date" alt="Star History Chart" width="600" />
-  </a>
-</p>
-
----
-
 ## 📜 开源协议与致谢
 
 本项目原创代码基于 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 协议开源。

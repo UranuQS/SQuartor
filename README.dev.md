@@ -47,7 +47,25 @@ cd android
 1. 配置 JDK 17、Android SDK 37 与 Gradle 9.3.1；
 2. 执行完整 `:app:testDebugUnitTest` 单元测试；
 3. 执行 `:app:assembleRelease` 构建正式包；
-4. 按标签名重命名为 `SQuartor-<tag>.apk` 并生成 `.sha256` 校验文件，自动发布到 GitHub Releases。
+4. 用正式密钥签名并打印证书指纹；
+5. 按标签名重命名为 `SQuartor-<tag>.apk` 并生成 `.sha256` 校验文件，自动发布到 GitHub Releases。
+
+### 发布签名 / Release Signing
+
+正式包**必须使用固定密钥**签名。若签名密钥每次构建都变化，已安装旧版本的设备将无法覆盖升级，安装时会提示「应用未安装」。
+
+在仓库 `Settings → Secrets and variables → Actions` 中配置以下四项：
+
+| Secret | 说明 |
+| --- | --- |
+| `SQUARTOR_KEYSTORE_BASE64` | `.jks` 密钥库文件的 Base64 编码 |
+| `SQUARTOR_STORE_PASSWORD` | 密钥库口令 |
+| `SQUARTOR_KEY_ALIAS` | 密钥别名 |
+| `SQUARTOR_KEY_PASSWORD` | 密钥口令 |
+
+本地构建时也可在 `android/key.properties` 中配置同名项（`storeFile` / `storePassword` / `keyAlias` / `keyPassword`），该文件已被 git 忽略，**切勿提交**。两项均未配置时自动回退 debug 签名，仅用于调试。
+
+> ⚠️ 密钥库文件务必自行离线备份。一旦丢失，后续版本将无法覆盖升级，只能让用户卸载重装。
 
 ## 项目结构 / Project Structure
 
@@ -66,6 +84,9 @@ cd android
     │   │   ├── kotlin/      # 应用外壳、阅读器、书架、统计、液态玻璃渲染与流式引擎
     │   │   └── res/         # 自适应图标、深浅纯黑白启动矢量标与主题配置
     │   └── src/test/        # 单元测试、Robolectric 与 Compose UI 回归测试
+    ├── gradle/wrapper/      # Gradle Wrapper（JAR 与版本配置）
+    ├── gradlew              # Unix 构建入口
+    ├── gradlew.bat          # Windows 构建入口
     ├── build.gradle.kts
     ├── gradle.properties
     └── settings.gradle.kts

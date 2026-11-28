@@ -98,16 +98,6 @@ Download the latest `SQuartor-*.apk` from **[GitHub Releases](https://github.com
 
 ---
 
-## 📈 Star History
-
-<p align="center">
-  <a href="https://star-history.com/#UranuQS/SQuartor&Date">
-    <img src="https://api.star-history.com/svg?repos=UranuQS/SQuartor&type=Date" alt="Star History Chart" width="600" />
-  </a>
-</p>
-
----
-
 ## 📜 License & Acknowledgements
 
 Original source code in this repository is licensed under the **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)**.

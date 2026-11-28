@@ -1,0 +1,13 @@
+# 统一换行符，避免 gradlew 在 Linux / CI 上因 CRLF 无法执行
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.jar binary
+*.png binary
+*.jpg binary
+*.ttf binary
+*.otf binary
+*.keystore binary
+*.jks binary

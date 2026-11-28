@@ -1,7 +1,30 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// ---------------------------------------------------------------------------
+// Release signing
+// 优先读取 CI 环境变量，其次读取仓库根目录的 key.properties（本地开发用，已被 git 忽略）。
+// 两者都不存在时回退到 debug 签名，保证 clone 后可直接构建。
+// ---------------------------------------------------------------------------
+val signingProps = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun signValue(envKey: String, propKey: String): String? =
+    System.getenv(envKey)?.takeIf { it.isNotBlank() }
+        ?: signingProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = signValue("SQUARTOR_STORE_FILE", "storeFile")
+val releaseStorePassword = signValue("SQUARTOR_STORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signValue("SQUARTOR_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signValue("SQUARTOR_KEY_PASSWORD", "keyPassword")
+val hasReleaseSigning = listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+    .all { it != null }
 
 android {
     namespace = "com.squartor.reader"
@@ -38,11 +61,28 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            maybeCreate("release").apply {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("debug")
+            // 有正式密钥就用正式密钥，保证每次发版签名指纹一致、可覆盖升级；
+            // 没有则回退 debug，仅用于本地调试。
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }
