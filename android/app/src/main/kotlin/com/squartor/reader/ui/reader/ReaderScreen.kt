@@ -113,6 +113,7 @@ fun ReaderScreen(
     onRenameBookmark: (String, String?) -> Unit = { _, _ -> },
     onAddBookmark: ((chapterIndex: Int, page: Int, pageCount: Int, progress: Double, snippet: String, charOffset: Int, fingerprint: String) -> Unit)? = null,
     onEditBookInfo: (() -> Unit)? = null,
+    onUpdateBookMeta: ((bookId: String, title: String, author: String, coverFile: java.io.File?) -> Unit)? = null,
     onOpenSeries: (() -> Unit)? = null,
     loadBookAnnotations: () -> List<ReaderAnnotation> = { emptyList() },
     onUpsertAnnotation: (ReaderAnnotation) -> Unit = {},
@@ -202,6 +203,7 @@ fun ReaderScreen(
     }
     val readerBackdrop = rememberGlassBackdrop()
     val readerRootCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    var showEditBookMetaSheet by remember(book.id) { mutableStateOf(false) }
 
     val contentState = rememberReaderBookContentState(
         book = book,
@@ -1253,7 +1255,7 @@ fun ReaderScreen(
                 onLocateImageInText = { item -> locateImageInText(item) },
                 onUpdateBookRatingAndFavorite = onUpdateBookRatingAndFavorite,
                 onOpenSeries = onOpenSeries,
-                onEditBookInfo = onEditBookInfo,
+                onEditBookInfo = onEditBookInfo ?: if (onUpdateBookMeta != null) ({ showEditBookMetaSheet = true }) else null,
                 onShareExcerpt = { shareCurrentExcerpt() },
                 onDeleteAnnotation = { id -> deleteAnnotationById(id) },
                 hasExportAnnotationsMarkdown = onExportAnnotationsMarkdown != null,
@@ -1316,6 +1318,21 @@ fun ReaderScreen(
                 loadImageBytes = loadImageBytes,
                 onSaveImageToGallery = onSaveImageToGallery,
                 onLocateImageInText = { item -> locateImageInText(item) },
+            )
+
+            // Unified Apple iOS 26 Book Metadata Edit Bottom Sheet (triggered from Reader Book Info top-right pencil)
+            // Pass backdrop = null so the sheet sits smoothly over ReaderBookInfoSheet without punching through to the underlying page
+            com.squartor.reader.ui.screens.BookMetaEditBottomSheet(
+                visible = showEditBookMetaSheet,
+                book = book,
+                palette = effectiveGlassPalette,
+                backdrop = null,
+                zIndex = 92f,
+                onDismiss = { showEditBookMetaSheet = false },
+                onSave = { id, title, author, coverFile ->
+                    onUpdateBookMeta?.invoke(id, title, author, coverFile)
+                    showEditBookMetaSheet = false
+                },
             )
         }
     }

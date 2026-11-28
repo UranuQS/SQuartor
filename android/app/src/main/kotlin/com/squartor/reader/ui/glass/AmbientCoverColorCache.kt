@@ -505,6 +505,28 @@ object CoverAssetCache {
         }
     }
 
+    suspend fun invalidateBook(bookId: String, oldCoverPath: String? = null) {
+        val prevPath = oldCoverPath ?: cachedCoverPathByBookId.remove(bookId)
+        cachedCoverPathByBookId.remove(bookId)
+        thumbCache.remove(bookId)
+        thumbIsExtendedByBookId.remove(bookId)
+        rawCoverBitmapCache.remove(bookId)
+        waterfallSharpTileCache.remove(bookId)
+        AmbientWaterfallRenderer.invalidateWaterfallGradientTilesForBook(bookId)
+        blurredCache.remove(bookId)
+        rawSharpBitmapCache.remove(bookId)
+        rawHazeBitmapCache.remove(bookId)
+        if (!prevPath.isNullOrBlank()) {
+            val prevKey = "$bookId|$prevPath|$COLOR_ALGO_VERSION"
+            colorCache.remove(prevKey)
+            secondaryColorCache.remove(prevKey)
+            triColorCache.remove(prevKey)
+        }
+        rawCoverAspectByBookId.remove(bookId)
+        coverLuminanceGridByBookId.remove(bookId)
+        bumpVersionTickMain(includeHomeTick = true)
+    }
+
     private fun invalidateBookCachesIfPathChanged(book: BookEntry) {
         val path = book.coverPath ?: return
         val prevPath = cachedCoverPathByBookId.put(book.id, path)

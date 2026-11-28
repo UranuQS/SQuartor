@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -847,27 +848,56 @@ internal fun ReaderBookInfoSheet(
                     )
                 }
 
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(glass.pill)
-                        .glassPressable(
-                            onClick = onClose,
-                            shape = CircleShape,
-                            tier = GlassPressTier.Orb,
-                            haptic = HapticFeedbackType.TextHandleMove,
-                            isDarkSurface = glass.dark,
-                            contentDescription = "关闭书籍信息",
-                        ),
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = null,
-                        tint = glass.text,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    if (onEditBookInfo != null) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(glass.pill)
+                                .glassPressable(
+                                    onClick = onEditBookInfo,
+                                    shape = CircleShape,
+                                    tier = GlassPressTier.Orb,
+                                    haptic = HapticFeedbackType.TextHandleMove,
+                                    isDarkSurface = glass.dark,
+                                    contentDescription = "编辑书籍信息",
+                                ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = null,
+                                tint = glass.text,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(glass.pill)
+                            .glassPressable(
+                                onClick = onClose,
+                                shape = CircleShape,
+                                tier = GlassPressTier.Orb,
+                                haptic = HapticFeedbackType.TextHandleMove,
+                                isDarkSurface = glass.dark,
+                                contentDescription = "关闭书籍信息",
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = null,
+                            tint = glass.text,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }

@@ -334,6 +334,12 @@ internal object CoverBitmapCache {
         }
     }
 
+    fun remove(key: String) {
+        synchronized(cache) {
+            cache.remove(key)
+        }
+    }
+
     fun trimMemory(level: Int) {
         if (level < 15) return
         synchronized(cache) {

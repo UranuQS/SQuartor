@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
@@ -1610,12 +1611,14 @@ internal fun LiquidDockBatchRow(
     batchInteractive: Boolean,
     batchAllSelected: Boolean,
     batchHasSelection: Boolean,
+    batchSingleSelected: Boolean = false,
     batchDeleteArmed: Boolean = false,
     activeTint: Color,
     inactiveColor: Color,
     dangerTint: Color,
     onBatchSelectAll: () -> Unit,
     onBatchMoveToShelf: () -> Unit,
+    onBatchEditSingleBook: () -> Unit = {},
     onBatchMergeSeries: () -> Unit,
     onBatchDelete: () -> Unit,
     performTickHaptic: () -> Unit,
@@ -1659,13 +1662,17 @@ internal fun LiquidDockBatchRow(
                 .fillMaxHeight(),
         )
         DockBatchActionSlot(
-            icon = Icons.Rounded.AutoAwesomeMotion,
-            label = "合并系列",
+            icon = if (batchSingleSelected) Icons.Rounded.Edit else Icons.Rounded.AutoAwesomeMotion,
+            label = if (batchSingleSelected) "编辑信息" else "合并系列",
             tint = inactiveColor,
             enabled = batchInteractive && batchHasSelection,
             onClick = {
                 performConfirmHaptic()
-                onBatchMergeSeries()
+                if (batchSingleSelected) {
+                    onBatchEditSingleBook()
+                } else {
+                    onBatchMergeSeries()
+                }
             },
             modifier = Modifier
                 .weight(1f)

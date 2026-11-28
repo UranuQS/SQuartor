@@ -201,11 +201,11 @@ fun ShelfScreen(
     onGroupSeries: (Set<String>, String) -> Unit,
     onReorderSeriesBooks: (List<String>) -> Unit = {},
     onRemoveFromSeries: (String) -> Unit,
-    onUpdateBookMeta: (String, String, String) -> Unit,
+    onUpdateBookMeta: (String, String, String, java.io.File?) -> Unit,
     onAddShelf: (String) -> Unit,
     onDeleteShelf: (String) -> Unit,
     onSelectionModeChanged: (Boolean) -> Unit = {},
-    onBatchStateChanged: (active: Boolean, allSelected: Boolean, hasSelection: Boolean, deleteArmed: Boolean) -> Unit = { _, _, _, _ -> },
+    onBatchStateChanged: (active: Boolean, allSelected: Boolean, hasSelection: Boolean, singleSelected: Boolean, deleteArmed: Boolean) -> Unit = { _, _, _, _, _ -> },
     onRegisterBatchActions: ((ShelfBatchActions?) -> Unit)? = null,
     onSeriesSheetOpenChanged: (Boolean) -> Unit = {},
     onSeriesSheetRenderedChanged: (Boolean) -> Unit = {},
@@ -809,6 +809,8 @@ fun ShelfScreen(
     val batchAllVisibleIds = remember(filteredBooks) { filteredBooks.map { it.id }.toSet() }
     val batchAllSelected = batchAllVisibleIds.isNotEmpty() && batchAllVisibleIds.all { it in selectedBookIds }
     val batchHasSelection = selectedBookIds.isNotEmpty()
+    val batchSingleSelected = selectedBookIds.size == 1
+    val currentBooks by rememberUpdatedState(books)
     val currentBatchAllSelected by rememberUpdatedState(batchAllSelected)
     val currentBatchAllVisibleIds by rememberUpdatedState(batchAllVisibleIds)
     val currentSelectedBookIds by rememberUpdatedState(selectedBookIds)
@@ -820,9 +822,15 @@ fun ShelfScreen(
             batchDeleteArmed = false
         }
     }
-    LaunchedEffect(isSelectionMode, batchAllSelected, batchHasSelection, batchDeleteArmed) {
+    LaunchedEffect(isSelectionMode, batchAllSelected, batchHasSelection, batchSingleSelected, batchDeleteArmed) {
         currentOnSelectionModeChanged(isSelectionMode)
-        currentOnBatchStateChanged(isSelectionMode, batchAllSelected, batchHasSelection, batchDeleteArmed)
+        currentOnBatchStateChanged(
+            isSelectionMode,
+            batchAllSelected,
+            batchHasSelection,
+            batchSingleSelected,
+            batchDeleteArmed,
+        )
     }
     DisposableEffect(onRegisterBatchActions) {
         onRegisterBatchActions?.invoke(
@@ -838,6 +846,15 @@ fun ShelfScreen(
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         batchDeleteArmed = false
                         showMoveShelfSheet = true
+                    }
+                },
+                onEditSingleBook = {
+                    val singleId = currentSelectedBookIds.singleOrNull()
+                    val target = singleId?.let { id -> currentBooks.firstOrNull { it.id == id } }
+                    if (target != null) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        batchDeleteArmed = false
+                        editingBook = target
                     }
                 },
                 onMergeSeries = {

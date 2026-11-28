@@ -95,6 +95,7 @@ internal class MainChromeAndDockState(
     val shelfSelectionModeState: MutableState<Boolean>,
     val shelfBatchAllSelectedState: MutableState<Boolean>,
     val shelfBatchHasSelectionState: MutableState<Boolean>,
+    val shelfBatchSingleSelectedState: MutableState<Boolean>,
     val shelfBatchDeleteArmedState: MutableState<Boolean>,
     val shelfBatchActionsState: MutableState<ShelfBatchActions?>,
     val shelfEnterBatchTokenState: MutableIntState,
@@ -125,6 +126,7 @@ internal class MainChromeAndDockState(
         showImportPageState.value = false
         showAddBookMenuState.value = false
         shelfSelectionModeState.value = false
+        shelfBatchSingleSelectedState.value = false
         shelfBatchDeleteArmedState.value = false
         settingsSubPageOpenState.value = false
     }
@@ -138,6 +140,7 @@ internal fun rememberMainChromeAndDockState(): MainChromeAndDockState {
     val shelfSelectionModeState = remember { mutableStateOf(false) }
     val shelfBatchAllSelectedState = remember { mutableStateOf(false) }
     val shelfBatchHasSelectionState = remember { mutableStateOf(false) }
+    val shelfBatchSingleSelectedState = remember { mutableStateOf(false) }
     val shelfBatchDeleteArmedState = remember { mutableStateOf(false) }
     val shelfBatchActionsState = remember { mutableStateOf<ShelfBatchActions?>(null) }
     val shelfEnterBatchTokenState = remember { mutableIntStateOf(0) }
@@ -189,6 +192,7 @@ internal fun rememberMainChromeAndDockState(): MainChromeAndDockState {
             shelfSelectionModeState = shelfSelectionModeState,
             shelfBatchAllSelectedState = shelfBatchAllSelectedState,
             shelfBatchHasSelectionState = shelfBatchHasSelectionState,
+            shelfBatchSingleSelectedState = shelfBatchSingleSelectedState,
             shelfBatchDeleteArmedState = shelfBatchDeleteArmedState,
             shelfBatchActionsState = shelfBatchActionsState,
             shelfEnterBatchTokenState = shelfEnterBatchTokenState,
@@ -646,6 +650,7 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
         shelfSelectionModeState = chromeState.shelfSelectionModeState,
         shelfBatchAllSelectedState = chromeState.shelfBatchAllSelectedState,
         shelfBatchHasSelectionState = chromeState.shelfBatchHasSelectionState,
+        shelfBatchSingleSelectedState = chromeState.shelfBatchSingleSelectedState,
         shelfBatchDeleteArmedState = chromeState.shelfBatchDeleteArmedState,
         shelfBatchActionsState = chromeState.shelfBatchActionsState,
         shelfEnterBatchTokenState = chromeState.shelfEnterBatchTokenState,

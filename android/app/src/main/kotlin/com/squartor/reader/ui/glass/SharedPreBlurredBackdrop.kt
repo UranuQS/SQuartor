@@ -9,8 +9,10 @@ import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -38,6 +40,7 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -994,6 +997,15 @@ internal fun Modifier.nativePreBlurredFrostedSurface(
     backdropSampleRectProvider: ((LayoutCoordinates) -> Rect)? = null,
 ): Modifier {
     val paneCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val posTracker = remember {
+        object {
+            var x = Float.NaN
+            var y = Float.NaN
+            var w = -1
+            var h = -1
+        }
+    }
+    var coordsVersion by remember { mutableIntStateOf(0) }
     val latestHolder by rememberUpdatedState(holder)
     val latestVeil by rememberUpdatedState(veilColor)
     val latestLift by rememberUpdatedState(luminanceLiftColor)
@@ -1018,8 +1030,26 @@ internal fun Modifier.nativePreBlurredFrostedSurface(
     return this
         .onGloballyPositioned { coords ->
             paneCoordsRef[0] = coords
+            val pos = coords.positionInRoot()
+            val sz = coords.size
+            if (posTracker.x.isNaN() ||
+                abs(pos.x - posTracker.x) > 0.25f ||
+                abs(pos.y - posTracker.y) > 0.25f ||
+                sz.width != posTracker.w ||
+                sz.height != posTracker.h
+            ) {
+                posTracker.x = pos.x
+                posTracker.y = pos.y
+                posTracker.w = sz.width
+                posTracker.h = sz.height
+                coordsVersion++
+            }
         }
         .drawBehind {
+            @Suppress("UNUSED_EXPRESSION")
+            coordsVersion
+            @Suppress("UNUSED_EXPRESSION")
+            latestHolder.readyTickState.intValue
             if (latestHidden || size.width <= 1f || size.height <= 1f) return@drawBehind
             val cornerProbe = if (shape is CornerBasedShape) shape.topStart.toPx(size, this) else -1f
             if (outlineCache.outline == null ||

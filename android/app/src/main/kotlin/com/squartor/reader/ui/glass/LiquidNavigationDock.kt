@@ -185,9 +185,11 @@ fun LiquidNavigationDock(
     batchMode: Boolean = false,
     batchAllSelected: Boolean = false,
     batchHasSelection: Boolean = false,
+    batchSingleSelected: Boolean = false,
     batchDeleteArmed: Boolean = false,
     onBatchSelectAll: () -> Unit = {},
     onBatchMoveToShelf: () -> Unit = {},
+    onBatchEditSingleBook: () -> Unit = {},
     onBatchMergeSeries: () -> Unit = {},
     onBatchDelete: () -> Unit = {},
     onBatchExit: () -> Unit = {},
@@ -300,6 +302,7 @@ fun LiquidNavigationDock(
     val currentBatchMode by currentBatchModeState
     val currentBatchSelectAll by rememberUpdatedState(onBatchSelectAll)
     val currentBatchMoveToShelf by rememberUpdatedState(onBatchMoveToShelf)
+    val currentBatchEditSingleBook by rememberUpdatedState(onBatchEditSingleBook)
     val currentBatchMergeSeries by rememberUpdatedState(onBatchMergeSeries)
     val currentBatchDelete by rememberUpdatedState(onBatchDelete)
     val currentBatchExit by rememberUpdatedState(onBatchExit)
@@ -1487,12 +1490,14 @@ fun LiquidNavigationDock(
                             batchInteractive = !effectiveHidden && isSlideVisible,
                             batchAllSelected = batchAllSelected,
                             batchHasSelection = batchHasSelection,
+                            batchSingleSelected = batchSingleSelected,
                             batchDeleteArmed = batchDeleteArmed,
                             activeTint = batchActiveTint,
                             inactiveColor = batchInactiveColor,
                             dangerTint = batchDangerTint,
                             onBatchSelectAll = { currentBatchSelectAll() },
                             onBatchMoveToShelf = { currentBatchMoveToShelf() },
+                            onBatchEditSingleBook = { currentBatchEditSingleBook() },
                             onBatchMergeSeries = { currentBatchMergeSeries() },
                             onBatchDelete = { currentBatchDelete() },
                             performTickHaptic = ::performTickHaptic,

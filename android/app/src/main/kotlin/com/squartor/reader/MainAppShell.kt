@@ -744,6 +744,7 @@ internal fun SQuartorRootApp(
                                 var wasSeriesOpen = false
                                 var wasSeriesRendered = false
                                 var wasFolderImportPresenting = false
+                                var lastRootModalCount = 0
                                 var openGen = 0L
                             }
                         }
@@ -826,15 +827,18 @@ internal fun SQuartorRootApp(
                                                         startupPreload.homeCoverBurstGen.toLong()
                                                     val curSeriesOpen = chromeState.shelfSeriesSheetOpenState.value
                                                     val curSeriesRendered = chromeState.shelfSeriesSheetRenderedState.value
+                                                    val curRootModalCount = rootModalHostState.entries.size
                                                     if ((curSeriesOpen && !modalOverlayBakeTracker.wasSeriesOpen) ||
                                                         (curSeriesRendered && !modalOverlayBakeTracker.wasSeriesRendered) ||
-                                                        (curFolderImportPresenting && !modalOverlayBakeTracker.wasFolderImportPresenting)
+                                                        (curFolderImportPresenting && !modalOverlayBakeTracker.wasFolderImportPresenting) ||
+                                                        curRootModalCount != modalOverlayBakeTracker.lastRootModalCount
                                                     ) {
                                                         modalOverlayBakeTracker.openGen++
                                                     }
                                                     modalOverlayBakeTracker.wasSeriesOpen = curSeriesOpen
                                                     modalOverlayBakeTracker.wasSeriesRendered = curSeriesRendered
                                                     modalOverlayBakeTracker.wasFolderImportPresenting = curFolderImportPresenting
+                                                    modalOverlayBakeTracker.lastRootModalCount = curRootModalCount
                                                     when {
                                                         anyMiddleOverlayOpen -> {
                                                             // Freeze static background blur once while SeriesSheet or middle modal is open
@@ -1010,6 +1014,7 @@ internal fun SQuartorRootApp(
                                                 shelfSelectionModeState = chromeState.shelfSelectionModeState,
                                                 shelfBatchAllSelectedState = chromeState.shelfBatchAllSelectedState,
                                                 shelfBatchHasSelectionState = chromeState.shelfBatchHasSelectionState,
+                                                shelfBatchSingleSelectedState = chromeState.shelfBatchSingleSelectedState,
                                                 shelfBatchDeleteArmedState = chromeState.shelfBatchDeleteArmedState,
                                                 shelfBatchActionsState = chromeState.shelfBatchActionsState,
                                                 shelfSeriesSheetOpenState = chromeState.shelfSeriesSheetOpenState,

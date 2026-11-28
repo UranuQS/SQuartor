@@ -551,16 +551,22 @@ internal fun AppViewModel.updateBookMetaImpl(
         } else {
             stored.coverPath
         }
+        if (coverFile != null && coverFile.absolutePath.contains("picked_covers")) {
+            runCatching { coverFile.delete() }
+        }
 
+        var updatedEntry: BookEntry? = null
         val nextBooksToSave = synchronized(patchLock) {
             val baseBooks = consumePendingPatchesLocked(_books.value).toMutableList()
             val targetIdx = baseBooks.indexOfFirst { it.id == bookId }
             if (targetIdx >= 0) {
-                baseBooks[targetIdx] = baseBooks[targetIdx].copy(
+                val updated = baseBooks[targetIdx].copy(
                     title = trimmedTitle,
                     author = trimmedAuthor,
                     coverPath = newCoverPath,
                 )
+                baseBooks[targetIdx] = updated
+                updatedEntry = updated
                 _books.value = baseBooks
                 baseBooks
             } else {
@@ -571,6 +577,16 @@ internal fun AppViewModel.updateBookMetaImpl(
             booksSaveJob?.cancel()
             pendingBooksToSave = null
             repository.saveBooks(nextBooksToSave)
+        }
+        val changedCover = newCoverPath != stored.coverPath
+        if (changedCover) {
+            stored.coverPath?.takeIf { it.isNotBlank() }?.let {
+                com.squartor.reader.ui.screens.CoverBitmapCache.remove(it)
+            }
+            com.squartor.reader.ui.glass.CoverAssetCache.invalidateBook(bookId, stored.coverPath)
+            updatedEntry?.let { entry ->
+                com.squartor.reader.ui.glass.CoverAssetCache.ensureLoaded(entry)
+            }
         }
     }
 }

@@ -755,6 +755,7 @@ internal data class ShelfTabSwitchKey(
 data class ShelfBatchActions(
     val onSelectAll: () -> Unit,
     val onMoveToShelf: () -> Unit,
+    val onEditSingleBook: () -> Unit = {},
     val onMergeSeries: () -> Unit,
     val onDelete: () -> Unit,
     val onExit: () -> Unit,

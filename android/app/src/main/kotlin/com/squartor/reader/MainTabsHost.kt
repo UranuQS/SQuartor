@@ -483,6 +483,7 @@ internal fun MainTabsStageContent(
     shelfSelectionModeState: MutableState<Boolean>,
     shelfBatchAllSelectedState: MutableState<Boolean>,
     shelfBatchHasSelectionState: MutableState<Boolean>,
+    shelfBatchSingleSelectedState: MutableState<Boolean>,
     shelfBatchDeleteArmedState: MutableState<Boolean>,
     shelfBatchActionsState: MutableState<ShelfBatchActions?>,
     shelfSeriesSheetOpenState: MutableState<Boolean>,
@@ -889,16 +890,17 @@ internal fun MainTabsStageContent(
             onGroupSeries = viewModel::groupBooksAsSeries,
             onReorderSeriesBooks = viewModel::reorderSeriesBooks,
             onRemoveFromSeries = viewModel::removeBookFromSeries,
-            onUpdateBookMeta = { id, title, author ->
-                viewModel.updateBookMeta(id, title, author, null)
+            onUpdateBookMeta = { id, title, author, coverFile ->
+                viewModel.updateBookMeta(id, title, author, coverFile)
             },
             onAddShelf = viewModel::addShelf,
             onDeleteShelf = viewModel::deleteShelf,
             onSelectionModeChanged = { shelfSelectionModeState.value = it },
-            onBatchStateChanged = { active, allSelected, hasSelection, deleteArmed ->
+            onBatchStateChanged = { active, allSelected, hasSelection, singleSelected, deleteArmed ->
                 shelfSelectionModeState.value = active
                 shelfBatchAllSelectedState.value = allSelected
                 shelfBatchHasSelectionState.value = hasSelection
+                shelfBatchSingleSelectedState.value = singleSelected
                 shelfBatchDeleteArmedState.value = deleteArmed
             },
             onRegisterBatchActions = { actions -> shelfBatchActionsState.value = actions },
@@ -1187,11 +1189,11 @@ private class ShelfTabCallbacks(
     val onGroupSeries: (Set<String>, String) -> Unit,
     val onReorderSeriesBooks: (List<String>) -> Unit,
     val onRemoveFromSeries: (String) -> Unit,
-    val onUpdateBookMeta: (String, String, String) -> Unit,
+    val onUpdateBookMeta: (String, String, String, java.io.File?) -> Unit,
     val onAddShelf: (String) -> Unit,
     val onDeleteShelf: (String) -> Unit,
     val onSelectionModeChanged: (Boolean) -> Unit,
-    val onBatchStateChanged: (Boolean, Boolean, Boolean, Boolean) -> Unit,
+    val onBatchStateChanged: (Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
     val onRegisterBatchActions: (ShelfBatchActions?) -> Unit,
     val onSeriesSheetOpenChanged: (Boolean) -> Unit,
     val onSeriesSheetRenderedChanged: (Boolean) -> Unit,
