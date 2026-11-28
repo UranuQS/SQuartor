@@ -319,6 +319,8 @@ internal fun FullUncroppedPinchCanvas(
                 var structuralKey: Triple<StatsGranularity, Boolean, Boolean>? = null
                 var frozenLayout: UncroppedPosterCanvasResult? = null
                 var frozenLabels: Map<String, PremeasuredTileLabels>? = null
+                var frozenUnitMap: Map<String, PosterWallBookUnit>? = null
+                var frozenThumbs: Map<String, ImageBitmap?>? = null
                 var frozenRestingCamera: RestingWallCamera? = null
                 var frozenContextKey: String? = null
                 fun clear() {
@@ -326,6 +328,8 @@ internal fun FullUncroppedPinchCanvas(
                     structuralKey = null
                     frozenLayout = null
                     frozenLabels = null
+                    frozenUnitMap = null
+                    frozenThumbs = null
                     frozenRestingCamera = null
                     frozenContextKey = null
                 }
@@ -341,18 +345,38 @@ internal fun FullUncroppedPinchCanvas(
                 focusLayoutFreezeHolder.structuralKey = structuralViewKey
                 focusLayoutFreezeHolder.frozenLayout = canvasLayout
                 focusLayoutFreezeHolder.frozenLabels = tileLabelsBySourceId
+                focusLayoutFreezeHolder.frozenUnitMap = wallUnitById
+                focusLayoutFreezeHolder.frozenThumbs = thumbsByUnitId
                 focusLayoutFreezeHolder.frozenRestingCamera = restingCamera
                 focusLayoutFreezeHolder.frozenContextKey = layoutContextKey
             }
         } else if (focusLayoutFreezeHolder.active) {
             val prevFrozenLayout = focusLayoutFreezeHolder.frozenLayout
             val prevFrozenLabels = focusLayoutFreezeHolder.frozenLabels
+            val prevFrozenUnitMap = focusLayoutFreezeHolder.frozenUnitMap
+            val prevFrozenThumbs = focusLayoutFreezeHolder.frozenThumbs
             focusLayoutFreezeHolder.clear()
             if (prevFrozenLayout != null && prevFrozenLabels != null && prevFrozenLayout !== canvasLayout) {
+                val mergedPrevUnits = if (prevFrozenUnitMap != null) {
+                    HashMap<String, PosterWallBookUnit>(prevFrozenUnitMap.size + wallUnitById.size).apply {
+                        putAll(prevFrozenUnitMap)
+                        putAll(wallUnitById)
+                    }
+                } else {
+                    wallUnitById
+                }
+                val mergedPrevThumbs = if (prevFrozenThumbs != null) {
+                    HashMap<String, ImageBitmap?>(prevFrozenThumbs.size + thumbsByUnitId.size).apply {
+                        putAll(prevFrozenThumbs)
+                        putAll(thumbsByUnitId)
+                    }
+                } else {
+                    thumbsByUnitId
+                }
                 physics.triggerDeferredReflowMorph(
                     fromLayout = prevFrozenLayout,
-                    fromUnitMap = wallUnitById,
-                    fromThumbs = thumbsByUnitId,
+                    fromUnitMap = mergedPrevUnits,
+                    fromThumbs = mergedPrevThumbs,
                     fromLabels = prevFrozenLabels,
                     newContextKey = layoutContextKey,
                     restingCamera = restingCamera,
@@ -369,6 +393,36 @@ internal fun FullUncroppedPinchCanvas(
         } else {
             tileLabelsBySourceId
         }
+        // Keep every surrounding echo tile from the frozen layout present while overlaying fresh live
+        // duration/progress metadata for core units (prevents black holes when ambientEchoBooks changes!).
+        val effectiveWallUnitById = if (focusLayoutFreezeHolder.active) {
+            val frozenMap = focusLayoutFreezeHolder.frozenUnitMap
+            if (frozenMap == null || frozenMap === wallUnitById) {
+                wallUnitById
+            } else {
+                HashMap<String, PosterWallBookUnit>(frozenMap.size + wallUnitById.size).apply {
+                    putAll(frozenMap)
+                    putAll(wallUnitById)
+                }
+            }
+        } else {
+            wallUnitById
+        }
+        val effectiveThumbsByUnitId = if (focusLayoutFreezeHolder.active) {
+            val frozenT = focusLayoutFreezeHolder.frozenThumbs
+            if (frozenT == null || frozenT === thumbsByUnitId) {
+                thumbsByUnitId
+            } else {
+                HashMap<String, ImageBitmap?>(frozenT.size + thumbsByUnitId.size).apply {
+                    putAll(frozenT)
+                    for ((k, v) in thumbsByUnitId) {
+                        if (v != null || !containsKey(k)) put(k, v)
+                    }
+                }
+            }
+        } else {
+            thumbsByUnitId
+        }
         val effectiveRestingCamera = if (focusLayoutFreezeHolder.active) {
             focusLayoutFreezeHolder.frozenRestingCamera ?: restingCamera
         } else {
@@ -381,6 +435,7 @@ internal fun FullUncroppedPinchCanvas(
         }
         val latestEffectiveLayoutState = rememberUpdatedState(effectiveCanvasLayout)
         val latestEffectiveRestingCameraState = rememberUpdatedState(effectiveRestingCamera)
+        val latestEffectiveUnitByIdState = rememberUpdatedState(effectiveWallUnitById)
 
         // Full-HD cover ONLY for the single camera-zoomed book (loaded lazily when focused!)
         val focusedRawCover = remember(physics.activeFocus?.unit?.id, coverTick) {
@@ -496,7 +551,7 @@ internal fun FullUncroppedPinchCanvas(
                     view = view,
                     latestLayoutState = latestEffectiveLayoutState,
                     latestRestingCameraState = latestEffectiveRestingCameraState,
-                    latestUnitByIdState = latestUnitByIdState,
+                    latestUnitByIdState = latestEffectiveUnitByIdState,
                     latestGroupBySeriesState = latestGroupBySeriesState,
                     latestInsideSeriesState = latestInsideSeriesState,
                     latestSeriesSubsState = latestSeriesSubsState,
@@ -529,8 +584,8 @@ internal fun FullUncroppedPinchCanvas(
                     drawAllModeBlurredEdgeExtension(
                         canvasLayout = effectiveCanvasLayout,
                         units = units,
-                        unitById = unitById,
-                        thumbsByUnitId = thumbsByUnitId,
+                        unitById = effectiveWallUnitById,
+                        thumbsByUnitId = effectiveThumbsByUnitId,
                         curPX = curPX,
                         curPY = curPY,
                         curZ = curZ,
@@ -690,8 +745,8 @@ internal fun FullUncroppedPinchCanvas(
                     val focT = if (foc != null) physics.focusProgressAnim.value.coerceIn(0f, 1f) else 0f
                     drawLayerVisiblePosterTiles(
                         layerLayout = effectiveCanvasLayout,
-                        layerUnitMap = wallUnitById,
-                        layerThumbs = thumbsByUnitId,
+                        layerUnitMap = effectiveWallUnitById,
+                        layerThumbs = effectiveThumbsByUnitId,
                         layerLabels = effectiveTileLabels,
                         camPanX = curPX,
                         camPanY = curPY,
@@ -712,7 +767,7 @@ internal fun FullUncroppedPinchCanvas(
             // Isolated focused-tile HUD scope (HUD fade/Hero animations never recompose the Canvas!)
             StatsPosterWallFocusedHudHost(
                 physics = physics,
-                unitById = wallUnitById,
+                unitById = effectiveWallUnitById,
                 stageOriginInRoot = stageOriginInRoot,
                 heroSlotAlpha = heroSlotAlpha,
                 palette = palette,

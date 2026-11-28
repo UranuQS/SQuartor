@@ -160,11 +160,25 @@ internal fun SQuartorRootApp(
             chromeState.shelfSeriesSheetRenderedState.value && !chromeState.shelfSeriesSheetOpenState.value
         }
     }
+    val isReturningToOpenSeriesState = remember {
+        derivedStateOf {
+            selectedTabState.intValue == 1 &&
+                chromeState.shelfSeriesSheetOpenState.value &&
+                heroState.activeReaderBookIdState.value == null
+        }
+    }
     val shouldFreezeBackgroundTabsState = remember {
         derivedStateOf {
-            heroState.retainedReaderBookIdState.value != null ||
-                heroState.retiringHeroFlights.isNotEmpty() ||
-                (selectedTabState.intValue == 1 && isSeriesClosingFlightState.value)
+            if (isReturningToOpenSeriesState.value) {
+                // Inside an open Series Modal, volume order is locked by seriesOrder and outer shelf order
+                // is frozen by ShelfScreen — allow live progress/read-status updates DURING Hero return
+                // so `已读完` and cover progress bar are already in place when the cover lands (zero flash!).
+                false
+            } else {
+                heroState.retainedReaderBookIdState.value != null ||
+                    heroState.retiringHeroFlights.isNotEmpty() ||
+                    (selectedTabState.intValue == 1 && isSeriesClosingFlightState.value)
+            }
         }
     }
     val heroOrSeriesBusyState = remember {
@@ -179,26 +193,26 @@ internal fun SQuartorRootApp(
             .distinctUntilChanged()
             .collect { busy -> viewModel.setHeroOrSeriesTransitionBusy(busy) }
     }
-    // Returning from Reader back into a settled-open Series Modal: flush pending progress immediately
-    // once Hero landing settles so the finished volume badge, cover bar, and series average update at once.
+    // Returning from Reader back into a settled-open Series Modal: flush pending progress the instant
+    // Reader begins closing (activeReaderBookId becomes null) so `已读完`, cover bar, and average progress
+    // are ALREADY rendered underneath the flying cover instead of popping in after landing!
     LaunchedEffect(viewModel) {
-        var wasHeroActiveInSeries = false
+        var wasReaderOpenInSeries = false
         snapshotFlow {
-            val heroBusy = heroState.retainedReaderBookIdState.value != null ||
-                heroState.retiringHeroFlights.isNotEmpty()
-            val seriesSettledOpen = selectedTabState.intValue == 1 &&
+            val readerOpen = heroState.activeReaderBookIdState.value != null
+            val seriesOpen = selectedTabState.intValue == 1 &&
                 chromeState.shelfSeriesSheetOpenState.value
-            heroBusy to seriesSettledOpen
+            readerOpen to seriesOpen
         }
             .distinctUntilChanged()
-            .collect { (heroBusy, seriesSettledOpen) ->
-                if (heroBusy && seriesSettledOpen) {
-                    wasHeroActiveInSeries = true
-                } else if (!heroBusy && seriesSettledOpen && wasHeroActiveInSeries) {
-                    wasHeroActiveInSeries = false
+            .collect { (readerOpen, seriesOpen) ->
+                if (readerOpen && seriesOpen) {
+                    wasReaderOpenInSeries = true
+                } else if (!readerOpen && seriesOpen && wasReaderOpenInSeries) {
+                    wasReaderOpenInSeries = false
                     viewModel.flushPendingBookProgress(bookId = null)
-                } else if (!seriesSettledOpen) {
-                    wasHeroActiveInSeries = false
+                } else if (!seriesOpen) {
+                    wasReaderOpenInSeries = false
                 }
             }
     }

@@ -172,7 +172,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal val _cloudSyncSettings = MutableStateFlow(CloudSyncSettings())
     val cloudSyncSettings: StateFlow<CloudSyncSettings> = _cloudSyncSettings.asStateFlow()
 
-    internal val _storageStats = MutableStateFlow(StorageStats(booksBytes = 0L, cacheBytes = 0L))
+    internal val _storageStats = MutableStateFlow(
+        runCatching { repository.loadCachedStorageStats() }.getOrNull()
+            ?: StorageStats(booksBytes = 0L, cacheBytes = 0L),
+    )
     val storageStats: StateFlow<StorageStats> = _storageStats.asStateFlow()
 
     internal val _loading = MutableStateFlow(true)
