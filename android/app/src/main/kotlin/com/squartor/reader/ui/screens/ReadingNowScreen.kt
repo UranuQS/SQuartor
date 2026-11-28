@@ -285,14 +285,13 @@ fun ReadingNowScreen(
         } else {
             val candidates = sortedRecent.filter { it.id != nextHero.id }
             val picked = ArrayList<BookEntry>(3)
-            // 只收真正读过/打开过的书。以前不足 3 本会用未读的书补位，
-            // 导致刚导入的书也出现在「最近阅读」里。
+            // 只收真正读过/打开过的书；若仅有主卡这一本已读书，最近阅读留空展示引导文案，不重复显示同一本书。
             for (book in candidates) {
                 if (book.lastReadAtMillis == null && book.progress <= 0.0) continue
                 picked.add(book)
                 if (picked.size >= 3) break
             }
-            picked.ifEmpty { listOf(nextHero) }
+            picked
         }
         val nextFinished = books.count { it.progress >= 1.0 }
         val nextWaterfallIds = selectWaterfallBookIds(books, maxCount = 24)

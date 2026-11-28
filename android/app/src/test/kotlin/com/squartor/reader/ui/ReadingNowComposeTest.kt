@@ -533,6 +533,50 @@ class ReadingNowComposeTest {
     }
 
     @Test
+    fun readingNowScreen_singleReadBookDoesNotDuplicateInRecentSection() {
+        val sample = sampleBooks().first()
+        val books = listOf(
+            sample.copy(id = "only_read", title = "魔女之旅 第九卷", lastReadAtMillis = 50_000L, progress = 0.05),
+            sample.copy(id = "unread_1", title = "未读新书A", lastReadAtMillis = null, importedAtMillis = 90_000L, progress = 0.0),
+        )
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                LocalVitroBackdrop provides backdrop,
+            ) {
+                Box(modifier = Modifier.size(412.dp, 900.dp)) {
+                    ReadingNowScreen(
+                        books = books,
+                        todaySeconds = 180,
+                        weekSeconds = 180,
+                        monthSeconds = 180,
+                        weekDailySeconds = listOf(0, 0, 0, 0, 0, 0, 180),
+                        palette = palette,
+                        onOpenBook = {},
+                        onOpenShelf = {},
+                        onOpenStats = {},
+                        onToggleBrightness = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // The single read book appears ONLY in the upper Hero card; "最近阅读" shows empty state without duplicating it
+        composeRule.onNodeWithText("暂无最近阅读").assertIsDisplayed()
+        composeRule.onNodeWithText("翻阅过的书籍将呈现于此").assertIsDisplayed()
+        composeRule.onAllNodesWithText("未读新书A").assertCountEquals(0)
+        val titleNodes = composeRule.onAllNodesWithText("魔女之旅 第九卷").fetchSemanticsNodes()
+        org.junit.Assert.assertTrue(titleNodes.isNotEmpty())
+        org.junit.Assert.assertTrue(
+            "Hero title must stay strictly in upper Hero card, not duplicated in Recent Reading row",
+            titleNodes.all { it.boundsInRoot.top < 500f },
+        )
+    }
+
+    @Test
     fun readingNowRecentSection_followsVerticalDragAndPreviewsAdjacentGroupBeforeRelease() {
         val sample = sampleBooks().first()
         val books = (0 until 5).map { idx ->
