@@ -19,6 +19,11 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
+            all { test ->
+                test.maxHeapSize = "2048m"
+                test.jvmArgs("-XX:MaxMetaspaceSize=512m")
+                test.forkEvery = 8L
+            }
         }
     }
 

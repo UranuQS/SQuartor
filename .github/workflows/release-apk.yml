@@ -45,28 +45,57 @@ jobs:
       - name: Prepare CI Gradle properties
         run: |
           sed -i '/proxy/Id' android/gradle.properties
-          sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:ReservedCodeCacheSize=256m/' android/gradle.properties
-          sed -i 's/^org.gradle.workers.max=.*/org.gradle.workers.max=4/' android/gradle.properties
+          sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx2560m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m/' android/gradle.properties
+          sed -i 's/^org.gradle.workers.max=.*/org.gradle.workers.max=2/' android/gradle.properties
           cat android/gradle.properties
 
       - name: Run unit tests
         working-directory: android
         env:
-          GRADLE_OPTS: "-Xmx4096m -XX:MaxMetaspaceSize=1024m"
+          GRADLE_OPTS: "-Xmx2560m -XX:MaxMetaspaceSize=768m"
         run: gradle --no-daemon :app:testDebugUnitTest --console=plain
 
       - name: Build Release APK
         working-directory: android
         env:
-          GRADLE_OPTS: "-Xmx4096m -XX:MaxMetaspaceSize=1024m"
+          GRADLE_OPTS: "-Xmx2560m -XX:MaxMetaspaceSize=768m"
         run: gradle --no-daemon :app:assembleRelease --console=plain
 
-      - name: Verify built APK
-        run: ls -lh build/app/outputs/apk/release/app-release.apk
+      - name: Package & checksum release assets
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME:-dev}"
+          mkdir -p release-assets
+          APK_NAME="SQuartor-${TAG_NAME}.apk"
+          cp build/app/outputs/apk/release/app-release.apk "release-assets/${APK_NAME}"
+          (cd release-assets && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
+          ls -lh release-assets/
+          cat "release-assets/${APK_NAME}.sha256"
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: build/app/outputs/apk/release/app-release.apk
+          name: "SQuartor ${{ github.ref_name }}"
+          body: |
+            ## 📥 下载说明 / Download
+
+            - 直接下载下方的 **`SQuartor-${{ github.ref_name }}.apk`** 安装即可（通用安装包，已包含 `arm64-v8a` 主流真机与 `x86_64` 模拟器架构）。
+            - 附带 `.sha256` 校验文件供验证安装包完整性。
+
+            ## 📱 运行环境 / Requirements
+
+            - **系统要求**：Android 8.0（API 26）及以上。
+            - **推荐体验**：Android 13+ 及 120Hz 以上高刷屏设备可享完整 AGSL 实时液态玻璃折射与丝滑高刷动效；Android 12 支持硬件毛玻璃，Android 8.0–11 自动优雅降级。
+
+            ## ✨ 主要特性
+
+            - **沉浸阅读**：原生流式 EPUB / TXT 引擎，支持横竖排、仿真卷页、自定义字体、简繁互转、划词批注与全书检索。
+            - **漫画模式**：自动识别漫画 EPUB、整书滚轮进度条、放大镜与画质增强。
+            - **智能书架**：自动多卷系列归组、自定义书架、拖拽排序与流畅文件夹扫描导入。
+            - **内置听书**：后台朗读、系统 TTS 与 OpenAI 兼容语音引擎、全屏形变播放器。
+            - **阅读统计**：全周期阅读趋势、无裁切 2D 封面海报墙与 3D 翻转标注墙。
+            - **本地优先与同步**：纯本地无广告无埋点，支持本地归档备份与 WebDAV 同步。
+          files: |
+            release-assets/SQuartor-*.apk
+            release-assets/SQuartor-*.apk.sha256
           generate_release_notes: true
