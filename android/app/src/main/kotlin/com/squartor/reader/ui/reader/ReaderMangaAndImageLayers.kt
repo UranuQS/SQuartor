@@ -290,7 +290,7 @@ internal suspend fun decodeReaderImageBitmap(
     return try {
         decodedResult = withContext(Dispatchers.IO) {
             val bytes = ReaderImageCache.getBytes(source) ?: when {
-                source.startsWith("sq-epub://") || source.startsWith("sq-cbz://") -> loadImageBytes(source)
+                source.startsWith("sq-epub://") || source.startsWith("sq-cbz://") || source.startsWith("sq-mobi://") -> loadImageBytes(source)
                 source.startsWith("data:image", ignoreCase = true) -> {
                     val comma = source.indexOf(',')
                     if (comma > 0) Base64.decode(source.substring(comma + 1), Base64.DEFAULT) else null
@@ -351,7 +351,7 @@ internal suspend fun peekReaderImageDimensions(
     return withContext(Dispatchers.IO) {
         runCatching {
             val bytes = ReaderImageCache.getBytes(source) ?: when {
-                source.startsWith("sq-epub://") || source.startsWith("sq-cbz://") -> loadImageBytes(source)
+                source.startsWith("sq-epub://") || source.startsWith("sq-cbz://") || source.startsWith("sq-mobi://") -> loadImageBytes(source)
                 source.startsWith("data:image", ignoreCase = true) -> {
                     val comma = source.indexOf(',')
                     if (comma > 0) Base64.decode(source.substring(comma + 1), Base64.DEFAULT) else null

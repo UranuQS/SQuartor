@@ -258,6 +258,7 @@ internal object EpubHtmlBlockParser {
             if (trimmed.isEmpty()) return null
             if (trimmed.startsWith("data:") || trimmed.startsWith("http://") ||
                 trimmed.startsWith("https://") || trimmed.startsWith("sq-epub://") ||
+                trimmed.startsWith("sq-cbz://") || trimmed.startsWith("sq-mobi://") ||
                 trimmed.startsWith("file://")
             ) {
                 return trimmed
@@ -978,6 +979,8 @@ internal object EpubHtmlBlockParser {
             rawUrl.startsWith("http://", ignoreCase = true) ||
             rawUrl.startsWith("https://", ignoreCase = true) ||
             rawUrl.startsWith("sq-epub://", ignoreCase = true) ||
+            rawUrl.startsWith("sq-cbz://", ignoreCase = true) ||
+            rawUrl.startsWith("sq-mobi://", ignoreCase = true) ||
             rawUrl.startsWith("file://", ignoreCase = true) ||
             rawUrl.startsWith("/")
         ) {

@@ -242,8 +242,8 @@ fun ImportBooksScreen(
                 // 主操作卡 1：多文件自由选择
                 ImportOptionHeroCard(
                     title = "选择多本书籍",
-                    subtitle = "从本地或云盘文档器同时多选 EPUB、PDF、CBZ、TXT 文件，逐一高速解析入库。",
-                    badges = listOf("EPUB 电子书", "PDF 文档", "CBZ 漫画", "TXT 纯文本"),
+                    subtitle = "从本地或云盘文档器同时多选 EPUB、PDF、CBZ、MOBI、TXT 文件，逐一高速解析入库。",
+                    badges = listOf("EPUB 电子书", "PDF 文档", "CBZ 漫画", "MOBI", "TXT 纯文本"),
                     icon = Icons.Rounded.UploadFile,
                     palette = palette,
                     backdrop = effectiveBackdrop,

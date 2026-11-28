@@ -175,7 +175,8 @@ internal fun AppViewModel.importFolderImpl(directory: File) {
         .filter { file ->
             val lower = file.name.lowercase()
             file.isFile && file.length() > 0L &&
-                (lower.endsWith(".epub") || lower.endsWith(".cbz") || lower.endsWith(".pdf") || lower.endsWith(".txt"))
+                (lower.endsWith(".epub") || lower.endsWith(".cbz") || lower.endsWith(".mobi") ||
+                    lower.endsWith(".prc") || lower.endsWith(".azw") || lower.endsWith(".pdf") || lower.endsWith(".txt"))
         }
         .map { it.absolutePath }
         .toList()
@@ -226,7 +227,8 @@ internal fun AppViewModel.importFilesImpl(
             val file = File(trimmed)
             val lower = file.name.lowercase()
             if (file.exists() && file.isFile &&
-                (lower.endsWith(".epub") || lower.endsWith(".cbz") || lower.endsWith(".pdf") || lower.endsWith(".txt"))
+                (lower.endsWith(".epub") || lower.endsWith(".cbz") || lower.endsWith(".mobi") ||
+                    lower.endsWith(".prc") || lower.endsWith(".azw") || lower.endsWith(".pdf") || lower.endsWith(".txt"))
             ) {
                 validSources.add(file.absolutePath)
             } else {
@@ -245,7 +247,7 @@ internal fun AppViewModel.importFilesImpl(
         }
         cancelPreparingImport()
         if (paths.isNotEmpty()) {
-            _errorMessage.value = "未找到可导入的 EPUB、PDF、CBZ 或 TXT 书籍文件"
+            _errorMessage.value = "未找到可导入的 EPUB、PDF、CBZ、MOBI 或 TXT 书籍文件"
         }
         return
     }

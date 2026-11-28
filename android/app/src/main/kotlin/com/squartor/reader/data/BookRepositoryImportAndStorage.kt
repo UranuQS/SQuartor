@@ -44,11 +44,13 @@ internal object BookRepositoryImportAndStorage {
         if (!file.exists() || !file.isFile || file.length() <= 0L) return null
         val lowerName = file.name.lowercase()
         val isCbz = lowerName.endsWith(".cbz")
-        val isPdf = !isCbz && (lowerName.endsWith(".pdf") ||
+        val isMobi = !isCbz && (lowerName.endsWith(".mobi") || lowerName.endsWith(".prc") || lowerName.endsWith(".azw") ||
+            (!lowerName.endsWith(".epub") && !lowerName.endsWith(".pdf") && !lowerName.endsWith(".txt") && MobiStreamEngine.hasMobiMagic(file)))
+        val isPdf = !isCbz && !isMobi && (lowerName.endsWith(".pdf") ||
             (!lowerName.endsWith(".epub") && !lowerName.endsWith(".txt") && PdfStreamEngine.hasPdfMagic(file)))
-        val isEpub = !isCbz && !isPdf && (lowerName.endsWith(".epub") || (!lowerName.endsWith(".txt") && hasZipMagic(file)))
-        val isTxt = !isCbz && !isPdf && !isEpub && lowerName.endsWith(".txt")
-        if (!isEpub && !isTxt && !isPdf && !isCbz) return null
+        val isEpub = !isCbz && !isMobi && !isPdf && (lowerName.endsWith(".epub") || (!lowerName.endsWith(".txt") && hasZipMagic(file)))
+        val isTxt = !isCbz && !isMobi && !isPdf && !isEpub && lowerName.endsWith(".txt")
+        if (!isEpub && !isTxt && !isPdf && !isCbz && !isMobi) return null
 
         val effectiveMode = if (isTransientPickerCacheFile(repo, file)) {
             BookStorageMode.MANAGED_COPY
@@ -60,6 +62,7 @@ internal object BookRepositoryImportAndStorage {
         return try {
             val entry = when {
                 isCbz -> CbzStreamEngine.importCbz(file, bookDir, id, storageMode = effectiveMode, sourceUri = sourceUri)
+                isMobi -> MobiStreamEngine.importMobi(file, bookDir, id, storageMode = effectiveMode, sourceUri = sourceUri)
                 isPdf -> PdfStreamEngine.importPdf(file, bookDir, id, storageMode = effectiveMode, sourceUri = sourceUri)
                 isEpub -> EpubStreamEngine.importEpub(file, bookDir, id, storageMode = effectiveMode, sourceUri = sourceUri)
                 else -> TxtStreamEngine.importTxt(file, bookDir, id, storageMode = effectiveMode, sourceUri = sourceUri)
@@ -86,22 +89,33 @@ internal object BookRepositoryImportAndStorage {
         val lowerName = resolvedName.lowercase()
         val mime = runCatching { resolver.getType(uri)?.lowercase().orEmpty() }.getOrDefault("")
         val isCbz = lowerName.endsWith(".cbz") || mime.contains("comicbook+zip") || mime.contains("x-cbz")
-        val isPdf = !isCbz && (lowerName.endsWith(".pdf") ||
+        val isMobi = !isCbz && (lowerName.endsWith(".mobi") || lowerName.endsWith(".prc") || lowerName.endsWith(".azw") ||
+            mime.contains("mobipocket") ||
+            (!lowerName.endsWith(".epub") && !lowerName.endsWith(".pdf") && !lowerName.endsWith(".txt") && MobiStreamEngine.hasMobiMagicUri(resolver, uri)))
+        val isPdf = !isCbz && !isMobi && (lowerName.endsWith(".pdf") ||
             mime.contains("pdf") ||
             (!lowerName.endsWith(".epub") && !lowerName.endsWith(".txt") && PdfStreamEngine.hasPdfMagicUri(resolver, uri)))
-        val isEpub = !isCbz && !isPdf && (
+        val isEpub = !isCbz && !isMobi && !isPdf && (
             lowerName.endsWith(".epub") ||
                 mime.contains("epub") ||
                 (!lowerName.endsWith(".txt") && hasZipMagicUri(repo, uri))
             )
-        val isTxt = !isCbz && !isPdf && !isEpub && (lowerName.endsWith(".txt") || mime.startsWith("text/"))
-        if (!isEpub && !isTxt && !isPdf && !isCbz) return null
+        val isTxt = !isCbz && !isMobi && !isPdf && !isEpub && (lowerName.endsWith(".txt") || mime.startsWith("text/"))
+        if (!isEpub && !isTxt && !isPdf && !isCbz && !isMobi) return null
 
         val id = BookRepository.newBookId()
         val bookDir = File(repo.booksRootDir, id).apply { mkdirs() }
         return try {
             val entry = when {
                 isCbz -> CbzStreamEngine.importCbzFromUri(
+                    uri = uri,
+                    displayName = resolvedName,
+                    bookDir = bookDir,
+                    id = id,
+                    storageMode = storageMode,
+                    contentResolver = resolver,
+                )
+                isMobi -> MobiStreamEngine.importMobiFromUri(
                     uri = uri,
                     displayName = resolvedName,
                     bookDir = bookDir,
@@ -967,9 +981,14 @@ internal object BookRepositoryImportAndStorage {
                 fp.startsWith("sq-cbz://") -> {
                     CbzStreamEngine.buildCbzImageUri(safUri, ch.href)
                 }
+                fp.startsWith("sq-mobi://") -> {
+                    val fragment = fp.substringAfterLast('#', idx.toString())
+                    "sq-mobi://$safUri#$fragment"
+                }
                 book.format == BookFormat.epub -> "sq-epub://$safUri#${ch.href}"
                 book.format == BookFormat.pdf -> "sq-pdf://$safUri#$idx"
                 book.format == BookFormat.cbz -> CbzStreamEngine.buildCbzImageUri(safUri, ch.href)
+                book.format == BookFormat.mobi -> "sq-mobi://$safUri#$idx"
                 else -> "sq-txt://$safUri#$idx"
             }
             ch.copy(filePath = nextFilePath)
@@ -1007,9 +1026,14 @@ internal object BookRepositoryImportAndStorage {
                 fp.startsWith("sq-cbz://") -> {
                     CbzStreamEngine.buildCbzImageUri(extAbs, ch.href)
                 }
+                fp.startsWith("sq-mobi://") -> {
+                    val fragment = fp.substringAfterLast('#', idx.toString())
+                    "sq-mobi://$extAbs#$fragment"
+                }
                 book.format == BookFormat.epub -> "sq-epub://$extAbs#${ch.href}"
                 book.format == BookFormat.pdf -> "sq-pdf://$extAbs#$idx"
                 book.format == BookFormat.cbz -> CbzStreamEngine.buildCbzImageUri(extAbs, ch.href)
+                book.format == BookFormat.mobi -> "sq-mobi://$extAbs#$idx"
                 else -> "sq-txt://$extAbs#$idx"
             }
             ch.copy(filePath = nextFilePath)
@@ -1321,7 +1345,7 @@ internal object BookRepositoryImportAndStorage {
                     reader.entries.isNotEmpty()
                 }
             }.getOrDefault(false)
-            BookFormat.txt, BookFormat.pdf -> runCatching {
+            BookFormat.txt, BookFormat.pdf, BookFormat.mobi -> runCatching {
                 repo.context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
                     FileInputStream(pfd.fileDescriptor).use { fis ->
                         fis.channel.size() > 0L
@@ -1384,6 +1408,7 @@ internal object BookRepositoryImportAndStorage {
                         val fmt = when {
                             lower.endsWith(".epub") || mime.contains("epub") -> BookFormat.epub
                             lower.endsWith(".cbz") || mime.contains("comicbook+zip") || mime.contains("x-cbz") -> BookFormat.cbz
+                            lower.endsWith(".mobi") || lower.endsWith(".prc") || lower.endsWith(".azw") || mime.contains("mobipocket") -> BookFormat.mobi
                             lower.endsWith(".pdf") || mime.contains("pdf") -> BookFormat.pdf
                             lower.endsWith(".txt") || mime.startsWith("text/") -> BookFormat.txt
                             else -> null
@@ -1417,6 +1442,7 @@ internal object BookRepositoryImportAndStorage {
                     val fmt = when {
                         lower.endsWith(".epub") || mime.contains("epub") -> BookFormat.epub
                         lower.endsWith(".cbz") || mime.contains("comicbook+zip") || mime.contains("x-cbz") -> BookFormat.cbz
+                            lower.endsWith(".mobi") || lower.endsWith(".prc") || lower.endsWith(".azw") || mime.contains("mobipocket") -> BookFormat.mobi
                         lower.endsWith(".pdf") || mime.contains("pdf") -> BookFormat.pdf
                         lower.endsWith(".txt") || mime.startsWith("text/") -> BookFormat.txt
                         else -> null
@@ -1453,6 +1479,7 @@ internal object BookRepositoryImportAndStorage {
                         lower == "book.txt" ||
                         lower == "book.pdf" ||
                         lower == "book.cbz" ||
+                        lower == "book.mobi" ||
                         lower == BookRepository.ANNOTATIONS_FILE_NAME ||
                         lower == BookRepository.CHARACTERS_FILE_NAME
                     if (!keep) {

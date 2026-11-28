@@ -42,6 +42,24 @@ object ChapterTextProvider {
                     )
                 }
             }
+            BookFormat.mobi -> {
+                val raw = MobiStreamEngine.readChapterBlocks(
+                    chapter = ch,
+                    fallbackMobiPath = book.sourcePath,
+                    fallbackBookDir = book.bookDir,
+                    fallbackSourceUri = book.sourceUri,
+                )
+                raw.map {
+                    ReaderBlockItem(
+                        kind = it.kind,
+                        text = it.text,
+                        imageSrc = it.imageSrc,
+                        inlineSpans = it.inlineSpans,
+                        align = it.align,
+                        noIndent = it.noIndent,
+                    )
+                }
+            }
             BookFormat.pdf, BookFormat.cbz -> emptyList()
             BookFormat.txt -> {
                 val txtContent = TxtStreamEngine.readChapterText(

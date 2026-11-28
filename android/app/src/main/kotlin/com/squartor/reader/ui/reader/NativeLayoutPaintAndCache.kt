@@ -859,6 +859,9 @@ internal object NativeLayoutPaintAndCache {
                 imageSrc.startsWith("sq-cbz://", ignoreCase = true) -> {
                     com.squartor.reader.data.CbzStreamEngine.readCbzImageBoundsRatio(imageSrc)
                 }
+                imageSrc.startsWith("sq-mobi://", ignoreCase = true) -> {
+                    com.squartor.reader.data.MobiStreamEngine.readMobiImageBoundsRatio(imageSrc)
+                }
                 imageSrc.startsWith("file://", ignoreCase = true) -> {
                     val path = UriOrFilePath(imageSrc.removePrefix("file://"))
                     decodeBoundsRatioFromFile(path)

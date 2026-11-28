@@ -361,6 +361,7 @@ class MainActivity : ComponentActivity() {
                     "application/pdf",
                     "application/vnd.comicbook+zip",
                     "application/x-cbz",
+                    "application/x-mobipocket-ebook",
                     "text/plain",
                     "application/octet-stream",
                     "*/*",
@@ -843,6 +844,7 @@ class MainActivity : ComponentActivity() {
         return when {
             lowerMime.contains("epub") -> "$name.epub"
             lowerMime.contains("comicbook+zip") || lowerMime.contains("x-cbz") -> "$name.cbz"
+            lowerMime.contains("mobipocket") -> "$name.mobi"
             lowerMime.contains("pdf") -> "$name.pdf"
             lowerMime.startsWith("text/") -> "$name.txt"
             else -> name
@@ -870,11 +872,15 @@ class MainActivity : ComponentActivity() {
         val type = contentResolver.getType(uri)?.lowercase() ?: ""
         return value.contains(".epub") ||
             value.contains(".cbz") ||
+            value.contains(".mobi") ||
+            value.contains(".prc") ||
+            value.contains(".azw") ||
             value.contains(".pdf") ||
             value.contains(".txt") ||
             type.contains("epub") ||
             type.contains("comicbook+zip") ||
             type.contains("x-cbz") ||
+            type.contains("mobipocket") ||
             type.contains("pdf") ||
             type.startsWith("text/")
     }
@@ -883,6 +889,9 @@ class MainActivity : ComponentActivity() {
         val lower = name.lowercase()
         return lower.endsWith(".epub") ||
             lower.endsWith(".cbz") ||
+            lower.endsWith(".mobi") ||
+            lower.endsWith(".prc") ||
+            lower.endsWith(".azw") ||
             lower.endsWith(".pdf") ||
             lower.endsWith(".txt")
     }

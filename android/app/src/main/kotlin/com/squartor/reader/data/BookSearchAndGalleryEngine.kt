@@ -118,6 +118,22 @@ object BookSearchAndGalleryEngine {
                     )
                 }
 
+                BookFormat.mobi -> {
+                    val total = book.wordCount
+                        ?: book.chapters.sumOf { it.wordCount ?: 0 }.takeIf { it > 0 }
+                        ?: 0
+                    val pure = book.pureTextCharCount?.takeIf { it > 0 } ?: total
+                    BookExtendedMeta(
+                        synopsis = book.synopsis,
+                        publisher = book.publisher,
+                        publishDate = book.publishDate,
+                        language = book.language,
+                        tags = book.tags,
+                        totalCharCount = total,
+                        pureTextCharCount = pure,
+                    )
+                }
+
                 BookFormat.pdf, BookFormat.cbz -> {
                     BookExtendedMeta(
                         synopsis = book.synopsis,
@@ -138,6 +154,9 @@ object BookSearchAndGalleryEngine {
     suspend fun listBookImages(book: BookEntry): List<BookImageItem> {
         if (book.format == BookFormat.cbz) {
             return CbzStreamEngine.listCbzGalleryImages(book)
+        }
+        if (book.format == BookFormat.mobi) {
+            return MobiStreamEngine.listMobiGalleryImages(book)
         }
         if (book.format != BookFormat.epub) return emptyList()
         val key = bookCacheKey(book)
@@ -362,6 +381,9 @@ object BookSearchAndGalleryEngine {
                 BookFormat.txt -> TxtStreamEngine.streamBookChapterBlocks(book) { idx, ch, blocks ->
                     scanBlocks(idx, ch.title, blocks)
                 }
+                BookFormat.mobi -> MobiStreamEngine.streamBookChapterBlocks(book) { idx, ch, blocks ->
+                    scanBlocks(idx, ch.title, blocks)
+                }
                 BookFormat.pdf, BookFormat.cbz -> Unit
             }
 
@@ -528,6 +550,13 @@ object BookSearchAndGalleryEngine {
 
             BookFormat.txt -> {
                 TxtStreamEngine.streamBookChapterBlocks(book) { chIdx, ch, blocks ->
+                    context.ensureActive()
+                    processChapter(chIdx, ch.title, blocks)
+                    emitProgressIfNeeded()
+                }
+            }
+            BookFormat.mobi -> {
+                MobiStreamEngine.streamBookChapterBlocks(book) { chIdx, ch, blocks ->
                     context.ensureActive()
                     processChapter(chIdx, ch.title, blocks)
                     emitProgressIfNeeded()
