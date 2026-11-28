@@ -1,8 +1,10 @@
 package com.squartor.reader.ui.reader
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -509,6 +511,7 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
     // Pinch-to-zoom & pan state (reset automatically when switching pages)
     val zoomScaleAnim = remember { Animatable(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var wasScrollingOnDown by remember { mutableStateOf(false) }
     LaunchedEffect(fxlState.currentSpineIndex) {
         if (zoomScaleAnim.value > 1.01f || panOffset != Offset.Zero) {
             zoomScaleAnim.snapTo(1f)
@@ -517,9 +520,12 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
         }
     }
 
+    // Gesture handlers live on the PARENT Box (never as a sibling on top!) so HorizontalPager & LazyColumn
+    // receive all native 144Hz drags/flings directly, while unconsumed single taps respond in 0ms!
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .clipToBounds()
             .then(
                 if (activeReaderBackdrop != null) {
                     Modifier
@@ -531,6 +537,124 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                         .background(readerPaper.background)
                 } else {
                     Modifier.background(readerPaper.background)
+                },
+            )
+            .then(
+                if (!isClosing) {
+                    Modifier
+                        .pointerInput(style.readingFlow.isPaged, fxlState) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                wasScrollingOnDown = if (style.readingFlow.isPaged) {
+                                    fxlState.pagerState.isScrollInProgress && fxlState.programmaticMoveCount == 0
+                                } else {
+                                    fxlState.scrollListState.isScrollInProgress && fxlState.programmaticMoveCount == 0
+                                }
+                            }
+                        }
+                        .pointerInput(style.readingFlow.isPaged, screenWidthPx, screenHeightPx) {
+                            if (!style.readingFlow.isPaged) return@pointerInput
+                            val touchSlop = viewConfiguration.touchSlop
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                val startPos = down.position
+                                var draggingZoomed = false
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount == 0) break
+                                    if (pressedCount >= 2) {
+                                        val zoomDelta = event.calculateZoom()
+                                        val panDelta = event.calculatePan()
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        val oldScale = zoomScaleAnim.value
+                                        val newScale = (oldScale * zoomDelta).coerceIn(1f, 4f)
+                                        scope.launch { zoomScaleAnim.snapTo(newScale) }
+                                        fxlState.zoomScale = newScale
+                                        if (newScale <= 1.02f) {
+                                            panOffset = Offset.Zero
+                                        } else {
+                                            val maxPanX = (screenWidthPx * (newScale - 1f) * 0.5f).coerceAtLeast(0f)
+                                            val maxPanY = (screenHeightPx * (newScale - 1f) * 0.5f).coerceAtLeast(0f)
+                                            val focusDx = (centroid.x - screenWidthPx * 0.5f) * (1f - newScale / oldScale)
+                                            val focusDy = (centroid.y - screenHeightPx * 0.5f) * (1f - newScale / oldScale)
+                                            panOffset = Offset(
+                                                x = (panOffset.x + panDelta.x + focusDx).coerceIn(-maxPanX, maxPanX),
+                                                y = (panOffset.y + panDelta.y + focusDy).coerceIn(-maxPanY, maxPanY),
+                                            )
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                        continue
+                                    }
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    if (zoomScaleAnim.value > 1.02f) {
+                                        if (!draggingZoomed &&
+                                            hypot(change.position.x - startPos.x, change.position.y - startPos.y) > touchSlop
+                                        ) {
+                                            draggingZoomed = true
+                                        }
+                                        if (draggingZoomed) {
+                                            val panDelta = change.position - change.previousPosition
+                                            val maxPanX = (screenWidthPx * (zoomScaleAnim.value - 1f) * 0.5f).coerceAtLeast(0f)
+                                            val maxPanY = (screenHeightPx * (zoomScaleAnim.value - 1f) * 0.5f).coerceAtLeast(0f)
+                                            panOffset = Offset(
+                                                x = (panOffset.x + panDelta.x).coerceIn(-maxPanX, maxPanX),
+                                                y = (panOffset.y + panDelta.y).coerceIn(-maxPanY, maxPanY),
+                                            )
+                                            change.consume()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .pointerInput(style.readingFlow.isPaged, style.tapPageTurnEnabled, style.reverseTapPageTurn, screenWidthPx) {
+                            val touchSlop = viewConfiguration.touchSlop
+                            val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Main)
+                                val startPos = down.position
+                                val downTime = down.uptimeMillis
+                                val pointerId = down.id
+                                var cancelled = false
+                                var upPos = startPos
+                                var upTime = downTime
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    if (event.changes.count { it.pressed } > 1) {
+                                        cancelled = true
+                                        break
+                                    }
+                                    val change = event.changes.firstOrNull { it.id == pointerId }
+                                    if (change == null || change.isConsumed) {
+                                        cancelled = true
+                                        break
+                                    }
+                                    if (!change.pressed) {
+                                        upPos = change.position
+                                        upTime = change.uptimeMillis
+                                        break
+                                    }
+                                    if (hypot(change.position.x - startPos.x, change.position.y - startPos.y) > touchSlop) {
+                                        cancelled = true
+                                        break
+                                    }
+                                }
+                                if (!cancelled &&
+                                    upTime - downTime <= longPressTimeout &&
+                                    hypot(upPos.x - startPos.x, upPos.y - startPos.y) <= touchSlop
+                                ) {
+                                    if (wasScrollingOnDown) {
+                                        wasScrollingOnDown = false
+                                    } else {
+                                        // 0ms instant response — zero double-tap delay!
+                                        handleTapLocalX(upPos.x)
+                                    }
+                                }
+                            }
+                        }
+                } else {
+                    Modifier
                 },
             ),
     ) {
@@ -666,125 +790,6 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
             }
         }
 
-        // Unified non-intrusive Compose gesture overlay (single tap, double-tap zoom, pinch zoom + pan)
-        // Keeps WebView from stealing swipes/taps from HorizontalPager / LazyColumn!
-        var lastTapUpTimeMs by remember { mutableStateOf(0L) }
-        var lastTapPos by remember { mutableStateOf(Offset.Zero) }
-        var pendingSingleTapJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clipToBounds()
-                .pointerInput(style.readingFlow.isPaged, screenWidthPx, screenHeightPx) {
-                    val touchSlop = viewConfiguration.touchSlop
-                    val doubleTapSlop = touchSlop * 3f
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
-                        val startPos = down.position
-                        val downTime = down.uptimeMillis
-                        var moved = false
-                        var multiTouchUsed = false
-                        var upPos = startPos
-                        var upTime = downTime
-
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            val pressedCount = event.changes.count { it.pressed }
-                            if (pressedCount >= 2 && style.readingFlow.isPaged) {
-                                multiTouchUsed = true
-                                moved = true
-                                val zoomDelta = event.calculateZoom()
-                                val panDelta = event.calculatePan()
-                                val centroid = event.calculateCentroid(useCurrent = true)
-                                val oldScale = zoomScaleAnim.value
-                                val newScale = (oldScale * zoomDelta).coerceIn(1f, 4f)
-                                scope.launch { zoomScaleAnim.snapTo(newScale) }
-                                fxlState.zoomScale = newScale
-                                if (newScale <= 1.02f) {
-                                    panOffset = Offset.Zero
-                                } else {
-                                    val maxPanX = (screenWidthPx * (newScale - 1f) * 0.5f).coerceAtLeast(0f)
-                                    val maxPanY = (screenHeightPx * (newScale - 1f) * 0.5f).coerceAtLeast(0f)
-                                    val focusDx = (centroid.x - screenWidthPx * 0.5f) * (1f - newScale / oldScale)
-                                    val focusDy = (centroid.y - screenHeightPx * 0.5f) * (1f - newScale / oldScale)
-                                    panOffset = Offset(
-                                        x = (panOffset.x + panDelta.x + focusDx).coerceIn(-maxPanX, maxPanX),
-                                        y = (panOffset.y + panDelta.y + focusDy).coerceIn(-maxPanY, maxPanY),
-                                    )
-                                }
-                                event.changes.forEach { it.consume() }
-                                continue
-                            }
-
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                            if (change == null) break
-                            if (!change.pressed) {
-                                upPos = change.position
-                                upTime = change.uptimeMillis
-                                break
-                            }
-                            if (hypot(change.position.x - startPos.x, change.position.y - startPos.y) > touchSlop) {
-                                moved = true
-                            }
-                            if (style.readingFlow.isPaged && zoomScaleAnim.value > 1.02f && moved) {
-                                val panDelta = change.position - change.previousPosition
-                                val maxPanX = (screenWidthPx * (zoomScaleAnim.value - 1f) * 0.5f).coerceAtLeast(0f)
-                                val maxPanY = (screenHeightPx * (zoomScaleAnim.value - 1f) * 0.5f).coerceAtLeast(0f)
-                                panOffset = Offset(
-                                    x = (panOffset.x + panDelta.x).coerceIn(-maxPanX, maxPanX),
-                                    y = (panOffset.y + panDelta.y).coerceIn(-maxPanY, maxPanY),
-                                )
-                                change.consume()
-                            }
-                        }
-
-                        if (!moved && !multiTouchUsed && upTime - downTime <= 320L) {
-                            val now = upTime
-                            val isDoubleTap = style.readingFlow.isPaged &&
-                                (now - lastTapUpTimeMs <= 260L) &&
-                                hypot(upPos.x - lastTapPos.x, upPos.y - lastTapPos.y) <= doubleTapSlop
-                            if (isDoubleTap) {
-                                pendingSingleTapJob?.cancel()
-                                pendingSingleTapJob = null
-                                lastTapUpTimeMs = 0L
-                                val targetScale = if (zoomScaleAnim.value > 1.15f) 1f else 2.2f
-                                val targetPan = if (targetScale <= 1.01f) {
-                                    Offset.Zero
-                                } else {
-                                    val maxPanX = (screenWidthPx * (targetScale - 1f) * 0.5f).coerceAtLeast(0f)
-                                    val maxPanY = (screenHeightPx * (targetScale - 1f) * 0.5f).coerceAtLeast(0f)
-                                    Offset(
-                                        x = ((screenWidthPx * 0.5f - upPos.x) * (targetScale - 1f)).coerceIn(-maxPanX, maxPanX),
-                                        y = ((screenHeightPx * 0.5f - upPos.y) * (targetScale - 1f)).coerceIn(-maxPanY, maxPanY),
-                                    )
-                                }
-                                fxlState.zoomScale = targetScale
-                                panOffset = targetPan
-                                scope.launch {
-                                    zoomScaleAnim.animateTo(
-                                        targetValue = targetScale,
-                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
-                                    )
-                                }
-                            } else {
-                                lastTapUpTimeMs = now
-                                lastTapPos = upPos
-                                if (style.readingFlow.isPaged) {
-                                    pendingSingleTapJob?.cancel()
-                                    pendingSingleTapJob = scope.launch {
-                                        delay(210L)
-                                        handleTapLocalX(upPos.x)
-                                    }
-                                } else {
-                                    handleTapLocalX(upPos.x)
-                                }
-                            }
-                        }
-                    }
-                },
-        )
-
         if (footerVisible) {
             ReaderPaperFooter(
                 clockText = clockText,
@@ -810,6 +815,13 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
     }
 }
 
+private class NonInteractiveFixedLayoutWebView(context: Context) : WebView(context) {
+    override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = false
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent?): Boolean = false
+}
+
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
 private fun FixedLayoutEpubWebPage(
@@ -829,7 +841,7 @@ private fun FixedLayoutEpubWebPage(
 
     AndroidView(
         factory = { ctx ->
-            WebView(ctx).apply {
+            NonInteractiveFixedLayoutWebView(ctx).apply {
                 setBackgroundColor(AndroidColor.WHITE)
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
@@ -837,7 +849,6 @@ private fun FixedLayoutEpubWebPage(
                 isClickable = false
                 isFocusable = false
                 isFocusableInTouchMode = false
-                setOnTouchListener { _, _ -> true }
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = false
