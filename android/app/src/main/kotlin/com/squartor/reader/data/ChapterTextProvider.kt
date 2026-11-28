@@ -41,7 +41,12 @@ object ChapterTextProvider {
                 )
             }
         } else {
-            val txtContent = TxtStreamEngine.readChapterText(ch, book.sourcePath)
+            val txtContent = TxtStreamEngine.readChapterText(
+                chapter = ch,
+                fallbackTxtPath = book.sourcePath,
+                fallbackBookDir = book.bookDir,
+                fallbackSourceUri = book.sourceUri,
+            )
             txtContent.lines()
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }

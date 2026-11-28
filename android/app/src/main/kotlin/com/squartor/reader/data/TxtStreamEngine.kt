@@ -33,7 +33,7 @@ object TxtStreamEngine {
 
     private val fullLineChapterPatterns = listOf(
         Regex(
-            """^\s*$decoratorPrefixPattern$volumePrefixPattern【?\s*第\s*[$CN_NUM_CHARS]+\s*[章节回卷集部篇幕话話折]\s*】?(?:$|[\s:：、．.\-—_【\[（(《「].{0,48}|[^\s，。；,.;的里中内是在有]{1,24})$"""
+            """^\s*$decoratorPrefixPattern$volumePrefixPattern【?\s*第\s*[$CN_NUM_CHARS]+\s*[章节回卷集部篇幕话話折]\s*】?(?:$|[\s:：、．.\-—_【\[（(《「].{0,48}|[^\s，。；,.;的里中内是在有][^\n，。；,.;]{0,28})$"""
         ),
         Regex(
             """^\s*$decoratorPrefixPattern[$CN_NUM_CHARS]{1,6}\s*[章节回卷集部篇幕话話](?:$|[\s:：、．.\-—].{0,48})$"""
@@ -143,7 +143,14 @@ object TxtStreamEngine {
         val fallbackName = displayName.substringBeforeLast('.').ifBlank { displayName.ifBlank { "未命名书籍" } }
         val bookTitle = cleanBookTitle(fallbackName)
 
-        if (storageMode == BookStorageMode.MANAGED_COPY) {
+        val effectiveMode = if (storageMode == BookStorageMode.LINKED_URI) {
+            val seekableSize = queryContentUriSize(resolver, uri)
+            if (seekableSize > 0L) BookStorageMode.LINKED_URI else BookStorageMode.MANAGED_COPY
+        } else {
+            storageMode
+        }
+
+        if (effectiveMode == BookStorageMode.MANAGED_COPY) {
             val persistentFile = File(bookDir, "book.txt")
             resolver.openInputStream(uri)?.use { input ->
                 persistentFile.outputStream().use { out -> input.copyTo(out) }
@@ -156,7 +163,7 @@ object TxtStreamEngine {
                 bookDir = bookDir,
                 id = id,
                 storageMode = BookStorageMode.MANAGED_COPY,
-                sourceUri = uriString,
+                sourceUri = if (storageMode == BookStorageMode.MANAGED_COPY) uriString else null,
                 displayNameOverride = displayName,
             )
         }
@@ -237,18 +244,21 @@ object TxtStreamEngine {
             val startByte: Int,
             val endByte: Int,
             val wordCount: Int,
+            val bodyWordCount: Int,
+            val isExplicitHeading: Boolean,
         )
 
-        val spans = mutableListOf<RawSpan>()
+        val rawSpans = mutableListOf<RawSpan>()
         var currentTitle = "正文"
         var currentPart = 1
         var hasExplicitHeading = false
         var spanStartByte = bomSkip
         var accumulatedWords = 0
+        var accumulatedBodyWords = 0
 
         fun commitSpan(endByte: Int) {
             val safeEnd = endByte.coerceIn(spanStartByte, rawBytes.size)
-            if (safeEnd <= spanStartByte && spans.isNotEmpty()) {
+            if (safeEnd <= spanStartByte && rawSpans.isNotEmpty()) {
                 return
             }
             if (accumulatedWords == 0 && safeEnd <= spanStartByte) {
@@ -256,16 +266,19 @@ object TxtStreamEngine {
             }
             val baseTitle = currentTitle.trim().ifEmpty { fallbackTitle.ifEmpty { "正文" } }
             val resolvedTitle = if (currentPart <= 1) baseTitle else "$baseTitle（$currentPart）"
-            spans.add(
+            rawSpans.add(
                 RawSpan(
                     title = resolvedTitle,
                     startByte = spanStartByte,
                     endByte = safeEnd,
                     wordCount = accumulatedWords,
+                    bodyWordCount = accumulatedBodyWords,
+                    isExplicitHeading = hasExplicitHeading,
                 )
             )
             spanStartByte = safeEnd
             accumulatedWords = 0
+            accumulatedBodyWords = 0
             currentPart += 1
         }
 
@@ -283,9 +296,14 @@ object TxtStreamEngine {
             if (step == 1) {
                 var i = cursor
                 while (i < rawBytes.size) {
-                    if (rawBytes[i] == 0x0A.toByte()) {
+                    val b = rawBytes[i]
+                    if (b == 0x0A.toByte()) {
                         lineEnd = if (i > lineStart && rawBytes[i - 1] == 0x0D.toByte()) i - 1 else i
                         nextCursor = i + 1
+                        break
+                    } else if (b == 0x0D.toByte()) {
+                        lineEnd = i
+                        nextCursor = if (i + 1 < rawBytes.size && rawBytes[i + 1] == 0x0A.toByte()) i + 2 else i + 1
                         break
                     }
                     i += 1
@@ -293,12 +311,21 @@ object TxtStreamEngine {
             } else if (charset == Charsets.UTF_16LE) {
                 var i = cursor
                 while (i + 1 < rawBytes.size) {
-                    if (rawBytes[i] == 0x0A.toByte() && rawBytes[i + 1] == 0x00.toByte()) {
+                    val b0 = rawBytes[i]
+                    val b1 = rawBytes[i + 1]
+                    if (b0 == 0x0A.toByte() && b1 == 0x00.toByte()) {
                         lineEnd = if (i >= lineStart + 2 &&
                             rawBytes[i - 2] == 0x0D.toByte() &&
                             rawBytes[i - 1] == 0x00.toByte()
                         ) i - 2 else i
                         nextCursor = i + 2
+                        break
+                    } else if (b0 == 0x0D.toByte() && b1 == 0x00.toByte()) {
+                        lineEnd = i
+                        nextCursor = if (i + 3 < rawBytes.size &&
+                            rawBytes[i + 2] == 0x0A.toByte() &&
+                            rawBytes[i + 3] == 0x00.toByte()
+                        ) i + 4 else i + 2
                         break
                     }
                     i += 2
@@ -306,12 +333,21 @@ object TxtStreamEngine {
             } else {
                 var i = cursor
                 while (i + 1 < rawBytes.size) {
-                    if (rawBytes[i] == 0x00.toByte() && rawBytes[i + 1] == 0x0A.toByte()) {
+                    val b0 = rawBytes[i]
+                    val b1 = rawBytes[i + 1]
+                    if (b0 == 0x00.toByte() && b1 == 0x0A.toByte()) {
                         lineEnd = if (i >= lineStart + 2 &&
                             rawBytes[i - 2] == 0x00.toByte() &&
                             rawBytes[i - 1] == 0x0D.toByte()
                         ) i - 2 else i
                         nextCursor = i + 2
+                        break
+                    } else if (b0 == 0x00.toByte() && b1 == 0x0D.toByte()) {
+                        lineEnd = i
+                        nextCursor = if (i + 3 < rawBytes.size &&
+                            rawBytes[i + 2] == 0x00.toByte() &&
+                            rawBytes[i + 3] == 0x0A.toByte()
+                        ) i + 4 else i + 2
                         break
                     }
                     i += 2
@@ -327,7 +363,7 @@ object TxtStreamEngine {
 
             if (lineStr.isNotEmpty()) {
                 if (isChapterHeading(lineStr)) {
-                    if (accumulatedWords > 0 || (hasExplicitHeading && spans.isEmpty())) {
+                    if (accumulatedWords > 0 || (hasExplicitHeading && rawSpans.isEmpty())) {
                         commitSpan(lineStart)
                     } else {
                         spanStartByte = lineStart
@@ -342,24 +378,73 @@ object TxtStreamEngine {
                         commitSpan(lineStart)
                     }
                     accumulatedWords += lineWords
+                    accumulatedBodyWords += lineWords
                 }
             }
 
             cursor = nextCursor
         }
 
-        if (accumulatedWords > 0 || spans.isEmpty()) {
+        if (accumulatedWords > 0 || rawSpans.isEmpty()) {
             val finalEnd = rawBytes.size
             val baseTitle = currentTitle.trim().ifEmpty { fallbackTitle.ifEmpty { "正文" } }
             val resolvedTitle = if (currentPart <= 1) baseTitle else "$baseTitle（$currentPart）"
-            spans.add(
+            rawSpans.add(
                 RawSpan(
                     title = resolvedTitle,
                     startByte = spanStartByte,
                     endByte = finalEnd,
                     wordCount = accumulatedWords,
+                    bodyWordCount = accumulatedBodyWords,
+                    isExplicitHeading = hasExplicitHeading,
                 )
             )
+        }
+
+        // 过滤纯文本目录块（连续 3 条以上仅有标题、无正文的空章）及重复/纯空壳标题章，
+        // 避免带“全文目录”开头的 TXT 被切出成百上千个只有标题没有正文的空白章节。
+        val realBodySpanCount = rawSpans.count { it.bodyWordCount > 0 }
+        val spans: List<RawSpan> = if (realBodySpanCount > 0) {
+            val bodyTitleKeys = rawSpans
+                .asSequence()
+                .filter { it.bodyWordCount > 0 }
+                .map { normalizeHeadingComparisonKey(it.title) }
+                .filter { it.isNotEmpty() }
+                .toHashSet()
+            val dropFlags = BooleanArray(rawSpans.size)
+            var idx = 0
+            while (idx < rawSpans.size) {
+                if (rawSpans[idx].bodyWordCount == 0 && rawSpans[idx].isExplicitHeading) {
+                    var runEnd = idx + 1
+                    while (runEnd < rawSpans.size &&
+                        rawSpans[runEnd].bodyWordCount == 0 &&
+                        rawSpans[runEnd].isExplicitHeading
+                    ) {
+                        runEnd++
+                    }
+                    val runLen = runEnd - idx
+                    if (runLen >= 3) {
+                        // 连续 3 条及以上无正文标题，判定为 TXT 内嵌目录块，整段剔除
+                        for (k in idx until runEnd) dropFlags[k] = true
+                    } else {
+                        for (k in idx until runEnd) {
+                            val key = normalizeHeadingComparisonKey(rawSpans[k].title)
+                            val isDuplicateOfRealChapter = key.isNotEmpty() && key in bodyTitleKeys
+                            val followedByRealChapter = runEnd < rawSpans.size && rawSpans[runEnd].bodyWordCount > 0
+                            val isTrailingEmpty = runEnd >= rawSpans.size
+                            if (isDuplicateOfRealChapter || followedByRealChapter || isTrailingEmpty) {
+                                dropFlags[k] = true
+                            }
+                        }
+                    }
+                    idx = runEnd
+                } else {
+                    idx++
+                }
+            }
+            rawSpans.filterIndexed { i, _ -> !dropFlags[i] }.ifEmpty { rawSpans }
+        } else {
+            rawSpans
         }
 
         var totalWords = 0
@@ -380,6 +465,8 @@ object TxtStreamEngine {
     fun readChapterText(
         chapter: ReaderChapter,
         fallbackTxtPath: String = "",
+        fallbackBookDir: String = "",
+        fallbackSourceUri: String? = null,
     ): String {
         val rawFilePath = chapter.filePath.trim()
         // Support legacy generated HTML chapters on disk
@@ -401,13 +488,38 @@ object TxtStreamEngine {
         }
 
         val (resolvedPath, chapterIdxFromPath) = parseTxtFilePath(chapter, fallbackTxtPath)
-        return readChapterText(
+        val primary = readChapterText(
             txtPath = resolvedPath,
             anchor = chapter.anchor,
             chapterTitle = chapter.title,
             fallbackChapterIndex = chapterIdxFromPath,
             fallbackTxtPath = fallbackTxtPath,
         )
+        if (primary.isNotBlank()) return primary
+
+        val managedLocalFile = fallbackBookDir.trim().takeIf { it.isNotEmpty() }
+            ?.let { File(it, "book.txt") }
+            ?.takeIf { it.exists() && it.isFile && it.canRead() }
+        if (managedLocalFile != null) {
+            val fromManaged = readChapterText(
+                txtPath = managedLocalFile.absolutePath,
+                anchor = chapter.anchor,
+                chapterTitle = chapter.title,
+                fallbackChapterIndex = chapterIdxFromPath,
+            )
+            if (fromManaged.isNotBlank()) return fromManaged
+        }
+
+        val uriFallback = fallbackSourceUri?.trim()?.takeIf { it.isNotEmpty() && it != resolvedPath && it != fallbackTxtPath }
+        if (uriFallback != null) {
+            return readChapterText(
+                txtPath = uriFallback,
+                anchor = chapter.anchor,
+                chapterTitle = chapter.title,
+                fallbackChapterIndex = chapterIdxFromPath,
+            )
+        }
+        return primary
     }
 
     fun readChapterText(
@@ -602,10 +714,14 @@ object TxtStreamEngine {
                 if (bytes[i * 2] == 0.toByte()) evenZeros++
                 if (bytes[i * 2 + 1] == 0.toByte()) oddZeros++
             }
-            if (oddZeros > pairs / 3 && evenZeros < pairs / 20) {
+            if ((oddZeros > pairs / 3 && evenZeros < pairs / 20) ||
+                (oddZeros >= 8 && oddZeros > pairs / 25 && evenZeros <= oddZeros / 8)
+            ) {
                 return Charsets.UTF_16LE
             }
-            if (evenZeros > pairs / 3 && oddZeros < pairs / 20) {
+            if ((evenZeros > pairs / 3 && oddZeros < pairs / 20) ||
+                (evenZeros >= 8 && evenZeros > pairs / 25 && oddZeros <= evenZeros / 8)
+            ) {
                 return Charsets.UTF_16BE
             }
         }
@@ -685,6 +801,10 @@ object TxtStreamEngine {
 
     private fun normalizeHeadingTitle(raw: String): String {
         return raw.replace(Regex("""\s+"""), " ").trim()
+    }
+
+    private fun normalizeHeadingComparisonKey(raw: String): String {
+        return raw.replace(Regex("""[\s\u3000()（）\[\]【】☆★◆◇●○:：、．.\-—_]+"""), "").lowercase()
     }
 
     private fun parseByteRangeAnchor(anchor: String?, fileLength: Long): Pair<Long, Long>? {
@@ -804,15 +924,31 @@ object TxtStreamEngine {
         }
     }
 
+    private fun stripSqTxtSchemeAndIndex(raw: String): Pair<String, Int?> {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("sq-txt://")) {
+            return trimmed to null
+        }
+        val rest = trimmed.removePrefix("sq-txt://")
+        val lastHash = rest.lastIndexOf('#')
+        if (lastHash > 0) {
+            val idxCandidate = rest.substring(lastHash + 1).toIntOrNull()
+            if (idxCandidate != null && idxCandidate >= 0) {
+                return rest.substring(0, lastHash).trim() to idxCandidate
+            }
+        }
+        return rest.trim() to null
+    }
+
     private fun parseTxtFilePath(
         chapter: ReaderChapter,
         fallbackTxtPath: String,
     ): Pair<String, Int?> {
         val raw = chapter.filePath.trim()
         if (raw.startsWith("sq-txt://")) {
-            val rest = raw.removePrefix("sq-txt://")
-            val pathPart = rest.substringBefore('#').ifEmpty { fallbackTxtPath }
-            val indexPart = rest.substringAfter('#', "").toIntOrNull()
+            val (pathPartRaw, indexFromScheme) = stripSqTxtSchemeAndIndex(raw)
+            val pathPart = pathPartRaw.ifEmpty { fallbackTxtPath }
+            val indexPart = indexFromScheme
                 ?: chapter.href.removePrefix("txt-").substringBefore('#').toIntOrNull()
             return pathPart to indexPart
         }
@@ -821,10 +957,7 @@ object TxtStreamEngine {
     }
 
     internal fun resolveTxtSource(txtPath: String): String? {
-        val cleanPath = txtPath
-            .removePrefix("sq-txt://")
-            .substringBefore('#')
-            .trim()
+        val cleanPath = stripSqTxtSchemeAndIndex(txtPath).first
         if (AppContentResolverHolder.isContentUri(cleanPath)) {
             return if (AppContentResolverHolder.getContentResolver() != null) cleanPath else null
         }
@@ -832,10 +965,7 @@ object TxtStreamEngine {
     }
 
     private fun resolveTxtFile(txtPath: String): File? {
-        val cleanPath = txtPath
-            .removePrefix("sq-txt://")
-            .substringBefore('#')
-            .trim()
+        val cleanPath = stripSqTxtSchemeAndIndex(txtPath).first
         if (AppContentResolverHolder.isContentUri(cleanPath)) return null
         if (cleanPath.isNotEmpty()) {
             val direct = File(cleanPath)
@@ -899,7 +1029,7 @@ object TxtStreamEngine {
                 }
             }
         }.getOrNull()
-        if (channelResult != null) return channelResult
+        if (channelResult != null && channelResult.isNotEmpty()) return channelResult
 
         return runCatching {
             resolver.openInputStream(uri)?.use { input ->
@@ -1043,6 +1173,7 @@ object TxtStreamEngine {
         val fallbackSrc = book.sourcePath.ifBlank { book.sourceUri.orEmpty() }
         val resolvedSource = resolveTxtSource(fallbackSrc)
             ?: book.chapters.firstOrNull()?.let { resolveTxtSource(parseTxtFilePath(it, fallbackSrc).first) }
+            ?: book.bookDir.trim().takeIf { it.isNotEmpty() }?.let { resolveTxtSource(File(it, "book.txt").absolutePath) }
             ?: return
 
         if (AppContentResolverHolder.isContentUri(resolvedSource)) {

@@ -1168,7 +1168,12 @@ internal fun readBookChapterBlocksSync(targetBook: BookEntry, chIdx: Int): List<
         }
     } else {
         val txtContent = if (ch != null) {
-            TxtStreamEngine.readChapterText(ch, targetBook.sourcePath)
+            TxtStreamEngine.readChapterText(
+                chapter = ch,
+                fallbackTxtPath = targetBook.sourcePath,
+                fallbackBookDir = targetBook.bookDir,
+                fallbackSourceUri = targetBook.sourceUri,
+            )
         } else {
             ""
         }
