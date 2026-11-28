@@ -499,7 +499,7 @@ internal object BookRepositoryImportAndStorage {
             .sortedByDescending { it.bytes }
             .take(10)
 
-        return StorageStats(
+        val stats = StorageStats(
             booksBytes = bookFilesBytes + coversAndFontsBytes,
             cacheBytes = tempAndRenderCacheBytes,
             bookFilesBytes = bookFilesBytes,
@@ -508,6 +508,51 @@ internal object BookRepositoryImportAndStorage {
             metadataBytes = metadataBytes,
             topLargestBooks = topLargest,
         )
+        saveCachedStorageStats(repo, stats)
+        return stats
+    }
+
+    private const val PREF_STORAGE_BOOK_FILES = "squartor_cached_storage_book_files_v1"
+    private const val PREF_STORAGE_COVERS_FONTS = "squartor_cached_storage_covers_fonts_v1"
+    private const val PREF_STORAGE_CACHE = "squartor_cached_storage_cache_v1"
+    private const val PREF_STORAGE_METADATA = "squartor_cached_storage_metadata_v1"
+
+    fun loadCachedStorageStats(
+        repo: BookRepository,
+        snapshot: Map<String, *>? = null,
+    ): StorageStats? {
+        val bookFiles = ((snapshot?.get(PREF_STORAGE_BOOK_FILES) as? Number)?.toLong()
+            ?: repo.prefs.getLong(PREF_STORAGE_BOOK_FILES, -1L))
+        val coversFonts = ((snapshot?.get(PREF_STORAGE_COVERS_FONTS) as? Number)?.toLong()
+            ?: repo.prefs.getLong(PREF_STORAGE_COVERS_FONTS, -1L))
+        val cache = ((snapshot?.get(PREF_STORAGE_CACHE) as? Number)?.toLong()
+            ?: repo.prefs.getLong(PREF_STORAGE_CACHE, -1L))
+        val metadata = ((snapshot?.get(PREF_STORAGE_METADATA) as? Number)?.toLong()
+            ?: repo.prefs.getLong(PREF_STORAGE_METADATA, -1L))
+        if (bookFiles < 0L && coversFonts < 0L && cache < 0L && metadata < 0L) return null
+        val safeBookFiles = bookFiles.coerceAtLeast(0L)
+        val safeCoversFonts = coversFonts.coerceAtLeast(0L)
+        val safeCache = cache.coerceAtLeast(0L)
+        val safeMetadata = metadata.coerceAtLeast(0L)
+        return StorageStats(
+            booksBytes = safeBookFiles + safeCoversFonts,
+            cacheBytes = safeCache,
+            bookFilesBytes = safeBookFiles,
+            coversAndFontsBytes = safeCoversFonts,
+            tempAndRenderCacheBytes = safeCache,
+            metadataBytes = safeMetadata,
+        )
+    }
+
+    private fun saveCachedStorageStats(repo: BookRepository, stats: StorageStats) {
+        runCatching {
+            repo.prefs.edit()
+                .putLong(PREF_STORAGE_BOOK_FILES, stats.bookFilesBytes)
+                .putLong(PREF_STORAGE_COVERS_FONTS, stats.coversAndFontsBytes)
+                .putLong(PREF_STORAGE_CACHE, stats.tempAndRenderCacheBytes)
+                .putLong(PREF_STORAGE_METADATA, stats.metadataBytes)
+                .apply()
+        }
     }
 
     fun clearCache(

@@ -721,7 +721,10 @@ fun ShelfScreen(
     val allBlocksByKey = remember(allBlocks) { allBlocks.associateBy { it.key } }
 
     val cachedFilteredBlocksRef = remember { arrayOfNulls<Pair<List<BookEntry>, List<ShelfBookBlock>>>(1) }
-    val sortedBlocks = remember(allBlocks, filteredBooks, books, sortMode) {
+    val frozenOuterOrderKeysRef = remember { arrayOfNulls<List<String>>(1) }
+    val isSeriesOverlayActiveForOrderFreeze = activeSeriesBlockKeyState.value != null ||
+        retainedSeriesBlockState.value != null
+    val sortedBlocks = remember(allBlocks, filteredBooks, books, sortMode, isSeriesOverlayActiveForOrderFreeze) {
         val rawBlocks = if (filteredBooks === books) {
             allBlocks
         } else {
@@ -735,13 +738,38 @@ fun ShelfScreen(
             cachedFilteredBlocksRef[0] = filteredBooks to blocks
             blocks
         }
-        when (sortMode) {
+        val naturallySorted = when (sortMode) {
             ShelfSortMode.Recent -> rawBlocks.sortedByDescending {
                 it.lastReadAtMillis ?: it.importedAtMillis
             }
             ShelfSortMode.Title -> rawBlocks.sortedBy { it.title }
             ShelfSortMode.Imported -> rawBlocks.sortedByDescending { it.importedAtMillis }
             ShelfSortMode.Progress -> rawBlocks.sortedByDescending { it.progress }
+        }
+        if (isSeriesOverlayActiveForOrderFreeze) {
+            val frozenKeys = frozenOuterOrderKeysRef[0]
+            if (frozenKeys != null) {
+                // Keep outer shelf card positions stable behind the open/closing Series Modal
+                // while allowing live progress, `已读完` badges, and cover progress bars to refresh immediately!
+                val byKey = naturallySorted.associateBy { it.key }
+                val ordered = ArrayList<ShelfBookBlock>(naturallySorted.size)
+                val placed = HashSet<String>(naturallySorted.size * 2)
+                for (k in frozenKeys) {
+                    val b = byKey[k] ?: continue
+                    ordered.add(b)
+                    placed.add(k)
+                }
+                for (b in naturallySorted) {
+                    if (b.key !in placed) ordered.add(b)
+                }
+                ordered
+            } else {
+                frozenOuterOrderKeysRef[0] = naturallySorted.map { it.key }
+                naturallySorted
+            }
+        } else {
+            frozenOuterOrderKeysRef[0] = naturallySorted.map { it.key }
+            naturallySorted
         }
     }
 

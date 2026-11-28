@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animate
@@ -529,31 +530,41 @@ internal fun StorageSegmentedBar(
     }
 
     val trackBg = if (palette.isLight) Color(0xFF141C2E).copy(alpha = 0.08f) else Color.White.copy(alpha = 0.09f)
-    Row(
+    val hasSegments = rawSegments.isNotEmpty()
+    val revealProgress by animateFloatAsState(
+        targetValue = if (hasSegments) 1f else 0f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "storageBarReveal",
+    )
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(height)
             .clip(CircleShape)
             .background(trackBg),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (rawSegments.isEmpty()) {
-            Spacer(modifier = Modifier.fillMaxSize())
-        } else {
-            rawSegments.forEachIndexed { idx, (multiColor, bytes) ->
-                val segColor = if (monochrome) {
-                    monoShades[idx.coerceAtMost(monoShades.lastIndex)]
-                } else {
-                    multiColor
+        if (hasSegments && revealProgress > 0.01f) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth(revealProgress.coerceIn(0.01f, 1f))
+                    .fillMaxHeight(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                rawSegments.forEachIndexed { idx, (multiColor, bytes) ->
+                    val segColor = if (monochrome) {
+                        monoShades[idx.coerceAtMost(monoShades.lastIndex)]
+                    } else {
+                        multiColor
+                    }
+                    val weight = (bytes.toFloat() / total).coerceAtLeast(if (monochrome) 0.06f else 0.03f)
+                    Box(
+                        modifier = Modifier
+                            .weight(weight)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(segColor, CircleShape),
+                    )
                 }
-                val weight = (bytes.toFloat() / total).coerceAtLeast(if (monochrome) 0.06f else 0.03f)
-                Box(
-                    modifier = Modifier
-                        .weight(weight)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(segColor, CircleShape),
-                )
             }
         }
     }

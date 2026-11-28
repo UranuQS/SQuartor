@@ -65,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,6 +75,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
@@ -86,6 +88,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -111,6 +114,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -1134,6 +1138,7 @@ private fun ReaderAppleMusicBookCapsule(
                 activeTint = activeTint,
                 chapterTitleInk = chapterTitleInk,
                 isLight = isLight,
+                isMarqueeActive = dockInteractive && !hideCapsuleGlass,
             )
         }
     }
@@ -1150,6 +1155,7 @@ internal fun ReaderBookCapsuleInterior(
     activeTint: Color,
     chapterTitleInk: Color,
     isLight: Boolean,
+    isMarqueeActive: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val fillStartColor = activeTint.copy(alpha = if (isLight) 0.13f else 0.22f)
@@ -1203,7 +1209,6 @@ internal fun ReaderBookCapsuleInterior(
             },
     ) {
         val showCover = book.format != BookFormat.txt
-        var bookTitleOverflow by remember(bookTitle) { mutableStateOf(false) }
         Layout(
             modifier = Modifier.fillMaxSize(),
             content = {
@@ -1219,24 +1224,11 @@ internal fun ReaderBookCapsuleInterior(
                 val titleHalo = remember(isLight) {
                     glassLegibleTextShadow(isLight = isLight, subtle = true)
                 }
-                Text(
-                    text = bookTitle,
+                ReaderDockAutoMarqueeTitle(
+                    title = bookTitle,
                     color = chapterTitleInk.copy(alpha = 0.96f),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    textAlign = TextAlign.Start,
-                    overflow = TextOverflow.Clip,
-                    onTextLayout = { bookTitleOverflow = it.didOverflowWidth || it.hasVisualOverflow },
-                    style = TextStyle(
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        shadow = titleHalo,
-                    ),
-                    modifier = Modifier.readerRightEdgeFadeMask(
-                        enabled = bookTitleOverflow,
-                        fadeWidthDp = 18.dp,
-                    ),
+                    titleHalo = titleHalo,
+                    active = isMarqueeActive,
                 )
             },
         ) { measurables, constraints ->
@@ -1283,6 +1275,144 @@ internal fun ReaderBookCapsuleInterior(
                     x = titleX,
                     y = titleY,
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Apple Music-style smooth horizontal marquee for overflowing Reader Dock book titles:
+ * - Short titles: static centered, zero animation / zero offscreen layer.
+ * - Overflowing titles: 1.5s initial pause -> steady 30dp/s seamless loop (40dp gap) -> 2.2s pause at start.
+ * - Dynamic feathering: right-edge fade at rest, dual left+right fade while scrolling.
+ * - Automatically pauses & resets cleanly to 0 when the Dock is hidden.
+ */
+@Composable
+private fun ReaderDockAutoMarqueeTitle(
+    title: String,
+    color: Color,
+    titleHalo: Shadow,
+    active: Boolean,
+) {
+    val density = LocalDensity.current
+    val gapPx = with(density) { 40.dp.toPx() }
+    val velocityPxPerSec = with(density) { 30.dp.toPx() }.coerceAtLeast(16f)
+    val leftFadePx = with(density) { 14.dp.toPx() }
+    val rightFadePx = with(density) { 18.dp.toPx() }
+
+    var viewportW by remember { mutableIntStateOf(0) }
+    var contentW by remember { mutableIntStateOf(0) }
+    val scrollOffset = remember(title) { Animatable(0f) }
+    val isOverflowing = contentW > viewportW + 1 && viewportW > 0
+
+    LaunchedEffect(title, active, isOverflowing, contentW, viewportW) {
+        scrollOffset.snapTo(0f)
+        if (!active || !isOverflowing) return@LaunchedEffect
+        val cycleDistancePx = contentW.toFloat() + gapPx
+        val scrollDurationMs = ((cycleDistancePx / velocityPxPerSec) * 1000f)
+            .roundToInt()
+            .coerceIn(1800, 32000)
+        delay(1500L)
+        while (true) {
+            scrollOffset.animateTo(
+                targetValue = cycleDistancePx,
+                animationSpec = tween(
+                    durationMillis = scrollDurationMs,
+                    easing = LinearEasing,
+                ),
+            )
+            scrollOffset.snapTo(0f)
+            delay(2200L)
+        }
+    }
+
+    val textStyle = remember(titleHalo) {
+        TextStyle(
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+            shadow = titleHalo,
+        )
+    }
+
+    Layout(
+        modifier = Modifier
+            .clipToBounds()
+            .then(
+                if (isOverflowing) {
+                    Modifier
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            val w = size.width.coerceAtLeast(1f)
+                            val curScroll = scrollOffset.value
+                            val showLeftFade = curScroll > 1f
+                            val lFade = if (showLeftFade) minOf(leftFadePx, w * 0.18f) else 0f
+                            val rFade = minOf(rightFadePx, w * 0.22f)
+                            val leftStop = (lFade / w).coerceIn(0f, 0.25f)
+                            val rightStop = ((w - rFade) / w).coerceIn(0.65f, 1f)
+                            val brush = if (showLeftFade) {
+                                Brush.horizontalGradient(
+                                    0f to Color.Transparent,
+                                    leftStop to Color.Black,
+                                    rightStop to Color.Black,
+                                    1f to Color.Transparent,
+                                )
+                            } else {
+                                Brush.horizontalGradient(
+                                    0f to Color.Black,
+                                    rightStop to Color.Black,
+                                    1f to Color.Transparent,
+                                )
+                            }
+                            drawRect(brush = brush, blendMode = BlendMode.DstIn)
+                        }
+                } else {
+                    Modifier
+                },
+            ),
+        content = {
+            Text(
+                text = title,
+                color = color,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.Start,
+                overflow = TextOverflow.Visible,
+                style = textStyle,
+            )
+            if (isOverflowing) {
+                Text(
+                    text = title,
+                    color = color,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    textAlign = TextAlign.Start,
+                    overflow = TextOverflow.Visible,
+                    style = textStyle,
+                )
+            }
+        },
+    ) { measurables, constraints ->
+        val unconstrained = constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity, minHeight = 0)
+        val primary = measurables[0].measure(unconstrained)
+        val secondary = measurables.getOrNull(1)?.measure(unconstrained)
+        val maxW = constraints.maxWidth.coerceAtLeast(0)
+        val measuredW = primary.width
+        val layoutW = measuredW.coerceAtMost(maxW)
+        if (viewportW != maxW) viewportW = maxW
+        if (contentW != measuredW) contentW = measuredW
+
+        layout(layoutW, primary.height) {
+            if (measuredW <= maxW) {
+                primary.placeRelative(0, 0)
+            } else {
+                val dx = -scrollOffset.value.roundToInt()
+                val gapInt = gapPx.roundToInt()
+                primary.placeRelative(dx, 0)
+                secondary?.placeRelative(dx + measuredW + gapInt, 0)
             }
         }
     }

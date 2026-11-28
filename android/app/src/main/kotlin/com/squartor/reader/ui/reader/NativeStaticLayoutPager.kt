@@ -24,9 +24,9 @@ import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.FULLWIDTH_INDENT
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.applyAlpha
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.buildPageSnippet
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.computeFootnoteBadgeRect
+import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.computeJapaneseParagraphDimFlags
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.footnoteRectLocal
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.isBlankOrFullwidthSpace
-import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.isLikelyJapaneseParagraph
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.normalizeAndExpandBlocks
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.resolveImageAspectRatio
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.resolveLayoutAlignment
@@ -469,6 +469,30 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                 }
             }
 
+            // Pre-scan chapter paragraphs once when `dimJapaneseText` is active so bilingual CN/JP pairing
+            // can also detect pure-kanji / short Japanese lines accurately with zero false positives on CN books.
+            val chapterJapaneseDimFlags: BooleanArray? = if (style.dimJapaneseText) {
+                val allParaTexts = ArrayList<String>(expandedBlocks.size * 2)
+                for (blk in expandedBlocks) {
+                    val kl = blk.kind.trim().lowercase()
+                    val imgBlk = kl == "image" || (!blk.imageSrc.isNullOrBlank() && blk.text.isBlank())
+                    if (imgBlk) continue
+                    val norm = blk.text.replace("\r\n", "\n").replace('\r', '\n')
+                    val lines = if (!norm.contains('\n')) listOf(norm) else norm.split('\n')
+                    for (line in lines) {
+                        var s = 0
+                        while (s < line.length && isBlankOrFullwidthSpace(line[s])) s++
+                        var e = line.length
+                        while (e > s && isBlankOrFullwidthSpace(line[e - 1])) e--
+                        if (e > s) allParaTexts.add(line.substring(s, e))
+                    }
+                }
+                computeJapaneseParagraphDimFlags(allParaTexts)
+            } else {
+                null
+            }
+            var chapterParaScanIndex = 0
+
             for (block in expandedBlocks) {
                 val kindLower = block.kind.trim().lowercase()
                 val isImageBlock = kindLower == "image" ||
@@ -611,8 +635,10 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                     val paraBaseOffset = chapterLogicalOffset
                     chapterLogicalOffset += trimmed.length + 1
 
+                    val paraIdxInChapter = chapterParaScanIndex++
                     val kernAdjustments = computeCjkKernAdjustments(kinsokuText)
-                    val dimJapanese = !isTitle && style.dimJapaneseText && isLikelyJapaneseParagraph(trimmed)
+                    val dimJapanese = !isTitle && style.dimJapaneseText &&
+                        (chapterJapaneseDimFlags?.getOrNull(paraIdxInChapter) == true)
                     val quoteDimAlpha = if (isQuote && !dimJapanese) 0.88f else 1f
 
                     val formattedText: CharSequence = if (

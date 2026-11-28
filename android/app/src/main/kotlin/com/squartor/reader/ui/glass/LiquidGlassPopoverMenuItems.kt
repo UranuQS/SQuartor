@@ -432,7 +432,7 @@ internal fun VitroPopoverParentMenuContent(
                 val scale = lerpFloat(0.86f, 1.0f, fade)
                 scaleX = scale
                 scaleY = scale
-                alpha = if (isDirectExitingFromChild) 0f else fade
+                alpha = fade
             }
             .drawWithContent {
                 val p = cascadeProgressProvider().coerceIn(0f, 1f)
@@ -447,11 +447,14 @@ internal fun VitroPopoverParentMenuContent(
                     hlHeight = highlightHeightProvider(),
                 )
                 drawContent()
-                // Subtle Apple Z-depth recession scrim over parent card while child card floats in front
-                // (suppressed immediately on direct dismiss so no dark grey slab slides back to anchor)
-                if (!isDirectExitingFromChild && p > 0.005f) {
-                    val dimAlpha = (if (isDark || hasLightInk) 0.36f else 0.13f) * p
-                    drawRect(color = Color.Black.copy(alpha = dimAlpha))
+                // Subtle Apple Z-depth recession scrim over parent card while child card floats in front;
+                // smoothly fades alongside parent content on direct dismiss so there is zero abrupt pop.
+                if (p > 0.005f) {
+                    val fade = contentFadeProvider().coerceIn(0f, 1f)
+                    val dimAlpha = (if (isDark || hasLightInk) 0.36f else 0.13f) * p * fade
+                    if (dimAlpha > 0.002f) {
+                        drawRect(color = Color.Black.copy(alpha = dimAlpha))
+                    }
                 }
             },
     ) {
@@ -595,7 +598,7 @@ internal fun VitroPopoverParentMenuContent(
 
 @Composable
 internal fun VitroPopoverChildSubmenuGlassPane(
-    activeChildShape: RoundedCornerShape,
+    activeChildShape: CornerBasedShape,
     visible: Boolean,
     isDirectExitingFromChild: Boolean,
     isDark: Boolean,
@@ -621,21 +624,34 @@ internal fun VitroPopoverChildSubmenuGlassPane(
     elevationFactorProvider: () -> Float,
 ) {
     val latestSurfaceAlphaProvider by rememberUpdatedState(surfaceAlphaProvider)
-    val childMorphingState = remember(cascadeProgressState) {
-        derivedStateOf { cascadeProgressState.value < 0.96f }
-    }
-    val childHiddenState = remember(cascadeProgressState) {
-        derivedStateOf {
-            val visA = cascadeProgressState.value.coerceIn(0f, 1f) * latestSurfaceAlphaProvider()
-            visA <= 0.004f
+    val latestBoundsTProvider by rememberUpdatedState(boundsTProvider)
+    val childEffectiveAlphaProvider: () -> Float = {
+        val p = cascadeProgressState.value.coerceIn(0f, 1f)
+        val baseA = latestSurfaceAlphaProvider()
+        if (isDirectExitingFromChild || !visible) {
+            // Smoothly dissolve Level 2 glass & rim BEFORE Level 1 collapses down to the Dock `+` orb.
+            val pFade = ((p - 0.18f) / 0.48f).coerceIn(0f, 1f)
+            val bFade = ((latestBoundsTProvider() - 0.28f) / 0.44f).coerceIn(0f, 1f)
+            (pFade * bFade * baseA).coerceIn(0f, 1f)
+        } else {
+            ((p / 0.20f).coerceIn(0f, 1f) * baseA).coerceIn(0f, 1f)
         }
+    }
+    val childMorphingState = remember(cascadeProgressState, isDirectExitingFromChild) {
+        derivedStateOf { isDirectExitingFromChild || cascadeProgressState.value < 0.96f }
+    }
+    val childHiddenState = remember(cascadeProgressState, isDirectExitingFromChild, visible) {
+        derivedStateOf { childEffectiveAlphaProvider() <= 0.004f }
     }
     Box(
         modifier = Modifier
             .drawBehind {
-                if (!visible || isDirectExitingFromChild) return@drawBehind
                 val p = cascadeProgressState.value.coerceIn(0f, 1f)
-                val a = (p / 0.35f).coerceIn(0f, 1f) * surfaceAlphaProvider()
+                val a = if (isDirectExitingFromChild || !visible) {
+                    childEffectiveAlphaProvider()
+                } else {
+                    (p / 0.35f).coerceIn(0f, 1f) * surfaceAlphaProvider()
+                }
                 if (a > 0.01f && !powerSave && size.width > 1f && size.height > 1f) {
                     drawIos27DockOuterShadows(
                         cache = childDockShadowCache,
@@ -649,11 +665,13 @@ internal fun VitroPopoverChildSubmenuGlassPane(
         VitroPopoverGlassPane(
             modifier = Modifier.fillMaxSize(),
             glassShape = activeChildShape,
-            surfaceAlphaProvider = {
-                (cascadeProgressState.value.coerceIn(0f, 1f) / 0.20f).coerceIn(0f, 1f) * surfaceAlphaProvider()
-            },
+            surfaceAlphaProvider = childEffectiveAlphaProvider,
             elevationFactorProvider = {
-                cascadeProgressState.value.coerceIn(0f, 1f) * elevationFactorProvider()
+                if (isDirectExitingFromChild || !visible) {
+                    childEffectiveAlphaProvider() * elevationFactorProvider()
+                } else {
+                    cascadeProgressState.value.coerceIn(0f, 1f) * elevationFactorProvider()
+                }
             },
             boundsTProvider = boundsTProvider,
             isMorphingBoundsState = childMorphingState,
@@ -681,8 +699,11 @@ internal fun VitroPopoverChildSubmenuGlassPane(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val baseR = (cascadeProgressState.value.coerceIn(0f, 1f) / 0.25f).coerceIn(0f, 1f)
-                    alpha = baseR * surfaceAlphaProvider()
+                    alpha = if (isDirectExitingFromChild || !visible) {
+                        childEffectiveAlphaProvider()
+                    } else {
+                        (cascadeProgressState.value.coerceIn(0f, 1f) / 0.25f).coerceIn(0f, 1f) * surfaceAlphaProvider()
+                    }
                 }
                 .border(width = 0.85.dp, brush = childOpticalRimBrush, shape = activeChildShape),
         )

@@ -300,10 +300,8 @@ internal fun ReaderSearchOverlaySheet(
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Clip,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .horizontalRightEdgeFadeMask(),
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
@@ -364,10 +362,8 @@ internal fun ReaderSearchOverlaySheet(
                                                 fontSize = 13.5.sp,
                                                 lineHeight = 20.sp,
                                                 maxLines = 2,
-                                                overflow = TextOverflow.Clip,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .horizontalDualEdgeFadeMask(),
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.fillMaxWidth(),
                                             )
                                         }
                                     }

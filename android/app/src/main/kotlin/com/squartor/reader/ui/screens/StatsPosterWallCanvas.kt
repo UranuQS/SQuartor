@@ -307,6 +307,81 @@ internal fun FullUncroppedPinchCanvas(
             )
         }
 
+        // Freeze wall layout geometry while a book is focused (including when opening Reader from
+        // the focused card and returning back to it!) so reading-duration changes never swap tiles
+        // underneath the open focus card or push the focused cover off-screen. Metadata (`wallUnitById`)
+        // stays live so duration/progress update on the card, and once the focus card is dismissed,
+        // the wall smoothly cross-morphs into the new ranking!
+        val structuralViewKey = Triple(granularity, groupBySeries, isInsideSeriesDrillDown)
+        val focusLayoutFreezeHolder = remember {
+            object {
+                var active = false
+                var structuralKey: Triple<StatsGranularity, Boolean, Boolean>? = null
+                var frozenLayout: UncroppedPosterCanvasResult? = null
+                var frozenLabels: Map<String, PremeasuredTileLabels>? = null
+                var frozenRestingCamera: RestingWallCamera? = null
+                var frozenContextKey: String? = null
+                fun clear() {
+                    active = false
+                    structuralKey = null
+                    frozenLayout = null
+                    frozenLabels = null
+                    frozenRestingCamera = null
+                    frozenContextKey = null
+                }
+            }
+        }
+        val hasActiveFocusNow = physics.activeFocus != null
+        if (focusLayoutFreezeHolder.active && focusLayoutFreezeHolder.structuralKey != structuralViewKey) {
+            focusLayoutFreezeHolder.clear()
+        }
+        if (hasActiveFocusNow) {
+            if (!focusLayoutFreezeHolder.active) {
+                focusLayoutFreezeHolder.active = true
+                focusLayoutFreezeHolder.structuralKey = structuralViewKey
+                focusLayoutFreezeHolder.frozenLayout = canvasLayout
+                focusLayoutFreezeHolder.frozenLabels = tileLabelsBySourceId
+                focusLayoutFreezeHolder.frozenRestingCamera = restingCamera
+                focusLayoutFreezeHolder.frozenContextKey = layoutContextKey
+            }
+        } else if (focusLayoutFreezeHolder.active) {
+            val prevFrozenLayout = focusLayoutFreezeHolder.frozenLayout
+            val prevFrozenLabels = focusLayoutFreezeHolder.frozenLabels
+            focusLayoutFreezeHolder.clear()
+            if (prevFrozenLayout != null && prevFrozenLabels != null && prevFrozenLayout !== canvasLayout) {
+                physics.triggerDeferredReflowMorph(
+                    fromLayout = prevFrozenLayout,
+                    fromUnitMap = wallUnitById,
+                    fromThumbs = thumbsByUnitId,
+                    fromLabels = prevFrozenLabels,
+                    newContextKey = layoutContextKey,
+                    restingCamera = restingCamera,
+                )
+            }
+        }
+        val effectiveCanvasLayout = if (focusLayoutFreezeHolder.active) {
+            focusLayoutFreezeHolder.frozenLayout ?: canvasLayout
+        } else {
+            canvasLayout
+        }
+        val effectiveTileLabels = if (focusLayoutFreezeHolder.active) {
+            focusLayoutFreezeHolder.frozenLabels ?: tileLabelsBySourceId
+        } else {
+            tileLabelsBySourceId
+        }
+        val effectiveRestingCamera = if (focusLayoutFreezeHolder.active) {
+            focusLayoutFreezeHolder.frozenRestingCamera ?: restingCamera
+        } else {
+            restingCamera
+        }
+        val effectiveLayoutContextKey = if (focusLayoutFreezeHolder.active) {
+            focusLayoutFreezeHolder.frozenContextKey ?: layoutContextKey
+        } else {
+            layoutContextKey
+        }
+        val latestEffectiveLayoutState = rememberUpdatedState(effectiveCanvasLayout)
+        val latestEffectiveRestingCameraState = rememberUpdatedState(effectiveRestingCamera)
+
         // Full-HD cover ONLY for the single camera-zoomed book (loaded lazily when focused!)
         val focusedRawCover = remember(physics.activeFocus?.unit?.id, coverTick) {
             val fBook = physics.activeFocus?.unit?.leadBook
@@ -322,13 +397,13 @@ internal fun FullUncroppedPinchCanvas(
         physics.syncFrame0CameraIfNeeded(
             screenW = screenW,
             screenH = screenH,
-            layoutContextKey = layoutContextKey,
-            restingCamera = restingCamera,
+            layoutContextKey = effectiveLayoutContextKey,
+            restingCamera = effectiveRestingCamera,
         )
         physics.latchTransitionIfNeeded(
             pendingTransitionRequest = pendingTransitionRequest,
-            layoutContextKey = layoutContextKey,
-            restingCamera = restingCamera,
+            layoutContextKey = effectiveLayoutContextKey,
+            restingCamera = effectiveRestingCamera,
         )
 
         LaunchedEffect(physics.handledTransitionNonce) {
@@ -339,12 +414,12 @@ internal fun FullUncroppedPinchCanvas(
             )
         }
 
-        LaunchedEffect(canvasLayout, wallUnitById, thumbsByUnitId, tileLabelsBySourceId, physics.frozenTransitionLayer == null) {
+        LaunchedEffect(effectiveCanvasLayout, wallUnitById, thumbsByUnitId, effectiveTileLabels, physics.frozenTransitionLayer == null) {
             physics.updateStableSnapshotIfIdle(
-                canvasLayout = canvasLayout,
+                canvasLayout = effectiveCanvasLayout,
                 unitById = wallUnitById,
                 thumbsByUnitId = thumbsByUnitId,
-                tileLabelsBySourceId = tileLabelsBySourceId,
+                tileLabelsBySourceId = effectiveTileLabels,
             )
         }
 
@@ -356,14 +431,14 @@ internal fun FullUncroppedPinchCanvas(
         }
 
         // External focus request from the expanded Stats Dashboard leaderboard
-        LaunchedEffect(pendingFocusUnitId, canvasLayout) {
+        LaunchedEffect(pendingFocusUnitId, effectiveCanvasLayout) {
             val targetId = pendingFocusUnitId ?: return@LaunchedEffect
             onConsumePendingFocusUnitId()
             physics.focusCoreUnitById(
                 targetId = targetId,
-                canvasLayout = canvasLayout,
+                canvasLayout = effectiveCanvasLayout,
                 unitById = unitById,
-                restingCamera = restingCamera,
+                restingCamera = effectiveRestingCamera,
                 isInsideSeriesDrillDown = latestInsideSeriesState.value,
                 screenW = screenW,
                 screenH = screenH,
@@ -377,11 +452,11 @@ internal fun FullUncroppedPinchCanvas(
         }
 
         // Re-calibrate camera to exact 100% screen-width fit on context change or untouched layout refinement
-        LaunchedEffect(layoutContextKey, restingCamera) {
+        LaunchedEffect(effectiveLayoutContextKey, effectiveRestingCamera) {
             physics.recalibrateRestingCamera(
                 scope = this,
-                layoutContextKey = layoutContextKey,
-                restingCamera = restingCamera,
+                layoutContextKey = effectiveLayoutContextKey,
+                restingCamera = effectiveRestingCamera,
                 onCameraFocusedChanged = latestOnCameraFocusedChangedState.value,
             )
         }
@@ -402,8 +477,8 @@ internal fun FullUncroppedPinchCanvas(
         )
 
         // Derived gate keeps pan/zoom strictly draw-phase in infinite modes (0 recompositions while panning!)
-        val showAllModeEdgeBlur by remember(canvasLayout, screenW, screenH) {
-            derivedStateOf { physics.shouldShowAllModeEdgeBlur(canvasLayout, screenW, screenH) }
+        val showAllModeEdgeBlur by remember(effectiveCanvasLayout, screenW, screenH) {
+            derivedStateOf { physics.shouldShowAllModeEdgeBlur(effectiveCanvasLayout, screenW, screenH) }
         }
 
         // Unified 144Hz Gesture + Single-Canvas GPU Stage + Isolated Focused HUD Layer
@@ -419,8 +494,8 @@ internal fun FullUncroppedPinchCanvas(
                     opticalCenterY = opticalCenterY,
                     scope = scope,
                     view = view,
-                    latestLayoutState = latestLayoutState,
-                    latestRestingCameraState = latestRestingCameraState,
+                    latestLayoutState = latestEffectiveLayoutState,
+                    latestRestingCameraState = latestEffectiveRestingCameraState,
                     latestUnitByIdState = latestUnitByIdState,
                     latestGroupBySeriesState = latestGroupBySeriesState,
                     latestInsideSeriesState = latestInsideSeriesState,
@@ -452,7 +527,7 @@ internal fun FullUncroppedPinchCanvas(
                     val foc = physics.activeFocus
                     val focT = if (foc != null) physics.focusProgressAnim.value.coerceIn(0f, 1f) else 0f
                     drawAllModeBlurredEdgeExtension(
-                        canvasLayout = canvasLayout,
+                        canvasLayout = effectiveCanvasLayout,
                         units = units,
                         unitById = unitById,
                         thumbsByUnitId = thumbsByUnitId,
@@ -614,10 +689,10 @@ internal fun FullUncroppedPinchCanvas(
                     val foc = physics.activeFocus
                     val focT = if (foc != null) physics.focusProgressAnim.value.coerceIn(0f, 1f) else 0f
                     drawLayerVisiblePosterTiles(
-                        layerLayout = canvasLayout,
+                        layerLayout = effectiveCanvasLayout,
                         layerUnitMap = wallUnitById,
                         layerThumbs = thumbsByUnitId,
-                        layerLabels = tileLabelsBySourceId,
+                        layerLabels = effectiveTileLabels,
                         camPanX = curPX,
                         camPanY = curPY,
                         camZoom = curZ,

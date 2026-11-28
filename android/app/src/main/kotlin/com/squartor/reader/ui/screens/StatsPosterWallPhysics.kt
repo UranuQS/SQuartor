@@ -160,6 +160,45 @@ internal class StatsPosterWallPhysicsState(
         }
     }
 
+    /**
+     * Smoothly cross-morphs from a frozen focus-session wall layout to the newly updated reading-time
+     * ranking after the user dismisses the focused book preview (prevents mid-focus tile swap/desync).
+     */
+    fun triggerDeferredReflowMorph(
+        fromLayout: UncroppedPosterCanvasResult,
+        fromUnitMap: Map<String, PosterWallBookUnit>,
+        fromThumbs: Map<String, ImageBitmap?>,
+        fromLabels: Map<String, PremeasuredTileLabels>,
+        newContextKey: String,
+        restingCamera: RestingWallCamera,
+    ) {
+        if (frozenTransitionLayer != null) return
+        frozenTransitionLayer = FrozenWallSnapshot(
+            layout = fromLayout,
+            unitById = fromUnitMap,
+            thumbsByUnitId = fromThumbs,
+            labelsBySourceId = fromLabels,
+            panX = panX,
+            panY = panY,
+            zoom = userZoom,
+            kind = WallTransitionKind.GroupingMorph,
+            direction = 1f,
+            originPx = Offset.Zero,
+        )
+        transitionFreshStart = true
+        activeFlingJob?.cancel()
+        pinchSettleJob?.cancel()
+        hasUserMovedCamera = false
+        lastContextKey = newContextKey
+        panX = restingCamera.panX
+        panY = restingCamera.panY
+        userZoom = restingCamera.zoom
+        lastStableLayerRef.panX = restingCamera.panX
+        lastStableLayerRef.panY = restingCamera.panY
+        lastStableLayerRef.zoom = restingCamera.zoom
+        handledTransitionNonce = if (handledTransitionNonce <= 0) 100_000 else handledTransitionNonce + 1
+    }
+
     suspend fun runTransitionAnimation(
         scope: CoroutineScope,
         onConsumeTransitionRequest: () -> Unit,

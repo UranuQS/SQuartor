@@ -623,6 +623,7 @@ internal fun computePopoverChildCascadeLayout(
     cascadeProgress: Float,
     isDirectExitingFromChild: Boolean,
     visible: Boolean,
+    directExitStartRect: Rect? = null,
 ): PopoverChildCascadeLayout {
     val childEndH = childContentHeightPx.toFloat().coerceAtLeast(44f)
     val defaultRowH = with(density) { 46.dp.toPx() }
@@ -646,11 +647,32 @@ internal fun computePopoverChildCascadeLayout(
     val childEndTop = desiredChildTop.coerceIn(marginPx, maxChildTop)
 
     return if (isDirectExitingFromChild || !visible) {
+        // Tuck Level 2 briskly into the shrinking Level 1 frame during the first ~75% of cascadeProgress
+        // so it NEVER balloons wider/taller than the anchor orb or overflows the bottom-right screen edge.
+        val rawT = cascadeProgress.coerceIn(0f, 1f)
+        val tuckLinear = ((rawT - 0.16f) / 0.84f).coerceIn(0f, 1f)
+        val t = tuckLinear * tuckLinear * (3f - 2f * tuckLinear)
+
+        val openW = (directExitStartRect?.width ?: childWInt.toFloat()).coerceAtLeast(16f)
+        val openH = (directExitStartRect?.height ?: childEndH).coerceAtLeast(16f)
+        val openLeft = (directExitStartRect?.left ?: parentFrame.baseLeft)
+            .coerceIn(marginPx, (overlayWf - marginPx - openW).coerceAtLeast(marginPx))
+        val openTop = (directExitStartRect?.top ?: childEndTop)
+            .coerceIn(marginPx, (overlayHf - marginPx - openH).coerceAtLeast(marginPx))
+
+        val childCurW = lerpFloat(parentFrame.curW, openW, t)
+            .coerceIn(16f, (overlayWf - marginPx * 2f).coerceAtLeast(16f))
+        val childCurH = lerpFloat(parentFrame.curH, openH, t)
+            .coerceIn(16f, (overlayHf - marginPx * 2f).coerceAtLeast(16f))
+        val curLeft = lerpFloat(parentFrame.curLeft, openLeft, t)
+            .coerceIn(4f, (overlayWf - marginPx - childCurW).coerceAtLeast(4f))
+        val curTop = lerpFloat(parentFrame.curTop, openTop, t)
+            .coerceIn(4f, (overlayHf - marginPx - childCurH).coerceAtLeast(4f))
         PopoverChildCascadeLayout(
-            curLeft = parentFrame.curLeft,
-            curTop = parentFrame.curTop,
-            curW = parentFrame.curW.coerceAtLeast(16f),
-            curH = parentFrame.curH.coerceAtLeast(16f),
+            curLeft = curLeft,
+            curTop = curTop,
+            curW = childCurW,
+            curH = childCurH,
         )
     } else {
         val childCurW = childWInt.toFloat()

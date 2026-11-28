@@ -153,25 +153,54 @@ internal fun SQuartorRootApp(
         }
     }
 
-    // 3. Frozen Background-Tab Snapshot (prevents lastReadAtMillis re-sort jumps during Hero/Retiring/Series flights)
+    // 3. Frozen Background-Tab Snapshot (prevents lastReadAtMillis re-sort jumps during Hero/Retiring/Series close flights;
+    // when Series modal is settled open after Hero lands, allow live progress/read-status updates while ShelfScreen preserves outer block order)
+    val isSeriesClosingFlightState = remember {
+        derivedStateOf {
+            chromeState.shelfSeriesSheetRenderedState.value && !chromeState.shelfSeriesSheetOpenState.value
+        }
+    }
     val shouldFreezeBackgroundTabsState = remember {
         derivedStateOf {
             heroState.retainedReaderBookIdState.value != null ||
                 heroState.retiringHeroFlights.isNotEmpty() ||
-                (selectedTabState.intValue == 1 && chromeState.shelfSeriesSheetRenderedState.value)
+                (selectedTabState.intValue == 1 && isSeriesClosingFlightState.value)
         }
     }
     val heroOrSeriesBusyState = remember {
         derivedStateOf {
             heroState.readerActiveState.value ||
                 heroState.retiringHeroFlights.isNotEmpty() ||
-                chromeState.shelfSeriesSheetRenderedState.value
+                isSeriesClosingFlightState.value
         }
     }
     LaunchedEffect(heroOrSeriesBusyState, viewModel) {
         snapshotFlow { heroOrSeriesBusyState.value }
             .distinctUntilChanged()
             .collect { busy -> viewModel.setHeroOrSeriesTransitionBusy(busy) }
+    }
+    // Returning from Reader back into a settled-open Series Modal: flush pending progress immediately
+    // once Hero landing settles so the finished volume badge, cover bar, and series average update at once.
+    LaunchedEffect(viewModel) {
+        var wasHeroActiveInSeries = false
+        snapshotFlow {
+            val heroBusy = heroState.retainedReaderBookIdState.value != null ||
+                heroState.retiringHeroFlights.isNotEmpty()
+            val seriesSettledOpen = selectedTabState.intValue == 1 &&
+                chromeState.shelfSeriesSheetOpenState.value
+            heroBusy to seriesSettledOpen
+        }
+            .distinctUntilChanged()
+            .collect { (heroBusy, seriesSettledOpen) ->
+                if (heroBusy && seriesSettledOpen) {
+                    wasHeroActiveInSeries = true
+                } else if (!heroBusy && seriesSettledOpen && wasHeroActiveInSeries) {
+                    wasHeroActiveInSeries = false
+                    viewModel.flushPendingBookProgress(bookId = null)
+                } else if (!seriesSettledOpen) {
+                    wasHeroActiveInSeries = false
+                }
+            }
     }
     LaunchedEffect(selectedTabState, viewModel) {
         snapshotFlow { selectedTabState.intValue }

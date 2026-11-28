@@ -304,6 +304,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     _ttsSettings.value = loadedTtsSettings
                     audiobookManager.applySettings(loadedTtsSettings)
                     _cloudSyncSettings.value = loadedCloud
+                    repository.loadCachedStorageStats(prefsSnapshot)?.let { cachedStorage ->
+                        _storageStats.value = cachedStorage
+                    }
                     _books.value = dedupedBooks
                     _errorMessage.value = if (rawPrefValid) null else "书籍索引格式异常，已跳过自动清理以保护数据"
                 }
@@ -391,6 +394,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 loadSucceeded = loadSucceeded,
                 booksPrefValid = booksPrefValid,
             )
+            // Quietly refresh disk storage stats in background after cold-start UI settles
+            // so opening Settings shows accurate numbers immediately without 0 B flash.
+            viewModelScope.launch(Dispatchers.IO) {
+                delay(900L)
+                runCatching {
+                    val latestBooks = _books.value
+                    _storageStats.value = repository.calculateStorageStats(latestBooks)
+                    _managedCopyStatsFlow.value = repository.countManagedCopiesOnDisk(latestBooks)
+                }
+            }
         }
     }
 

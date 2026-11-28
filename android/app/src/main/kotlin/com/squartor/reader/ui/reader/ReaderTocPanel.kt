@@ -264,8 +264,23 @@ internal fun ReaderTocFloatingPanel(
     val scope = rememberCoroutineScope()
     val tree = remember(book.chapters) { buildReaderTocTreeIndex(book.chapters) }
 
-    var pendingChapterIndex by remember(book.id, currentChapterIndex) {
-        mutableIntStateOf(currentChapterIndex)
+    fun resolveLeafHighlightIndex(chapterIdx: Int): Int {
+        if (chapterIdx !in book.chapters.indices) return -1
+        if (!tree.hasChildren[chapterIdx]) return chapterIdx
+        val parentDepth = book.chapters[chapterIdx].tocDepth.coerceAtLeast(0)
+        for (i in (chapterIdx + 1) until book.chapters.size) {
+            val d = book.chapters[i].tocDepth.coerceAtLeast(0)
+            if (d <= parentDepth) break
+            if (!tree.hasChildren[i]) return i
+        }
+        return -1
+    }
+
+    val initialHighlightedChapter = remember(book.id, currentChapterIndex, tree) {
+        resolveLeafHighlightIndex(currentChapterIndex)
+    }
+    var pendingChapterIndex by remember(book.id, currentChapterIndex, initialHighlightedChapter) {
+        mutableIntStateOf(initialHighlightedChapter)
     }
     var chapterJumpJob by remember { mutableStateOf<Job?>(null) }
     val indicatorSlideDeltaY = remember { Animatable(0f) }
@@ -286,6 +301,9 @@ internal fun ReaderTocFloatingPanel(
     val expandedParents = remember(book.id, book.chapters.size) {
         mutableStateMapOf<Int, Boolean>().apply {
             activeAncestorsFor(currentChapterIndex).forEach { this[it] = true }
+            if (initialHighlightedChapter >= 0) {
+                activeAncestorsFor(initialHighlightedChapter).forEach { this[it] = true }
+            }
         }
     }
     var lastAutoExpandedChapter by remember(book.id, book.chapters.size) {
@@ -824,11 +842,12 @@ internal fun ReaderTocFloatingPanel(
                 ) {
                     itemsIndexed(visibleChapterIndices, key = { _, chapterIdx -> chapterIdx }) { _, idx ->
                         val chapter = book.chapters[idx]
-                        val selected = idx == pendingChapterIndex
                         val depth = chapter.tocDepth.coerceIn(0, 4)
                         val indentDp = (depth * 14).dp
                         val isParent = tree.hasChildren[idx]
                         val isExpanded = expandedParents[idx] == true
+                        // Parent chapters strictly toggle expand/collapse and never show the active selection box.
+                        val selected = !isParent && idx == pendingChapterIndex
                         val rowBg by animateColorAsState(
                             targetValue = if (selected) {
                                 selectedAccent.copy(alpha = if (glass.dark) 0.12f else 0.09f)
@@ -851,45 +870,12 @@ internal fun ReaderTocFloatingPanel(
                                 .fillMaxWidth()
                                 .padding(start = indentDp)
                                 .height(46.dp)
-                                .background(rowBg, rowShape),
-                        ) {
-                            if (isParent) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(width = 36.dp, height = 46.dp)
-                                        .glassPressable(
-                                            onClick = { expandedParents[idx] = !isExpanded },
-                                            shape = CircleShape,
-                                            tier = GlassPressTier.CapsuleItem,
-                                            enabled = isInteractive,
-                                            haptic = HapticFeedbackType.TextHandleMove,
-                                            isDarkSurface = glass.dark,
-                                            haloInset = 4.dp,
-                                            contentDescription = if (isExpanded) "折叠子目录" else "展开子目录",
-                                        ),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = if (selected) selectedAccent else glass.muted,
-                                        modifier = Modifier
-                                            .size(19.dp)
-                                            .graphicsLayer {
-                                                rotationZ = arrowRotation
-                                            },
-                                    )
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .glassPressable(
-                                        onClick = {
+                                .background(rowBg, rowShape)
+                                .glassPressable(
+                                    onClick = {
+                                        if (isParent) {
+                                            expandedParents[idx] = !isExpanded
+                                        } else {
                                             val oldItem = listState.layoutInfo.visibleItemsInfo
                                                 .firstOrNull { it.key == pendingChapterIndex }
                                             val newItem = listState.layoutInfo.visibleItemsInfo
@@ -916,62 +902,84 @@ internal fun ReaderTocFloatingPanel(
                                                 delay(60L)
                                                 onSelectChapter(idx)
                                             }
-                                        },
-                                        shape = rowShape,
-                                        tier = GlassPressTier.Row,
-                                        enabled = isInteractive,
-                                        haptic = HapticFeedbackType.TextHandleMove,
-                                        isDarkSurface = glass.dark,
-                                    )
-                                    .padding(start = if (isParent) 2.dp else 10.dp, end = 10.dp),
-                            ) {
-                                if (!isParent) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.width(24.dp),
-                                    ) {
-                                        if (selected) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(selectedAccent),
-                                            )
-                                        } else {
-                                            Text(
-                                                text = "${idx + 1}",
-                                                color = glass.subtle,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                style = TextStyle(fontFeatureSettings = "tnum"),
-                                            )
                                         }
+                                    },
+                                    shape = rowShape,
+                                    tier = GlassPressTier.Row,
+                                    enabled = isInteractive,
+                                    haptic = HapticFeedbackType.TextHandleMove,
+                                    isDarkSurface = glass.dark,
+                                    contentDescription = if (isParent) {
+                                        if (isExpanded) "折叠 ${chapter.title}" else "展开 ${chapter.title}"
+                                    } else {
+                                        null
+                                    },
+                                )
+                                .padding(start = if (isParent) 6.dp else 10.dp, end = 10.dp),
+                        ) {
+                            if (isParent) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.size(width = 30.dp, height = 46.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = glass.muted,
+                                        modifier = Modifier
+                                            .size(19.dp)
+                                            .graphicsLayer {
+                                                rotationZ = arrowRotation
+                                            },
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                            } else {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.width(24.dp),
+                                ) {
+                                    if (selected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(selectedAccent),
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "${idx + 1}",
+                                            color = glass.subtle,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                        )
                                     }
-
-                                    Spacer(modifier = Modifier.width(6.dp))
                                 }
 
-                                var chapterTitleOverflow by remember(chapter.title) { mutableStateOf(false) }
-                                Text(
-                                    text = chapter.title,
-                                    color = if (selected) selectedAccent else glass.text.copy(alpha = 0.90f),
-                                    fontSize = 13.5.sp,
-                                    fontWeight = when {
-                                        selected -> FontWeight.SemiBold
-                                        isParent && depth == 0 -> FontWeight.SemiBold
-                                        isParent -> FontWeight.Medium
-                                        else -> FontWeight.Normal
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Clip,
-                                    onTextLayout = { chapterTitleOverflow = it.didOverflowWidth || it.hasVisualOverflow },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .readerRightEdgeFadeMask(enabled = chapterTitleOverflow, fadeWidthDp = 18.dp),
-                                )
+                                Spacer(modifier = Modifier.width(6.dp))
                             }
+
+                            var chapterTitleOverflow by remember(chapter.title) { mutableStateOf(false) }
+                            Text(
+                                text = chapter.title,
+                                color = if (selected) selectedAccent else glass.text.copy(alpha = 0.90f),
+                                fontSize = 13.5.sp,
+                                fontWeight = when {
+                                    selected -> FontWeight.SemiBold
+                                    isParent && depth == 0 -> FontWeight.SemiBold
+                                    isParent -> FontWeight.Medium
+                                    else -> FontWeight.Normal
+                                },
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip,
+                                onTextLayout = { chapterTitleOverflow = it.didOverflowWidth || it.hasVisualOverflow },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .readerRightEdgeFadeMask(enabled = chapterTitleOverflow, fadeWidthDp = 18.dp),
+                            )
                         }
                     }
                 }

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -50,9 +51,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.cleanBookTitle
+import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.glassPressable
 import kotlin.math.roundToInt
@@ -274,12 +278,27 @@ internal fun FocusedTileOnCoverHud(
                     )
                 }
 
+                val coverTick = CoverAssetCache.versionTick
+                val coverButtonColorTarget = remember(unit.leadBook.id, unit.leadBook.coverPath, coverTick, palette.primary) {
+                    val raw = CoverAssetCache.getAmbientColor(unit.leadBook, palette.primary)
+                    val hsl = FloatArray(3)
+                    ColorUtils.colorToHSL(raw.toArgb(), hsl)
+                    // Preserve book cover hue while guaranteeing vibrant legibility behind white CTA text
+                    hsl[1] = hsl[1].coerceIn(0.32f, 0.74f)
+                    hsl[2] = hsl[2].coerceIn(0.34f, 0.50f)
+                    Color(ColorUtils.HSLToColor(hsl))
+                }
+                val coverButtonColor by animateColorAsState(
+                    targetValue = coverButtonColorTarget,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    label = "statsFocusedCtaCoverColor",
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(palette.primary.copy(alpha = 0.92f))
+                        .background(coverButtonColor.copy(alpha = 0.94f))
                         .border(0.6.dp, Color.White.copy(alpha = 0.30f), CircleShape)
                         .glassPressable(
                             onClick = onOpenBook,

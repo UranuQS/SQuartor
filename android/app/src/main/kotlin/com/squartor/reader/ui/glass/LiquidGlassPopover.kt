@@ -632,6 +632,10 @@ private fun VitroGlassPopoverMenuCore(
             targetValue = if (submenuShowTarget) 1f else 0f,
             animationSpec = if (submenuShowTarget) {
                 spring(dampingRatio = 0.82f, stiffness = 420f, visibilityThreshold = 0.001f)
+            } else if (!visible) {
+                // Direct exit from Level 2: tuck child noticeably faster than parent collapse
+                // so Level 2 vanishes cleanly into Level 1 before Level 1 lands on the Dock `+` orb.
+                spring(dampingRatio = 0.90f, stiffness = 760f, visibilityThreshold = 0.001f)
             } else {
                 spring(dampingRatio = 0.86f, stiffness = 500f, visibilityThreshold = 0.001f)
             },
@@ -667,14 +671,18 @@ private fun VitroGlassPopoverMenuCore(
         val submenuDisplayItem = activeExpandedItem ?: lastExpandedParentItem
         val isDirectExitingFromChild = !visible && exitedDirectlyFromChild && submenuDisplayItem != null
         val mountChildGlassPane = submenuDisplayItem != null && (
-            submenuShowTarget || (visible && cascadeProgress > 0.003f)
+            submenuShowTarget ||
+                (visible && cascadeProgress > 0.003f) ||
+                (isDirectExitingFromChild && cascadeProgress > 0.16f && springs.boundsT() > 0.22f)
             )
         val mountChildContent = submenuDisplayItem != null && (
-            mountChildGlassPane || isDirectExitingFromChild
+            mountChildGlassPane || (isDirectExitingFromChild && cascadeProgress > 0.16f && springs.boundsT() > 0.22f)
             )
         val childDirectExitFade: () -> Float = {
             if (isDirectExitingFromChild) {
-                ((springs.boundsT() - 0.56f) / 0.44f).coerceIn(0f, 1f)
+                val pNow = ((cascadeProgressState.value - 0.18f) / 0.50f).coerceIn(0f, 1f)
+                val bNow = ((springs.boundsT() - 0.30f) / 0.45f).coerceIn(0f, 1f)
+                (pNow * bNow).coerceIn(0f, 1f)
             } else {
                 1f
             }
@@ -844,7 +852,7 @@ private fun VitroGlassPopoverMenuCore(
                 // [2] Child L2 Elevated Stacked Glass Pane
                 if (mountChildGlassPane) {
                     VitroPopoverChildSubmenuGlassPane(
-                        activeChildShape = childCardShape,
+                        activeChildShape = if (isDirectExitingFromChild) dynamicGlassShape else childCardShape,
                         visible = visible,
                         isDirectExitingFromChild = isDirectExitingFromChild,
                         isDark = isDark,
@@ -866,8 +874,20 @@ private fun VitroGlassPopoverMenuCore(
                         fingerPressed = isMenuTouching && submenuShowTarget,
                         cascadeProgressState = cascadeProgressState,
                         boundsTProvider = { springs.boundsT() },
-                        surfaceAlphaProvider = { springs.resolveSurfaceAlpha(hasItems = hasItemsState.value) },
-                        elevationFactorProvider = { springs.resolveElevationFactor(hasItems = hasItemsState.value) },
+                        surfaceAlphaProvider = {
+                            springs.resolveSurfaceAlpha(
+                                hasItems = hasItemsState.value,
+                                hasBorderlessAnchor = hasBorderlessAnchor,
+                                isFromLargeOrb = isFromLargeOrb,
+                            )
+                        },
+                        elevationFactorProvider = {
+                            springs.resolveElevationFactor(
+                                hasItems = hasItemsState.value,
+                                hasBorderlessAnchor = hasBorderlessAnchor,
+                                isFromLargeOrb = isFromLargeOrb,
+                            )
+                        },
                     )
                 } else {
                     Box(modifier = Modifier.size(0.dp))
@@ -942,7 +962,7 @@ private fun VitroGlassPopoverMenuCore(
             val effectiveWidthPx = targetWidthPx.coerceAtMost((overlayW - (marginPx * 2f).roundToInt()).coerceAtLeast(120))
             val maxMenuHeightPx = (overlayH - (marginPx * 2f).roundToInt()).coerceAtLeast(120)
             val p = cascadeProgressState.value.coerceIn(0f, 1f)
-            val pParentLayout = if (isDirectExitingFromChild) 0f else p
+            val pParentLayout = p
             val parentInsetPx = with(density) { 5.dp.toPx() }
             val parentRisePx = with(density) { 4.dp.toPx() }
             val parentTargetW = (effectiveWidthPx - (parentInsetPx * 2f * pParentLayout).roundToInt()).coerceAtLeast(100)
@@ -962,7 +982,7 @@ private fun VitroGlassPopoverMenuCore(
                 fallbackAnchorPx = fallbackAnchorPx,
                 effectiveWidthPx = effectiveWidthPx,
                 contentHeightPx = contentPlaceable.height,
-                directStartRect = if (isDirectExitingFromChild) directExitStartRectRef[0] else null,
+                directStartRect = null,
                 rawAnchor = anchorBoundsInRoot ?: lastValidAnchorBounds,
                 overlayOriginInRoot = overlayOriginInRoot,
                 widthMorphT = springs.widthMorphT(),
@@ -1021,6 +1041,7 @@ private fun VitroGlassPopoverMenuCore(
                     cascadeProgress = p,
                     isDirectExitingFromChild = isDirectExitingFromChild,
                     visible = visible,
+                    directExitStartRect = directExitStartRectRef[0],
                 )
 
                 childCardCurHRef[0] = childFrame.curH
