@@ -92,6 +92,7 @@ object EpubStreamEngine {
         var fontScale: Float? = null,
         var noIndent: Boolean? = null,
         var displayNone: Boolean? = null,
+        var backgroundImageHref: String? = null,
     )
 
     internal data class CssRule(

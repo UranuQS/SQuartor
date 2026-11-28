@@ -37,6 +37,7 @@ internal object EpubHtmlBlockParser {
     private val linkAttrHrefRegex = Regex("""\bhref\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val linkAttrTypeRegex = Regex("""\btype\s*=\s*["']?([^"'\s>]+)""", RegexOption.IGNORE_CASE)
     private val cssCommentRegex = Regex("""/\*[\s\S]*?\*/""")
+    private val cssUrlRegex = Regex("""url\(\s*['"]?([^'")]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
     private val cssColorMap = mapOf(
         "black" to 0xFF000000.toInt(),
         "white" to 0xFFFFFFFF.toInt(),
@@ -223,14 +224,18 @@ internal object EpubHtmlBlockParser {
     ): List<EpubBlock> {
         val doc = Jsoup.parse(html)
         val body = doc.body()
+        val entryDir = EpubMediaAndResourceReader.posixDirname(entryHref.substringBefore('#'))
         val inlineStyleCssText = doc.select("style").joinToString("\n") { it.data() }
         val combinedCssRules = if (inlineStyleCssText.isBlank()) {
             externalCssRules
         } else {
-            val inlineRules = parseCssStylesheet(inlineStyleCssText, orderOffset = externalCssRules.size + 10000)
+            val inlineRules = parseCssStylesheet(
+                cssText = inlineStyleCssText,
+                orderOffset = externalCssRules.size + 10000,
+                cssBaseDir = entryDir,
+            )
             if (externalCssRules.isEmpty()) inlineRules else externalCssRules + inlineRules
         }
-        val entryDir = EpubMediaAndResourceReader.posixDirname(entryHref.substringBefore('#'))
         val normalizedEntryHref = EpubMediaAndResourceReader.normalizeEpubHref(entryHref.substringBefore('#'))
         val noteExtraction = extractFootnoteDefinitionsDetailed(body)
         val sameFileNotes = noteExtraction.notes
@@ -246,6 +251,7 @@ internal object EpubHtmlBlockParser {
         var started = startTarget == null
         var ended = false
         val blocks = mutableListOf<EpubBlock>()
+        val emittedBackgroundImages = HashSet<String>()
 
         fun buildImageUri(rawSrc: String): String? {
             val trimmed = rawSrc.trim()
@@ -599,6 +605,23 @@ internal object EpubHtmlBlockParser {
                 return
             }
 
+            if (started) {
+                val bgHref = nodeCss.backgroundImageHref
+                if (!bgHref.isNullOrBlank()) {
+                    val resolvedBg = buildImageUri(bgHref)
+                    if (!resolvedBg.isNullOrEmpty() && emittedBackgroundImages.add(resolvedBg)) {
+                        blocks.add(
+                            EpubBlock(
+                                kind = "image",
+                                text = "",
+                                imageSrc = resolvedBg,
+                                align = detectElementAlign(node, combinedCssRules),
+                            ),
+                        )
+                    }
+                }
+            }
+
             when {
                 headingTags.contains(tag) -> {
                     emitFormattedElement("heading", node)
@@ -694,6 +717,15 @@ internal object EpubHtmlBlockParser {
             }
         }
 
+        if (started) {
+            val bodyBgHref = resolveElementCssDeclarations(body, combinedCssRules).backgroundImageHref
+            if (!bodyBgHref.isNullOrBlank()) {
+                val resolvedBodyBg = buildImageUri(bodyBgHref)
+                if (!resolvedBodyBg.isNullOrEmpty() && emittedBackgroundImages.add(resolvedBodyBg)) {
+                    blocks.add(EpubBlock(kind = "image", text = "", imageSrc = resolvedBodyBg))
+                }
+            }
+        }
         for (child in body.childNodes()) {
             walk(child)
             if (ended) break
@@ -815,7 +847,12 @@ internal object EpubHtmlBlockParser {
             } else {
                 val cssEntry = EpubMediaAndResourceReader.resolveZipEntryFromIndex(reader, zipIndex, resolvedCss)
                 val parsed = if (cssEntry != null) {
-                    parseCssStylesheet(EpubMediaAndResourceReader.readEntryString(reader, cssEntry), orderOffset = 0)
+                    val cssDir = EpubMediaAndResourceReader.posixDirname(resolvedCss)
+                    parseCssStylesheet(
+                        cssText = EpubMediaAndResourceReader.readEntryString(reader, cssEntry),
+                        orderOffset = 0,
+                        cssBaseDir = cssDir,
+                    )
                 } else {
                     emptyList()
                 }
@@ -830,7 +867,11 @@ internal object EpubHtmlBlockParser {
         return merged
     }
 
-    internal fun parseCssStylesheet(cssText: String, orderOffset: Int = 0): List<CssRule> {
+    internal fun parseCssStylesheet(
+        cssText: String,
+        orderOffset: Int = 0,
+        cssBaseDir: String? = null,
+    ): List<CssRule> {
         if (cssText.isBlank()) return emptyList()
         val stripped = cssCommentRegex.replace(cssText, "")
         val out = mutableListOf<CssRule>()
@@ -865,7 +906,7 @@ internal object EpubHtmlBlockParser {
                     }
                     continue
                 }
-                val decl = parseCssDeclarations(bodyText)
+                val decl = parseCssDeclarations(bodyText, cssBaseDir)
                 if (!decl.hasAnyStyle()) continue
                 for (rawSel in header.split(',')) {
                     val sel = rawSel.trim()
@@ -905,7 +946,7 @@ internal object EpubHtmlBlockParser {
     private fun CssDeclarations.hasAnyStyle(): Boolean =
         colorArgb != null || align != null || bold != null || italic != null ||
             underline != null || strikethrough != null || fontScale != null ||
-            noIndent != null || displayNone != null
+            noIndent != null || displayNone != null || backgroundImageHref != null
 
     private fun computeSelectorSpecificity(simpleSelector: String): Int {
         var score = 0
@@ -923,7 +964,34 @@ internal object EpubHtmlBlockParser {
         return score
     }
 
-    private fun parseCssDeclarations(declText: String): CssDeclarations {
+    private fun parseCssBackgroundImageUrl(rawValue: String, cssBaseDir: String?): String? {
+        val rawUrl = cssUrlRegex.find(rawValue)?.groupValues?.getOrNull(1)?.trim() ?: return null
+        if (rawUrl.isEmpty() || rawUrl.equals("none", ignoreCase = true)) return null
+        val lower = rawUrl.substringBefore('#').substringBefore('?').lowercase()
+        if (lower.endsWith(".ttf") || lower.endsWith(".otf") || lower.endsWith(".woff") ||
+            lower.endsWith(".woff2") || lower.endsWith(".eot") || lower.endsWith(".css") ||
+            lower.endsWith(".js") || lower.startsWith("data:font")
+        ) {
+            return null
+        }
+        if (rawUrl.startsWith("data:", ignoreCase = true) ||
+            rawUrl.startsWith("http://", ignoreCase = true) ||
+            rawUrl.startsWith("https://", ignoreCase = true) ||
+            rawUrl.startsWith("sq-epub://", ignoreCase = true) ||
+            rawUrl.startsWith("file://", ignoreCase = true) ||
+            rawUrl.startsWith("/")
+        ) {
+            return rawUrl
+        }
+        return if (cssBaseDir != null) {
+            val resolved = EpubMediaAndResourceReader.resolveEpubHref(cssBaseDir, rawUrl).substringBefore('#')
+            if (resolved.isNotEmpty()) "/$resolved" else null
+        } else {
+            rawUrl
+        }
+    }
+
+    private fun parseCssDeclarations(declText: String, cssBaseDir: String? = null): CssDeclarations {
         val out = CssDeclarations()
         for (rawProp in declText.split(';')) {
             val colonIdx = rawProp.indexOf(':')
@@ -978,6 +1046,9 @@ internal object EpubHtmlBlockParser {
                     out.displayNone = true
                 } else {
                     out.displayNone = false
+                }
+                "background-image", "background" -> {
+                    parseCssBackgroundImageUrl(value, cssBaseDir)?.let { out.backgroundImageHref = it }
                 }
             }
         }
@@ -1115,6 +1186,7 @@ internal object EpubHtmlBlockParser {
         src.fontScale?.let { target.fontScale = it }
         src.noIndent?.let { target.noIndent = it }
         src.displayNone?.let { target.displayNone = it }
+        src.backgroundImageHref?.let { target.backgroundImageHref = it }
     }
 
     private fun resolveElementCssDeclarations(el: Element, cssRules: List<CssRule>): CssDeclarations {

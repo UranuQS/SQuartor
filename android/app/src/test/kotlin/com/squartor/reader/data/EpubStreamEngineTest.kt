@@ -309,4 +309,63 @@ class EpubStreamEngineTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun readChapterBlocks_extractsExternalCssBackgroundImagesAlongWithText() {
+        val tempRoot = Files.createTempDirectory("epub-css-bg-image-test").toFile()
+        try {
+            val epubFile = File(tempRoot, "fixed-layout-bg.epub")
+            val imgBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+            ZipOutputStream(epubFile.outputStream()).use { zos ->
+                zos.putNextEntry(ZipEntry("OEBPS/Styles/content.css"))
+                zos.write(
+                    """
+                    @font-face { font-family: TestFont; src: url(../Fonts/test.ttf); }
+                    div.image_background_00051 {
+                        background-image: url("../Images/Page_00051.jpg");
+                        background-size: 1441px 1757px;
+                        background-repeat: no-repeat;
+                    }
+                    """.trimIndent().toByteArray(Charsets.UTF_8),
+                )
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("OEBPS/Text/page_p51.xhtml"))
+                zos.write(
+                    """
+                    <html xmlns="http://www.w3.org/1999/xhtml">
+                    <head><link href="../Styles/content.css" rel="stylesheet" type="text/css"/></head>
+                    <body>
+                      <div class="_idGenObjectAttribute-1 _idGenObjectAttribute-2 image_background_00051"/>
+                      <div id="page_contenant"><p>L'annonce désoriente.</p></div>
+                    </body>
+                    </html>
+                    """.trimIndent().toByteArray(Charsets.UTF_8),
+                )
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("OEBPS/Images/Page_00051.jpg"))
+                zos.write(imgBytes)
+                zos.closeEntry()
+            }
+
+            val blocks = EpubStreamEngine.readChapterBlocks(epubFile.absolutePath, "OEBPS/Text/page_p51.xhtml")
+            val imageBlock = blocks.firstOrNull { it.kind == "image" }
+            assertTrue("Expected external CSS background-image to be emitted as an image block", imageBlock != null)
+            assertTrue(
+                "Expected resolved image URI to point to OEBPS/Images/Page_00051.jpg, got ${imageBlock!!.imageSrc}",
+                imageBlock.imageSrc?.contains("Page_00051.jpg") == true,
+            )
+            assertEquals(
+                imgBytes.toList(),
+                EpubStreamEngine.readEpubImageBytes(imageBlock.imageSrc!!)?.toList(),
+            )
+            assertTrue(
+                "Expected page text to remain alongside background image",
+                blocks.any { it.kind == "paragraph" && it.text.contains("L'annonce") },
+            )
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }
