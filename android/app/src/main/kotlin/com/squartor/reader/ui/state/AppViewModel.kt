@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -693,6 +694,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         audiobookManager.release()
         flushPendingPersistence()
         super.onCleared()
+    }
+
+    internal fun shutdownForTest() {
+        runCatching { audiobookManager.release() }
+        val vmJob = viewModelScope.coroutineContext[Job]
+        val pJob = persistScope.coroutineContext[Job]
+        vmJob?.cancel()
+        pJob?.cancel()
+        runBlocking {
+            withTimeoutOrNull(2_000L) {
+                vmJob?.join()
+                pJob?.join()
+            }
+        }
     }
 
     // ── Bookmarks, Annotations & Character Notes ──────────────────────────────

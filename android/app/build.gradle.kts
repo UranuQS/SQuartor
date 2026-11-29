@@ -49,6 +49,12 @@ android {
                 if (System.getenv("CI") == "true") {
                     test.maxParallelForks = 1
                 }
+                test.testLogging {
+                    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                    showExceptions = true
+                    showCauses = true
+                    showStackTraces = true
+                }
             }
         }
     }

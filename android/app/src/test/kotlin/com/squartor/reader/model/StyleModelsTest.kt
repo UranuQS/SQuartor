@@ -255,46 +255,50 @@ class StyleModelsTest {
         repo.saveBooksSync(emptyList())
 
         val vm = AppViewModel(app)
-        val deadline = System.currentTimeMillis() + 5_000L
-        while (vm.loading.value && System.currentTimeMillis() < deadline) {
-            Thread.sleep(20)
+        try {
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (vm.loading.value && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            assertFalse(vm.loading.value)
+            // Scheduled brightness policy persists cleanly across app restarts
+            assertEquals(AppBrightnessMode.scheduled, vm.style.value.brightnessMode)
+
+            assertEquals(AppearanceOverride.none, vm.temporaryAppearanceOverride.value)
+            vm.cycleQuickAppearanceOverride(currentlyDark = false)
+            assertEquals(AppearanceOverride.dark, vm.temporaryAppearanceOverride.value)
+            assertEquals(AppBrightnessMode.scheduled, vm.style.value.brightnessMode)
+
+            vm.cycleQuickAppearanceOverride(currentlyDark = true)
+            assertEquals(AppearanceOverride.none, vm.temporaryAppearanceOverride.value)
+            assertEquals(AppBrightnessMode.scheduled, vm.style.value.brightnessMode)
+
+            vm.cycleQuickAppearanceOverride(currentlyDark = true)
+            assertEquals(AppearanceOverride.light, vm.temporaryAppearanceOverride.value)
+            vm.setBrightnessPolicy(AppBrightnessMode.dark)
+            assertEquals(AppearanceOverride.none, vm.temporaryAppearanceOverride.value)
+            assertEquals(AppBrightnessMode.dark, vm.style.value.brightnessMode)
+
+            val colors = listOf(0xFF111111.toInt(), 0xFF222222.toInt(), 0xFF333333.toInt(), 0xFF444444.toInt(), 0xFF555555.toInt(), 0xFF666666.toInt(), 0xFF777777.toInt(), 0xFF333333.toInt())
+            for (c in colors) vm.setCustomThemeColor(c)
+            assertEquals(ThemeColorSource.custom, vm.style.value.themeColorSource)
+            assertEquals(0xFF333333.toInt(), vm.style.value.customThemeColorValue)
+            assertEquals(6, vm.style.value.recentCustomColors.size)
+            assertEquals(0xFF333333.toInt(), vm.style.value.recentCustomColors.first())
+
+            vm.setThemeColorSource(ThemeColorSource.bookCover)
+            assertEquals(ThemeColorSource.bookCover, vm.style.value.themeColorSource)
+            assertEquals(AmbientGlowSource.bookCover, vm.style.value.ambientGlowSource)
+
+            vm.setTrackReadingStats(false)
+            vm.recordReadingDuration("b1", 120)
+            assertEquals(0L, vm.readingSecondsForBook("b1"))
+            vm.setTrackReadingStats(true)
+            vm.recordReadingDuration("b1", 45)
+            assertEquals(45L, vm.readingSecondsForBook("b1"))
+        } finally {
+            vm.shutdownForTest()
         }
-        assertFalse(vm.loading.value)
-        // Scheduled brightness policy persists cleanly across app restarts
-        assertEquals(AppBrightnessMode.scheduled, vm.style.value.brightnessMode)
-
-        assertEquals(AppearanceOverride.none, vm.temporaryAppearanceOverride.value)
-        vm.cycleQuickAppearanceOverride(currentlyDark = false)
-        assertEquals(AppearanceOverride.dark, vm.temporaryAppearanceOverride.value)
-        assertEquals(AppBrightnessMode.scheduled, vm.style.value.brightnessMode)
-
-        vm.cycleQuickAppearanceOverride(currentlyDark = true)
-        assertEquals(AppearanceOverride.none, vm.temporaryAppearanceOverride.value)
-        assertEquals(AppBrightnessMode.scheduled, vm.style.value.brightnessMode)
-
-        vm.cycleQuickAppearanceOverride(currentlyDark = true)
-        assertEquals(AppearanceOverride.light, vm.temporaryAppearanceOverride.value)
-        vm.setBrightnessPolicy(AppBrightnessMode.dark)
-        assertEquals(AppearanceOverride.none, vm.temporaryAppearanceOverride.value)
-        assertEquals(AppBrightnessMode.dark, vm.style.value.brightnessMode)
-
-        val colors = listOf(0xFF111111.toInt(), 0xFF222222.toInt(), 0xFF333333.toInt(), 0xFF444444.toInt(), 0xFF555555.toInt(), 0xFF666666.toInt(), 0xFF777777.toInt(), 0xFF333333.toInt())
-        for (c in colors) vm.setCustomThemeColor(c)
-        assertEquals(ThemeColorSource.custom, vm.style.value.themeColorSource)
-        assertEquals(0xFF333333.toInt(), vm.style.value.customThemeColorValue)
-        assertEquals(6, vm.style.value.recentCustomColors.size)
-        assertEquals(0xFF333333.toInt(), vm.style.value.recentCustomColors.first())
-
-        vm.setThemeColorSource(ThemeColorSource.bookCover)
-        assertEquals(ThemeColorSource.bookCover, vm.style.value.themeColorSource)
-        assertEquals(AmbientGlowSource.bookCover, vm.style.value.ambientGlowSource)
-
-        vm.setTrackReadingStats(false)
-        vm.recordReadingDuration("b1", 120)
-        assertEquals(0L, vm.readingSecondsForBook("b1"))
-        vm.setTrackReadingStats(true)
-        vm.recordReadingDuration("b1", 45)
-        assertEquals(45L, vm.readingSecondsForBook("b1"))
     }
 
     @Test
@@ -309,32 +313,36 @@ class StyleModelsTest {
         repo.saveBooksSync(listOf(b1, b2))
 
         val vm = AppViewModel(app)
-        val deadline = System.currentTimeMillis() + 5_000L
-        while (vm.loading.value && System.currentTimeMillis() < deadline) {
-            Thread.sleep(20)
+        try {
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (vm.loading.value && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            assertFalse(vm.loading.value)
+
+            vm.enableBookLayoutOverride("b1")
+            assertNotNull(vm.books.value.first { it.id == "b1" }.readingOverride)
+            assertNull(vm.books.value.first { it.id == "b2" }.readingOverride)
+
+            vm.updateBookLayoutOverride("b1") { it.copy(fontSize = 25f) }
+            val afterUpdateB1 = vm.books.value.first { it.id == "b1" }
+            val afterUpdateB2 = vm.books.value.first { it.id == "b2" }
+            assertEquals(25f, afterUpdateB1.readingOverride!!.fontSize, 0.001f)
+            assertNull(afterUpdateB1.chapters.first().cachedPageCount)
+            assertEquals(18, afterUpdateB2.chapters.first().cachedPageCount)
+
+            vm.promoteBookLayoutOverrideToGlobal("b1")
+            assertEquals(25f, vm.style.value.fontSize, 0.001f)
+            assertNull(vm.books.value.first { it.id == "b1" }.readingOverride)
+            assertNull(vm.books.value.first { it.id == "b2" }.chapters.first().cachedPageCount)
+
+            vm.updateBookLayoutOverride("b1") { it.copy(fontSize = 18f) }
+            assertNotNull(vm.books.value.first { it.id == "b1" }.readingOverride)
+            vm.resetBookLayoutOverrideToGlobal("b1")
+            assertNull(vm.books.value.first { it.id == "b1" }.readingOverride)
+        } finally {
+            vm.shutdownForTest()
         }
-        assertFalse(vm.loading.value)
-
-        vm.enableBookLayoutOverride("b1")
-        assertNotNull(vm.books.value.first { it.id == "b1" }.readingOverride)
-        assertNull(vm.books.value.first { it.id == "b2" }.readingOverride)
-
-        vm.updateBookLayoutOverride("b1") { it.copy(fontSize = 25f) }
-        val afterUpdateB1 = vm.books.value.first { it.id == "b1" }
-        val afterUpdateB2 = vm.books.value.first { it.id == "b2" }
-        assertEquals(25f, afterUpdateB1.readingOverride!!.fontSize, 0.001f)
-        assertNull(afterUpdateB1.chapters.first().cachedPageCount)
-        assertEquals(18, afterUpdateB2.chapters.first().cachedPageCount)
-
-        vm.promoteBookLayoutOverrideToGlobal("b1")
-        assertEquals(25f, vm.style.value.fontSize, 0.001f)
-        assertNull(vm.books.value.first { it.id == "b1" }.readingOverride)
-        assertNull(vm.books.value.first { it.id == "b2" }.chapters.first().cachedPageCount)
-
-        vm.updateBookLayoutOverride("b1") { it.copy(fontSize = 18f) }
-        assertNotNull(vm.books.value.first { it.id == "b1" }.readingOverride)
-        vm.resetBookLayoutOverrideToGlobal("b1")
-        assertNull(vm.books.value.first { it.id == "b1" }.readingOverride)
     }
 
     @Test
@@ -391,20 +399,24 @@ class StyleModelsTest {
         repo.saveStyle(ReadingStyle(brightnessMode = AppBrightnessMode.system))
         repo.saveBooksSync(emptyList())
         val vm = AppViewModel(app)
-        val deadline = System.currentTimeMillis() + 5_000L
-        while (vm.loading.value && System.currentTimeMillis() < deadline) {
-            Thread.sleep(20)
-        }
-        vm.cycleQuickAppearanceOverride(currentlyDark = false)
-        assertEquals(AppearanceOverride.dark, vm.temporaryAppearanceOverride.value)
+        try {
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (vm.loading.value && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            vm.cycleQuickAppearanceOverride(currentlyDark = false)
+            assertEquals(AppearanceOverride.dark, vm.temporaryAppearanceOverride.value)
 
-        vm.toggleDayNight(isSystemDark = false)
-        assertEquals(AppearanceOverride.none, vm.temporaryAppearanceOverride.value)
-        assertEquals(AppBrightnessMode.dark, vm.style.value.brightnessMode)
-        vm.toggleDayNight(isSystemDark = false)
-        assertEquals(AppBrightnessMode.light, vm.style.value.brightnessMode)
-        vm.toggleDayNight(isSystemDark = false)
-        assertEquals(AppBrightnessMode.system, vm.style.value.brightnessMode)
+            vm.toggleDayNight(isSystemDark = false)
+            assertEquals(AppearanceOverride.none, vm.temporaryAppearanceOverride.value)
+            assertEquals(AppBrightnessMode.dark, vm.style.value.brightnessMode)
+            vm.toggleDayNight(isSystemDark = false)
+            assertEquals(AppBrightnessMode.light, vm.style.value.brightnessMode)
+            vm.toggleDayNight(isSystemDark = false)
+            assertEquals(AppBrightnessMode.system, vm.style.value.brightnessMode)
+        } finally {
+            vm.shutdownForTest()
+        }
     }
 
     @Test
