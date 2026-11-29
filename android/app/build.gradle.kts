@@ -44,8 +44,11 @@ android {
             isIncludeAndroidResources = true
             all { test ->
                 test.maxHeapSize = "2048m"
-                test.jvmArgs("-XX:MaxMetaspaceSize=512m")
-                test.forkEvery = 8L
+                test.jvmArgs("-XX:MaxMetaspaceSize=768m")
+                test.forkEvery = 3L
+                if (System.getenv("CI") == "true") {
+                    test.maxParallelForks = 1
+                }
             }
         }
     }
