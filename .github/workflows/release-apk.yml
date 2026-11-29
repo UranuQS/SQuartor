@@ -92,15 +92,13 @@ jobs:
           GRADLE_OPTS: "-Xmx2560m -XX:MaxMetaspaceSize=768m"
         run: gradle --no-daemon :app:assembleRelease --console=plain
 
-      - name: Package & checksum release assets
+      - name: Package release assets
         run: |
           TAG_NAME="${GITHUB_REF_NAME:-dev}"
           mkdir -p release-assets
           APK_NAME="SQuartor-${TAG_NAME}.apk"
           cp build/app/outputs/apk/release/app-release.apk "release-assets/${APK_NAME}"
-          (cd release-assets && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
           ls -lh release-assets/
-          cat "release-assets/${APK_NAME}.sha256"
 
       - name: Verify APK signature
         run: |
@@ -115,26 +113,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          name: "SQuartor ${{ github.ref_name }}"
-          body: |
-            ## 📥 下载说明 / Download
-
-            - 直接下载下方的 **`SQuartor-${{ github.ref_name }}.apk`** 安装即可（通用安装包，已包含 `arm64-v8a` 主流真机与 `x86_64` 模拟器架构）。
-            - 附带 `.sha256` 校验文件供验证安装包完整性。
-
-            ## 📱 运行环境 / Requirements
-
-            - **系统要求**：Android 8.0（API 26）及以上。
-            - **推荐体验**：Android 13 及以上设备可享完整 AGSL 实时液态玻璃折射效果；Android 12 支持原生毛玻璃，Android 8.0–11 自动优雅降级。
-
-            ## ✨ 主要特性
-
-            - **全格式阅读**：原生支持流式 EPUB、固定版式图文 EPUB、TXT、MOBI、PDF 与 CBZ 漫画，大文件秒开。
-            - **横竖排精排**：支持真·文字竖排（右起左翻、纵中横、竖排标点、从右向左进度条），完整适配覆盖、平移、仿真卷页与连续滚动，提供三标签液态玻璃 `Aa` 面板与书内插图画廊。
-            - **漫画与 PDF**：缩略图网格目录、整书滚轮进度条、日漫右翻、长按局部放大镜与着色器画质增强。
-            - **智能书架**：自动多卷系列归组、自定义书架与重命名、网格/列表记忆、拖拽排序与文件夹扫描导入。
-            - **听书与统计**：系统 TTS 与 OpenAI 兼容语音听书、全周期阅读统计、无裁切 2D 海报墙、3D 翻转标注墙与 WebDAV 云同步。
+          name: "${{ github.ref_name }}"
           files: |
             release-assets/SQuartor-*.apk
-            release-assets/SQuartor-*.apk.sha256
           generate_release_notes: true
