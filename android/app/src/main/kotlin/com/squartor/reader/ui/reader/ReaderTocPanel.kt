@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,6 +49,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -1006,7 +1008,20 @@ internal fun ReaderTocFloatingPanel(
         }
 
         // Draggable right-edge fast scrollbar thumb (#11a)
-        if (!isMangaGridActive) {
+        if (isMangaGridActive) {
+            ReaderPanelGridFastScrollbar(
+                gridState = mangaGridState,
+                totalCount = book.chapters.size,
+                columns = 2,
+                palette = palette,
+                glass = glass,
+                enabled = isInteractive,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(top = 60.dp, bottom = 16.dp, end = 3.dp),
+            )
+        } else {
             ReaderPanelFastScrollbar(
                 listState = if (showBookmarks) activeBookmarksListState else listState,
                 totalCount = if (showBookmarks) filteredUnifiedItems.size else visibleChapterIndices.size,
@@ -1296,6 +1311,192 @@ private fun ReaderPanelFastScrollbar(
                 )
             },
     ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 2.dp)
+                .offset { IntOffset(x = 0, y = thumbOffsetPx) }
+                .width(thumbWidthDp)
+                .height(with(density) { thumbHeightPx.toDp() })
+                .clip(CircleShape)
+                .background(thumbColor),
+        )
+    }
+}
+
+@Composable
+private fun ReaderPanelGridFastScrollbar(
+    gridState: LazyGridState,
+    totalCount: Int,
+    columns: Int,
+    palette: AppPalette,
+    glass: ReaderGlassColors,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestTotalCount by rememberUpdatedState(totalCount)
+    val safeCols = columns.coerceAtLeast(1)
+
+    var trackHeightPx by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var dragPageNumber by remember { mutableIntStateOf(1) }
+    var lastHapticBucket by remember { mutableIntStateOf(-1) }
+
+    val visibleInfo by remember(gridState, safeCols) {
+        derivedStateOf {
+            val info = gridState.layoutInfo
+            val visible = info.visibleItemsInfo
+            val count = info.totalItemsCount
+            val totalRows = ((count + safeCols - 1) / safeCols).coerceAtLeast(1)
+            val hasOverflow = count > safeCols &&
+                visible.isNotEmpty() &&
+                (count > visible.size || gridState.canScrollForward || gridState.canScrollBackward)
+            val avgRowH = if (visible.isNotEmpty()) {
+                (visible.sumOf { it.size.height }.toFloat() / visible.size + info.mainAxisItemSpacing).coerceAtLeast(1f)
+            } else {
+                1f
+            }
+            val viewportH = (info.viewportEndOffset - info.viewportStartOffset).toFloat().coerceAtLeast(1f)
+            val visibleRowsEst = (viewportH / avgRowH).coerceIn(1f, totalRows.toFloat())
+            val maxFirstRow = (totalRows.toFloat() - visibleRowsEst).coerceAtLeast(1f)
+            val firstVisibleRow = gridState.firstVisibleItemIndex / safeCols
+            val firstRowFrac = (gridState.firstVisibleItemScrollOffset / avgRowH).coerceIn(0f, 1f)
+            val rawProgress = when {
+                !gridState.canScrollBackward -> 0f
+                !gridState.canScrollForward -> 1f
+                else -> ((firstVisibleRow + firstRowFrac) / maxFirstRow).coerceIn(0f, 1f)
+            }
+            Triple(hasOverflow, (visibleRowsEst / totalRows.toFloat()).coerceIn(0.06f, 0.45f), rawProgress)
+        }
+    }
+
+    val (hasOverflow, thumbRatio, scrollProgress) = visibleInfo
+    if (!hasOverflow || totalCount <= safeCols) return
+
+    val activeFraction = if (isDragging) dragFraction else scrollProgress
+    val isScrollingOrDragging = isDragging || gridState.isScrollInProgress
+    val thumbWidthDp by animateDpAsState(
+        targetValue = if (isDragging) 7.dp else 4.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+        label = "mangaTocScrollbarWidth",
+    )
+    val thumbAlpha by animateFloatAsState(
+        targetValue = when {
+            isDragging -> 0.90f
+            isScrollingOrDragging -> 0.72f
+            else -> 0.40f
+        },
+        animationSpec = tween(durationMillis = if (isScrollingOrDragging) 90 else 280),
+        label = "mangaTocScrollbarAlpha",
+    )
+
+    val minThumbPx = with(density) { 40.dp.toPx() }
+    val thumbHeightPx = if (trackHeightPx > 1f) {
+        (trackHeightPx * thumbRatio).coerceIn(minThumbPx.coerceAtMost(trackHeightPx * 0.45f), trackHeightPx * 0.50f)
+    } else {
+        minThumbPx
+    }
+    val travelPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0f)
+    val thumbOffsetPx = (activeFraction.coerceIn(0f, 1f) * travelPx).roundToInt()
+
+    val accentThumbColor = if (glass.dark) {
+        lerpColor(palette.primarySoft, Color.White, 0.25f)
+    } else {
+        palette.accentText
+    }
+    val thumbColor = if (isDragging) {
+        accentThumbColor.copy(alpha = thumbAlpha)
+    } else {
+        glass.text.copy(alpha = thumbAlpha)
+    }
+
+    fun jumpToPointerY(pointerY: Float) {
+        val count = latestTotalCount
+        if (count <= 1 || trackHeightPx <= thumbHeightPx + 1f) return
+        val usable = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+        val frac = ((pointerY - thumbHeightPx * 0.5f) / usable).coerceIn(0f, 1f)
+        dragFraction = frac
+        val totalRows = ((count + safeCols - 1) / safeCols).coerceAtLeast(1)
+        val targetRow = (frac * (totalRows - 1)).roundToInt().coerceIn(0, totalRows - 1)
+        val targetIdx = (targetRow * safeCols).coerceIn(0, count - 1)
+        dragPageNumber = (frac * (count - 1)).roundToInt().coerceIn(0, count - 1) + 1
+        val bucketCount = minOf(totalRows - 1, 40).coerceAtLeast(1)
+        val bucket = (frac * bucketCount).roundToInt()
+        if (bucket != lastHapticBucket) {
+            lastHapticBucket = bucket
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+        scope.launch {
+            gridState.scrollToItem(targetIdx)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .width(28.dp)
+            .onSizeChanged { trackHeightPx = it.height.toFloat().coerceAtLeast(0f) }
+            .pointerInput(gridState) {
+                detectTapGestures { offset ->
+                    if (!latestEnabled) return@detectTapGestures
+                    lastHapticBucket = -1
+                    jumpToPointerY(offset.y)
+                }
+            }
+            .pointerInput(gridState) {
+                detectDragGestures(
+                    onDragStart = { startOffset ->
+                        if (!latestEnabled) return@detectDragGestures
+                        isDragging = true
+                        lastHapticBucket = -1
+                        jumpToPointerY(startOffset.y)
+                    },
+                    onDrag = { change, _ ->
+                        if (!isDragging) return@detectDragGestures
+                        change.consume()
+                        jumpToPointerY(change.position.y)
+                    },
+                    onDragEnd = { isDragging = false },
+                    onDragCancel = { isDragging = false },
+                )
+            },
+    ) {
+        if (isDragging) {
+            val badgeBg = if (glass.dark) Color(0xE61C1E22) else Color(0xEBFFFFFF)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .wrapContentWidth(unbounded = true, align = Alignment.End)
+                    .offset {
+                        IntOffset(
+                            x = -with(density) { 18.dp.roundToPx() },
+                            y = (thumbOffsetPx + (thumbHeightPx * 0.5f).roundToInt() - with(density) { 14.dp.roundToPx() })
+                                .coerceAtLeast(0),
+                        )
+                    }
+                    .clip(CircleShape)
+                    .background(badgeBg)
+                    .border(
+                        width = 0.6.dp,
+                        color = glass.text.copy(alpha = if (glass.dark) 0.16f else 0.10f),
+                        shape = CircleShape,
+                    )
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = "$dragPageNumber / $totalCount",
+                    color = glass.text,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
