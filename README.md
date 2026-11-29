@@ -14,7 +14,7 @@
   <a href="#-界面预览">界面预览</a> ·
   <a href="#-核心亮点">核心亮点</a> ·
   <a href="#-支持格式">支持格式</a> ·
-  <a href="#-隐私与本地优先">隐私说明</a> ·
+  <a href="https://github.com/UranuQS/SQuartor/releases">更新日志</a> ·
   <a href="https://github.com/UranuQS/SQuartor/issues">问题反馈</a>
 </p>
 
@@ -45,15 +45,15 @@
 <table>
   <tr>
     <td align="center" width="25%">
-      <img src="docs/media/screenshots/home-dark.webp" alt="在读 · 深色液态玻璃" width="100%" /><br />
-      <sub><strong>在读 · 深色液态玻璃</strong></sub>
+      <img src="docs/media/screenshots/home-light.webp" alt="在读 · 浅色氛围滤镜" width="100%" /><br />
+      <sub><strong>在读 · 浅色氛围滤镜</strong></sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/media/screenshots/shelf-series-light.webp" alt="书架 · 系列液态玻璃弹窗" width="100%" /><br />
       <sub><strong>书架 · 系列折射弹窗</strong></sub>
     </td>
     <td align="center" width="25%">
-      <img src="docs/media/screenshots/reader-aa-dark.webp" alt="阅读 · 液态玻璃版式面板" width="100%" /><br />
+      <img src="docs/media/screenshots/reader-aa-light.webp" alt="阅读 · 液态玻璃版式面板" width="100%" /><br />
       <sub><strong>阅读 · 液态玻璃版式</strong></sub>
     </td>
     <td align="center" width="25%">
@@ -67,11 +67,11 @@
 
 ---
 
-**SQuartor** 是一款基于 **Kotlin + Jetpack Compose** 从零打造的 Android 原生本地阅读器。它围绕 **120Hz–185Hz 高刷实时液态玻璃动效**、**全格式高速本地引擎** 与 **为轻小说 / 竖排 / 漫画 / 图文画册深度打磨的阅读体验** 设计。所有书籍与阅读记录完全保存在你的设备本地，**开源、免费、无广告、无埋点**。
+**SQuartor** 是一款基于 **Kotlin + Jetpack Compose** 从零打造的 Android 原生本地阅读器。它围绕 **实时液态玻璃动效**、**全格式高速本地引擎** 与 **为轻小说 / 竖排 / 漫画 / 图文画册深度打磨的阅读体验** 设计。所有书籍与阅读记录完全保存在你的设备本地，**开源、免费、无广告**。
 
 ## ✨ 核心亮点
 
-### 🫧 实时液态玻璃与高刷物理动效
+### 🫧 实时液态玻璃与灵动空间动效
 - **三种视觉材质随心切换**：支持 **液态玻璃（AGSL 实时曲面折射）**、**原生硬件毛玻璃** 与 **纯净质感**，可在设置中自由调节通透度与模糊强度。
 - **一镜到底空间过渡**：从在读页、书架网格、系列合集弹窗或标注卡片打开/退出书籍，全程物理弹簧 Hero 封面直飞与退让景深虚化；顶部胶囊与弹窗支持流畅的双弹簧液态形变。
 - **深浅双模与氛围滤镜**：纯黑 OLED 深色模式与纸感浅色模式无缝切换，支持跟随当前在读书籍封面的多款背景滤镜、动态壁纸取色及精选主题色。
@@ -108,12 +108,12 @@
 <table>
   <tr>
     <td align="center" width="25%">
-      <img src="docs/media/screenshots/home-light.webp" alt="在读 · 浅色氛围滤镜" width="100%" /><br />
-      <sub><strong>在读 · 浅色氛围滤镜</strong></sub>
+      <img src="docs/media/screenshots/home-dark.webp" alt="在读 · 深色液态玻璃" width="100%" /><br />
+      <sub><strong>在读 · 深色液态玻璃</strong></sub>
     </td>
     <td align="center" width="25%">
-      <img src="docs/media/screenshots/shelf-grid-light.webp" alt="书架 · 三列网格封面墙" width="100%" /><br />
-      <sub><strong>书架 · 三列封面墙</strong></sub>
+      <img src="docs/media/screenshots/shelf-list-dark.webp" alt="书架 · 深色列表视图" width="100%" /><br />
+      <sub><strong>书架 · 深色列表视图</strong></sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/media/screenshots/reader-toc-dark.webp" alt="阅读 · 液态玻璃目录与标注" width="100%" /><br />
@@ -142,20 +142,12 @@
 
 ---
 
-## 🔒 隐私与本地优先
-
-- **100% 本地优先**：书籍文件、阅读进度、书签、笔记与统计数据默认仅保存在你的设备本地。
-- **零广告、零追踪**：不包含任何广告联盟、行为分析、推送或第三方统计 SDK。
-- **按需联网**：平时完全离线运行，仅在你主动配置 **WebDAV 云同步** 或 **自定义在线 TTS 接口** 时才会发起对应网络请求。
-
----
-
 ## 📥 下载与安装
 
 前往 **[GitHub Releases](https://github.com/UranuQS/SQuartor/releases/latest)** 下载最新的 `SQuartor-*.apk` 直接安装即可。
 
 - **系统要求**：Android 8.0（API 26）及以上，支持 `arm64-v8a`（主流真机）与 `x86_64`（模拟器）。
-- **推荐体验**：Android 13+ 及 120Hz 以上高刷屏幕设备可获得完整的实时 AGSL 液态玻璃折射与高刷动效。
+- **推荐体验**：Android 13 及以上设备可获得完整的实时 AGSL 液态玻璃折射效果。
 
 ---
 

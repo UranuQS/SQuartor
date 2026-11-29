@@ -14,7 +14,7 @@
   <a href="#-screenshots">Screenshots</a> ·
   <a href="#-highlights">Highlights</a> ·
   <a href="#-supported-formats">Formats</a> ·
-  <a href="#-privacy--local-first">Privacy</a> ·
+  <a href="https://github.com/UranuQS/SQuartor/releases">Changelog</a> ·
   <a href="https://github.com/UranuQS/SQuartor/issues">Issues</a>
 </p>
 
@@ -45,15 +45,15 @@
 <table>
   <tr>
     <td align="center" width="25%">
-      <img src="docs/media/screenshots/home-dark.webp" alt="Reading Now · Dark Liquid Glass" width="100%" /><br />
-      <sub><strong>Reading Now · Dark Glass</strong></sub>
+      <img src="docs/media/screenshots/home-light.webp" alt="Reading Now · Light Ambient Filter" width="100%" /><br />
+      <sub><strong>Reading Now · Light Filter</strong></sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/media/screenshots/shelf-series-light.webp" alt="Bookshelf · Series Glass Modal" width="100%" /><br />
       <sub><strong>Bookshelf · Series Modal</strong></sub>
     </td>
     <td align="center" width="25%">
-      <img src="docs/media/screenshots/reader-aa-dark.webp" alt="Reader · Liquid Glass Typography Panel" width="100%" /><br />
+      <img src="docs/media/screenshots/reader-aa-light.webp" alt="Reader · Liquid Glass Typography Panel" width="100%" /><br />
       <sub><strong>Reader · Glass Typography</strong></sub>
     </td>
     <td align="center" width="25%">
@@ -67,11 +67,11 @@
 
 ---
 
-**SQuartor** is a native Android local e-reader built from the ground up with **Kotlin** and **Jetpack Compose**. Crafted around **120Hz–185Hz real-time Liquid Glass motion**, **fast multi-format streaming engines**, and **tailored experiences for light novels, CJK vertical writing, illustrated books, and manga**, SQuartor keeps your library strictly on your device — **open-source, free, ad-free, and tracker-free**.
+**SQuartor** is a native Android local e-reader built from the ground up with **Kotlin** and **Jetpack Compose**. Crafted around **real-time Liquid Glass motion**, **fast multi-format streaming engines**, and **tailored experiences for light novels, CJK vertical writing, illustrated books, and manga**, SQuartor keeps your library strictly on your device — **open-source, free, and ad-free**.
 
 ## ✨ Highlights
 
-### 🫧 Real-Time Liquid Glass & High-Refresh Motion
+### 🫧 Real-Time Liquid Glass & Spatial Motion
 - **Three Surface Materials**: Switch seamlessly between **Liquid Glass (real-time AGSL curved refraction)**, **Hardware Frosted Glass**, and **Clean Minimal**, with adjustable blur and translucency.
 - **Continuous Spatial Transitions**: Spring-driven Hero cover flights and depth-blur transitions from Reading Now, Bookshelf, Series modal, or Annotations directly into the reader, paired with elastic morphing glass capsules.
 - **True OLED Dark & Paper Light**: Adaptive cover-color ambient background filters, dynamic wallpaper colors, and curated palettes.
@@ -108,12 +108,12 @@
 <table>
   <tr>
     <td align="center" width="25%">
-      <img src="docs/media/screenshots/home-light.webp" alt="Reading Now · Light Ambient Filter" width="100%" /><br />
-      <sub><strong>Reading Now · Light Filter</strong></sub>
+      <img src="docs/media/screenshots/home-dark.webp" alt="Reading Now · Dark Liquid Glass" width="100%" /><br />
+      <sub><strong>Reading Now · Dark Glass</strong></sub>
     </td>
     <td align="center" width="25%">
-      <img src="docs/media/screenshots/shelf-grid-light.webp" alt="Bookshelf · 3-Column Cover Grid" width="100%" /><br />
-      <sub><strong>Bookshelf · Cover Grid</strong></sub>
+      <img src="docs/media/screenshots/shelf-list-dark.webp" alt="Bookshelf · Dark List View" width="100%" /><br />
+      <sub><strong>Bookshelf · Dark List</strong></sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/media/screenshots/reader-toc-dark.webp" alt="Reader · Glass TOC & Annotations" width="100%" /><br />
@@ -142,20 +142,12 @@
 
 ---
 
-## 🔒 Privacy & Local-First
-
-- **Local by Default**: Your books, reading progress, bookmarks, annotations, and statistics stay strictly on your device.
-- **Zero Ads & Zero Telemetry**: No ad SDKs, analytics, push trackers, or third-party crash telemetry.
-- **Network Only on Demand**: Works completely offline unless you explicitly configure **WebDAV sync** or an external **OpenAI-compatible TTS endpoint**.
-
----
-
 ## 📥 Download & Install
 
 Download the latest `SQuartor-*.apk` from **[GitHub Releases](https://github.com/UranuQS/SQuartor/releases/latest)**.
 
 - **Requirements**: Android 8.0 (API 26)+, supporting `arm64-v8a` and `x86_64`.
-- **Recommended**: Android 13+ with a 120Hz+ display for full real-time AGSL Liquid Glass refraction and smooth high-refresh-rate motion.
+- **Recommended**: Android 13+ for full real-time AGSL Liquid Glass refraction.
 
 ---
 
