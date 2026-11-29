@@ -891,6 +891,244 @@ internal object BookRepositoryImportAndStorage {
         treeUri: Uri,
         onProgress: (String) -> Unit = {},
     ): RelinkSafTreeResult {
+        onProgress("正在扫描所选文件夹…")
+        val candidates = collectSafTreeBookCandidates(repo, treeUri)
+        return relinkManagedCopiesFromCandidates(
+            repo = repo,
+            books = books,
+            candidates = candidates,
+            onProgress = onProgress,
+        )
+    }
+
+    /**
+     * Automatically scans ALL already-persisted SAF folder trees and individual document URIs
+     * granted to this app (`contentResolver.persistedUriPermissions`), relinking any matching
+     * internal managed copies with zero manual folder picking.
+     */
+    fun relinkManagedCopiesFromPersistedPermissions(
+        repo: BookRepository,
+        books: List<BookEntry>,
+        onProgress: (String) -> Unit = {},
+    ): RelinkSafTreeResult {
+        onProgress("正在扫描所有已授权目录与历史文件…")
+        val persisted = runCatching {
+            repo.context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }
+        }.getOrDefault(emptyList())
+        if (persisted.isEmpty()) {
+            val count = countManagedCopiesOnDisk(repo, books).first
+            return RelinkSafTreeResult(
+                updatedBooks = books,
+                matchedCount = 0,
+                unmatchedCount = count,
+                totalManagedTargets = count,
+                reclaimedBytes = 0L,
+            )
+        }
+        val candidates = mutableListOf<Triple<Uri, Long, BookFormat?>>()
+        val seenUris = HashSet<String>(128)
+        for (perm in persisted) {
+            val uri = perm.uri ?: continue
+            val isTree = runCatching { DocumentsContract.isTreeUri(uri) }.getOrDefault(false)
+            if (isTree) {
+                val treeCandidates = collectSafTreeBookCandidates(repo, uri)
+                for (c in treeCandidates) {
+                    if (seenUris.add(c.first.toString())) {
+                        candidates.add(c)
+                    }
+                }
+            } else {
+                val key = uri.toString()
+                if (seenUris.add(key)) {
+                    val name = queryDisplayNameForUri(repo, uri).orEmpty()
+                    val fmt = inferBookFormatFromName(name)
+                    val sz = queryContentUriSize(repo, uri)
+                    if (sz > 0L) {
+                        candidates.add(Triple(uri, sz, fmt))
+                    }
+                }
+            }
+        }
+        return relinkManagedCopiesFromCandidates(
+            repo = repo,
+            books = books,
+            candidates = candidates,
+            onProgress = onProgress,
+        )
+    }
+
+    /**
+     * Relinks internal managed copies directly against one or more user-picked document URIs
+     * (works across arbitrary folders, including Android 11+ restricted roots such as Download).
+     */
+    fun relinkManagedCopiesFromDocumentUris(
+        repo: BookRepository,
+        books: List<BookEntry>,
+        uris: List<Uri>,
+        onProgress: (String) -> Unit = {},
+    ): RelinkSafTreeResult {
+        onProgress("正在校验所选原文件…")
+        val candidates = uris.distinctBy { it.toString() }.map { uri ->
+            val name = queryDisplayNameForUri(repo, uri).orEmpty()
+            val fmt = inferBookFormatFromName(name)
+            val sz = queryContentUriSize(repo, uri)
+            Triple(uri, sz, fmt)
+        }
+        return relinkManagedCopiesFromCandidates(
+            repo = repo,
+            books = books,
+            candidates = candidates,
+            onProgress = onProgress,
+        )
+    }
+
+    /**
+     * Exports internal managed copies (e.g. books originally opened via QQ/WeChat where the
+     * original file cannot be located) into a user-chosen SAF directory, verifies direct SAF
+     * readability, switches those books to `LINKED_URI`, and schedules deletion of internal copies
+     * only after synchronous index commit succeeds.
+     */
+    fun exportManagedCopiesToSafTree(
+        repo: BookRepository,
+        books: List<BookEntry>,
+        treeUri: Uri,
+        onProgress: (String) -> Unit = {},
+    ): RelinkSafTreeResult {
+        data class ManagedTarget(
+            val book: BookEntry,
+            val localCopy: File,
+            val sizeBytes: Long,
+        )
+
+        val targets = mutableListOf<ManagedTarget>()
+        for (book in books) {
+            if (book.bookDir.isBlank()) continue
+            val localCopy = File(book.bookDir, book.format.managedFileName())
+            if (localCopy.exists() && localCopy.isFile) {
+                val len = localCopy.length()
+                if (len > 0L) {
+                    targets.add(ManagedTarget(book = book, localCopy = localCopy, sizeBytes = len))
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            return RelinkSafTreeResult(
+                updatedBooks = books,
+                matchedCount = 0,
+                unmatchedCount = 0,
+                totalManagedTargets = 0,
+                reclaimedBytes = 0L,
+            )
+        }
+
+        val rootDir = runCatching { DocumentFile.fromTreeUri(repo.context, treeUri) }.getOrNull()
+        if (rootDir == null || !rootDir.isDirectory || !rootDir.canWrite()) {
+            return RelinkSafTreeResult(
+                updatedBooks = books,
+                matchedCount = 0,
+                unmatchedCount = targets.size,
+                totalManagedTargets = targets.size,
+                reclaimedBytes = 0L,
+            )
+        }
+
+        val existingNames = runCatching {
+            rootDir.listFiles().mapNotNull { it.name?.lowercase() }.toMutableSet()
+        }.getOrDefault(mutableSetOf())
+        val matchedByBookId = HashMap<String, Pair<String, ManagedTarget>>()
+        val buf = ByteArray(64 * 1024)
+
+        for ((idx, target) in targets.withIndex()) {
+            val ext = target.book.format.name.lowercase()
+            val safeBase = target.book.title
+                .replace(Regex("""[\\/:*?"<>|\r\n]+"""), "_")
+                .trim()
+                .ifBlank { "SQuartor_${target.book.id.take(8)}" }
+                .take(80)
+            var candidateName = "$safeBase.$ext"
+            var suffix = 2
+            while (candidateName.lowercase() in existingNames) {
+                candidateName = "$safeBase ($suffix).$ext"
+                suffix++
+            }
+            onProgress("正在移出 (${idx + 1}/${targets.size})：${target.book.title}…")
+            val mime = when (target.book.format) {
+                BookFormat.epub -> "application/epub+zip"
+                BookFormat.pdf -> "application/pdf"
+                BookFormat.cbz -> "application/vnd.comicbook+zip"
+                BookFormat.mobi -> "application/x-mobipocket-ebook"
+                BookFormat.txt -> "text/plain"
+            }
+            val created = runCatching { rootDir.createFile(mime, candidateName) }.getOrNull() ?: continue
+            val copiedOk = runCatching {
+                repo.context.contentResolver.openOutputStream(created.uri)?.use { out ->
+                    target.localCopy.inputStream().use { input ->
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                        }
+                    }
+                    out.flush()
+                    true
+                } ?: false
+            }.getOrDefault(false)
+
+            if (!copiedOk || !canOpenSafBook(repo, created.uri, target.book.format)) {
+                runCatching { created.delete() }
+                continue
+            }
+            existingNames.add(candidateName.lowercase())
+            matchedByBookId[target.book.id] = created.uri.toString() to target
+        }
+
+        if (matchedByBookId.isEmpty()) {
+            return RelinkSafTreeResult(
+                updatedBooks = books,
+                matchedCount = 0,
+                unmatchedCount = targets.size,
+                totalManagedTargets = targets.size,
+                reclaimedBytes = 0L,
+            )
+        }
+
+        val filesToDelete = mutableListOf<File>()
+        var reclaimedBytes = 0L
+        val updatedBooks = books.map { book ->
+            val match = matchedByBookId[book.id] ?: return@map book
+            val (uriStr, target) = match
+            filesToDelete.add(target.localCopy)
+            reclaimedBytes += target.sizeBytes
+            relinkBookToSafUri(book, uriStr, target.sizeBytes)
+        }
+        return RelinkSafTreeResult(
+            updatedBooks = updatedBooks,
+            matchedCount = matchedByBookId.size,
+            unmatchedCount = (targets.size - matchedByBookId.size).coerceAtLeast(0),
+            totalManagedTargets = targets.size,
+            reclaimedBytes = reclaimedBytes,
+            localCopiesToDelete = filesToDelete,
+        )
+    }
+
+    private fun inferBookFormatFromName(name: String): BookFormat? {
+        val lower = name.lowercase()
+        return when {
+            lower.endsWith(".epub") -> BookFormat.epub
+            lower.endsWith(".cbz") -> BookFormat.cbz
+            lower.endsWith(".mobi") || lower.endsWith(".prc") || lower.endsWith(".azw") -> BookFormat.mobi
+            lower.endsWith(".pdf") -> BookFormat.pdf
+            lower.endsWith(".txt") -> BookFormat.txt
+            else -> null
+        }
+    }
+
+    private fun relinkManagedCopiesFromCandidates(
+        repo: BookRepository,
+        books: List<BookEntry>,
+        candidates: List<Triple<Uri, Long, BookFormat?>>,
+        onProgress: (String) -> Unit = {},
+    ): RelinkSafTreeResult {
         data class ManagedTarget(
             val book: BookEntry,
             val localCopy: File,
@@ -922,8 +1160,6 @@ internal object BookRepositoryImportAndStorage {
         }
 
         val targetsBySize = targets.groupBy { it.sizeBytes }
-        onProgress("正在扫描所选文件夹…")
-        val candidates = collectSafTreeBookCandidates(repo, treeUri)
         if (candidates.isEmpty()) {
             return RelinkSafTreeResult(
                 updatedBooks = books,

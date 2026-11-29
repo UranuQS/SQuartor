@@ -276,6 +276,37 @@ class BookRepository(internal val context: Context) {
         onProgress = onProgress,
     )
 
+    fun relinkManagedCopiesFromPersistedPermissions(
+        books: List<BookEntry>,
+        onProgress: (String) -> Unit = {},
+    ): RelinkSafTreeResult = BookRepositoryImportAndStorage.relinkManagedCopiesFromPersistedPermissions(
+        repo = this,
+        books = books,
+        onProgress = onProgress,
+    )
+
+    fun relinkManagedCopiesFromDocumentUris(
+        books: List<BookEntry>,
+        uris: List<Uri>,
+        onProgress: (String) -> Unit = {},
+    ): RelinkSafTreeResult = BookRepositoryImportAndStorage.relinkManagedCopiesFromDocumentUris(
+        repo = this,
+        books = books,
+        uris = uris,
+        onProgress = onProgress,
+    )
+
+    fun exportManagedCopiesToSafTree(
+        books: List<BookEntry>,
+        treeUri: Uri,
+        onProgress: (String) -> Unit = {},
+    ): RelinkSafTreeResult = BookRepositoryImportAndStorage.exportManagedCopiesToSafTree(
+        repo = this,
+        books = books,
+        treeUri = treeUri,
+        onProgress = onProgress,
+    )
+
     fun relinkBookToSafUri(
         book: BookEntry,
         safUri: String,

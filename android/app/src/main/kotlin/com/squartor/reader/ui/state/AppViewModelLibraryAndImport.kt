@@ -750,9 +750,83 @@ internal fun AppViewModel.clearCacheImpl() {
 }
 
 internal fun AppViewModel.relinkManagedCopiesFromSafTreeImpl(treeUri: Uri) {
+    runManagedCopyOperationImpl(
+        initialProgress = "正在扫描所选文件夹…",
+        actionVerb = "关联",
+        emptyMismatchHint = { remaining ->
+            "所选文件夹中未匹配到内部副本（待关联 $remaining 本），可尝试「选择原文件」或「移出到手机目录」"
+        },
+        errorPrefix = "关联书库文件夹失败",
+    ) { snapshot, onProgress ->
+        repository.relinkManagedCopiesFromSafTree(
+            books = snapshot,
+            treeUri = treeUri,
+            onProgress = onProgress,
+        )
+    }
+}
+
+internal fun AppViewModel.relinkManagedCopiesFromPersistedPermissionsImpl() {
+    runManagedCopyOperationImpl(
+        initialProgress = "正在扫描已授权目录与历史文件…",
+        actionVerb = "自动关联",
+        emptyMismatchHint = { remaining ->
+            "已扫描所有已授权目录，未匹配到这 $remaining 本副本；若原文件已丢失（如 QQ/微信导入），可点「移出到手机目录」直接导出并转为引用"
+        },
+        errorPrefix = "自动扫描关联失败",
+    ) { snapshot, onProgress ->
+        repository.relinkManagedCopiesFromPersistedPermissions(
+            books = snapshot,
+            onProgress = onProgress,
+        )
+    }
+}
+
+internal fun AppViewModel.relinkManagedCopiesFromDocumentUrisImpl(uris: List<Uri>) {
+    if (uris.isEmpty()) return
+    runManagedCopyOperationImpl(
+        initialProgress = "正在校验所选原文件…",
+        actionVerb = "关联",
+        emptyMismatchHint = { remaining ->
+            "所选文件与待释放副本（$remaining 本）内容不一致，请确认选择了对应的原书文件"
+        },
+        errorPrefix = "关联原文件失败",
+    ) { snapshot, onProgress ->
+        repository.relinkManagedCopiesFromDocumentUris(
+            books = snapshot,
+            uris = uris,
+            onProgress = onProgress,
+        )
+    }
+}
+
+internal fun AppViewModel.exportManagedCopiesToSafTreeImpl(treeUri: Uri) {
+    runManagedCopyOperationImpl(
+        initialProgress = "正在将内部书籍移出到所选目录…",
+        actionVerb = "移出并转为引用",
+        emptyMismatchHint = { remaining ->
+            "未能写入所选目录（待移出 $remaining 本），请换一个可写入的本地文件夹（如 Documents）"
+        },
+        errorPrefix = "移出内部副本失败",
+    ) { snapshot, onProgress ->
+        repository.exportManagedCopiesToSafTree(
+            books = snapshot,
+            treeUri = treeUri,
+            onProgress = onProgress,
+        )
+    }
+}
+
+private fun AppViewModel.runManagedCopyOperationImpl(
+    initialProgress: String,
+    actionVerb: String,
+    emptyMismatchHint: (remaining: Int) -> String,
+    errorPrefix: String,
+    operation: (snapshot: List<BookEntry>, onProgress: (String) -> Unit) -> com.squartor.reader.data.RelinkSafTreeResult,
+) {
     if (AppViewModel._relinkInProgressFlow.value) return
     AppViewModel._relinkInProgressFlow.value = true
-    AppViewModel._relinkProgressTextFlow.value = "正在扫描所选文件夹…"
+    AppViewModel._relinkProgressTextFlow.value = initialProgress
     _storageFeedbackMessage.value = null
     viewModelScope.launch(Dispatchers.IO) {
         try {
@@ -766,11 +840,9 @@ internal fun AppViewModel.relinkManagedCopiesFromSafTreeImpl(treeUri: Uri) {
                 }
                 patched
             }
-            val result = repository.relinkManagedCopiesFromSafTree(
-                books = snapshot,
-                treeUri = treeUri,
-                onProgress = { msg -> AppViewModel._relinkProgressTextFlow.value = msg },
-            )
+            val result = operation(snapshot) { msg ->
+                AppViewModel._relinkProgressTextFlow.value = msg
+            }
             if (result.matchedCount > 0) {
                 val updatedById = result.updatedBooks.associateBy { it.id }
                 val merged = synchronized(patchLock) {
@@ -800,8 +872,9 @@ internal fun AppViewModel.relinkManagedCopiesFromSafTreeImpl(treeUri: Uri) {
                     localCopiesToDelete = result.localCopiesToDelete,
                 )
                 if (committed) {
+                    val suffix = if (result.unmatchedCount > 0) "；剩余 ${result.unmatchedCount} 本" else ""
                     _storageFeedbackMessage.value =
-                        "已关联 ${result.matchedCount} 本书，释放 ${StorageStats.formatBytes(result.reclaimedBytes)} 空间；未匹配 ${result.unmatchedCount} 本"
+                        "已${actionVerb} ${result.matchedCount} 本书，释放 ${StorageStats.formatBytes(result.reclaimedBytes)} 空间$suffix"
                     _errorMessage.value = null
                 } else {
                     _errorMessage.value = "保存书籍索引失败，已保留内部副本"
@@ -813,7 +886,7 @@ internal fun AppViewModel.relinkManagedCopiesFromSafTreeImpl(treeUri: Uri) {
                 _storageFeedbackMessage.value = if (result.totalManagedTargets == 0) {
                     "当前没有需要释放的内部书籍副本"
                 } else {
-                    "所选文件夹中未匹配到内部副本（待关联 ${result.totalManagedTargets} 本），请确认选择了原书所在目录"
+                    emptyMismatchHint(result.totalManagedTargets)
                 }
                 _errorMessage.value = null
             }
@@ -821,7 +894,7 @@ internal fun AppViewModel.relinkManagedCopiesFromSafTreeImpl(treeUri: Uri) {
             _storageStats.value = repository.calculateStorageStats(latestBooks)
             AppViewModel._managedCopyStatsFlow.value = repository.countManagedCopiesOnDisk(latestBooks)
         } catch (t: Throwable) {
-            _errorMessage.value = "关联书库文件夹失败：${t.message ?: "未知错误"}"
+            _errorMessage.value = "$errorPrefix：${t.message ?: "未知错误"}"
         } finally {
             AppViewModel._relinkInProgressFlow.value = false
             AppViewModel._relinkProgressTextFlow.value = null

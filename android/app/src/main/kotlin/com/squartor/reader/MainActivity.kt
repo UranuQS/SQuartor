@@ -112,6 +112,46 @@ class MainActivity : ComponentActivity() {
         viewModel.relinkManagedCopiesFromSafTree(treeUri)
     }
 
+    private val pickRelinkFilesLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK || result.data == null) return@registerForActivityResult
+        val data = result.data!!
+        val uris = buildList {
+            data.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { add(it) }
+                }
+            } ?: data.data?.let { add(it) }
+        }
+        if (uris.isEmpty()) return@registerForActivityResult
+        for (uri in uris) {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            } catch (_: Throwable) {
+            }
+        }
+        viewModel.relinkManagedCopiesFromDocumentUris(uris)
+    }
+
+    private val pickExportManagedFolderLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK || result.data?.data == null) return@registerForActivityResult
+        val treeUri = result.data!!.data!!
+        try {
+            contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        } catch (_: Throwable) {
+        }
+        viewModel.exportManagedCopiesToSafTree(treeUri)
+    }
+
     private val pickFolderLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -225,6 +265,21 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             AppViewModel.relinkFolderRequests.collect {
                 launchRelinkFolderPicker()
+            }
+        }
+        lifecycleScope.launch {
+            AppViewModel.relinkAutoRequests.collect {
+                viewModel.relinkManagedCopiesFromPersistedPermissions()
+            }
+        }
+        lifecycleScope.launch {
+            AppViewModel.relinkFilesRequests.collect {
+                launchRelinkFilesPicker()
+            }
+        }
+        lifecycleScope.launch {
+            AppViewModel.exportManagedFolderRequests.collect {
+                launchExportManagedFolderPicker()
             }
         }
 
@@ -397,6 +452,32 @@ class MainActivity : ComponentActivity() {
         }
         try {
             pickRelinkFolderLauncher.launch(intent)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun launchRelinkFilesPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            pickRelinkFilesLauncher.launch(intent)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun launchExportManagedFolderPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+        }
+        try {
+            pickExportManagedFolderLauncher.launch(intent)
         } catch (_: Throwable) {
         }
     }
