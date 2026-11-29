@@ -1028,6 +1028,9 @@ internal fun MainReaderHeroOverlay(
             book = readerBook,
             palette = palette,
             isActiveReader = activeReaderBookIdState.value == readerBook.id,
+            onForceHeroSettled = {
+                readerFirstContentReadyState.value = true
+            },
             onExitReader = {
                 val currentActiveId = activeReaderBookIdState.value
                 if (currentActiveId != null) {

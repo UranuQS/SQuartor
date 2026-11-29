@@ -25,6 +25,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
@@ -54,21 +56,28 @@ internal fun MissingBookSourceOverlay(
     book: BookEntry,
     palette: AppPalette,
     isActiveReader: Boolean,
+    onForceHeroSettled: () -> Unit = {},
     onExitReader: () -> Unit,
 ) {
     val missingId by viewModel.missingSourceBookId.collectAsState()
     val inProgress by viewModel.sourceRecoveryInProgress.collectAsState()
+    val hasAllFilesFromHost by AppViewModel.hasAllFilesAccessFlow.collectAsState()
     if (!isActiveReader || missingId != book.id) return
 
-    val scope = rememberCoroutineScope()
-    val hasAllFiles = remember(missingId, inProgress) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager() else false
+    LaunchedEffect(book.id, missingId) {
+        onForceHeroSettled()
     }
+
+    val scope = rememberCoroutineScope()
+    val hasAllFiles = hasAllFilesFromHost || (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+        )
     BackHandler(enabled = true) { onExitReader() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .zIndex(20f)
             .background(palette.background)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -79,7 +88,7 @@ internal fun MissingBookSourceOverlay(
         Box(
             modifier = Modifier
                 .statusBarsPadding()
-                .padding(start = 14.dp, top = 10.dp)
+                .padding(start = 20.dp, top = 12.dp)
                 .size(44.dp)
                 .clip(CircleShape)
                 .background(palette.card)

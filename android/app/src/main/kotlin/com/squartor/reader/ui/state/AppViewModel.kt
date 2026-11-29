@@ -226,6 +226,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal val _sourceRecoveryInProgress = MutableStateFlow(false)
     val sourceRecoveryInProgress: StateFlow<Boolean> = _sourceRecoveryInProgress.asStateFlow()
 
+    internal val _showAllFilesOnboardingPrompt = MutableStateFlow(false)
+    val showAllFilesOnboardingPrompt: StateFlow<Boolean> = _showAllFilesOnboardingPrompt.asStateFlow()
+
     internal val _folderScanPreview = MutableStateFlow<FolderScanPreviewState?>(null)
     val folderScanPreview: StateFlow<FolderScanPreviewState?> = _folderScanPreview.asStateFlow()
 
@@ -591,6 +594,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissMissingSource(bookId: String) {
         if (_missingSourceBookId.value == bookId) _missingSourceBookId.value = null
+    }
+
+    fun evaluateFirstLaunchAllFilesPrompt(hasAllFilesAccess: Boolean) {
+        AppViewModel.updateAllFilesAccessState(hasAllFilesAccess)
+        if (hasAllFilesAccess) {
+            if (!repository.hasShownAllFilesPrompt()) {
+                repository.markAllFilesPromptShown()
+            }
+            _showAllFilesOnboardingPrompt.value = false
+            return
+        }
+        if (!repository.hasShownAllFilesPrompt()) {
+            _showAllFilesOnboardingPrompt.value = true
+        }
+    }
+
+    fun dismissAllFilesOnboardingPrompt(openSettings: Boolean) {
+        repository.markAllFilesPromptShown()
+        _showAllFilesOnboardingPrompt.value = false
+        if (openSettings) {
+            AppViewModel.requestAllFilesPermissionOnlyGlobal()
+        }
     }
 
     fun closeActiveBook(bookId: String? = null) = closeActiveBookImpl(bookId)
@@ -1031,12 +1056,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val locateMovedBookWithPermissionRequests: SharedFlow<String> =
             _locateMovedBookWithPermissionRequests.asSharedFlow()
 
+        private val _allFilesPermissionOnlyRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val allFilesPermissionOnlyRequests: SharedFlow<Unit> = _allFilesPermissionOnlyRequests.asSharedFlow()
+
+        private val _hasAllFilesAccessFlow = MutableStateFlow(false)
+        val hasAllFilesAccessFlow: StateFlow<Boolean> = _hasAllFilesAccessFlow.asStateFlow()
+
+        fun updateAllFilesAccessState(granted: Boolean) {
+            _hasAllFilesAccessFlow.value = granted
+        }
+
         fun requestPickMovedBookFileGlobal(bookId: String) {
             _pickMovedBookFileRequests.tryEmit(bookId)
         }
 
         fun requestLocateMovedBookWithPermissionGlobal(bookId: String) {
             _locateMovedBookWithPermissionRequests.tryEmit(bookId)
+        }
+
+        fun requestAllFilesPermissionOnlyGlobal() {
+            _allFilesPermissionOnlyRequests.tryEmit(Unit)
         }
 
         internal val _relinkInProgressFlow = MutableStateFlow(false)

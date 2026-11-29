@@ -49,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -826,6 +827,116 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                                 Text(
                                     text = "创建",
                                     color = Color.White.copy(alpha = if (canConfirmCreate) 1f else 0.6f),
+                                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 首次进入应用：询问是否开启「所有文件访问权限」（仅弹一次，支持直接跳过）
+    val showAllFilesPrompt by viewModel.showAllFilesOnboardingPrompt.collectAsState()
+    val isLoadingApp by viewModel.loading.collectAsState()
+    if (showAllFilesPrompt && !isLoadingApp) {
+        val scrimInteraction = remember { MutableInteractionSource() }
+        val cardInteraction = remember { MutableInteractionSource() }
+        val secondaryBtnBg = if (isLight) {
+            Color.Black.copy(alpha = 0.06f)
+        } else {
+            Color.White.copy(alpha = 0.09f)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(45f)
+                .background(Color.Black.copy(alpha = if (isLight) 0.24f else 0.46f))
+                .clickable(
+                    interactionSource = scrimInteraction,
+                    indication = null,
+                ) {
+                    viewModel.dismissAllFilesOnboardingPrompt(openSettings = false)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 360.dp)
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = cardInteraction,
+                        indication = null,
+                    ) {}
+                    .ios27GlassSurface(
+                        shape = RoundedCornerShape(28.dp),
+                        palette = palette,
+                        style = style,
+                        variant = Ios27GlassVariant.ReaderSheet,
+                        backdrop = if (needRootBackdrop) rootBackdrop else null,
+                        isInteractive = false,
+                        showContrastBorder = false,
+                    )
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
+            ) {
+                CompositionLocalProvider(
+                    LocalVitroBackdrop provides null,
+                    LocalGlassDarkTheme provides !isLight,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = "开启文件访问权限",
+                            color = palette.text,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "可直接读取本地原书，文件移动或改名也能自动找回，不额外占用应用空间。",
+                            color = palette.muted,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .clip(CircleShape)
+                                    .background(secondaryBtnBg)
+                                    .clickable {
+                                        viewModel.dismissAllFilesOnboardingPrompt(openSettings = false)
+                                    }
+                                    .padding(horizontal = 18.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "暂不开启",
+                                    color = palette.text.copy(alpha = 0.82f),
+                                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                                    maxLines = 1,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.primary.copy(alpha = if (isLight) 0.92f else 0.88f))
+                                    .clickable {
+                                        viewModel.dismissAllFilesOnboardingPrompt(openSettings = true)
+                                    }
+                                    .padding(horizontal = 20.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "去开启",
+                                    color = Color.White,
                                     style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
                                     maxLines = 1,
                                 )

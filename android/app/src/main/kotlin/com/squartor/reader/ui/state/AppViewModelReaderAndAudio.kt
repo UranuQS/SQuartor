@@ -669,6 +669,9 @@ internal fun AppViewModel.closeActiveBookImpl(bookId: String?) {
         HeroMotionSpec.shouldCommitLastReadTimestamp(dwellMs, activeBookPageTurnCount)
     if (bookId == null || _activeBookId.value == bookId) {
         _activeBookId.value = null
+        if (targetId == null || _missingSourceBookId.value == targetId) {
+            _missingSourceBookId.value = null
+        }
     }
     if (targetId != null) {
         if (earnedLastRead) {

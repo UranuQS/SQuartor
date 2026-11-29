@@ -191,6 +191,7 @@ class MainActivity : ComponentActivity() {
     private val requestAllFilesPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
+        AppViewModel.updateAllFilesAccessState(hasAllFilesAccess())
         finishPendingLocateMovedBook()
         if (pendingAutoReleaseAfterAllFilesGrant) {
             pendingAutoReleaseAfterAllFilesGrant = false
@@ -205,6 +206,7 @@ class MainActivity : ComponentActivity() {
     private val requestLegacyStoragePermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        AppViewModel.updateAllFilesAccessState(hasAllFilesAccess())
         finishPendingLocateMovedBook()
         if (pendingAutoReleaseAfterAllFilesGrant) {
             pendingAutoReleaseAfterAllFilesGrant = false
@@ -346,6 +348,17 @@ class MainActivity : ComponentActivity() {
                 launchLocateMovedBookWithPermission(bookId)
             }
         }
+        lifecycleScope.launch {
+            AppViewModel.allFilesPermissionOnlyRequests.collect {
+                launchAllFilesPermissionSettingsOnly()
+            }
+        }
+        val isRobolectricBoot = "robolectric".equals(Build.FINGERPRINT, ignoreCase = true)
+        if (!isRobolectricBoot) {
+            viewModel.evaluateFirstLaunchAllFilesPrompt(hasAllFilesAccess())
+        } else {
+            AppViewModel.updateAllFilesAccessState(hasAllFilesAccess())
+        }
 
         val firstLoadedUiComposed = java.util.concurrent.atomic.AtomicBoolean(false)
         setContent {
@@ -409,6 +422,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        AppViewModel.updateAllFilesAccessState(hasAllFilesAccess())
         requestHighestRefreshRate()
     }
 
@@ -521,6 +535,36 @@ class MainActivity : ComponentActivity() {
                 android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
             readOk && writeOk
+        }
+    }
+
+    private fun launchAllFilesPermissionSettingsOnly() {
+        if (hasAllFilesAccess()) {
+            AppViewModel.updateAllFilesAccessState(true)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appIntent = Intent(
+                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:$packageName"),
+            )
+            try {
+                requestAllFilesPermissionLauncher.launch(appIntent)
+            } catch (_: Throwable) {
+                try {
+                    requestAllFilesPermissionLauncher.launch(
+                        Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                    )
+                } catch (_: Throwable) {
+                }
+            }
+        } else {
+            requestLegacyStoragePermissionsLauncher.launch(
+                arrayOf(
+                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                ),
+            )
         }
     }
 

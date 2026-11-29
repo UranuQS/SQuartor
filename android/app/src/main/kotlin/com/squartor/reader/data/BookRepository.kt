@@ -359,6 +359,13 @@ class BookRepository(internal val context: Context) {
         resolvedDirectFile = resolvedDirectFile,
     )
 
+    fun hasShownAllFilesPrompt(): Boolean =
+        runCatching { prefs.getBoolean(KEY_ALL_FILES_PROMPT_SHOWN, false) }.getOrDefault(false)
+
+    fun markAllFilesPromptShown() {
+        runCatching { prefs.edit().putBoolean(KEY_ALL_FILES_PROMPT_SHOWN, true).apply() }
+    }
+
     fun uploadCloudSync(
         settings: CloudSyncSettings,
         books: List<BookEntry>,
@@ -474,6 +481,7 @@ class BookRepository(internal val context: Context) {
         const val KEY_SHELVES = "flutter.shelves.v1"
         const val KEY_CLOUD_SYNC = "flutter.cloud_sync_settings.v1"
         internal const val KEY_STORAGE_MIGRATION_V2_DONE = "squartor.storage_migration_v2_done"
+        internal const val KEY_ALL_FILES_PROMPT_SHOWN = "squartor.all_files_prompt_shown.v1"
 
         internal const val FALLBACK_KEY_BOOKS = "books.v1"
         internal const val FALLBACK_KEY_STYLE = "style.v1"

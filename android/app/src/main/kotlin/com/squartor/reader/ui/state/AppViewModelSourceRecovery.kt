@@ -86,6 +86,9 @@ internal fun AppViewModel.applyRecoveredBookImpl(recovered: BookEntry) {
 internal fun AppViewModel.recoverMovedBookWithAllFilesImpl(bookId: String) {
     viewModelScope.launch(Dispatchers.IO) {
         recoverMovedBookSourceImpl(bookId)
+        if (_missingSourceBookId.value == bookId) {
+            _errorMessage.value = "未找到该文件，可能已被删除"
+        }
     }
 }
 

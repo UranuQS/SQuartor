@@ -497,4 +497,30 @@ class StorageRefactorTest {
             fakeStorage.deleteRecursively()
         }
     }
+
+    @Test
+    fun firstLaunchAllFilesPrompt_showsOnceWhenUngrantedAndSkipsWhenGranted() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        val repo = BookRepository(app)
+        app.getSharedPreferences(BookRepository.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            .edit()
+            .remove(BookRepository.KEY_ALL_FILES_PROMPT_SHOWN)
+            .commit()
+
+        assertFalse(repo.hasShownAllFilesPrompt())
+        val vm = com.squartor.reader.ui.state.AppViewModel(app)
+        try {
+            vm.evaluateFirstLaunchAllFilesPrompt(hasAllFilesAccess = false)
+            assertTrue(vm.showAllFilesOnboardingPrompt.value)
+            vm.dismissAllFilesOnboardingPrompt(openSettings = false)
+            assertFalse(vm.showAllFilesOnboardingPrompt.value)
+            assertTrue(repo.hasShownAllFilesPrompt())
+
+            // Subsequent launches must not re-prompt once dismissed
+            vm.evaluateFirstLaunchAllFilesPrompt(hasAllFilesAccess = false)
+            assertFalse(vm.showAllFilesOnboardingPrompt.value)
+        } finally {
+            vm.shutdownForTest()
+        }
+    }
 }
