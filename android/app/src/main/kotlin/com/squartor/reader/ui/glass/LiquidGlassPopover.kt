@@ -171,6 +171,7 @@ class VitroPopoverHostState internal constructor() {
         bottomClearanceDp: Dp,
         anchorCornerDp: Dp,
         panelCornerDp: Dp,
+        anchorContent: (@Composable () -> Unit)? = null,
         tintOverride: Color,
         scrimAlpha: Float = 0f,
         onPresentingChanged: ((Boolean) -> Unit)?,
@@ -192,6 +193,7 @@ class VitroPopoverHostState internal constructor() {
             existing.bottomClearanceDp = bottomClearanceDp
             existing.anchorCornerDp = anchorCornerDp
             existing.panelCornerDp = panelCornerDp
+            existing.anchorContent = anchorContent
             existing.tintOverride = tintOverride
             existing.scrimAlpha = scrimAlpha
             existing.onPresentingChanged = onPresentingChanged
@@ -203,7 +205,6 @@ class VitroPopoverHostState internal constructor() {
             }
         } else if (visible) {
             onPresentingChanged?.invoke(true)
-            onOrbVisibilityChanged?.invoke(0f)
             panelEntries.add(
                 VitroMorphingPanelEntry(
                     token = token,
@@ -218,6 +219,7 @@ class VitroPopoverHostState internal constructor() {
                     bottomClearanceDp = bottomClearanceDp,
                     anchorCornerDp = anchorCornerDp,
                     panelCornerDp = panelCornerDp,
+                    anchorContent = anchorContent,
                     tintOverride = tintOverride,
                     scrimAlpha = scrimAlpha,
                     onPresentingChanged = onPresentingChanged,
@@ -307,6 +309,7 @@ fun VitroPopoverOverlayHost(
                     bottomClearanceDp = panel.bottomClearanceDp,
                     anchorCornerDp = panel.anchorCornerDp,
                     panelCornerDp = panel.panelCornerDp,
+                    anchorContent = panel.anchorContent,
                     tintOverride = panel.tintOverride,
                     scrimAlpha = panel.scrimAlpha,
                     animateOnEnter = true,
@@ -1113,6 +1116,7 @@ fun VitroGlassMorphingPanel(
     bottomClearanceDp: Dp = Dp.Unspecified,
     anchorCornerDp: Dp = 22.dp,
     panelCornerDp: Dp = 28.dp,
+    anchorContent: (@Composable () -> Unit)? = null,
     tintOverride: Color = Color.Unspecified,
     scrimAlpha: Float = 0f,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
@@ -1139,6 +1143,7 @@ fun VitroGlassMorphingPanel(
                 bottomClearanceDp = bottomClearanceDp,
                 anchorCornerDp = anchorCornerDp,
                 panelCornerDp = panelCornerDp,
+                anchorContent = anchorContent,
                 tintOverride = tintOverride,
                 scrimAlpha = scrimAlpha,
                 onPresentingChanged = onPresentingChanged,
@@ -1166,6 +1171,7 @@ fun VitroGlassMorphingPanel(
         bottomClearanceDp = bottomClearanceDp,
         anchorCornerDp = anchorCornerDp,
         panelCornerDp = panelCornerDp,
+        anchorContent = anchorContent,
         tintOverride = tintOverride,
         scrimAlpha = scrimAlpha,
         animateOnEnter = false,

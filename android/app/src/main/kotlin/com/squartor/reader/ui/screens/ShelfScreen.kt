@@ -356,6 +356,7 @@ fun ShelfScreen(
     val sortAnchorCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val moreAnchorCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     var shelfAnchorRect by remember { mutableStateOf<Rect?>(null) }
+    var shelfExactAnchorRect by remember { mutableStateOf<Rect?>(null) }
     var sortAnchorRect by remember { mutableStateOf<Rect?>(null) }
     var moreAnchorRect by remember { mutableStateOf<Rect?>(null) }
     val activeSeriesBlockKeyState = remember { mutableStateOf<String?>(null) }
@@ -1674,7 +1675,7 @@ fun ShelfScreen(
                     }
                     val leftShelfPillVisibilityProvider = remember {
                         {
-                            if (showShelfMenu || showCreateShelfDialog) 0f else shelfOrbVisibility
+                            shelfOrbVisibility
                         }
                     }
                     val onShelfPillPlaced = remember {
@@ -1682,10 +1683,16 @@ fun ShelfScreen(
                             shelfAnchorCoords[0] = coords
                         }
                     }
+                    val onShelfAnchorBounds = remember {
+                        { rect: Rect ->
+                            shelfExactAnchorRect = rect
+                        }
+                    }
                     val onShelfPillClick = remember {
                         {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            shelfAnchorRect = shelfAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                            shelfAnchorRect = shelfExactAnchorRect
+                                ?: shelfAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
                             showSortMenu = false
                             showMoreMenu = false
                             showShelfMenu = true
@@ -1927,6 +1934,7 @@ fun ShelfScreen(
                             sharedTopChromeHost.tab1ShelfLabel = selectedShelfLabel
                             sharedTopChromeHost.tab1OnLeftPillClick = onShelfPillClick
                             sharedTopChromeHost.tab1OnLeftPillPlaced = onShelfPillPlaced
+                            sharedTopChromeHost.tab1OnLeftAnchorBounds = onShelfAnchorBounds
                             sharedTopChromeHost.tab1LeftPillHidden = leftShelfPillHidden
                             sharedTopChromeHost.tab1LeftPillVisibilityProvider = leftShelfPillVisibilityProvider
                             sharedTopChromeHost.tab1IsSelectionMode = isSelectionMode
@@ -2151,13 +2159,16 @@ fun ShelfScreen(
                 showCreateShelfDialog = showCreateShelfDialog,
                 onShowCreateShelfDialogChange = { show ->
                     if (show) {
-                        shelfAnchorRect = shelfAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot() ?: shelfAnchorRect
+                        shelfAnchorRect = shelfExactAnchorRect
+                            ?: shelfAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                            ?: shelfAnchorRect
                     }
                     showCreateShelfDialog = show
                 },
                 showShelfMenu = showShelfMenu,
                 onDismissShelfMenu = { showShelfMenu = false },
-                shelfAnchorRect = shelfAnchorRect,
+                shelfAnchorRect = shelfExactAnchorRect ?: shelfAnchorRect,
+                shelfPopoverPresenting = shelfPopoverPresenting,
                 onShelfPresentingChanged = { shelfPopoverPresenting = it },
                 onShelfOrbVisibilityChanged = { shelfOrbVisibility = it },
                 customShelves = customShelves,

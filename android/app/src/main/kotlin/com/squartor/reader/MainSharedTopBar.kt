@@ -205,6 +205,7 @@ internal class SharedTopChromeHost {
     var tab1ShelfLabel by mutableStateOf("默认书架")
     var tab1OnLeftPillClick by mutableStateOf<(() -> Unit)?>(null)
     var tab1OnLeftPillPlaced by mutableStateOf<((LayoutCoordinates) -> Unit)?>(null)
+    var tab1OnLeftAnchorBounds by mutableStateOf<((Rect) -> Unit)?>(null)
     var tab1LeftPillHidden by mutableStateOf(false)
     var tab1LeftPillVisibilityProvider by mutableStateOf<(() -> Float)?>(null)
     var tab1IsSelectionMode by mutableStateOf(false)

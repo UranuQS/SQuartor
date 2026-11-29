@@ -63,6 +63,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -2397,6 +2398,7 @@ internal fun ShelfHeaderMenus(
     showShelfMenu: Boolean,
     onDismissShelfMenu: () -> Unit,
     shelfAnchorRect: Rect?,
+    shelfPopoverPresenting: Boolean = false,
     onShelfPresentingChanged: (Boolean) -> Unit,
     onShelfOrbVisibilityChanged: (Float) -> Unit,
     customShelves: List<String>,
@@ -2418,9 +2420,26 @@ internal fun ShelfHeaderMenus(
             val windowWidthDp = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
             val createCardWidthDp = (windowWidthDp - 40.dp).coerceIn(280.dp, 360.dp)
             var showRenameShelfDialog by remember { mutableStateOf(false) }
-            val inEditorMode = showCreateShelfDialog || showRenameShelfDialog
-            val isRenameMode = showRenameShelfDialog && !showCreateShelfDialog && selectedShelf != DEFAULT_SHELF_NAME
-            val panelActive = showShelfMenu || inEditorMode
+            val liveEditorMode = when {
+                showCreateShelfDialog -> 1 // Create
+                showRenameShelfDialog && selectedShelf != DEFAULT_SHELF_NAME -> 2 // Rename
+                else -> 0 // List
+            }
+            val panelActive = showShelfMenu || showCreateShelfDialog || showRenameShelfDialog
+            // Freeze displayed mode while closing so Create/Rename never flips back to the shelf list
+            // or jumps width/tint on Frame 0 of dismiss!
+            var retainedEditorMode by remember { mutableIntStateOf(0) }
+            if (panelActive) {
+                retainedEditorMode = liveEditorMode
+            }
+            LaunchedEffect(panelActive, shelfPopoverPresenting) {
+                if (!panelActive && !shelfPopoverPresenting) {
+                    retainedEditorMode = 0
+                }
+            }
+            val displayedEditorMode = if (panelActive) liveEditorMode else retainedEditorMode
+            val inEditorMode = displayedEditorMode != 0
+            val isRenameMode = displayedEditorMode == 2
             val morphedWidthDp by animateDpAsState(
                 targetValue = if (inEditorMode) createCardWidthDp else 218.dp,
                 animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
@@ -2488,6 +2507,7 @@ internal fun ShelfHeaderMenus(
                     dismissAllShelfPanel()
                 }
             }
+            val anchorShelfLabel = if (selectedShelf == DEFAULT_SHELF_NAME) "默认书架" else selectedShelf
             VitroGlassMorphingPanel(
                 visible = panelActive,
                 anchorBoundsInRoot = shelfAnchorRect,
@@ -2498,6 +2518,57 @@ internal fun ShelfHeaderMenus(
                 horizontalMarginDp = 20.dp,
                 anchorCornerDp = headerCornerDp,
                 panelCornerDp = morphedCornerDp,
+                anchorContent = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .padding(start = 15.dp, end = 11.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(accentOnGlass),
+                        )
+                        Text(
+                            text = "书架",
+                            color = palette.text,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(11.dp)
+                                .background(palette.text.copy(alpha = if (isLight) 0.16f else 0.22f)),
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = anchorShelfLabel,
+                                color = palette.text.copy(alpha = if (isLight) 0.70f else 0.78f),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = palette.text.copy(alpha = if (isLight) 0.56f else 0.66f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                },
                 tintOverride = createTintOverride,
                 scrimAlpha = if (inEditorMode) (if (isLight) 0.16f else 0.36f) else 0f,
                 onPresentingChanged = { onShelfPresentingChanged(it) },

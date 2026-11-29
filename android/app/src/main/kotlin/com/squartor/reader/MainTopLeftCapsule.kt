@@ -883,6 +883,11 @@ internal fun SharedTopLeftTitlePill(
             )
         }
         if (curTab == 1 && !latestIsSelectionMode.value) {
+            val raw = coords.boundsInRoot()
+            val exactW = targetW.coerceAtMost(raw.width)
+            host.tab1OnLeftAnchorBounds?.invoke(
+                Rect(raw.left, raw.top, raw.left + exactW, raw.bottom),
+            )
             host.tab1OnLeftPillPlaced?.invoke(coords)
         }
         if (curTab == 2 && !host.tab2LeftPillHidden) {
@@ -897,13 +902,25 @@ internal fun SharedTopLeftTitlePill(
         snapshotFlow {
             val tab = activeChromeTabState.value
             val targetW = leftTargetWidthPxState.value
-            val hidden0 = host.tab0LeftPillHidden
-            val hidden2 = host.tab2LeftPillHidden
+            val hiddenAny = host.tab0LeftPillHidden || host.tab1LeftPillHidden || host.tab2LeftPillHidden
             val idleNow = !isTabPagerTransitioningState.value && abs(springDriver.leftWidthPx.value - targetW) <= 1.5f
-            Triple(tab, hidden0 || hidden2, idleNow)
-        }.collectLatest { (_, _, idleNow) ->
+            listOf(tab, targetW.roundToInt(), if (hiddenAny) 1 else 0, if (idleNow) 1 else 0)
+        }.collectLatest { state ->
+            val tab = state[0]
+            val idleNow = state[3] == 1
             if (idleNow) {
                 publishLeftAnchorsIfReady()
+            } else if (tab == 1 && !latestIsSelectionMode.value) {
+                // Immediately publish the new exact target width when shelf label changes mid-close
+                // so the shrinking morph targets the updated pill width rather than the old shelf width.
+                val coords = leftPillCoordsRef[0]?.takeIf { it.isAttached }
+                if (coords != null) {
+                    val raw = coords.boundsInRoot()
+                    val exactW = leftTargetWidthPxState.value.coerceAtMost(raw.width)
+                    host.tab1OnLeftAnchorBounds?.invoke(
+                        Rect(raw.left, raw.top, raw.left + exactW, raw.bottom),
+                    )
+                }
             }
         }
     }

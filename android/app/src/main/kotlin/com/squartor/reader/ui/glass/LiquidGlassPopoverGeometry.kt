@@ -31,9 +31,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -239,36 +241,46 @@ internal class VitroPopoverMorphSprings(
     }
 
     /**
-     * Morphing panel (e.g., shelf switcher dropdown) closing choreography:
-     * - Optical outer rim fades out early while width is still shrinking so it never creates a wider ghost border around a narrower anchor pill.
-     * - Glass surface fades cleanly down to the anchor size.
-     * - Underlying anchor pill only fades back in once the panel has shrunk close to the pill's actual rect.
+     * Morphing panel (e.g., shelf switcher dropdown & create/rename card) atomic 1-frame handoff:
+     * - While morphing (`collapseMetric > 0.018f`): morph glass pane stays solid 1f and resting anchor pill stays 0f
+     *   (zero overlap, zero double-border, zero ghost box).
+     * - Extra optical rim and tinted overlay wash dissolve cleanly to 0f as `boundsT` shrinks toward 0 so the glass
+     *   matches the resting Chrome anchor pill identically before the atomic swap at `collapseMetric <= 0.018f`.
      */
     fun resolveMorphPanelOrbVisibility(): Float = when {
         visibleState.value -> 0f
         arrivedAtStart -> 1f
-        else -> {
-            val raw = ((0.06f - collapseMetric()) / 0.052f).coerceIn(0f, 1f)
-            raw * raw * (3f - 2f * raw)
-        }
+        else -> if (collapseMetric() <= 0.018f) 1f else 0f
     }
 
     fun resolveMorphPanelSurfaceAlpha(): Float = when {
         visibleState.value -> 1f
         arrivedAtStart -> 0f
-        else -> {
-            val raw = ((collapseMetric() - 0.025f) / 0.12f).coerceIn(0f, 1f)
-            raw * raw * (3f - 2f * raw)
-        }
+        else -> if (collapseMetric() <= 0.018f) 0f else 1f
     }
 
-    fun resolveMorphPanelRimAlpha(): Float = when {
-        visibleState.value -> 1f
-        arrivedAtStart -> 0f
-        else -> {
-            val raw = ((collapseMetric() - 0.08f) / 0.18f).coerceIn(0f, 1f)
-            raw * raw * (3f - 2f * raw)
-        }
+    fun resolveMorphPanelRimAlpha(): Float {
+        val surface = resolveMorphPanelSurfaceAlpha()
+        if (surface <= 0.001f) return 0f
+        val raw = ((boundsT() - 0.12f) / 0.36f).coerceIn(0f, 1f)
+        return (raw * raw * (3f - 2f * raw)) * surface
+    }
+
+    fun resolveMorphPanelExtraTintAlpha(): Float {
+        val surface = resolveMorphPanelSurfaceAlpha()
+        if (surface <= 0.001f) return 0f
+        val raw = ((boundsT() - 0.06f) / 0.40f).coerceIn(0f, 1f)
+        return (raw * raw * (3f - 2f * raw)) * surface
+    }
+
+    fun resolveMorphPanelAnchorContentAlpha(): Float = if (visibleState.value) {
+        val raw = (1f - (boundsT() / 0.24f)).coerceIn(0f, 1f)
+        raw * raw * (3f - 2f * raw)
+    } else if (arrivedAtStart || collapseMetric() <= 0.018f) {
+        0f
+    } else {
+        val raw = (1f - ((boundsT() - 0.10f).coerceAtLeast(0f) / 0.26f)).coerceIn(0f, 1f)
+        raw * raw * (3f - 2f * raw)
     }
 
     fun resolveElevationFactor(
@@ -861,6 +873,7 @@ internal class VitroMorphingPanelEntry(
     bottomClearanceDp: Dp,
     anchorCornerDp: Dp,
     panelCornerDp: Dp,
+    anchorContent: (@Composable () -> Unit)? = null,
     tintOverride: Color,
     scrimAlpha: Float = 0f,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
@@ -878,6 +891,7 @@ internal class VitroMorphingPanelEntry(
     var bottomClearanceDp by mutableStateOf(bottomClearanceDp)
     var anchorCornerDp by mutableStateOf(anchorCornerDp)
     var panelCornerDp by mutableStateOf(panelCornerDp)
+    var anchorContent by mutableStateOf(anchorContent)
     var tintOverride by mutableStateOf(tintOverride)
     var scrimAlpha by mutableFloatStateOf(scrimAlpha)
     var onPresentingChanged by mutableStateOf(onPresentingChanged)
@@ -992,6 +1006,7 @@ internal fun VitroGlassMorphingPanelCore(
     bottomClearanceDp: Dp,
     anchorCornerDp: Dp,
     panelCornerDp: Dp,
+    anchorContent: (@Composable () -> Unit)? = null,
     tintOverride: Color,
     scrimAlpha: Float = 0f,
     animateOnEnter: Boolean,
@@ -1090,8 +1105,33 @@ internal fun VitroGlassMorphingPanelCore(
         val dockRimCache = remember { Ios27DockElevationRenderCache() }
         val dockLightRimBrush = rememberDockOpticalRimBrush(isDark = false)
 
-        val stablePanelTint = remember(usingFallback, isDark, blurLevel, baseTintAlpha, tintOverride) {
-            resolveMorphPanelStableTint(usingFallback, isDark, blurLevel, baseTintAlpha, tintOverride)
+        val baseChromeTint = remember(usingFallback, isDark, blurLevel, baseTintAlpha) {
+            if (usingFallback) {
+                val restingFallbackAlpha = (0.52f + blurLevel * 0.42f).coerceIn(0.45f, 0.96f)
+                if (isDark) {
+                    Color(0xFF202330).copy(alpha = (restingFallbackAlpha + 0.14f).coerceAtMost(0.95f))
+                } else {
+                    Color(0xFFF8F9FC).copy(alpha = (restingFallbackAlpha + 0.10f).coerceAtMost(0.97f))
+                }
+            } else {
+                ios27ChromeTint(baseTintAlpha, isDark)
+            }
+        }
+        val extraTintWashColor = remember(usingFallback, isDark, blurLevel, baseTintAlpha, tintOverride) {
+            if (usingFallback) {
+                Color.Transparent
+            } else if (tintOverride.isSpecified) {
+                val baseEff = baseChromeTint.alpha * 0.85f
+                val targetEff = tintOverride.alpha.coerceIn(0f, 0.95f)
+                val washA = ((targetEff - baseEff) / (1f - baseEff).coerceAtLeast(0.1f)).coerceIn(0f, 0.92f)
+                tintOverride.copy(alpha = washA)
+            } else {
+                val sheetTint = ios27ReaderSheetTint(baseTintAlpha, isDark)
+                val baseEff = baseChromeTint.alpha * 0.85f
+                val targetEff = (sheetTint.alpha * 0.85f).coerceIn(0f, 0.72f)
+                val washA = ((targetEff - baseEff) / (1f - baseEff).coerceAtLeast(0.1f)).coerceIn(0f, 0.50f)
+                sheetTint.copy(alpha = washA)
+            }
         }
 
         val coroutineScope = rememberCoroutineScope()
@@ -1154,10 +1194,26 @@ internal fun VitroGlassMorphingPanelCore(
                         ),
                 )
 
-                // [1] Live Vitro Liquid Glass morphing surface
+                // [1] Live Vitro Liquid Glass morphing surface (base matches Chrome anchor pill identically;
+                // extra sheet/editor tint wash dissolves smoothly as boundsT -> 0 so landing has zero brightness pop)
                 val morphingBoundsState = remember { mutableStateOf(false) }
                 val paneHiddenState = remember(springs) { derivedStateOf { springs.resolveMorphPanelSurfaceAlpha() <= 0.004f } }
                 VitroPopoverGlassPane(
+                    modifier = Modifier.drawWithContent {
+                        drawContent()
+                        val washAlpha = extraTintWashColor.alpha * springs.resolveMorphPanelExtraTintAlpha()
+                        if (washAlpha > 0.003f && size.width > 1f && size.height > 1f) {
+                            val rPx = lerpFloat(anchorCornerDp.value, panelCornerDp.value, springs.boundsT())
+                                .coerceAtLeast(4f)
+                                .dp
+                                .toPx()
+                                .coerceAtMost(minOf(size.width, size.height) * 0.5f)
+                            drawRoundRect(
+                                color = extraTintWashColor.copy(alpha = washAlpha),
+                                cornerRadius = CornerRadius(rPx, rPx),
+                            )
+                        }
+                    },
                     glassShape = dynamicGlassShape,
                     surfaceAlphaProvider = { springs.resolveMorphPanelSurfaceAlpha() },
                     elevationFactorProvider = { springs.resolveMorphPanelRimAlpha() },
@@ -1173,7 +1229,7 @@ internal fun VitroGlassMorphingPanelCore(
                     palette = palette,
                     readingStyle = readingStyle,
                     backdrop = backdrop,
-                    stableTint = stablePanelTint,
+                    stableTint = baseChromeTint,
                     glassState = glassState,
                     fingerPointerProvider = { localPointer },
                     fingerPressed = isTouching,
@@ -1258,6 +1314,17 @@ internal fun VitroGlassMorphingPanelCore(
                         .graphicsLayer { alpha = springs.resolveMorphPanelRimAlpha() }
                         .border(width = 0.85.dp, brush = opticalRimBrush, shape = dynamicGlassShape),
                 )
+
+                // [4] Optional anchor pill interior overlay for seamless 1:1 open/close handoff with zero hollow flash
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            alpha = if (anchorContent != null) springs.resolveMorphPanelAnchorContentAlpha() else 0f
+                        },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    anchorContent?.invoke()
+                }
             },
         ) { measurables, constraints ->
             val overlayW = constraints.maxWidth.coerceAtLeast(1)
@@ -1325,6 +1392,12 @@ internal fun VitroGlassMorphingPanelCore(
             )
             val glassPlaceable = measurables[1].measure(glassConstraints)
             val rimPlaceable = measurables[3].measure(glassConstraints)
+            val anchorPlaceable = measurables[4].measure(
+                Constraints.fixed(
+                    frame.startW.roundToInt().coerceAtLeast(1),
+                    frame.startH.roundToInt().coerceAtLeast(1),
+                ),
+            )
 
             layout(overlayW, overlayH) {
                 scrimPlaceable.placeRelative(0, 0)
@@ -1335,6 +1408,24 @@ internal fun VitroGlassMorphingPanelCore(
                     val clipW = frame.curW.coerceAtLeast(1f)
                     val clipH = frame.curH.coerceAtLeast(1f)
                     if (clipW < frame.endW - 1f || clipH < frame.endH - 1f) {
+                        val rPx = with(density) {
+                            lerpFloat(anchorCornerDp.value, panelCornerDp.value, springs.boundsT())
+                                .coerceAtLeast(4f)
+                                .dp
+                                .toPx()
+                        }
+                        clip = true
+                        shape = MorphRectClipShape(
+                            widthPx = clipW.roundToInt().coerceAtLeast(1),
+                            heightPx = clipH.roundToInt().coerceAtLeast(1),
+                            cornerPx = rPx.roundToInt().coerceAtLeast(1),
+                        )
+                    }
+                }
+                if (anchorContent != null) {
+                    anchorPlaceable.placeRelativeWithLayer(x, y) {
+                        val clipW = frame.curW.coerceAtLeast(1f)
+                        val clipH = frame.curH.coerceAtLeast(1f)
                         val rPx = with(density) {
                             lerpFloat(anchorCornerDp.value, panelCornerDp.value, springs.boundsT())
                                 .coerceAtLeast(4f)
