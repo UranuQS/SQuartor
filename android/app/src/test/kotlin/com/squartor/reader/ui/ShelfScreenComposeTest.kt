@@ -1262,11 +1262,11 @@ class ShelfScreenComposeTest {
     fun shelfScreen_topLeftShelfSwitcherDropdownAndScopedCountsWork() {
         val base = sampleBooks().first()
         val books = listOf(
-            base.copy(id = "d1", title = "默认书A", seriesOverride = "__ungrouped__", progress = 0.0, shelfName = null),
+            base.copy(id = "d1", title = "默认书A", seriesOverride = "__ungrouped__", progress = 0.0, lastReadAtMillis = null, shelfName = null),
             base.copy(id = "d2", title = "默认书B", seriesOverride = "__ungrouped__", progress = 0.4, shelfName = null),
             base.copy(id = "c1", title = "科幻书1", seriesOverride = "__ungrouped__", progress = 0.3, shelfName = "科幻"),
-            base.copy(id = "c2", title = "科幻书2", seriesOverride = "__ungrouped__", progress = 0.0, shelfName = "科幻"),
-            base.copy(id = "c3", title = "科幻书3", seriesOverride = "__ungrouped__", progress = 0.0, shelfName = "科幻"),
+            base.copy(id = "c2", title = "科幻书2", seriesOverride = "__ungrouped__", progress = 0.0, lastReadAtMillis = null, shelfName = "科幻"),
+            base.copy(id = "c3", title = "科幻书3", seriesOverride = "__ungrouped__", progress = 0.0, lastReadAtMillis = null, shelfName = "科幻"),
         )
         val palette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = true)
         composeRule.setContent {
