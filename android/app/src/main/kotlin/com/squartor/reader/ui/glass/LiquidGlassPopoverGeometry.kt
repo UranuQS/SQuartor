@@ -805,18 +805,12 @@ internal fun computeMorphPanelFrameLayout(
         .coerceIn(16f, (overlayWf - 8f).coerceAtLeast(16f))
     val curH = lerpFloat(startH, endH, heightMorphT)
         .coerceIn(16f, (overlayHf - 8f).coerceAtLeast(16f))
-    // Pin anchored edges directly (instead of decoupling centerT from heightMorphT) so a top-left
-    // dropdown expands strictly downward/rightward from its pill without dropping 40px on Frame 1.
-    val rawCurLeft = if (anchoredRight) {
-        lerpFloat(startRect.right, endLeft + endW, centerT) - curW
-    } else {
-        lerpFloat(startRect.left, endLeft, centerT)
-    }
-    val rawCurTop = if (anchoredBottom) {
-        lerpFloat(startRect.bottom, endTop + endH, centerT) - curH
-    } else {
-        lerpFloat(startRect.top, endTop, centerT)
-    }
+    // Match top-right VitroGlassPopoverMenu (`computePopoverParentFrameLayout`) 1:1:
+    // dual-spring center + size decoupling gives the identical elastic droplet suck-in feel!
+    val endCx = endLeft + endW * 0.5f
+    val endCy = endTop + endH * 0.5f
+    val rawCurCx = lerpFloat(startRect.center.x, endCx, centerT)
+    val rawCurCy = lerpFloat(startRect.center.y, endCy, centerT)
 
     return MorphPanelFrameLayout(
         startRect = startRect,
@@ -827,8 +821,8 @@ internal fun computeMorphPanelFrameLayout(
         anchoredBottom = anchoredBottom,
         curW = curW,
         curH = curH,
-        curLeft = rawCurLeft.coerceIn(4f, (overlayWf - curW - 4f).coerceAtLeast(4f)),
-        curTop = rawCurTop.coerceIn(4f, (overlayHf - curH - 4f).coerceAtLeast(4f)),
+        curLeft = (rawCurCx - curW * 0.5f).coerceIn(4f, (overlayWf - curW - 4f).coerceAtLeast(4f)),
+        curTop = (rawCurCy - curH * 0.5f).coerceIn(4f, (overlayHf - curH - 4f).coerceAtLeast(4f)),
     )
 }
 
@@ -1043,39 +1037,60 @@ internal fun VitroGlassMorphingPanelCore(
         visible = visible,
         animateOnEnter = animateOnEnter,
         labelPrefix = "vitroMorphPanel",
-        criticallyDampedClose = true,
+        criticallyDampedClose = false,
     )
     var closingSettledOut by remember { mutableStateOf(false) }
-    var closingHandoffLatched by remember { mutableStateOf(false) }
+    // Monotonic closing progress guard: preserves the exact top-right elastic spring curve
+    // while guaranteeing spring rebound can NEVER decrease orbVisibility or blink the pill!
+    val minCloseMetricRef = remember { floatArrayOf(1f) }
     if (visible) {
         closingSettledOut = false
-        closingHandoffLatched = false
+        minCloseMetricRef[0] = 1f
     }
     val arrivedAtStart = springs.arrivedAtStart
     val isSettledClosed = springs.isSettledClosed
     val active = !closingSettledOut
 
-    // Latch handoff monotonically on close once collapseMetric <= 0.028f so any tiny spring
-    // oscillation can NEVER flip the resting top-left pill back to invisible after landing!
-    val latchedClosedNow by remember(springs, visible) {
-        derivedStateOf {
-            !visible && (springs.arrivedAtStart || springs.collapseMetric() <= 0.028f)
+    fun monotonicCloseMetric(): Float {
+        if (visible) return 1f
+        val cur = springs.collapseMetric()
+        if (cur < minCloseMetricRef[0]) {
+            minCloseMetricRef[0] = cur
+        }
+        return minCloseMetricRef[0]
+    }
+
+    fun resolveSmoothOrbVisibility(): Float = when {
+        visible -> 0f
+        arrivedAtStart -> 1f
+        else -> {
+            val dockRampRaw = ((0.12f - monotonicCloseMetric()) / 0.11f).coerceIn(0f, 1f)
+            dockRampRaw * dockRampRaw * (3f - 2f * dockRampRaw)
         }
     }
-    if (latchedClosedNow && !closingHandoffLatched) {
-        closingHandoffLatched = true
+
+    fun resolveSmoothSurfaceAlpha(): Float = when {
+        visible -> 1f
+        arrivedAtStart -> 0f
+        else -> (1f - resolveSmoothOrbVisibility()).coerceIn(0f, 1f)
     }
-    val effectiveClosed = closingHandoffLatched || arrivedAtStart
 
     if (active) {
         SideEffect {
             if (visible) {
                 currentOnPresentingChanged?.invoke(true)
                 currentOnOrbVisibilityChanged?.invoke(0f)
-            } else if (effectiveClosed) {
+            } else if (arrivedAtStart) {
                 currentOnOrbVisibilityChanged?.invoke(1f)
                 currentOnPresentingChanged?.invoke(false)
             }
+        }
+        LaunchedEffect(visible, arrivedAtStart) {
+            snapshotFlow { resolveSmoothOrbVisibility() }
+                .distinctUntilChanged()
+                .collect { frac ->
+                    currentOnOrbVisibilityChanged?.invoke(frac)
+                }
         }
     }
 
@@ -1086,11 +1101,11 @@ internal fun VitroGlassMorphingPanelCore(
         }
     }
 
-    LaunchedEffect(visible, effectiveClosed, isSettledClosed) {
+    LaunchedEffect(visible, arrivedAtStart, isSettledClosed) {
         if (visible) {
             currentOnPresentingChanged?.invoke(true)
             currentOnOrbVisibilityChanged?.invoke(0f)
-        } else if (effectiveClosed) {
+        } else if (arrivedAtStart) {
             currentOnOrbVisibilityChanged?.invoke(1f)
             currentOnPresentingChanged?.invoke(false)
             closingSettledOut = true
@@ -1126,32 +1141,25 @@ internal fun VitroGlassMorphingPanelCore(
         val dockRimCache = remember { Ios27DockElevationRenderCache() }
         val dockLightRimBrush = rememberDockOpticalRimBrush(isDark = false)
 
-        val baseChromeTint = remember(usingFallback, isDark, blurLevel, baseTintAlpha) {
-            if (usingFallback) {
-                val restingFallbackAlpha = (0.52f + blurLevel * 0.42f).coerceIn(0.45f, 0.96f)
-                if (isDark) {
-                    Color(0xFF202330).copy(alpha = (restingFallbackAlpha + 0.14f).coerceAtMost(0.95f))
-                } else {
-                    Color(0xFFF8F9FC).copy(alpha = (restingFallbackAlpha + 0.10f).coerceAtMost(0.97f))
-                }
-            } else {
-                ios27ChromeTint(baseTintAlpha, isDark)
-            }
+        // Match top-right VitroGlassPopoverMenu base glass 1:1 (pure transparent Liquid Glass with zero extra haze);
+        // only add a smooth extra wash when an explicit `tintOverride` (e.g. Create/Rename editor card) is requested.
+        val basePopoverTint = remember(usingFallback, isDark, blurLevel, baseTintAlpha) {
+            resolvePopoverStableTint(
+                usingFallback = usingFallback,
+                isDark = isDark,
+                blurLevel = blurLevel,
+                baseTintAlpha = baseTintAlpha,
+                tintOverride = Color.Unspecified,
+            )
         }
-        val extraTintWashColor = remember(usingFallback, isDark, blurLevel, baseTintAlpha, tintOverride) {
-            if (usingFallback) {
+        val extraTintWashColor = remember(usingFallback, basePopoverTint, tintOverride) {
+            if (usingFallback || !tintOverride.isSpecified) {
                 Color.Transparent
-            } else if (tintOverride.isSpecified) {
-                val baseEff = baseChromeTint.alpha * 0.85f
+            } else {
+                val baseEff = basePopoverTint.alpha * 0.85f
                 val targetEff = tintOverride.alpha.coerceIn(0f, 0.95f)
                 val washA = ((targetEff - baseEff) / (1f - baseEff).coerceAtLeast(0.1f)).coerceIn(0f, 0.92f)
                 tintOverride.copy(alpha = washA)
-            } else {
-                val sheetTint = ios27ReaderSheetTint(baseTintAlpha, isDark)
-                val baseEff = baseChromeTint.alpha * 0.85f
-                val targetEff = (sheetTint.alpha * 0.85f).coerceIn(0f, 0.72f)
-                val washA = ((targetEff - baseEff) / (1f - baseEff).coerceAtLeast(0.1f)).coerceIn(0f, 0.50f)
-                sheetTint.copy(alpha = washA)
             }
         }
 
@@ -1215,32 +1223,34 @@ internal fun VitroGlassMorphingPanelCore(
                         ),
                 )
 
-                // [1] Live Vitro Liquid Glass morphing surface (base matches Chrome anchor pill identically;
-                // extra sheet/editor tint wash dissolves smoothly as boundsT -> 0 so landing has zero brightness pop)
+                // [1] Live Vitro Liquid Glass morphing surface matching top-right VitroGlassPopoverMenu 1:1
                 val morphingBoundsState = remember { mutableStateOf(false) }
-                val paneHiddenState = remember(springs, effectiveClosed) {
-                    derivedStateOf { effectiveClosed || springs.resolveMorphPanelSurfaceAlpha() <= 0.004f }
+                val paneHiddenState = remember(springs, visible, arrivedAtStart) {
+                    derivedStateOf { resolveSmoothSurfaceAlpha() <= 0.004f }
                 }
                 VitroPopoverGlassPane(
                     modifier = Modifier.drawWithContent {
                         drawContent()
-                        if (effectiveClosed) return@drawWithContent
-                        val washAlpha = extraTintWashColor.alpha * springs.resolveMorphPanelExtraTintAlpha()
-                        if (washAlpha > 0.003f && size.width > 1f && size.height > 1f) {
-                            val rPx = lerpFloat(anchorCornerDp.value, panelCornerDp.value, springs.boundsT())
-                                .coerceAtLeast(4f)
-                                .dp
-                                .toPx()
-                                .coerceAtMost(minOf(size.width, size.height) * 0.5f)
-                            drawRoundRect(
-                                color = extraTintWashColor.copy(alpha = washAlpha),
-                                cornerRadius = CornerRadius(rPx, rPx),
-                            )
+                        if (extraTintWashColor.alpha > 0.003f && size.width > 1f && size.height > 1f) {
+                            val surfaceA = resolveSmoothSurfaceAlpha()
+                            val raw = ((springs.boundsT() - 0.08f) / 0.38f).coerceIn(0f, 1f)
+                            val washAlpha = extraTintWashColor.alpha * (raw * raw * (3f - 2f * raw)) * surfaceA
+                            if (washAlpha > 0.003f) {
+                                val rPx = lerpFloat(anchorCornerDp.value, panelCornerDp.value, springs.boundsT())
+                                    .coerceAtLeast(4f)
+                                    .dp
+                                    .toPx()
+                                    .coerceAtMost(minOf(size.width, size.height) * 0.5f)
+                                drawRoundRect(
+                                    color = extraTintWashColor.copy(alpha = washAlpha),
+                                    cornerRadius = CornerRadius(rPx, rPx),
+                                )
+                            }
                         }
                     },
                     glassShape = dynamicGlassShape,
-                    surfaceAlphaProvider = { if (effectiveClosed) 0f else springs.resolveMorphPanelSurfaceAlpha() },
-                    elevationFactorProvider = { if (effectiveClosed) 0f else springs.resolveMorphPanelRimAlpha() },
+                    surfaceAlphaProvider = { resolveSmoothSurfaceAlpha() },
+                    elevationFactorProvider = { resolveSmoothSurfaceAlpha() },
                     isMorphingBoundsState = morphingBoundsState,
                     isPaneHiddenState = paneHiddenState,
                     isDark = isDark,
@@ -1253,7 +1263,7 @@ internal fun VitroGlassMorphingPanelCore(
                     palette = palette,
                     readingStyle = readingStyle,
                     backdrop = backdrop,
-                    stableTint = baseChromeTint,
+                    stableTint = basePopoverTint,
                     glassState = glassState,
                     fingerPointerProvider = { localPointer },
                     fingerPressed = isTouching,
@@ -1265,12 +1275,12 @@ internal fun VitroGlassMorphingPanelCore(
                     modifier = Modifier
                         .clip(dynamicGlassShape)
                         .graphicsLayer {
-                            val fade = if (effectiveClosed) 0f else springs.contentFade(openStart = 0.12f, closeStart = 0.18f)
+                            val fade = springs.contentFade(openStart = 0.24f, closeStart = 0.30f)
                             transformOrigin = TransformOrigin(
                                 pivotFractionX = 0f,
                                 pivotFractionY = if (panelGeometry.anchoredBottom) 1f else 0f,
                             )
-                            val scale = lerpFloat(0.92f, 1.0f, fade)
+                            val scale = lerpFloat(0.88f, 1.0f, fade)
                             scaleX = scale
                             scaleY = scale
                             alpha = fade
@@ -1332,18 +1342,19 @@ internal fun VitroGlassMorphingPanelCore(
                     content()
                 }
 
-                // [3] Crisp optical glass rim border sized identically to the morphing glass pane
-                Box(
-                    modifier = Modifier
-                        .graphicsLayer { alpha = if (effectiveClosed) 0f else springs.resolveMorphPanelRimAlpha() }
-                        .border(width = 0.85.dp, brush = opticalRimBrush, shape = dynamicGlassShape),
-                )
+                // [3] Keep slot index stable; pure Liquid Glass shader already renders its own optical rim
+                // (no extra 0.85dp Compose border, matching top-right VitroGlassPopoverMenu 1:1!)
+                Box(modifier = Modifier)
 
-                // [4] Optional anchor pill interior overlay for seamless 1:1 open/close handoff with zero hollow flash
+                // [4] Optional anchor pill interior overlay when caller explicitly provides one
                 Box(
                     modifier = Modifier
                         .graphicsLayer {
-                            alpha = if (anchorContent != null && !effectiveClosed) springs.resolveMorphPanelAnchorContentAlpha() else 0f
+                            alpha = if (anchorContent != null) {
+                                springs.popoverIconAlpha(hasBorderlessAnchor = true, isFromLargeOrb = false)
+                            } else {
+                                0f
+                            }
                         },
                     contentAlignment = Alignment.CenterStart,
                 ) {

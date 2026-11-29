@@ -2511,7 +2511,6 @@ internal fun ShelfHeaderMenus(
                     dismissAllShelfPanel()
                 }
             }
-            val anchorShelfLabel = if (selectedShelf == DEFAULT_SHELF_NAME) "默认书架" else selectedShelf
             VitroGlassMorphingPanel(
                 visible = panelActive,
                 anchorBoundsInRoot = shelfAnchorRect,
@@ -2522,57 +2521,6 @@ internal fun ShelfHeaderMenus(
                 horizontalMarginDp = 20.dp,
                 anchorCornerDp = headerCornerDp,
                 panelCornerDp = morphedCornerDp,
-                anchorContent = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .padding(start = 15.dp, end = 11.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(accentOnGlass),
-                        )
-                        Text(
-                            text = "书架",
-                            color = palette.text,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.4).sp,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(11.dp)
-                                .background(palette.text.copy(alpha = if (isLight) 0.16f else 0.22f)),
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Text(
-                                text = anchorShelfLabel,
-                                color = palette.text.copy(alpha = if (isLight) 0.70f else 0.78f),
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = null,
-                                tint = palette.text.copy(alpha = if (isLight) 0.56f else 0.66f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                },
                 tintOverride = createTintOverride,
                 scrimAlpha = if (inEditorMode) (if (isLight) 0.16f else 0.36f) else 0f,
                 onPresentingChanged = { onShelfPresentingChanged(it) },
