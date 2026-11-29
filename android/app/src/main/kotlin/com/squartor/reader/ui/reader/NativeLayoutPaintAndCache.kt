@@ -202,6 +202,13 @@ internal object ReaderPreloadCache {
         synchronized(lock) { blocksCache.put(BlocksKey(bookId, chapterIndex), blocks) }
     }
 
+    fun removeBook(bookId: String) {
+        synchronized(lock) {
+            blocksCache.snapshot().keys.filter { it.bookId == bookId }.forEach { blocksCache.remove(it) }
+            pagesCache.snapshot().keys.filter { it.bookId == bookId }.forEach { pagesCache.remove(it) }
+        }
+    }
+
     fun getPages(bookId: String, chapterIndex: Int, signature: String): List<ComposedPage>? =
         synchronized(lock) { pagesCache.get(PagesKey(bookId, chapterIndex, normalizeSignature(signature))) }
 

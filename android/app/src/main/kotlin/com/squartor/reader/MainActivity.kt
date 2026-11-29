@@ -98,6 +98,80 @@ class MainActivity : ComponentActivity() {
     }
 
     private var pendingAutoReleaseAfterAllFilesGrant = false
+    private var pendingLocateMovedBookId: String? = null
+    private var pendingPickMovedBookId: String? = null
+
+    private val pickMovedBookFileLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val bookId = pendingPickMovedBookId
+        pendingPickMovedBookId = null
+        if (bookId == null || result.resultCode != Activity.RESULT_OK) return@registerForActivityResult
+        val uri = result.data?.data ?: return@registerForActivityResult
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Throwable) {
+        }
+        val directFile = resolveRealPathFromUri(uri)?.let { File(it) }
+        viewModel.relinkMovedBookFromPickedUri(bookId, uri, directFile)
+    }
+
+    private fun launchPickMovedBookFile(bookId: String) {
+        pendingPickMovedBookId = bookId
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            pickMovedBookFileLauncher.launch(intent)
+        } catch (_: Throwable) {
+            pendingPickMovedBookId = null
+        }
+    }
+
+    private fun launchLocateMovedBookWithPermission(bookId: String) {
+        if (hasAllFilesAccess()) {
+            viewModel.recoverMovedBookWithAllFiles(bookId)
+            return
+        }
+        pendingLocateMovedBookId = bookId
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appIntent = Intent(
+                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:$packageName"),
+            )
+            try {
+                requestAllFilesPermissionLauncher.launch(appIntent)
+            } catch (_: Throwable) {
+                try {
+                    requestAllFilesPermissionLauncher.launch(
+                        Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                    )
+                } catch (_: Throwable) {
+                    pendingLocateMovedBookId = null
+                }
+            }
+        } else {
+            requestLegacyStoragePermissionsLauncher.launch(
+                arrayOf(
+                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                ),
+            )
+        }
+    }
+
+    private fun finishPendingLocateMovedBook() {
+        val bookId = pendingLocateMovedBookId ?: return
+        pendingLocateMovedBookId = null
+        if (hasAllFilesAccess()) {
+            viewModel.recoverMovedBookWithAllFiles(bookId)
+        } else {
+            Toast.makeText(this, "未开启「所有文件访问权限」，无法自动查找", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     private val pickRelinkFolderLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -117,6 +191,7 @@ class MainActivity : ComponentActivity() {
     private val requestAllFilesPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
+        finishPendingLocateMovedBook()
         if (pendingAutoReleaseAfterAllFilesGrant) {
             pendingAutoReleaseAfterAllFilesGrant = false
             if (hasAllFilesAccess()) {
@@ -130,6 +205,7 @@ class MainActivity : ComponentActivity() {
     private val requestLegacyStoragePermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        finishPendingLocateMovedBook()
         if (pendingAutoReleaseAfterAllFilesGrant) {
             pendingAutoReleaseAfterAllFilesGrant = false
             if (hasAllFilesAccess()) {
@@ -258,6 +334,16 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             AppViewModel.autoReleaseAllFilesRequests.collect {
                 launchAllFilesAutoRelease()
+            }
+        }
+        lifecycleScope.launch {
+            AppViewModel.pickMovedBookFileRequests.collect { bookId ->
+                launchPickMovedBookFile(bookId)
+            }
+        }
+        lifecycleScope.launch {
+            AppViewModel.locateMovedBookWithPermissionRequests.collect { bookId ->
+                launchLocateMovedBookWithPermission(bookId)
             }
         }
 

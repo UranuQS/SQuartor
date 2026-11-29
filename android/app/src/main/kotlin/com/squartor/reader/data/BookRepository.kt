@@ -313,20 +313,50 @@ class BookRepository(internal val context: Context) {
         book: BookEntry,
         safUri: String,
         fileSizeBytes: Long,
+        sourceSha256: String? = book.sourceSha256,
     ): BookEntry = BookRepositoryImportAndStorage.relinkBookToSafUri(
         book = book,
         safUri = safUri,
         fileSizeBytes = fileSizeBytes,
+        sourceSha256 = sourceSha256,
     )
 
     fun relinkBookToExternalFile(
         book: BookEntry,
         externalFile: File,
         fileSizeBytes: Long = externalFile.length().coerceAtLeast(0L),
+        sourceSha256: String? = book.sourceSha256,
     ): BookEntry = BookRepositoryImportAndStorage.relinkBookToExternalFile(
         book = book,
         externalFile = externalFile,
         fileSizeBytes = fileSizeBytes,
+        sourceSha256 = sourceSha256,
+    )
+
+    fun isBookSourceAccessible(book: BookEntry): Boolean =
+        BookRepositoryImportAndStorage.isBookSourceAccessible(this, book)
+
+    fun computeBookSourceSha256(book: BookEntry): String? =
+        BookRepositoryImportAndStorage.computeBookSourceSha256(this, book)
+
+    fun locateMovedBookSource(
+        book: BookEntry,
+        searchRoot: File? = null,
+    ): BookEntry? = BookRepositoryImportAndStorage.locateMovedBookSource(
+        repo = this,
+        book = book,
+        searchRoot = searchRoot,
+    )
+
+    fun relinkMovedBookToUri(
+        book: BookEntry,
+        uri: Uri,
+        resolvedDirectFile: File? = null,
+    ): BookEntry? = BookRepositoryImportAndStorage.relinkMovedBookToUri(
+        repo = this,
+        book = book,
+        uri = uri,
+        resolvedDirectFile = resolvedDirectFile,
     )
 
     fun uploadCloudSync(

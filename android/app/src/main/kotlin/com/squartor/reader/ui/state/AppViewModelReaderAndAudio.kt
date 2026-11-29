@@ -633,6 +633,7 @@ internal fun AppViewModel.openBookImpl(bookId: String) {
     activeBookPageTurnCount = 0
     activeBookLastReadEarned = false
     _activeBookId.value = bookId
+    checkBookSourceOnOpenImpl(bookId)
 
     // 3-second misclick guard: do NOT overwrite lastReadAtMillis on open Frame 0.
     // Only mark lastReadAtMillis earned after >= 3,000ms dwell (or >= 1 real page turn).

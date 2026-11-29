@@ -220,6 +220,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal val _storageFeedbackMessage = MutableStateFlow<String?>(null)
     val storageFeedbackMessage: StateFlow<String?> = _storageFeedbackMessage.asStateFlow()
 
+    internal val _missingSourceBookId = MutableStateFlow<String?>(null)
+    val missingSourceBookId: StateFlow<String?> = _missingSourceBookId.asStateFlow()
+
+    internal val _sourceRecoveryInProgress = MutableStateFlow(false)
+    val sourceRecoveryInProgress: StateFlow<Boolean> = _sourceRecoveryInProgress.asStateFlow()
+
     internal val _folderScanPreview = MutableStateFlow<FolderScanPreviewState?>(null)
     val folderScanPreview: StateFlow<FolderScanPreviewState?> = _folderScanPreview.asStateFlow()
 
@@ -405,6 +411,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 loadSucceeded = loadSucceeded,
                 booksPrefValid = booksPrefValid,
             )
+            backfillSourceFingerprintsImpl()
             // Quietly refresh disk storage stats in background after cold-start UI settles
             // so opening Settings shows accurate numbers immediately without 0 B flash.
             viewModelScope.launch(Dispatchers.IO) {
@@ -574,6 +581,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openBook(bookId: String) = openBookImpl(bookId)
+
+    fun recoverMovedBookWithAllFiles(bookId: String) = recoverMovedBookWithAllFilesImpl(bookId)
+
+    fun relinkMovedBookFromPickedUri(bookId: String, uri: Uri, resolvedDirectFile: File? = null) =
+        relinkMovedBookFromPickedUriImpl(bookId, uri, resolvedDirectFile)
+
+    fun removeMissingSourceBook(bookId: String) = removeMissingSourceBookImpl(bookId)
+
+    fun dismissMissingSource(bookId: String) {
+        if (_missingSourceBookId.value == bookId) _missingSourceBookId.value = null
+    }
 
     fun closeActiveBook(bookId: String? = null) = closeActiveBookImpl(bookId)
 
@@ -1005,6 +1023,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         private val _autoReleaseAllFilesRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val autoReleaseAllFilesRequests: SharedFlow<Unit> = _autoReleaseAllFilesRequests.asSharedFlow()
+
+        private val _pickMovedBookFileRequests = MutableSharedFlow<String>(extraBufferCapacity = 1)
+        val pickMovedBookFileRequests: SharedFlow<String> = _pickMovedBookFileRequests.asSharedFlow()
+
+        private val _locateMovedBookWithPermissionRequests = MutableSharedFlow<String>(extraBufferCapacity = 1)
+        val locateMovedBookWithPermissionRequests: SharedFlow<String> =
+            _locateMovedBookWithPermissionRequests.asSharedFlow()
+
+        fun requestPickMovedBookFileGlobal(bookId: String) {
+            _pickMovedBookFileRequests.tryEmit(bookId)
+        }
+
+        fun requestLocateMovedBookWithPermissionGlobal(bookId: String) {
+            _locateMovedBookWithPermissionRequests.tryEmit(bookId)
+        }
 
         internal val _relinkInProgressFlow = MutableStateFlow(false)
         val relinkInProgressFlow: StateFlow<Boolean> = _relinkInProgressFlow.asStateFlow()

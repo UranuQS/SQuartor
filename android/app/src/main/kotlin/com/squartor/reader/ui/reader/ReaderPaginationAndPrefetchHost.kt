@@ -633,6 +633,7 @@ internal fun rememberReaderBookContentState(
         }
     }
     val chapterImageVersions = remember(book.id) { mutableStateMapOf<Int, Int>() }
+    val lastLoadedSourcePathState = remember(book.id) { mutableStateOf(book.sourcePath) }
     val detectedImageBook by remember(
         book.id,
         book.format,
@@ -685,7 +686,12 @@ internal fun rememberReaderBookContentState(
 
     // Load current chapter blocks immediately and prune only far-away entries;
     // adjacent/lookahead chapters are prefetched by the persistent non-cancelling lookahead pipeline below.
-    LaunchedEffect(book.id, currentChapterIndex) {
+    LaunchedEffect(book.id, book.sourcePath, currentChapterIndex) {
+        if (lastLoadedSourcePathState.value != book.sourcePath) {
+            lastLoadedSourcePathState.value = book.sourcePath
+            chapterBlocksMap.clear()
+            observedChapterSignals.clear()
+        }
         val distantBlockKeys = chapterBlocksMap.keys.filter { abs(it - currentChapterIndex) > 10 }
         distantBlockKeys.forEach { chapterBlocksMap.remove(it) }
 

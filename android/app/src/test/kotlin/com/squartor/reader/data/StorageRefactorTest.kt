@@ -442,4 +442,59 @@ class StorageRefactorTest {
             fakeStorage.deleteRecursively()
         }
     }
+
+    @Test
+    fun locateMovedBookSource_findsMovedAndRenamedLinkedBookBySha256AndReportsMissingWhenDeleted() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        val repo = BookRepository(app)
+        val fakeStorage = Files.createTempDirectory("squartor_moved_root").toFile()
+        try {
+            val oldDir = File(fakeStorage, "Download").apply { mkdirs() }
+            val newDir = File(fakeStorage, "Documents/Novels/Sub").apply { mkdirs() }
+            val original = File(oldDir, "novel.txt")
+            original.writeText("第一章 初雪\n少年站在窗前看雪，雪越下越大。\n第二章 远行\n他背起行囊离开了村子。", Charsets.UTF_8)
+
+            val entry = repo.importBookFile(original, storageMode = BookStorageMode.LINKED_URI)!!
+            assertFalse(File(entry.bookDir, "book.txt").exists())
+            assertTrue(repo.isBookSourceAccessible(entry))
+
+            val sha = repo.computeBookSourceSha256(entry)
+            assertNotNull(sha)
+            val withSha = entry.copy(sourceSha256 = sha)
+
+            // 用户把书移动到别的文件夹并改名
+            val moved = File(newDir, "初雪 (改名).txt")
+            assertTrue(original.renameTo(moved))
+            assertFalse(repo.isBookSourceAccessible(withSha))
+
+            // 无全盘权限（searchRoot = null）时找不到
+            assertEquals(null, repo.locateMovedBookSource(withSha, searchRoot = null))
+
+            // 有全盘权限：按大小 + SHA-256 命中新位置，改名也能找回
+            val recovered = repo.locateMovedBookSource(withSha, searchRoot = fakeStorage)
+            assertNotNull(recovered)
+            assertEquals(moved.absolutePath, recovered!!.sourcePath)
+            assertEquals(BookStorageMode.LINKED_URI, recovered.storageMode)
+            assertEquals(sha, recovered.sourceSha256)
+            assertTrue(repo.isBookSourceAccessible(recovered))
+            assertTrue(recovered.chapters.all { it.filePath.contains(moved.absolutePath) })
+
+            // 旧书无指纹：按「大小 + 唯一匹配」兜底找回
+            val legacyNoSha = entry.copy(sourceSha256 = null)
+            val recoveredLegacy = repo.locateMovedBookSource(legacyNoSha, searchRoot = fakeStorage)
+            assertNotNull(recoveredLegacy)
+            assertEquals(moved.absolutePath, recoveredLegacy!!.sourcePath)
+
+            // 手动重新选择文件
+            val relinked = repo.relinkMovedBookToUri(withSha, android.net.Uri.fromFile(moved), moved)
+            assertNotNull(relinked)
+            assertEquals(moved.absolutePath, relinked!!.sourcePath)
+
+            // 真被删除：搜不到
+            assertTrue(moved.delete())
+            assertEquals(null, repo.locateMovedBookSource(withSha, searchRoot = fakeStorage))
+        } finally {
+            fakeStorage.deleteRecursively()
+        }
+    }
 }

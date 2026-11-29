@@ -1021,5 +1021,20 @@ internal fun MainReaderHeroOverlay(
                 )
             }
         }
+
+        // 引用原文件被移动/删除且自动找回失败：覆盖在阅读页之上的明确兜底界面（绝不白屏）
+        MissingBookSourceOverlay(
+            viewModel = viewModel,
+            book = readerBook,
+            palette = palette,
+            isActiveReader = activeReaderBookIdState.value == readerBook.id,
+            onExitReader = {
+                val currentActiveId = activeReaderBookIdState.value
+                if (currentActiveId != null) {
+                    viewModel.closeActiveBook(currentActiveId)
+                    activeReaderBookIdState.value = null
+                }
+            },
+        )
     }
 }

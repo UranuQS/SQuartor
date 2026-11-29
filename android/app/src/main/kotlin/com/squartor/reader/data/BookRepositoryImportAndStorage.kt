@@ -1085,7 +1085,12 @@ internal object BookRepositoryImportAndStorage {
             val (extFile, target) = hit
             filesToDelete.add(target.localCopy)
             reclaimedBytes += target.sizeBytes
-            relinkBookToExternalFile(book, extFile, target.sizeBytes)
+            relinkBookToExternalFile(
+                book = book,
+                externalFile = extFile,
+                fileSizeBytes = target.sizeBytes,
+                sourceSha256 = target.cachedSha256 ?: runCatching { sha256Hex(extFile) }.getOrNull(),
+            )
         }
 
         return AutoReleaseManagedResult(
@@ -1214,7 +1219,7 @@ internal object BookRepositoryImportAndStorage {
             val (uriStr, target) = match
             filesToDelete.add(target.localCopy)
             reclaimedBytes += target.sizeBytes
-            relinkBookToSafUri(book, uriStr, target.sizeBytes)
+            relinkBookToSafUri(book, uriStr, target.sizeBytes, sourceSha256 = target.cachedSha256)
         }
 
         return RelinkSafTreeResult(
@@ -1231,6 +1236,7 @@ internal object BookRepositoryImportAndStorage {
         book: BookEntry,
         safUri: String,
         fileSizeBytes: Long,
+        sourceSha256: String? = book.sourceSha256,
     ): BookEntry {
         val updatedChapters = book.chapters.mapIndexed { idx, ch ->
             val fp = ch.filePath.trim()
@@ -1267,6 +1273,7 @@ internal object BookRepositoryImportAndStorage {
             sourceUri = safUri,
             storageMode = BookStorageMode.LINKED_URI,
             fileSizeBytes = fileSizeBytes,
+            sourceSha256 = sourceSha256 ?: book.sourceSha256,
             chapters = updatedChapters,
         )
     }
@@ -1275,6 +1282,7 @@ internal object BookRepositoryImportAndStorage {
         book: BookEntry,
         externalFile: File,
         fileSizeBytes: Long = externalFile.length().coerceAtLeast(0L),
+        sourceSha256: String? = book.sourceSha256,
     ): BookEntry {
         val extAbs = externalFile.absolutePath
         val updatedChapters = book.chapters.mapIndexed { idx, ch ->
@@ -1309,10 +1317,277 @@ internal object BookRepositoryImportAndStorage {
         }
         return book.copy(
             sourcePath = extAbs,
+            sourceUri = null,
             storageMode = BookStorageMode.LINKED_URI,
             fileSizeBytes = fileSizeBytes,
+            sourceSha256 = sourceSha256 ?: book.sourceSha256,
             chapters = updatedChapters,
         )
+    }
+
+    fun isBookSourceAccessible(
+        repo: BookRepository,
+        book: BookEntry,
+    ): Boolean {
+        val src = book.sourcePath.trim()
+        if (src.isNotEmpty()) {
+            val readable = if (AppContentResolverHolder.isContentUri(src)) {
+                canReadContentUri(repo, src)
+            } else {
+                val f = File(src)
+                f.exists() && f.isFile && f.canRead() && f.length() > 0L
+            }
+            if (readable) return true
+        }
+        val uriFallback = book.sourceUri?.trim().orEmpty()
+        if (uriFallback.isNotEmpty() && uriFallback != src && AppContentResolverHolder.isContentUri(uriFallback)) {
+            if (canReadContentUri(repo, uriFallback)) return true
+        }
+        if (book.bookDir.isNotBlank()) {
+            val localCopy = File(book.bookDir, book.format.managedFileName())
+            if (localCopy.exists() && localCopy.isFile && localCopy.canRead() && localCopy.length() > 0L) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun computeBookSourceSha256(
+        repo: BookRepository,
+        book: BookEntry,
+    ): String? {
+        val src = book.sourcePath.trim()
+        if (src.isNotEmpty()) {
+            val digest = if (AppContentResolverHolder.isContentUri(src)) {
+                runCatching { sha256HexUri(repo, Uri.parse(src)) }.getOrNull()
+            } else {
+                val f = File(src)
+                if (f.exists() && f.isFile && f.canRead() && f.length() > 0L) {
+                    runCatching { sha256Hex(f) }.getOrNull()
+                } else {
+                    null
+                }
+            }
+            if (!digest.isNullOrBlank()) return digest
+        }
+        val uriFallback = book.sourceUri?.trim().orEmpty()
+        if (uriFallback.isNotEmpty() && uriFallback != src && AppContentResolverHolder.isContentUri(uriFallback)) {
+            val digest = runCatching { sha256HexUri(repo, Uri.parse(uriFallback)) }.getOrNull()
+            if (!digest.isNullOrBlank()) return digest
+        }
+        if (book.bookDir.isNotBlank()) {
+            val localCopy = File(book.bookDir, book.format.managedFileName())
+            if (localCopy.exists() && localCopy.isFile && localCopy.canRead() && localCopy.length() > 0L) {
+                return runCatching { sha256Hex(localCopy) }.getOrNull()
+            }
+        }
+        return null
+    }
+
+    /**
+     * 尝试自动找回被用户移动或重命名的「引用原文件」书籍：
+     * 1. 先检查应用内是否有托管副本或原路径已恢复；
+     * 2. 无需额外权限：扫描系统已持久授权的 SAF 书库目录；
+     * 3. 若传入可读的 [searchRoot]（已授予所有文件访问权限）：全盘高速按大小 + SHA-256（旧书无指纹则按大小 + 文件名或唯一大小+格式）查找。
+     */
+    fun locateMovedBookSource(
+        repo: BookRepository,
+        book: BookEntry,
+        searchRoot: File? = null,
+    ): BookEntry? {
+        if (book.bookDir.isNotBlank()) {
+            val localCopy = File(book.bookDir, book.format.managedFileName())
+            if (localCopy.exists() && localCopy.isFile && localCopy.canRead() && localCopy.length() > 0L) {
+                val sha = book.sourceSha256 ?: runCatching { sha256Hex(localCopy) }.getOrNull()
+                return book.copy(
+                    sourcePath = localCopy.absolutePath,
+                    storageMode = BookStorageMode.MANAGED_COPY,
+                    fileSizeBytes = localCopy.length(),
+                    sourceSha256 = sha,
+                )
+            }
+        }
+        if (isBookSourceAccessible(repo, book)) {
+            val sha = book.sourceSha256 ?: computeBookSourceSha256(repo, book)
+            return if (sha != null && sha != book.sourceSha256) book.copy(sourceSha256 = sha) else book
+        }
+
+        val expectedSha = book.sourceSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val expectedSize = book.fileSizeBytes
+        val expectedNames = buildExpectedFileNamesForMovedBook(book)
+
+        // Phase A: Persisted SAF trees (works without All Files Access)
+        val persistedTrees = runCatching {
+            repo.context.contentResolver.persistedUriPermissions
+                .filter { it.isReadPermission && it.uri != null }
+                .map { it.uri }
+        }.getOrDefault(emptyList())
+        if (persistedTrees.isNotEmpty()) {
+            val safUniqueSizeMatches = mutableListOf<Pair<Uri, Long>>()
+            for (treeUri in persistedTrees) {
+                val candidates = runCatching { collectSafTreeBookCandidates(repo, treeUri) }
+                    .getOrDefault(emptyList())
+                for ((docUri, cursorSize, fmt) in candidates) {
+                    if (fmt != null && fmt != book.format) continue
+                    val size = if (cursorSize > 0L) cursorSize else queryContentUriSize(repo, docUri)
+                    if (expectedSize > 0L && size > 0L && size != expectedSize) continue
+                    if (expectedSha != null) {
+                        val candSha = runCatching { sha256HexUri(repo, docUri) }.getOrNull()?.lowercase()
+                        if (candSha == expectedSha && canOpenSafBook(repo, docUri, book.format)) {
+                            return relinkBookToSafUri(
+                                book = book,
+                                safUri = docUri.toString(),
+                                fileSizeBytes = if (size > 0L) size else expectedSize,
+                                sourceSha256 = expectedSha,
+                            )
+                        }
+                    } else {
+                        val dispName = queryDisplayNameForUri(repo, docUri)?.trim()?.lowercase().orEmpty()
+                        if (dispName.isNotEmpty() && dispName in expectedNames && canOpenSafBook(repo, docUri, book.format)) {
+                            val sha = runCatching { sha256HexUri(repo, docUri) }.getOrNull()
+                            return relinkBookToSafUri(
+                                book = book,
+                                safUri = docUri.toString(),
+                                fileSizeBytes = if (size > 0L) size else expectedSize,
+                                sourceSha256 = sha,
+                            )
+                        }
+                        if (expectedSize > 0L && size == expectedSize) {
+                            safUniqueSizeMatches.add(docUri to size)
+                        }
+                    }
+                }
+            }
+            if (expectedSha == null && safUniqueSizeMatches.size == 1) {
+                val (onlyUri, onlySize) = safUniqueSizeMatches.first()
+                if (canOpenSafBook(repo, onlyUri, book.format)) {
+                    val sha = runCatching { sha256HexUri(repo, onlyUri) }.getOrNull()
+                    return relinkBookToSafUri(
+                        book = book,
+                        safUri = onlyUri.toString(),
+                        fileSizeBytes = onlySize,
+                        sourceSha256 = sha,
+                    )
+                }
+            }
+        }
+
+        // Phase B: Full external storage scan (when All Files Access is granted)
+        if (searchRoot != null && searchRoot.exists() && searchRoot.isDirectory && searchRoot.canRead()) {
+            val appInternalRootCanon = runCatching { repo.context.filesDir.canonicalPath }.getOrNull()
+            val skippedTopDirs = setOf("android", "lost.dir", "miui", "flyme", "system")
+            val uniqueSizeMatches = mutableListOf<File>()
+            val stack = ArrayDeque<Pair<File, Int>>()
+            stack.add(searchRoot to 0)
+            while (stack.isNotEmpty()) {
+                val (dir, depth) = stack.removeLast()
+                if (depth > 8) continue
+                val children = runCatching { dir.listFiles() }.getOrNull() ?: continue
+                for (child in children) {
+                    val name = child.name
+                    if (name.startsWith(".")) continue
+                    if (child.isDirectory) {
+                        if (depth == 0 && name.lowercase() in skippedTopDirs) continue
+                        val lower = name.lowercase()
+                        if (lower == "cache" || lower == "thumbnails" || lower == "temp") continue
+                        if (appInternalRootCanon != null) {
+                            val canon = runCatching { child.canonicalPath }.getOrNull()
+                            if (canon == appInternalRootCanon) continue
+                        }
+                        stack.add(child to (depth + 1))
+                    } else if (child.isFile && child.canRead()) {
+                        val fmt = inferBookFormatFromName(name)
+                        if (fmt != book.format) continue
+                        val size = child.length()
+                        if (size <= 0L) continue
+                        if (expectedSize > 0L && size != expectedSize) continue
+                        if (expectedSha != null) {
+                            val candSha = runCatching { sha256Hex(child) }.getOrNull()?.lowercase()
+                            if (candSha == expectedSha) {
+                                return relinkBookToExternalFile(
+                                    book = book,
+                                    externalFile = child,
+                                    fileSizeBytes = size,
+                                    sourceSha256 = expectedSha,
+                                )
+                            }
+                        } else {
+                            if (name.lowercase() in expectedNames) {
+                                val sha = runCatching { sha256Hex(child) }.getOrNull()
+                                return relinkBookToExternalFile(
+                                    book = book,
+                                    externalFile = child,
+                                    fileSizeBytes = size,
+                                    sourceSha256 = sha,
+                                )
+                            }
+                            if (expectedSize > 0L && size == expectedSize) {
+                                uniqueSizeMatches.add(child)
+                            }
+                        }
+                    }
+                }
+            }
+            if (expectedSha == null && uniqueSizeMatches.size == 1) {
+                val onlyFile = uniqueSizeMatches.first()
+                val sha = runCatching { sha256Hex(onlyFile) }.getOrNull()
+                return relinkBookToExternalFile(
+                    book = book,
+                    externalFile = onlyFile,
+                    fileSizeBytes = onlyFile.length(),
+                    sourceSha256 = sha,
+                )
+            }
+        }
+
+        return null
+    }
+
+    fun relinkMovedBookToUri(
+        repo: BookRepository,
+        book: BookEntry,
+        uri: Uri,
+        resolvedDirectFile: File? = null,
+    ): BookEntry? {
+        if (resolvedDirectFile != null && resolvedDirectFile.exists() && resolvedDirectFile.isFile && resolvedDirectFile.canRead() && resolvedDirectFile.length() > 0L) {
+            val sha = runCatching { sha256Hex(resolvedDirectFile) }.getOrNull()
+            return relinkBookToExternalFile(
+                book = book,
+                externalFile = resolvedDirectFile,
+                fileSizeBytes = resolvedDirectFile.length(),
+                sourceSha256 = sha,
+            )
+        }
+        if (!canOpenSafBook(repo, uri, book.format)) return null
+        val size = queryContentUriSize(repo, uri).takeIf { it > 0L } ?: book.fileSizeBytes
+        val sha = runCatching { sha256HexUri(repo, uri) }.getOrNull()
+        return relinkBookToSafUri(
+            book = book,
+            safUri = uri.toString(),
+            fileSizeBytes = size,
+            sourceSha256 = sha,
+        )
+    }
+
+    private fun buildExpectedFileNamesForMovedBook(book: BookEntry): Set<String> {
+        val out = LinkedHashSet<String>()
+        fun addCandidate(raw: String?) {
+            val s = raw?.trim().orEmpty()
+            if (s.isEmpty()) return
+            val decoded = runCatching { Uri.decode(s) }.getOrDefault(s)
+            val tail = decoded.substringAfterLast('/').substringAfterLast(':').trim()
+            if (tail.isNotEmpty() && !tail.equals(book.format.managedFileName(), ignoreCase = true)) {
+                out.add(tail.lowercase())
+            }
+        }
+        addCandidate(book.sourcePath)
+        addCandidate(book.sourceUri)
+        val ext = book.format.name.lowercase()
+        val safeTitle = book.title.trim()
+        if (safeTitle.isNotEmpty()) {
+            out.add("$safeTitle.$ext".lowercase())
+        }
+        return out
     }
 
     fun repairBookPathsIfNeeded(

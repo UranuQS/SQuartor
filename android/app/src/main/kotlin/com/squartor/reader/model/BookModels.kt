@@ -311,6 +311,7 @@ data class BookEntry(
     val isFavorite: Boolean = false,
     val startedAtMillis: Long? = null,
     val finishedAtMillis: Long? = null,
+    val sourceSha256: String? = null,
 ) {
     val formatLabel: String
         get() = when (format) {
@@ -362,6 +363,7 @@ data class BookEntry(
         put("isFavorite", isFavorite)
         put("startedAt", startedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
         put("finishedAt", finishedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
+        put("sourceSha256", sourceSha256 ?: JSONObject.NULL)
     }
 
     companion object {
@@ -434,6 +436,7 @@ data class BookEntry(
                 isFavorite = obj.optBoolean("isFavorite", false),
                 startedAtMillis = if (obj.isNull("startedAt") || !obj.has("startedAt")) null else parseIso8601(obj.optString("startedAt")),
                 finishedAtMillis = if (obj.isNull("finishedAt") || !obj.has("finishedAt")) null else parseIso8601(obj.optString("finishedAt")),
+                sourceSha256 = obj.optString("sourceSha256").takeIf { it.isNotEmpty() && !obj.isNull("sourceSha256") },
             )
         }
     }
