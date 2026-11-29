@@ -679,15 +679,15 @@ fun StatsScreen(
     val bottomInset = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
 
     // Exact 1:1 rhythmic vertical geometry matching Main Navigation Dock <-> Mini-Dock <-> Expanded Stats Sheet!
-    val mainDockBottom = (bottomInset.value * 0.65f + 16f).coerceIn(24f, 32f).dp
+    val mainDockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(bottomInset)
     val mainDockTopFromBottom = mainDockBottom + 62.dp
     val dockGapDp = 12.dp
     val miniDockHeightDp = 44.dp
-    val miniDockOverflowPadDp = 15.dp
+    val miniDockOverflowPadDp = 18.dp
     val miniDockOuterBottomPad = (mainDockTopFromBottom + dockGapDp - miniDockOverflowPadDp).coerceAtLeast(0.dp)
     val miniDockVisibleTopFromBottom = mainDockTopFromBottom + dockGapDp + miniDockHeightDp
     val expandedStatsSheetBottomClearance = miniDockVisibleTopFromBottom + dockGapDp
-    val pureAllMiniDockBottom = maxOf(bottomInset + 16.dp, mainDockBottom)
+    val pureAllMiniDockBottom = mainDockBottom
     val activeMiniDockBottomDp = if (isPureAllShowcase) pureAllMiniDockBottom else (mainDockTopFromBottom + dockGapDp)
     val activeMiniDockTopClearanceDp = activeMiniDockBottomDp + miniDockHeightDp + dockGapDp
 

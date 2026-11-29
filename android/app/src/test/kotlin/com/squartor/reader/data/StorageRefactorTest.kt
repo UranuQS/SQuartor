@@ -391,4 +391,55 @@ class StorageRefactorTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun autoReleaseManagedCopiesAllFiles_relinksExistingOriginalsAndMovesOrphanedCopiesToPublicDir() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        val repo = BookRepository(app)
+        val fakeStorage = Files.createTempDirectory("squartor_allfiles_root").toFile()
+        try {
+            val scatteredDir = File(fakeStorage, "Download/SubBooks").apply { mkdirs() }
+            val publicDir = File(fakeStorage, "Documents/SQuartor")
+
+            val originalA = File(scatteredDir, "scattered_a.txt").apply {
+                writeText("第一章 散落原书\n正文内容 A 测试匹配。", Charsets.UTF_8)
+            }
+            val qqTempB = File(fakeStorage, "qq_temp_b.txt").apply {
+                writeText("第一章 来自QQ打开的书\n正文内容 B 测试自动移出到公开目录。", Charsets.UTF_8)
+            }
+
+            val bookA = repo.importBookFile(originalA, storageMode = BookStorageMode.MANAGED_COPY)!!
+            val bookB = repo.importBookFile(qqTempB, storageMode = BookStorageMode.MANAGED_COPY)!!
+            // Simulate QQ temp file no longer existing anywhere on phone storage
+            assertTrue(qqTempB.delete())
+            assertTrue(File(bookA.bookDir, "book.txt").exists())
+            assertTrue(File(bookB.bookDir, "book.txt").exists())
+
+            val result = repo.autoReleaseManagedCopiesAllFiles(
+                books = listOf(bookA, bookB),
+                searchRoot = fakeStorage,
+                publicOutputDir = publicDir,
+            )
+            assertEquals(1, result.relinkedCount)
+            assertEquals(1, result.movedToPublicCount)
+            assertEquals(0, result.unmatchedCount)
+            assertEquals(2, result.localCopiesToDelete.size)
+
+            val updatedA = result.updatedBooks.first { it.id == bookA.id }
+            val updatedB = result.updatedBooks.first { it.id == bookB.id }
+            assertEquals(BookStorageMode.LINKED_URI, updatedA.storageMode)
+            assertEquals(originalA.absolutePath, updatedA.sourcePath)
+            assertEquals(BookStorageMode.LINKED_URI, updatedB.storageMode)
+            assertTrue(File(updatedB.sourcePath).parentFile?.canonicalPath == publicDir.canonicalPath)
+            assertTrue(File(updatedB.sourcePath).exists())
+
+            assertTrue(repo.commitReclaimedCopiesAndDeleteFiles(result.updatedBooks, result.localCopiesToDelete))
+            assertFalse(File(bookA.bookDir, "book.txt").exists())
+            assertFalse(File(bookB.bookDir, "book.txt").exists())
+            assertTrue(originalA.exists())
+            assertTrue(File(updatedB.sourcePath).exists())
+        } finally {
+            fakeStorage.deleteRecursively()
+        }
+    }
 }

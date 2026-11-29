@@ -367,7 +367,7 @@ fun ReadingNowScreen(
     val topInset = maxOf(statusTopInset, cutoutTopInset)
     val navBarBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
     // 令 62dp Dock 胶囊严格处于「最近阅读」卡片底边与屏幕物理底边之间的正中间
-    val dockBottom = (navBarBottom.value * 0.65f + 16f).coerceIn(24f, 32f).dp
+    val dockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBarBottom)
     val recentBottomToScreenBottom = dockBottom * 2 + 62.dp
 
     val homeBackdrop = sharedBackdrop ?: rememberGlassBackdrop()

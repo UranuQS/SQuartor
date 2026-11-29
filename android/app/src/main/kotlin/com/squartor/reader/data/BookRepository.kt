@@ -40,6 +40,17 @@ data class RelinkSafTreeResult(
     val localCopiesToDelete: List<File> = emptyList(),
 )
 
+data class AutoReleaseManagedResult(
+    val updatedBooks: List<BookEntry>,
+    val relinkedCount: Int,
+    val movedToPublicCount: Int,
+    val unmatchedCount: Int,
+    val totalManagedTargets: Int,
+    val reclaimedBytes: Long,
+    val localCopiesToDelete: List<File> = emptyList(),
+    val publicFolderLabel: String = "Documents/SQuartor",
+)
+
 data class CloudSyncMergeResult(
     val shelves: List<String>,
     val shelvesChanged: Boolean,
@@ -276,34 +287,25 @@ class BookRepository(internal val context: Context) {
         onProgress = onProgress,
     )
 
-    fun relinkManagedCopiesFromPersistedPermissions(
+    /**
+     * Moon+ Reader / ReadEra style one-tap automatic release using All Files Access:
+     * 1) Scans external storage to link existing original files in place (zero file moving);
+     * 2) Moves any remaining copies whose originals cannot be found (e.g. QQ/WeChat opens)
+     *    into `Documents/SQuartor/` and links them directly, preserving all progress & notes.
+     */
+    fun autoReleaseManagedCopiesAllFiles(
         books: List<BookEntry>,
+        searchRoot: File = android.os.Environment.getExternalStorageDirectory(),
+        publicOutputDir: File = File(
+            android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS),
+            "SQuartor",
+        ),
         onProgress: (String) -> Unit = {},
-    ): RelinkSafTreeResult = BookRepositoryImportAndStorage.relinkManagedCopiesFromPersistedPermissions(
+    ): AutoReleaseManagedResult = BookRepositoryImportAndStorage.autoReleaseManagedCopiesAllFiles(
         repo = this,
         books = books,
-        onProgress = onProgress,
-    )
-
-    fun relinkManagedCopiesFromDocumentUris(
-        books: List<BookEntry>,
-        uris: List<Uri>,
-        onProgress: (String) -> Unit = {},
-    ): RelinkSafTreeResult = BookRepositoryImportAndStorage.relinkManagedCopiesFromDocumentUris(
-        repo = this,
-        books = books,
-        uris = uris,
-        onProgress = onProgress,
-    )
-
-    fun exportManagedCopiesToSafTree(
-        books: List<BookEntry>,
-        treeUri: Uri,
-        onProgress: (String) -> Unit = {},
-    ): RelinkSafTreeResult = BookRepositoryImportAndStorage.exportManagedCopiesToSafTree(
-        repo = this,
-        books = books,
-        treeUri = treeUri,
+        searchRoot = searchRoot,
+        publicOutputDir = publicOutputDir,
         onProgress = onProgress,
     )
 

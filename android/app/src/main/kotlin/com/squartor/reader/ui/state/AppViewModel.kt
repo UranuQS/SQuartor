@@ -851,11 +851,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun relinkManagedCopiesFromSafTree(treeUri: Uri) = relinkManagedCopiesFromSafTreeImpl(treeUri)
 
-    fun relinkManagedCopiesFromPersistedPermissions() = relinkManagedCopiesFromPersistedPermissionsImpl()
-
-    fun relinkManagedCopiesFromDocumentUris(uris: List<Uri>) = relinkManagedCopiesFromDocumentUrisImpl(uris)
-
-    fun exportManagedCopiesToSafTree(treeUri: Uri) = exportManagedCopiesToSafTreeImpl(treeUri)
+    fun autoReleaseManagedCopiesAllFiles() = autoReleaseManagedCopiesAllFilesImpl()
 
     fun reclaimRedundantManagedCopies() = reclaimRedundantManagedCopiesImpl()
 
@@ -992,14 +988,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private val _relinkFolderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val relinkFolderRequests: SharedFlow<Unit> = _relinkFolderRequests.asSharedFlow()
 
-        private val _relinkAutoRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-        val relinkAutoRequests: SharedFlow<Unit> = _relinkAutoRequests.asSharedFlow()
-
-        private val _relinkFilesRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-        val relinkFilesRequests: SharedFlow<Unit> = _relinkFilesRequests.asSharedFlow()
-
-        private val _exportManagedFolderRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-        val exportManagedFolderRequests: SharedFlow<Unit> = _exportManagedFolderRequests.asSharedFlow()
+        private val _autoReleaseAllFilesRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val autoReleaseAllFilesRequests: SharedFlow<Unit> = _autoReleaseAllFilesRequests.asSharedFlow()
 
         internal val _relinkInProgressFlow = MutableStateFlow(false)
         val relinkInProgressFlow: StateFlow<Boolean> = _relinkInProgressFlow.asStateFlow()
@@ -1014,16 +1004,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _relinkFolderRequests.tryEmit(Unit)
         }
 
-        fun requestAutoRelinkGlobal() {
-            _relinkAutoRequests.tryEmit(Unit)
-        }
-
-        fun requestRelinkFilesPickerGlobal() {
-            _relinkFilesRequests.tryEmit(Unit)
-        }
-
-        fun requestExportManagedCopiesFolderGlobal() {
-            _exportManagedFolderRequests.tryEmit(Unit)
+        fun requestAutoReleaseManagedBooksGlobal() {
+            _autoReleaseAllFilesRequests.tryEmit(Unit)
         }
 
         fun sortRecentBooks(books: List<BookEntry>): List<BookEntry> {

@@ -371,11 +371,10 @@ class SettingsAndStatsComposeTest {
         composeRule.waitForIdle()
         assertEquals(BookStorageMode.MANAGED_COPY, currentStyle.defaultBookStorageMode)
 
-        composeRule.onNodeWithText("安全清理缓存").performScrollTo().performClick()
-        composeRule.onNodeWithText("释放冗余副本").performScrollTo().performClick()
+        composeRule.onNodeWithText("释放应用内书籍").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("清理缓存").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(clearedCache)
-        assertTrue(reclaimedCopies)
     }
 
     @Test

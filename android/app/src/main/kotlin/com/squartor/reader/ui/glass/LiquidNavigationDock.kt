@@ -127,6 +127,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
+ * 底部主 Dock 距屏幕物理底边的统一边距：
+ * - 全面屏手势导航（navBarBottom <= 28dp）：严格等于 20.dp，与主 Dock 左右 20.dp 边距 1:1 等距；
+ * - 传统三键虚拟导航栏（navBarBottom > 28dp）：自动抬升至 navBarBottom + 8.dp 防止遮挡系统按键。
+ */
+internal fun computeMainDockBottomDp(navBarBottom: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp =
+    if (navBarBottom <= 28.dp) 20.dp else navBarBottom + 8.dp
+
+/**
  * Resolves the Dock's effective `(darkSurfaceFrac, photoOverlayFrac)` targets.
  * In `CleanMinimal` (`usesRealtimeBackdrop == false`), adaptive photo-wall polarity overrides are
  * bypassed so the Main Dock stays strictly unified with the app's Light/Dark porcelain theme.

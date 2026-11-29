@@ -706,7 +706,7 @@ internal fun MainGlobalAudiobookMiniBarHost(
     val audiobookState by viewModel.audiobookState.collectAsState()
     val selectedTab = chromeState.selectedTabState.value
     val navBarBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-    val dockBottom = (navBarBottom.value * 0.65f + 16f).coerceIn(24f, 32f).dp
+    val dockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBarBottom)
     val isTab2PureShowcase = selectedTab == 2 && chromeState.statsAdaptiveChromeHost.pureAllShowcaseModeState.value
     val shelfSeriesOpen = chromeState.shelfSeriesSheetOpenState.value
     val shelfSelecting = chromeState.shelfSelectionModeState.value

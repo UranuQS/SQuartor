@@ -906,9 +906,9 @@ internal fun StatsBottomPeriodCapsule(
         }
     }
     val navBarBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-    val mainDockBottom = (navBarBottom.value * 0.65f + 16f).coerceIn(24f, 32f).dp
+    val mainDockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBarBottom)
     val normalPillBottom = mainDockBottom + 62.dp + 12.dp
-    val pureAllPillBottom = maxOf(navBarBottom + 16.dp, mainDockBottom)
+    val pureAllPillBottom = mainDockBottom
     val pureAllDropPx = with(density) { (normalPillBottom - pureAllPillBottom).coerceAtLeast(0.dp).toPx() }
     val pureAllProgressState = animateFloatAsState(
         targetValue = if (isPureAllShowcase) 1f else 0f,

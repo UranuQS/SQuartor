@@ -382,7 +382,7 @@ fun ReaderScreen(
     val navBarBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
     val safeBottom = maxOf(navBarBottom, 12.dp)
     val effectiveTopPadding = maxOf(style.verticalMargin.dp, safeTop + 54.dp)
-    val mainDockBottomDp = (navBarBottom.value * 0.65f + 16f).coerceIn(24f, 32f).dp
+    val mainDockBottomDp = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBarBottom)
     // Align bottom edge identically with Main Dock on gesture nav while preserving clearance above 3-button bars
     val dockBottomDp = if (navBarBottom > 34.dp) navBarBottom + 10.dp else mainDockBottomDp
 

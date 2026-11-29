@@ -97,6 +97,8 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
+    private var pendingAutoReleaseAfterAllFilesGrant = false
+
     private val pickRelinkFolderLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -112,44 +114,30 @@ class MainActivity : ComponentActivity() {
         viewModel.relinkManagedCopiesFromSafTree(treeUri)
     }
 
-    private val pickRelinkFilesLauncher = registerForActivityResult(
+    private val requestAllFilesPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode != Activity.RESULT_OK || result.data == null) return@registerForActivityResult
-        val data = result.data!!
-        val uris = buildList {
-            data.clipData?.let { clip ->
-                for (i in 0 until clip.itemCount) {
-                    clip.getItemAt(i)?.uri?.let { add(it) }
-                }
-            } ?: data.data?.let { add(it) }
-        }
-        if (uris.isEmpty()) return@registerForActivityResult
-        for (uri in uris) {
-            try {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            } catch (_: Throwable) {
+    ) {
+        if (pendingAutoReleaseAfterAllFilesGrant) {
+            pendingAutoReleaseAfterAllFilesGrant = false
+            if (hasAllFilesAccess()) {
+                viewModel.autoReleaseManagedCopiesAllFiles()
+            } else {
+                Toast.makeText(this, "未开启「所有文件访问权限」，无法自动释放", Toast.LENGTH_SHORT).show()
             }
         }
-        viewModel.relinkManagedCopiesFromDocumentUris(uris)
     }
 
-    private val pickExportManagedFolderLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode != Activity.RESULT_OK || result.data?.data == null) return@registerForActivityResult
-        val treeUri = result.data!!.data!!
-        try {
-            contentResolver.takePersistableUriPermission(
-                treeUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-            )
-        } catch (_: Throwable) {
+    private val requestLegacyStoragePermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        if (pendingAutoReleaseAfterAllFilesGrant) {
+            pendingAutoReleaseAfterAllFilesGrant = false
+            if (hasAllFilesAccess()) {
+                viewModel.autoReleaseManagedCopiesAllFiles()
+            } else {
+                Toast.makeText(this, "未授予存储权限，无法自动释放", Toast.LENGTH_SHORT).show()
+            }
         }
-        viewModel.exportManagedCopiesToSafTree(treeUri)
     }
 
     private val pickFolderLauncher = registerForActivityResult(
@@ -268,18 +256,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
-            AppViewModel.relinkAutoRequests.collect {
-                viewModel.relinkManagedCopiesFromPersistedPermissions()
-            }
-        }
-        lifecycleScope.launch {
-            AppViewModel.relinkFilesRequests.collect {
-                launchRelinkFilesPicker()
-            }
-        }
-        lifecycleScope.launch {
-            AppViewModel.exportManagedFolderRequests.collect {
-                launchExportManagedFolderPicker()
+            AppViewModel.autoReleaseAllFilesRequests.collect {
+                launchAllFilesAutoRelease()
             }
         }
 
@@ -444,6 +422,54 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun hasAllFilesAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            val readOk = androidx.core.content.ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.READ_EXTERNAL_STORAGE,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val writeOk = androidx.core.content.ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            readOk && writeOk
+        }
+    }
+
+    private fun launchAllFilesAutoRelease() {
+        if (hasAllFilesAccess()) {
+            viewModel.autoReleaseManagedCopiesAllFiles()
+            return
+        }
+        pendingAutoReleaseAfterAllFilesGrant = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appIntent = Intent(
+                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:$packageName"),
+            )
+            try {
+                requestAllFilesPermissionLauncher.launch(appIntent)
+            } catch (_: Throwable) {
+                try {
+                    requestAllFilesPermissionLauncher.launch(
+                        Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                    )
+                } catch (_: Throwable) {
+                    pendingAutoReleaseAfterAllFilesGrant = false
+                }
+            }
+        } else {
+            requestLegacyStoragePermissionsLauncher.launch(
+                arrayOf(
+                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                ),
+            )
+        }
+    }
+
     private fun launchRelinkFolderPicker() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -456,29 +482,78 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchRelinkFilesPicker() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-        }
-        try {
-            pickRelinkFilesLauncher.launch(intent)
+    /**
+     * 当已具备所有文件访问权限且默认导入模式为「引用原文件」时，
+     * 将 QQ / 微信等外部「打开方式」传入的临时流直接落盘至 `Documents/SQuartor/`，
+     * 避免持续在应用内部产生大体积副本。
+     */
+    private fun saveIncomingUriToPublicBooksDir(uri: Uri): File? {
+        if (!hasAllFilesAccess()) return null
+        val publicDir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+            "SQuartor",
+        )
+        if (!publicDir.exists() && !publicDir.mkdirs()) return null
+        if (!publicDir.canWrite()) return null
+        val rawName = (displayNameForUri(uri) ?: "book_${System.currentTimeMillis()}.epub")
+            .replace(Regex("""[\\/:*?"<>|\r\n]+"""), "_")
+            .trim()
+            .ifBlank { "book_${System.currentTimeMillis()}.epub" }
+        val dot = rawName.lastIndexOf('.')
+        val base = if (dot > 0) rawName.substring(0, dot).take(80) else rawName.take(80)
+        val ext = if (dot > 0) rawName.substring(dot) else ".epub"
+        val tmp = File(publicDir, ".incoming_${System.nanoTime()}.sqtmp")
+        return try {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            var written = 0L
+            val buf = ByteArray(64 * 1024)
+            contentResolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { out ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        digest.update(buf, 0, n)
+                        written += n
+                    }
+                    out.flush()
+                }
+            } ?: return null
+            if (written <= 0L) {
+                tmp.delete()
+                return null
+            }
+            val newSha = digest.digest().joinToString("") { "%02x".format(it) }
+            var dest = File(publicDir, "$base$ext")
+            var suffix = 2
+            while (dest.exists()) {
+                if (dest.isFile && dest.length() == written) {
+                    val existingSha = runCatching {
+                        val d = java.security.MessageDigest.getInstance("SHA-256")
+                        dest.inputStream().use { ins ->
+                            while (true) {
+                                val r = ins.read(buf)
+                                if (r <= 0) break
+                                d.update(buf, 0, r)
+                            }
+                        }
+                        d.digest().joinToString("") { "%02x".format(it) }
+                    }.getOrNull()
+                    if (existingSha == newSha) {
+                        tmp.delete()
+                        return dest
+                    }
+                }
+                dest = File(publicDir, "$base ($suffix)$ext")
+                suffix++
+            }
+            if (tmp.renameTo(dest)) dest else {
+                tmp.delete()
+                null
+            }
         } catch (_: Throwable) {
-        }
-    }
-
-    private fun launchExportManagedFolderPicker() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-            addFlags(Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
-        }
-        try {
-            pickExportManagedFolderLauncher.launch(intent)
-        } catch (_: Throwable) {
+            runCatching { tmp.delete() }
+            null
         }
     }
 
@@ -558,6 +633,18 @@ class MainActivity : ComponentActivity() {
         } ?: return
 
         Thread {
+            val preferLinked = viewModel.style.value.defaultBookStorageMode ==
+                com.squartor.reader.model.BookStorageMode.LINKED_URI
+            val savedPublicFile = if (preferLinked) saveIncomingUriToPublicBooksDir(uri) else null
+            if (savedPublicFile != null) {
+                runOnUiThread {
+                    viewModel.importFiles(
+                        paths = listOf(savedPublicFile.absolutePath),
+                        displayNamesByPath = mapOf(savedPublicFile.absolutePath to savedPublicFile.name),
+                    )
+                }
+                return@Thread
+            }
             val resolved = resolvePickedUrisToSources(listOf(uri), allowZeroCopySaf = false)
             if (resolved.sources.isNotEmpty()) {
                 runOnUiThread {

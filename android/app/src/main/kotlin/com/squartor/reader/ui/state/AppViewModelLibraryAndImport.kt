@@ -731,18 +731,58 @@ internal fun AppViewModel.syncFromCloudImpl() {
 internal fun AppViewModel.clearCacheImpl() {
     viewModelScope.launch(Dispatchers.IO) {
         try {
-            val safeBooks = _books.value
+            var snapshotChanged = false
+            val snapshot = synchronized(patchLock) {
+                val current = _books.value
+                val patched = consumePendingPatchesLocked(current)
+                if (patched !== current) {
+                    _books.value = patched
+                    snapshotChanged = true
+                }
+                patched
+            }
             val allowOrphanCleanup = !_loading.value && booksIndexValid && _errorMessage.value == null
             repository.clearCache(
-                validBooks = safeBooks,
+                validBooks = snapshot,
                 allowOrphanCleanup = allowOrphanCleanup,
                 preservePickerCaches = _importInProgress.value,
             )
+            // 顺手清理已经改成引用原文件但磁盘仍残留的旧副本，无需额外入口
+            var reclaimedExtraBytes = 0L
+            if (allowOrphanCleanup) {
+                val reclaim = repository.reclaimRedundantManagedCopies(snapshot, commitInPlace = false)
+                if (reclaim.reclaimedBookCount > 0) {
+                    val updatedById = reclaim.updatedBooks.associateBy { it.id }
+                    val merged = synchronized(patchLock) {
+                        val latestPatched = consumePendingPatchesLocked(_books.value)
+                        latestPatched.map { cur ->
+                            val upd = updatedById[cur.id] ?: return@map cur
+                            cur.copy(
+                                sourcePath = upd.sourcePath,
+                                sourceUri = upd.sourceUri,
+                                storageMode = upd.storageMode,
+                                fileSizeBytes = upd.fileSizeBytes,
+                            )
+                        }.also { _books.value = it }
+                    }
+                    booksSaveJob?.cancel()
+                    pendingBooksToSave = null
+                    if (repository.commitReclaimedCopiesAndDeleteFiles(merged, reclaim.localCopiesToDelete)) {
+                        reclaimedExtraBytes = reclaim.reclaimedBytes
+                    }
+                } else if (snapshotChanged) {
+                    persistBooksAsync(snapshot)
+                }
+            }
             val latestBooks = _books.value
             _storageStats.value = repository.calculateStorageStats(latestBooks)
             AppViewModel._managedCopyStatsFlow.value = repository.countManagedCopiesOnDisk(latestBooks)
             _errorMessage.value = null
-            _storageFeedbackMessage.value = "缓存已清理"
+            _storageFeedbackMessage.value = if (reclaimedExtraBytes > 0L) {
+                "缓存已清理，额外释放 ${StorageStats.formatBytes(reclaimedExtraBytes)}"
+            } else {
+                "缓存已清理"
+            }
         } catch (t: Throwable) {
             _errorMessage.value = "清理缓存失败：${t.message ?: "未知错误"}"
         }
@@ -751,12 +791,12 @@ internal fun AppViewModel.clearCacheImpl() {
 
 internal fun AppViewModel.relinkManagedCopiesFromSafTreeImpl(treeUri: Uri) {
     runManagedCopyOperationImpl(
-        initialProgress = "正在扫描所选文件夹…",
-        actionVerb = "关联",
+        initialProgress = "正在扫描文件夹…",
+        actionVerb = "找回",
         emptyMismatchHint = { remaining ->
-            "所选文件夹中未匹配到内部副本（待关联 $remaining 本），可尝试「选择原文件」或「移出到手机目录」"
+            "这个文件夹里没找到对应的书（还剩 $remaining 本）"
         },
-        errorPrefix = "关联书库文件夹失败",
+        errorPrefix = "扫描文件夹失败",
     ) { snapshot, onProgress ->
         repository.relinkManagedCopiesFromSafTree(
             books = snapshot,
@@ -766,54 +806,87 @@ internal fun AppViewModel.relinkManagedCopiesFromSafTreeImpl(treeUri: Uri) {
     }
 }
 
-internal fun AppViewModel.relinkManagedCopiesFromPersistedPermissionsImpl() {
-    runManagedCopyOperationImpl(
-        initialProgress = "正在扫描已授权目录与历史文件…",
-        actionVerb = "自动关联",
-        emptyMismatchHint = { remaining ->
-            "已扫描所有已授权目录，未匹配到这 $remaining 本副本；若原文件已丢失（如 QQ/微信导入），可点「移出到手机目录」直接导出并转为引用"
-        },
-        errorPrefix = "自动扫描关联失败",
-    ) { snapshot, onProgress ->
-        repository.relinkManagedCopiesFromPersistedPermissions(
-            books = snapshot,
-            onProgress = onProgress,
-        )
-    }
-}
-
-internal fun AppViewModel.relinkManagedCopiesFromDocumentUrisImpl(uris: List<Uri>) {
-    if (uris.isEmpty()) return
-    runManagedCopyOperationImpl(
-        initialProgress = "正在校验所选原文件…",
-        actionVerb = "关联",
-        emptyMismatchHint = { remaining ->
-            "所选文件与待释放副本（$remaining 本）内容不一致，请确认选择了对应的原书文件"
-        },
-        errorPrefix = "关联原文件失败",
-    ) { snapshot, onProgress ->
-        repository.relinkManagedCopiesFromDocumentUris(
-            books = snapshot,
-            uris = uris,
-            onProgress = onProgress,
-        )
-    }
-}
-
-internal fun AppViewModel.exportManagedCopiesToSafTreeImpl(treeUri: Uri) {
-    runManagedCopyOperationImpl(
-        initialProgress = "正在将内部书籍移出到所选目录…",
-        actionVerb = "移出并转为引用",
-        emptyMismatchHint = { remaining ->
-            "未能写入所选目录（待移出 $remaining 本），请换一个可写入的本地文件夹（如 Documents）"
-        },
-        errorPrefix = "移出内部副本失败",
-    ) { snapshot, onProgress ->
-        repository.exportManagedCopiesToSafTree(
-            books = snapshot,
-            treeUri = treeUri,
-            onProgress = onProgress,
-        )
+internal fun AppViewModel.autoReleaseManagedCopiesAllFilesImpl() {
+    if (AppViewModel._relinkInProgressFlow.value) return
+    AppViewModel._relinkInProgressFlow.value = true
+    AppViewModel._relinkProgressTextFlow.value = "正在全盘查找原书…"
+    _storageFeedbackMessage.value = null
+    viewModelScope.launch(Dispatchers.IO) {
+        try {
+            var snapshotChanged = false
+            val snapshot = synchronized(patchLock) {
+                val current = _books.value
+                val patched = consumePendingPatchesLocked(current)
+                if (patched !== current) {
+                    _books.value = patched
+                    snapshotChanged = true
+                }
+                patched
+            }
+            val result = repository.autoReleaseManagedCopiesAllFiles(
+                books = snapshot,
+                onProgress = { msg -> AppViewModel._relinkProgressTextFlow.value = msg },
+            )
+            val totalReleased = result.relinkedCount + result.movedToPublicCount
+            if (totalReleased > 0) {
+                val updatedById = result.updatedBooks.associateBy { it.id }
+                val merged = synchronized(patchLock) {
+                    val latestPatched = consumePendingPatchesLocked(_books.value)
+                    latestPatched.map { current ->
+                        val updated = updatedById[current.id] ?: return@map current
+                        val mergedChapters = if (current.chapters.size == updated.chapters.size) {
+                            updated.chapters.mapIndexed { idx, ch ->
+                                ch.copy(cachedPageCount = current.chapters[idx].cachedPageCount)
+                            }
+                        } else {
+                            updated.chapters
+                        }
+                        current.copy(
+                            sourcePath = updated.sourcePath,
+                            sourceUri = updated.sourceUri,
+                            storageMode = updated.storageMode,
+                            fileSizeBytes = updated.fileSizeBytes,
+                            chapters = mergedChapters,
+                        )
+                    }.also { _books.value = it }
+                }
+                booksSaveJob?.cancel()
+                pendingBooksToSave = null
+                val committed = repository.commitReclaimedCopiesAndDeleteFiles(
+                    booksToSave = merged,
+                    localCopiesToDelete = result.localCopiesToDelete,
+                )
+                if (committed) {
+                    val detailParts = buildList {
+                        if (result.relinkedCount > 0) add("找到 ${result.relinkedCount} 本原书")
+                        if (result.movedToPublicCount > 0) add("${result.movedToPublicCount} 本已移至 ${result.publicFolderLabel}")
+                    }.joinToString("，")
+                    _storageFeedbackMessage.value =
+                        "已释放 ${StorageStats.formatBytes(result.reclaimedBytes)}（$detailParts）"
+                    _errorMessage.value = null
+                } else {
+                    _errorMessage.value = "保存书籍索引失败，已保留原文件"
+                }
+            } else {
+                if (snapshotChanged) {
+                    persistBooksAsync(snapshot)
+                }
+                _storageFeedbackMessage.value = if (result.totalManagedTargets == 0) {
+                    "应用内已无待释放的书籍"
+                } else {
+                    "释放失败，请检查文件访问权限"
+                }
+                _errorMessage.value = null
+            }
+            val latestBooks = _books.value
+            _storageStats.value = repository.calculateStorageStats(latestBooks)
+            AppViewModel._managedCopyStatsFlow.value = repository.countManagedCopiesOnDisk(latestBooks)
+        } catch (t: Throwable) {
+            _errorMessage.value = "释放应用内书籍失败：${t.message ?: "未知错误"}"
+        } finally {
+            AppViewModel._relinkInProgressFlow.value = false
+            AppViewModel._relinkProgressTextFlow.value = null
+        }
     }
 }
 

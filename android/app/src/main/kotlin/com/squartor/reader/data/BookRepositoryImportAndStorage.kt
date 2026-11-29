@@ -902,102 +902,25 @@ internal object BookRepositoryImportAndStorage {
     }
 
     /**
-     * Automatically scans ALL already-persisted SAF folder trees and individual document URIs
-     * granted to this app (`contentResolver.persistedUriPermissions`), relinking any matching
-     * internal managed copies with zero manual folder picking.
+     * 一键全自动释放应用内书籍空间（静读天下 / ReadEra 同款机制）：
+     * 1. 全盘高速按文件大小 + SHA-256 查找手机里已有的原书，找到则直接原地改读原文件（不移动）；
+     * 2. 找不到的（如 QQ / 微信直接打开导入、或原文件已被删），自动安全移至 `Documents/SQuartor/`
+     *    并改读该公开路径，彻底腾空应用内空间且 100% 保留进度与笔记。
      */
-    fun relinkManagedCopiesFromPersistedPermissions(
+    fun autoReleaseManagedCopiesAllFiles(
         repo: BookRepository,
         books: List<BookEntry>,
+        searchRoot: File,
+        publicOutputDir: File,
         onProgress: (String) -> Unit = {},
-    ): RelinkSafTreeResult {
-        onProgress("正在扫描所有已授权目录与历史文件…")
-        val persisted = runCatching {
-            repo.context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }
-        }.getOrDefault(emptyList())
-        if (persisted.isEmpty()) {
-            val count = countManagedCopiesOnDisk(repo, books).first
-            return RelinkSafTreeResult(
-                updatedBooks = books,
-                matchedCount = 0,
-                unmatchedCount = count,
-                totalManagedTargets = count,
-                reclaimedBytes = 0L,
-            )
-        }
-        val candidates = mutableListOf<Triple<Uri, Long, BookFormat?>>()
-        val seenUris = HashSet<String>(128)
-        for (perm in persisted) {
-            val uri = perm.uri ?: continue
-            val isTree = runCatching { DocumentsContract.isTreeUri(uri) }.getOrDefault(false)
-            if (isTree) {
-                val treeCandidates = collectSafTreeBookCandidates(repo, uri)
-                for (c in treeCandidates) {
-                    if (seenUris.add(c.first.toString())) {
-                        candidates.add(c)
-                    }
-                }
-            } else {
-                val key = uri.toString()
-                if (seenUris.add(key)) {
-                    val name = queryDisplayNameForUri(repo, uri).orEmpty()
-                    val fmt = inferBookFormatFromName(name)
-                    val sz = queryContentUriSize(repo, uri)
-                    if (sz > 0L) {
-                        candidates.add(Triple(uri, sz, fmt))
-                    }
-                }
-            }
-        }
-        return relinkManagedCopiesFromCandidates(
-            repo = repo,
-            books = books,
-            candidates = candidates,
-            onProgress = onProgress,
-        )
-    }
-
-    /**
-     * Relinks internal managed copies directly against one or more user-picked document URIs
-     * (works across arbitrary folders, including Android 11+ restricted roots such as Download).
-     */
-    fun relinkManagedCopiesFromDocumentUris(
-        repo: BookRepository,
-        books: List<BookEntry>,
-        uris: List<Uri>,
-        onProgress: (String) -> Unit = {},
-    ): RelinkSafTreeResult {
-        onProgress("正在校验所选原文件…")
-        val candidates = uris.distinctBy { it.toString() }.map { uri ->
-            val name = queryDisplayNameForUri(repo, uri).orEmpty()
-            val fmt = inferBookFormatFromName(name)
-            val sz = queryContentUriSize(repo, uri)
-            Triple(uri, sz, fmt)
-        }
-        return relinkManagedCopiesFromCandidates(
-            repo = repo,
-            books = books,
-            candidates = candidates,
-            onProgress = onProgress,
-        )
-    }
-
-    /**
-     * Exports internal managed copies (e.g. books originally opened via QQ/WeChat where the
-     * original file cannot be located) into a user-chosen SAF directory, verifies direct SAF
-     * readability, switches those books to `LINKED_URI`, and schedules deletion of internal copies
-     * only after synchronous index commit succeeds.
-     */
-    fun exportManagedCopiesToSafTree(
-        repo: BookRepository,
-        books: List<BookEntry>,
-        treeUri: Uri,
-        onProgress: (String) -> Unit = {},
-    ): RelinkSafTreeResult {
+    ): AutoReleaseManagedResult {
         data class ManagedTarget(
             val book: BookEntry,
             val localCopy: File,
             val sizeBytes: Long,
+            var cachedSha256: String? = null,
+            var matchedFile: File? = null,
+            var movedToPublic: Boolean = false,
         )
 
         val targets = mutableListOf<ManagedTarget>()
@@ -1012,80 +935,143 @@ internal object BookRepositoryImportAndStorage {
             }
         }
         if (targets.isEmpty()) {
-            return RelinkSafTreeResult(
+            return AutoReleaseManagedResult(
                 updatedBooks = books,
-                matchedCount = 0,
+                relinkedCount = 0,
+                movedToPublicCount = 0,
                 unmatchedCount = 0,
                 totalManagedTargets = 0,
                 reclaimedBytes = 0L,
             )
         }
 
-        val rootDir = runCatching { DocumentFile.fromTreeUri(repo.context, treeUri) }.getOrNull()
-        if (rootDir == null || !rootDir.isDirectory || !rootDir.canWrite()) {
-            return RelinkSafTreeResult(
-                updatedBooks = books,
-                matchedCount = 0,
-                unmatchedCount = targets.size,
-                totalManagedTargets = targets.size,
-                reclaimedBytes = 0L,
-            )
+        // Phase 1: Full-storage fast scan matching exact size first, then SHA-256
+        val targetsBySize = targets.groupBy { it.sizeBytes }
+        val appInternalRootCanon = runCatching { repo.context.filesDir.canonicalPath }.getOrNull()
+        val skippedTopDirs = setOf("android", "lost.dir", "miui", "flyme", "system")
+        var remainingCount = targets.size
+        var relinkedCount = 0
+
+        if (searchRoot.exists() && searchRoot.isDirectory && searchRoot.canRead()) {
+            onProgress("正在全盘查找原书…")
+            val stack = ArrayDeque<Pair<File, Int>>()
+            stack.add(searchRoot to 0)
+            while (stack.isNotEmpty() && remainingCount > 0) {
+                val (dir, depth) = stack.removeLast()
+                if (depth > 8) continue
+                val children = runCatching { dir.listFiles() }.getOrNull() ?: continue
+                for (child in children) {
+                    if (remainingCount <= 0) break
+                    val name = child.name
+                    if (name.startsWith(".")) continue
+                    if (child.isDirectory) {
+                        if (depth == 0 && name.lowercase() in skippedTopDirs) continue
+                        val lower = name.lowercase()
+                        if (lower == "cache" || lower == "thumbnails" || lower == "temp") continue
+                        if (appInternalRootCanon != null) {
+                            val canon = runCatching { child.canonicalPath }.getOrNull()
+                            if (canon == appInternalRootCanon) continue
+                        }
+                        stack.add(child to (depth + 1))
+                    } else if (child.isFile && child.canRead()) {
+                        val size = child.length()
+                        val bucket = targetsBySize[size] ?: continue
+                        val fmt = inferBookFormatFromName(name)
+                        val pending = bucket.filter {
+                            it.matchedFile == null && (fmt == null || fmt == it.book.format)
+                        }
+                        if (pending.isEmpty()) continue
+                        for (t in pending) {
+                            if (t.cachedSha256 == null) {
+                                t.cachedSha256 = runCatching { sha256Hex(t.localCopy) }.getOrNull()
+                            }
+                        }
+                        val candSha = runCatching { sha256Hex(child) }.getOrNull() ?: continue
+                        val hits = pending.filter { it.cachedSha256 == candSha }
+                        if (hits.isEmpty()) continue
+                        for (t in hits) {
+                            t.matchedFile = child
+                            t.movedToPublic = false
+                            relinkedCount++
+                            remainingCount--
+                        }
+                        onProgress("已找到 ${targets.size - remainingCount}/${targets.size} 本原书…")
+                    }
+                }
+            }
         }
 
-        val existingNames = runCatching {
-            rootDir.listFiles().mapNotNull { it.name?.lowercase() }.toMutableSet()
-        }.getOrDefault(mutableSetOf())
-        val matchedByBookId = HashMap<String, Pair<String, ManagedTarget>>()
-        val buf = ByteArray(64 * 1024)
-
-        for ((idx, target) in targets.withIndex()) {
-            val ext = target.book.format.name.lowercase()
-            val safeBase = target.book.title
-                .replace(Regex("""[\\/:*?"<>|\r\n]+"""), "_")
-                .trim()
-                .ifBlank { "SQuartor_${target.book.id.take(8)}" }
-                .take(80)
-            var candidateName = "$safeBase.$ext"
-            var suffix = 2
-            while (candidateName.lowercase() in existingNames) {
-                candidateName = "$safeBase ($suffix).$ext"
-                suffix++
+        // Phase 2: Auto-move remaining unmatched copies (e.g. QQ/WeChat opens) to public Documents/SQuartor/
+        var movedToPublicCount = 0
+        val stillUnmatched = targets.filter { it.matchedFile == null }
+        if (stillUnmatched.isNotEmpty()) {
+            if (!publicOutputDir.exists()) {
+                runCatching { publicOutputDir.mkdirs() }
             }
-            onProgress("正在移出 (${idx + 1}/${targets.size})：${target.book.title}…")
-            val mime = when (target.book.format) {
-                BookFormat.epub -> "application/epub+zip"
-                BookFormat.pdf -> "application/pdf"
-                BookFormat.cbz -> "application/vnd.comicbook+zip"
-                BookFormat.mobi -> "application/x-mobipocket-ebook"
-                BookFormat.txt -> "text/plain"
-            }
-            val created = runCatching { rootDir.createFile(mime, candidateName) }.getOrNull() ?: continue
-            val copiedOk = runCatching {
-                repo.context.contentResolver.openOutputStream(created.uri)?.use { out ->
-                    target.localCopy.inputStream().use { input ->
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n <= 0) break
-                            out.write(buf, 0, n)
+            if (publicOutputDir.exists() && publicOutputDir.isDirectory && publicOutputDir.canWrite()) {
+                val buf = ByteArray(64 * 1024)
+                for ((idx, target) in stillUnmatched.withIndex()) {
+                    onProgress("正在移出书籍 (${idx + 1}/${stillUnmatched.size})…")
+                    val ext = target.book.format.name.lowercase()
+                    val safeBase = target.book.title
+                        .replace(Regex("""[\\/:*?"<>|\r\n]+"""), "_")
+                        .trim()
+                        .ifBlank { "SQuartor_${target.book.id.take(8)}" }
+                        .take(80)
+                    if (target.cachedSha256 == null) {
+                        target.cachedSha256 = runCatching { sha256Hex(target.localCopy) }.getOrNull()
+                    }
+                    var dest = File(publicOutputDir, "$safeBase.$ext")
+                    var suffix = 2
+                    var reuseExisting = false
+                    while (dest.exists()) {
+                        if (dest.isFile && dest.length() == target.sizeBytes) {
+                            val existingSha = runCatching { sha256Hex(dest) }.getOrNull()
+                            if (existingSha != null && existingSha == target.cachedSha256) {
+                                reuseExisting = true
+                                break
+                            }
+                        }
+                        dest = File(publicOutputDir, "$safeBase ($suffix).$ext")
+                        suffix++
+                    }
+                    if (!reuseExisting) {
+                        val tmp = File(publicOutputDir, ".${dest.name}.sqtmp")
+                        val copied = runCatching {
+                            target.localCopy.inputStream().use { input ->
+                                tmp.outputStream().use { out ->
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n <= 0) break
+                                        out.write(buf, 0, n)
+                                    }
+                                    out.flush()
+                                }
+                            }
+                            tmp.length() == target.sizeBytes && tmp.renameTo(dest)
+                        }.getOrDefault(false)
+                        if (!copied) {
+                            runCatching { tmp.delete() }
+                            continue
                         }
                     }
-                    out.flush()
-                    true
-                } ?: false
-            }.getOrDefault(false)
-
-            if (!copiedOk || !canOpenSafBook(repo, created.uri, target.book.format)) {
-                runCatching { created.delete() }
-                continue
+                    if (dest.exists() && dest.isFile && dest.canRead() && dest.length() == target.sizeBytes) {
+                        target.matchedFile = dest
+                        target.movedToPublic = true
+                        movedToPublicCount++
+                    }
+                }
             }
-            existingNames.add(candidateName.lowercase())
-            matchedByBookId[target.book.id] = created.uri.toString() to target
         }
 
+        val matchedByBookId = targets.mapNotNull { t ->
+            t.matchedFile?.let { f -> t.book.id to (f to t) }
+        }.toMap()
         if (matchedByBookId.isEmpty()) {
-            return RelinkSafTreeResult(
+            return AutoReleaseManagedResult(
                 updatedBooks = books,
-                matchedCount = 0,
+                relinkedCount = 0,
+                movedToPublicCount = 0,
                 unmatchedCount = targets.size,
                 totalManagedTargets = targets.size,
                 reclaimedBytes = 0L,
@@ -1095,15 +1081,17 @@ internal object BookRepositoryImportAndStorage {
         val filesToDelete = mutableListOf<File>()
         var reclaimedBytes = 0L
         val updatedBooks = books.map { book ->
-            val match = matchedByBookId[book.id] ?: return@map book
-            val (uriStr, target) = match
+            val hit = matchedByBookId[book.id] ?: return@map book
+            val (extFile, target) = hit
             filesToDelete.add(target.localCopy)
             reclaimedBytes += target.sizeBytes
-            relinkBookToSafUri(book, uriStr, target.sizeBytes)
+            relinkBookToExternalFile(book, extFile, target.sizeBytes)
         }
-        return RelinkSafTreeResult(
+
+        return AutoReleaseManagedResult(
             updatedBooks = updatedBooks,
-            matchedCount = matchedByBookId.size,
+            relinkedCount = relinkedCount,
+            movedToPublicCount = movedToPublicCount,
             unmatchedCount = (targets.size - matchedByBookId.size).coerceAtLeast(0),
             totalManagedTargets = targets.size,
             reclaimedBytes = reclaimedBytes,

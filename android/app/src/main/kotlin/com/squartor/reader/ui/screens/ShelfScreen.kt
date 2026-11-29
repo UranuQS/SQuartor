@@ -276,7 +276,7 @@ fun ShelfScreen(
     val screenBackdrop = if (useRealtimeBackdrop) rawScreenBackdrop else null
 
     var selectedShelf by rememberSaveable { mutableStateOf(DEFAULT_SHELF_NAME) }
-    var selectedTab by rememberSaveable { mutableStateOf(DEFAULT_SHELF_NAME) }
+    var selectedTab by rememberSaveable { mutableStateOf("在读") }
     var viewModeName by rememberSaveable { mutableStateOf(readingStyle.shelfViewMode) }
     LaunchedEffect(readingStyle.shelfViewMode) {
         if (ShelfViewMode.entries.any { it.name == readingStyle.shelfViewMode } &&
@@ -677,14 +677,14 @@ fun ShelfScreen(
         if (selectedShelf == DEFAULT_SHELF_NAME) "默认书架" else selectedShelf
     }
 
-    // 底部筛选胶囊固定展示当前所在书架的三个状态属性：全部 / 在读 / 未读
+    // 底部筛选胶囊固定展示当前所在书架的三个状态属性：在读 / 未读 / 全部（默认在读）
     val tabs = remember {
-        listOf(DEFAULT_SHELF_NAME, "在读", "未读")
+        listOf("在读", "未读", DEFAULT_SHELF_NAME)
     }
 
     LaunchedEffect(tabs, selectedTab) {
         if (selectedTab !in tabs) {
-            selectedTab = DEFAULT_SHELF_NAME
+            selectedTab = "在读"
         }
     }
 
@@ -994,10 +994,10 @@ fun ShelfScreen(
     val cutoutTopInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
     val topInset = maxOf(statusTopInset, cutoutTopInset)
     val bottomInset = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-    val topEdgeClearance = topInset + 10.dp + 44.dp + 16.dp + 44.dp + 10.dp
-    val dockBottom = (bottomInset.value * 0.65f + 16f).coerceIn(24f, 32f).dp
+    val topEdgeClearance = topInset + 10.dp + 44.dp + 12.dp + 44.dp + 12.dp
+    val dockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(bottomInset)
     val dockPillTopFromBottom = dockBottom + 62.dp
-    val bottomClearanceDp = (bottomInset.value * 0.65f + 104f).coerceIn(108f, 132f).dp
+    val bottomClearanceDp = dockPillTopFromBottom + 12.dp
     val gridContentPadding = remember(topEdgeClearance, bottomClearanceDp) {
         object : PaddingValues {
             override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 20.dp
@@ -1498,7 +1498,8 @@ fun ShelfScreen(
                         EmptyShelfPlaceholder(
                             palette = palette,
                             backdrop = null,
-                            isAllShelf = renderTarget.selectedShelf == DEFAULT_SHELF_NAME && renderTarget.selectedTab == DEFAULT_SHELF_NAME,
+                            isAllShelf = renderTarget.selectedShelf == DEFAULT_SHELF_NAME &&
+                                (books.isEmpty() || renderTarget.selectedTab == DEFAULT_SHELF_NAME),
                             hasSearchQuery = searchQuery.isNotBlank(),
                             onClearSearch = { searchQuery = "" },
                             onImportFiles = onImportFilesClick,
@@ -1793,7 +1794,7 @@ fun ShelfScreen(
                                     suspendBlurState = shelfEffectiveSuspendBlurState,
                                 )
 
-                                Spacer(modifier = Modifier.height(16.dp))
+                                Spacer(modifier = Modifier.height(12.dp))
 
                                 ShelfFilterCapsuleTrack(
                                     tabs = tabs,

@@ -1202,11 +1202,11 @@ internal fun SubPageScaffold(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 20.dp,
-                    top = topInset + 64.dp,
+                    top = topInset + 66.dp,
                     end = 20.dp,
-                    bottom = bottomInset.coerceAtLeast(24.dp) + 44.dp,
+                    bottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(bottomInset) + 28.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item {
                     Text(

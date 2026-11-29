@@ -114,7 +114,7 @@ internal fun computeReadingNowFallbackRecentCoverBoundsDp(
     topInsetDp: Dp,
     bottomInsetDp: Dp,
 ): Pair<Dp, Dp> {
-    val dockBottom = (bottomInsetDp.value * 0.65f + 16f).coerceIn(24f, 32f).dp
+    val dockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(bottomInsetDp)
     val columnBottomPad = (dockBottom * 2 + 62.dp - 8.dp).coerceAtLeast(80.dp)
     val contentTopClearance = topInsetDp + 10.dp + 44.dp + 16.dp
     val availableBody = (containerHeightDp - contentTopClearance - columnBottomPad).coerceAtLeast(368.dp)

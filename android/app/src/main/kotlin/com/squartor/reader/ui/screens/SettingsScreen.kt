@@ -1039,7 +1039,7 @@ internal fun MainSettingsCatalog(
     val cutoutTopInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
     val topInset = maxOf(statusTopInset, cutoutTopInset)
     val bottomInset = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-    val dockBottom = (bottomInset.value * 0.65f + 16f).coerceIn(24f, 32f).dp
+    val dockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(bottomInset)
     val uniformGapDp = 12.dp
     // Pixel-exact alignment with MainSharedTopBar (topInset + 10dp + 44dp) and LiquidNavigationDock (dockBottom + 62dp)
     val topContentPad = topInset + 54.dp + uniformGapDp

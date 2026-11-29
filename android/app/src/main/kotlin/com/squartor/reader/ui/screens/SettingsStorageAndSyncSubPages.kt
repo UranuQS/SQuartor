@@ -268,7 +268,6 @@ internal fun StorageSubPage(
         else -> 0L
     }
     val showRelinkCard = managedCopyCount > 0 || storageStats.bookFilesBytes > 0L || relinkInProgress
-    var showRelinkOptions by remember { mutableStateOf(false) }
     val managedCopyEntries = remember(books, diskManagedStats) {
         books.mapNotNull { book ->
             val diskSize = if (book.bookDir.isNotBlank()) {
@@ -288,9 +287,6 @@ internal fun StorageSubPage(
                 null
             }
         }.sortedByDescending { it.second }
-    }
-    LaunchedEffect(showRelinkCard) {
-        if (!showRelinkCard) showRelinkOptions = false
     }
     val powerSave = LocalPowerSaveMode.current
     var selectedBucketIndex by remember { mutableStateOf<Int?>(null) }
@@ -448,21 +444,8 @@ internal fun StorageSubPage(
                 BookStorageMode.MANAGED_COPY to "托管副本",
             )
         }
-        val storageManagementFooter = buildString {
-            append(
-                if (style.defaultBookStorageMode == BookStorageMode.LINKED_URI) {
-                    "直接读取本地原文件，节省应用存储空间。"
-                } else {
-                    "导入时复制一份至应用目录，移动原文件仍可阅读。"
-                },
-            )
-            if (showRelinkCard && managedCopyCount > 0) {
-                append(" 当前应用内有 $managedCopyCount 本托管副本（${StorageStats.formatBytes(managedCopyBytes)}），关联本地书库可无损释放空间。")
-            }
-        }
         IosSettingsSection(
             header = "存储管理",
-            footer = storageManagementFooter,
             palette = palette,
         ) {
             SettingsPickerRow(
@@ -476,143 +459,81 @@ internal fun StorageSubPage(
             if (showRelinkCard) {
                 SettingsRowDivider(palette)
                 SettingsActionRow(
-                    title = "释放内部书籍副本",
-                    subtitle = if (relinkInProgress) {
-                        relinkProgressText ?: "正在处理内部书籍副本…"
-                    } else if (showRelinkOptions) {
-                        "点击收起下方关联与移出选项"
-                    } else {
-                        "查看副本明细，支持自动关联、选文件或移出转引用"
-                    },
+                    title = "释放应用内书籍",
+                    subtitle = if (relinkInProgress) relinkProgressText ?: "正在处理…" else null,
                     value = if (relinkInProgress) "处理中…" else "$managedCopyCount 本 · ${StorageStats.formatBytes(managedCopyBytes)}",
                     palette = palette,
                     accentTitle = !relinkInProgress,
                     enabled = !relinkInProgress,
-                    onClick = { showRelinkOptions = !showRelinkOptions },
+                    onClick = { AppViewModel.requestAutoReleaseManagedBooksGlobal() },
                 )
             }
             SettingsRowDivider(palette)
             SettingsActionRow(
-                title = "安全清理缓存",
+                title = "清理缓存",
                 value = StorageStats.formatBytes(storageStats.tempAndRenderCacheBytes),
                 palette = palette,
-                onClick = onClearCache,
-            )
-            SettingsRowDivider(palette)
-            SettingsActionRow(
-                title = "释放冗余副本",
-                palette = palette,
                 rowShape = bottomRowShape,
-                onClick = onReclaimRedundantCopies,
+                onClick = onClearCache,
             )
         }
 
-        AnimatedVisibility(
-            visible = showRelinkCard && showRelinkOptions,
-            enter = fadeIn(tween(200)) + expandVertically(),
-            exit = fadeOut(tween(150)) + shrinkVertically(),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                IosSettingsSection(
-                    header = "内部副本处理方式",
-                    footer = "通过 QQ / 微信“打开方式”导入的书籍无持久原文件权限，需由应用暂存副本。找不到原文件时，直接点「移出到手机目录并转为引用」即可将原书安全导出到自选目录并清空内部占用，阅读进度与批注完全保留。",
-                    palette = palette,
-                ) {
-                    SettingsActionRow(
-                        title = "自动匹配已授权目录",
-                        subtitle = "自动扫描之前授权过的所有文件夹与历史文件",
-                        palette = palette,
-                        rowShape = topRowShape,
-                        accentTitle = !relinkInProgress,
-                        enabled = !relinkInProgress,
-                        onClick = { AppViewModel.requestAutoRelinkGlobal() },
-                    )
-                    SettingsRowDivider(palette)
-                    SettingsActionRow(
-                        title = "选择原文件关联",
-                        subtitle = "跨任意目录直接点选单本或多本原书（不受目录限制）",
-                        palette = palette,
-                        enabled = !relinkInProgress,
-                        onClick = { AppViewModel.requestRelinkFilesPickerGlobal() },
-                    )
-                    SettingsRowDivider(palette)
-                    SettingsActionRow(
-                        title = "扫描其他文件夹",
-                        subtitle = "分批选择散落的原书文件夹进行匹配",
-                        palette = palette,
-                        enabled = !relinkInProgress,
-                        onClick = onRequestRelinkFolderPicker,
-                    )
-                    SettingsRowDivider(palette)
-                    SettingsActionRow(
-                        title = "移出到手机目录并转为引用",
-                        subtitle = "找不到原文件（如 QQ / 微信导入）时一键导出并释放空间",
-                        palette = palette,
-                        rowShape = bottomRowShape,
-                        accentTitle = !relinkInProgress,
-                        enabled = !relinkInProgress,
-                        onClick = { AppViewModel.requestExportManagedCopiesFolderGlobal() },
-                    )
-                }
-
-                if (managedCopyEntries.isNotEmpty()) {
-                    IosSettingsSection(
-                        header = "占用内部空间的书籍（${managedCopyEntries.size} 本）",
-                        palette = palette,
+        if (managedCopyEntries.isNotEmpty()) {
+            IosSettingsSection(
+                header = "应用内书籍（${managedCopyEntries.size} 本）",
+                palette = palette,
+            ) {
+                val visibleEntries = managedCopyEntries.take(8)
+                visibleEntries.forEachIndexed { index, (book, bytes) ->
+                    if (index > 0) SettingsRowDivider(palette)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val visibleEntries = managedCopyEntries.take(8)
-                        visibleEntries.forEachIndexed { index, (book, bytes) ->
-                            if (index > 0) SettingsRowDivider(palette)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 11.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = book.title.ifBlank { "未命名书籍" },
-                                        color = palette.text,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = book.format.name.uppercase(),
-                                        color = palette.muted,
-                                        fontSize = 11.5.sp,
-                                    )
-                                }
-                                Text(
-                                    text = StorageStats.formatBytes(bytes),
-                                    color = palette.muted,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = book.title.ifBlank { "未命名书籍" },
+                                color = palette.text,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = book.format.name.uppercase(),
+                                color = palette.muted,
+                                fontSize = 11.5.sp,
+                            )
                         }
-                        if (managedCopyEntries.size > visibleEntries.size) {
-                            SettingsRowDivider(palette)
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "以及其余 ${managedCopyEntries.size - visibleEntries.size} 本",
-                                    color = palette.muted,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
+                        Text(
+                            text = StorageStats.formatBytes(bytes),
+                            color = palette.muted,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                if (managedCopyEntries.size > visibleEntries.size) {
+                    SettingsRowDivider(palette)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "以及其余 ${managedCopyEntries.size - visibleEntries.size} 本",
+                            color = palette.muted,
+                            fontSize = 12.sp,
+                        )
                     }
                 }
             }

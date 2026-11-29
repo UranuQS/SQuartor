@@ -362,7 +362,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
 
     // 底部 Vitro 0.1.0 液态玻璃 Dock + 全页面统一的「添加书籍」悬浮弹出菜单
     val navBarBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-    val dockBottom = (navBarBottom.value * 0.65f + 16f).coerceIn(24f, 32f).dp
+    val dockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBarBottom)
     val isShelfBatchDockActive by remember {
         derivedStateOf {
             selectedTabState.intValue == 1 &&
@@ -1020,8 +1020,9 @@ private fun BoxScope.MainStatsMiniDockSlot(
     }
     if (!hasEverActivated) return
 
-    // Exact 12.dp vertical gap above Main Navigation Dock (62.dp height), minus 15.dp droplet/shadow overflow padding
-    val miniDockOuterBottomPad = (dockBottom + 62.dp + 12.dp - 15.dp).coerceAtLeast(0.dp)
+    // Exact 12.dp vertical gap above Main Navigation Dock (62.dp height), minus 18.dp droplet/shadow overflow padding
+    // matching StatsBottomPeriodCapsule.overflowPadDp = 18.dp 1:1!
+    val miniDockOuterBottomPad = (dockBottom + 62.dp + 12.dp - 18.dp).coerceAtLeast(0.dp)
     Box(
         modifier = Modifier
             .align(Alignment.BottomCenter)
