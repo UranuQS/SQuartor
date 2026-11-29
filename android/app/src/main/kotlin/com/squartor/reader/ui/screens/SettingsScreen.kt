@@ -119,6 +119,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
@@ -483,6 +484,30 @@ fun SettingsScreen(
         onSubPageActiveChanged(activeSubPage != null)
     }
 
+    // 离开设置页（切去其它 Tab 或进阅读器）时自动归位到设置主页并通知宿主同步状态，
+    // 防止宿主把 settingsSubPageOpenState 复位为 false 后，切回设置页时子页（如 WebDAV 同步）
+    // 叠在「• 设置 | vX.Y.Z」顶栏与底栏下方导致卡死错位。
+    LaunchedEffect(Unit) {
+        var wasVisible = resolvedIsVisibleState.value
+        snapshotFlow { resolvedIsVisibleState.value }
+            .collect { visibleNow ->
+                if (!visibleNow && (wasVisible || activeSubPage != null || retainedSubPage != null || showWebDavConfigSheet)) {
+                    pushPopJob?.cancel()
+                    isOpeningSubPagePreparing = false
+                    activeSubPage = null
+                    retainedSubPage = null
+                    subPageLayerState.recorded = false
+                    showWebDavConfigSheet = false
+                    pushPopAnim.snapTo(0f)
+                    onSubPageActiveChanged(false)
+                    onVisualStateChanged()
+                } else if (visibleNow) {
+                    onSubPageActiveChanged(activeSubPage != null)
+                }
+                wasVisible = visibleNow
+            }
+    }
+
     LaunchedEffect(syncFeedbackMessage) {
         if (!syncFeedbackMessage.isNullOrBlank()) {
             delay(4000L)
@@ -786,7 +811,7 @@ fun SettingsScreen(
                     isVisible = isVisible && (catalogVisibleNow || retainedSubPage != null),
                     isVisibleState = isVisibleState,
                     onOpenSubPage = { next ->
-                        if (activeSubPage == null) {
+                        if (activeSubPage == null && resolvedIsVisibleState.value) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             openSubPage(next)
                         }
