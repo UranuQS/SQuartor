@@ -1019,7 +1019,7 @@ internal fun ReaderTocFloatingPanel(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .padding(top = 60.dp, bottom = 16.dp, end = 3.dp),
+                    .padding(top = 66.dp, bottom = 24.dp),
             )
         } else {
             ReaderPanelFastScrollbar(
@@ -1381,7 +1381,7 @@ private fun ReaderPanelGridFastScrollbar(
     val activeFraction = if (isDragging) dragFraction else scrollProgress
     val isScrollingOrDragging = isDragging || gridState.isScrollInProgress
     val thumbWidthDp by animateDpAsState(
-        targetValue = if (isDragging) 7.dp else 4.dp,
+        targetValue = if (isDragging) 6.dp else 4.dp,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
         label = "mangaTocScrollbarWidth",
     )
@@ -1467,6 +1467,9 @@ private fun ReaderPanelGridFastScrollbar(
     ) {
         if (isDragging) {
             val badgeBg = if (glass.dark) Color(0xE61C1E22) else Color(0xEBFFFFFF)
+            val badgeHeightPx = with(density) { 26.dp.toPx() }
+            val badgeOffsetY = (thumbOffsetPx + ((thumbHeightPx - badgeHeightPx) * 0.5f).roundToInt())
+                .coerceIn(0, (trackHeightPx - badgeHeightPx).roundToInt().coerceAtLeast(0))
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -1474,10 +1477,10 @@ private fun ReaderPanelGridFastScrollbar(
                     .offset {
                         IntOffset(
                             x = -with(density) { 18.dp.roundToPx() },
-                            y = (thumbOffsetPx + (thumbHeightPx * 0.5f).roundToInt() - with(density) { 14.dp.roundToPx() })
-                                .coerceAtLeast(0),
+                            y = badgeOffsetY,
                         )
                     }
+                    .height(26.dp)
                     .clip(CircleShape)
                     .background(badgeBg)
                     .border(
@@ -1485,28 +1488,34 @@ private fun ReaderPanelGridFastScrollbar(
                         color = glass.text.copy(alpha = if (glass.dark) 0.16f else 0.10f),
                         shape = CircleShape,
                     )
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "$dragPageNumber / $totalCount",
                     color = glass.text,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(11.5.sp, FontWeight.SemiBold),
                     maxLines = 1,
                     softWrap = false,
                 )
             }
         }
+        // 在右侧 12dp 留白通道正中渲染滑块：静止 4dp（左右各 4dp），拖动 6dp（左右各 3dp），绝不贴边或撞卡片
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(end = 2.dp)
-                .offset { IntOffset(x = 0, y = thumbOffsetPx) }
-                .width(thumbWidthDp)
-                .height(with(density) { thumbHeightPx.toDp() })
-                .clip(CircleShape)
-                .background(thumbColor),
-        )
+                .width(12.dp)
+                .offset { IntOffset(x = 0, y = thumbOffsetPx) },
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(thumbWidthDp)
+                    .height(with(density) { thumbHeightPx.toDp() })
+                    .clip(CircleShape)
+                    .background(thumbColor),
+            )
+        }
     }
 }
 
