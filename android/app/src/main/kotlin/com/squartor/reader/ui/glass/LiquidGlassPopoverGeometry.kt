@@ -274,12 +274,12 @@ internal class VitroPopoverMorphSprings(
     }
 
     fun resolveMorphPanelAnchorContentAlpha(): Float = if (visibleState.value) {
-        val raw = (1f - (boundsT() / 0.24f)).coerceIn(0f, 1f)
+        val raw = (1f - (boundsT() / 0.36f)).coerceIn(0f, 1f)
         raw * raw * (3f - 2f * raw)
-    } else if (arrivedAtStart || collapseMetric() <= 0.018f) {
+    } else if (arrivedAtStart || collapseMetric() <= 0.028f) {
         0f
     } else {
-        val raw = (1f - ((boundsT() - 0.10f).coerceAtLeast(0f) / 0.26f)).coerceIn(0f, 1f)
+        val raw = (1f - ((boundsT() - 0.04f).coerceAtLeast(0f) / 0.28f)).coerceIn(0f, 1f)
         raw * raw * (3f - 2f * raw)
     }
 
@@ -301,17 +301,22 @@ internal fun rememberVitroPopoverMorphSprings(
     visible: Boolean,
     animateOnEnter: Boolean,
     labelPrefix: String,
+    criticallyDampedClose: Boolean = false,
 ): VitroPopoverMorphSprings {
     val visibleState = rememberUpdatedState(visible)
     val transitionState = remember { MutableTransitionState(initialState = !animateOnEnter && visible) }
     transitionState.targetState = visible
     val transition = rememberTransition(transitionState, label = "${labelPrefix}Transition")
+    val closeDamping = if (criticallyDampedClose) 0.98f else 0.84f
+    val closeWidthStiff = if (criticallyDampedClose) 560f else 450f
+    val closeHeightStiff = if (criticallyDampedClose) 560f else 420f
+    val closeCenterStiff = if (criticallyDampedClose) 560f else 480f
 
     val centerTState = transition.animateFloat(
         transitionSpec = {
             spring(
-                dampingRatio = if (targetState) 0.76f else 0.84f,
-                stiffness = if (targetState) 620f else 480f,
+                dampingRatio = if (targetState) 0.76f else closeDamping,
+                stiffness = if (targetState) 620f else closeCenterStiff,
                 visibilityThreshold = 0.001f,
             )
         },
@@ -321,8 +326,8 @@ internal fun rememberVitroPopoverMorphSprings(
     val rawWidthTState = transition.animateFloat(
         transitionSpec = {
             spring(
-                dampingRatio = if (targetState) 0.75f else 0.84f,
-                stiffness = if (targetState) 360f else 450f,
+                dampingRatio = if (targetState) 0.75f else closeDamping,
+                stiffness = if (targetState) 360f else closeWidthStiff,
                 visibilityThreshold = 0.001f,
             )
         },
@@ -332,8 +337,8 @@ internal fun rememberVitroPopoverMorphSprings(
     val rawHeightTState = transition.animateFloat(
         transitionSpec = {
             spring(
-                dampingRatio = if (targetState) 0.78f else 0.84f,
-                stiffness = if (targetState) 275f else 420f,
+                dampingRatio = if (targetState) 0.78f else closeDamping,
+                stiffness = if (targetState) 275f else closeHeightStiff,
                 visibilityThreshold = 0.001f,
             )
         },
@@ -800,10 +805,18 @@ internal fun computeMorphPanelFrameLayout(
         .coerceIn(16f, (overlayWf - 8f).coerceAtLeast(16f))
     val curH = lerpFloat(startH, endH, heightMorphT)
         .coerceIn(16f, (overlayHf - 8f).coerceAtLeast(16f))
-    val endCx = endLeft + endW * 0.5f
-    val endCy = endTop + endH * 0.5f
-    val rawCurCx = lerpFloat(startRect.center.x, endCx, centerT)
-    val rawCurCy = lerpFloat(startRect.center.y, endCy, centerT)
+    // Pin anchored edges directly (instead of decoupling centerT from heightMorphT) so a top-left
+    // dropdown expands strictly downward/rightward from its pill without dropping 40px on Frame 1.
+    val rawCurLeft = if (anchoredRight) {
+        lerpFloat(startRect.right, endLeft + endW, centerT) - curW
+    } else {
+        lerpFloat(startRect.left, endLeft, centerT)
+    }
+    val rawCurTop = if (anchoredBottom) {
+        lerpFloat(startRect.bottom, endTop + endH, centerT) - curH
+    } else {
+        lerpFloat(startRect.top, endTop, centerT)
+    }
 
     return MorphPanelFrameLayout(
         startRect = startRect,
@@ -814,8 +827,8 @@ internal fun computeMorphPanelFrameLayout(
         anchoredBottom = anchoredBottom,
         curW = curW,
         curH = curH,
-        curLeft = (rawCurCx - curW * 0.5f).coerceIn(4f, (overlayWf - curW - 4f).coerceAtLeast(4f)),
-        curTop = (rawCurCy - curH * 0.5f).coerceIn(4f, (overlayHf - curH - 4f).coerceAtLeast(4f)),
+        curLeft = rawCurLeft.coerceIn(4f, (overlayWf - curW - 4f).coerceAtLeast(4f)),
+        curTop = rawCurTop.coerceIn(4f, (overlayHf - curH - 4f).coerceAtLeast(4f)),
     )
 }
 
@@ -1030,31 +1043,39 @@ internal fun VitroGlassMorphingPanelCore(
         visible = visible,
         animateOnEnter = animateOnEnter,
         labelPrefix = "vitroMorphPanel",
+        criticallyDampedClose = true,
     )
     var closingSettledOut by remember { mutableStateOf(false) }
+    var closingHandoffLatched by remember { mutableStateOf(false) }
     if (visible) {
         closingSettledOut = false
+        closingHandoffLatched = false
     }
     val arrivedAtStart = springs.arrivedAtStart
     val isSettledClosed = springs.isSettledClosed
     val active = !closingSettledOut
+
+    // Latch handoff monotonically on close once collapseMetric <= 0.028f so any tiny spring
+    // oscillation can NEVER flip the resting top-left pill back to invisible after landing!
+    val latchedClosedNow by remember(springs, visible) {
+        derivedStateOf {
+            !visible && (springs.arrivedAtStart || springs.collapseMetric() <= 0.028f)
+        }
+    }
+    if (latchedClosedNow && !closingHandoffLatched) {
+        closingHandoffLatched = true
+    }
+    val effectiveClosed = closingHandoffLatched || arrivedAtStart
 
     if (active) {
         SideEffect {
             if (visible) {
                 currentOnPresentingChanged?.invoke(true)
                 currentOnOrbVisibilityChanged?.invoke(0f)
-            } else if (arrivedAtStart) {
+            } else if (effectiveClosed) {
                 currentOnOrbVisibilityChanged?.invoke(1f)
                 currentOnPresentingChanged?.invoke(false)
             }
-        }
-        LaunchedEffect(visible, arrivedAtStart) {
-            snapshotFlow { springs.resolveMorphPanelOrbVisibility() }
-                .distinctUntilChanged()
-                .collect { frac ->
-                    currentOnOrbVisibilityChanged?.invoke(frac)
-                }
         }
     }
 
@@ -1065,11 +1086,11 @@ internal fun VitroGlassMorphingPanelCore(
         }
     }
 
-    LaunchedEffect(visible, arrivedAtStart, isSettledClosed) {
+    LaunchedEffect(visible, effectiveClosed, isSettledClosed) {
         if (visible) {
             currentOnPresentingChanged?.invoke(true)
             currentOnOrbVisibilityChanged?.invoke(0f)
-        } else if (arrivedAtStart) {
+        } else if (effectiveClosed) {
             currentOnOrbVisibilityChanged?.invoke(1f)
             currentOnPresentingChanged?.invoke(false)
             closingSettledOut = true
@@ -1197,10 +1218,13 @@ internal fun VitroGlassMorphingPanelCore(
                 // [1] Live Vitro Liquid Glass morphing surface (base matches Chrome anchor pill identically;
                 // extra sheet/editor tint wash dissolves smoothly as boundsT -> 0 so landing has zero brightness pop)
                 val morphingBoundsState = remember { mutableStateOf(false) }
-                val paneHiddenState = remember(springs) { derivedStateOf { springs.resolveMorphPanelSurfaceAlpha() <= 0.004f } }
+                val paneHiddenState = remember(springs, effectiveClosed) {
+                    derivedStateOf { effectiveClosed || springs.resolveMorphPanelSurfaceAlpha() <= 0.004f }
+                }
                 VitroPopoverGlassPane(
                     modifier = Modifier.drawWithContent {
                         drawContent()
+                        if (effectiveClosed) return@drawWithContent
                         val washAlpha = extraTintWashColor.alpha * springs.resolveMorphPanelExtraTintAlpha()
                         if (washAlpha > 0.003f && size.width > 1f && size.height > 1f) {
                             val rPx = lerpFloat(anchorCornerDp.value, panelCornerDp.value, springs.boundsT())
@@ -1215,8 +1239,8 @@ internal fun VitroGlassMorphingPanelCore(
                         }
                     },
                     glassShape = dynamicGlassShape,
-                    surfaceAlphaProvider = { springs.resolveMorphPanelSurfaceAlpha() },
-                    elevationFactorProvider = { springs.resolveMorphPanelRimAlpha() },
+                    surfaceAlphaProvider = { if (effectiveClosed) 0f else springs.resolveMorphPanelSurfaceAlpha() },
+                    elevationFactorProvider = { if (effectiveClosed) 0f else springs.resolveMorphPanelRimAlpha() },
                     isMorphingBoundsState = morphingBoundsState,
                     isPaneHiddenState = paneHiddenState,
                     isDark = isDark,
@@ -1241,12 +1265,12 @@ internal fun VitroGlassMorphingPanelCore(
                     modifier = Modifier
                         .clip(dynamicGlassShape)
                         .graphicsLayer {
-                            val fade = springs.contentFade(openStart = 0.28f, closeStart = 0.34f)
+                            val fade = if (effectiveClosed) 0f else springs.contentFade(openStart = 0.12f, closeStart = 0.18f)
                             transformOrigin = TransformOrigin(
                                 pivotFractionX = 0f,
                                 pivotFractionY = if (panelGeometry.anchoredBottom) 1f else 0f,
                             )
-                            val scale = lerpFloat(0.88f, 1.0f, fade)
+                            val scale = lerpFloat(0.92f, 1.0f, fade)
                             scaleX = scale
                             scaleY = scale
                             alpha = fade
@@ -1311,7 +1335,7 @@ internal fun VitroGlassMorphingPanelCore(
                 // [3] Crisp optical glass rim border sized identically to the morphing glass pane
                 Box(
                     modifier = Modifier
-                        .graphicsLayer { alpha = springs.resolveMorphPanelRimAlpha() }
+                        .graphicsLayer { alpha = if (effectiveClosed) 0f else springs.resolveMorphPanelRimAlpha() }
                         .border(width = 0.85.dp, brush = opticalRimBrush, shape = dynamicGlassShape),
                 )
 
@@ -1319,7 +1343,7 @@ internal fun VitroGlassMorphingPanelCore(
                 Box(
                     modifier = Modifier
                         .graphicsLayer {
-                            alpha = if (anchorContent != null) springs.resolveMorphPanelAnchorContentAlpha() else 0f
+                            alpha = if (anchorContent != null && !effectiveClosed) springs.resolveMorphPanelAnchorContentAlpha() else 0f
                         },
                     contentAlignment = Alignment.CenterStart,
                 ) {

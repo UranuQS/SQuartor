@@ -2426,18 +2426,22 @@ internal fun ShelfHeaderMenus(
                 else -> 0 // List
             }
             val panelActive = showShelfMenu || showCreateShelfDialog || showRenameShelfDialog
-            // Freeze displayed mode while closing so Create/Rename never flips back to the shelf list
-            // or jumps width/tint on Frame 0 of dismiss!
+            // Freeze displayed mode & back-icon state while closing so Create/Rename never flips
+            // back to the shelf list, swaps `<` to `×`, or jumps width/tint on Frame 0 of dismiss!
             var retainedEditorMode by remember { mutableIntStateOf(0) }
+            var retainedHadMenuParent by remember { mutableStateOf(false) }
             if (panelActive) {
                 retainedEditorMode = liveEditorMode
+                retainedHadMenuParent = showShelfMenu
             }
             LaunchedEffect(panelActive, shelfPopoverPresenting) {
                 if (!panelActive && !shelfPopoverPresenting) {
                     retainedEditorMode = 0
+                    retainedHadMenuParent = false
                 }
             }
             val displayedEditorMode = if (panelActive) liveEditorMode else retainedEditorMode
+            val displayedHadMenuParent = if (panelActive) showShelfMenu else retainedHadMenuParent
             val inEditorMode = displayedEditorMode != 0
             val isRenameMode = displayedEditorMode == 2
             val morphedWidthDp by animateDpAsState(
@@ -2708,8 +2712,8 @@ internal fun ShelfHeaderMenus(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = if (showShelfMenu) Icons.Rounded.ChevronLeft else Icons.Rounded.Close,
-                                        contentDescription = if (showShelfMenu) "返回书架列表" else "取消",
+                                        imageVector = if (displayedHadMenuParent) Icons.Rounded.ChevronLeft else Icons.Rounded.Close,
+                                        contentDescription = if (displayedHadMenuParent) "返回书架列表" else "取消",
                                         tint = palette.text.copy(alpha = 0.78f),
                                         modifier = Modifier.size(18.dp),
                                     )
