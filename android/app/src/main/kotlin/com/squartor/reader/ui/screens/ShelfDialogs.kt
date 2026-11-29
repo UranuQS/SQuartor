@@ -268,8 +268,8 @@ internal fun ShelfFilterMorphPreview(
             val isSelected = tab == selectedTab
             val count = when (tab) {
                 DEFAULT_SHELF_NAME -> books.size
-                "在读" -> books.count { it.progress > 0.0 && it.progress < 0.999 }
-                "未读" -> books.count { it.progress <= 0.0 }
+                "在读" -> books.count { (it.progress > 0.0 || it.lastReadAtMillis != null) && it.progress < 0.999 }
+                "未读" -> books.count { it.progress <= 0.0 && it.lastReadAtMillis == null }
                 else -> books.count { it.shelfName == tab }
             }
             val label = if (tab == DEFAULT_SHELF_NAME) "$DEFAULT_SHELF_LABEL $count" else "$tab $count"
@@ -641,8 +641,8 @@ internal fun ShelfFilterCapsuleTrack(
                             )
                             val count = when (tab) {
                                 DEFAULT_SHELF_NAME -> books.size
-                                "在读" -> books.count { it.progress > 0.0 && it.progress < 0.999 }
-                                "未读" -> books.count { it.progress <= 0.0 }
+                                "在读" -> books.count { (it.progress > 0.0 || it.lastReadAtMillis != null) && it.progress < 0.999 }
+                                "未读" -> books.count { it.progress <= 0.0 && it.lastReadAtMillis == null }
                                 else -> books.count { it.shelfName == tab }
                             }
                             val label = if (tab == DEFAULT_SHELF_NAME) "$DEFAULT_SHELF_LABEL $count" else "$tab $count"
