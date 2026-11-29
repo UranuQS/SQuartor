@@ -390,19 +390,18 @@ internal fun HighlightStyleAndColorPanel(
                 Text(
                     text = "取消",
                     color = glass.muted,
-                    fontSize = 12.sp,
+                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(12.sp, FontWeight.Normal),
                     modifier = Modifier
                         .clickable { onCancelSemantic() }
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                 )
                 Text(
                     text = "保存",
                     color = selectedAccent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(12.sp, FontWeight.SemiBold),
                     modifier = Modifier
                         .clickable { onCommitSemantic() }
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                 )
             }
         }
@@ -586,6 +585,7 @@ internal fun NoteEditorPanel(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .height(30.dp)
                     .clip(CircleShape)
                     .background(selectedAccent.copy(alpha = if (glass.dark) 0.24f else 0.14f))
                     .glassPressable(
@@ -595,13 +595,13 @@ internal fun NoteEditorPanel(
                         haptic = HapticFeedbackType.TextHandleMove,
                         isDarkSurface = glass.dark,
                     )
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .padding(horizontal = 14.dp),
             ) {
                 Text(
                     text = "保存想法",
                     color = selectedAccent,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold),
+                    maxLines = 1,
                 )
             }
         }

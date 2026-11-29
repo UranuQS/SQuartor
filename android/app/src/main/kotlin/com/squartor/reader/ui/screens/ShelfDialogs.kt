@@ -852,8 +852,7 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
                 Text(
                     text = "重命名系列分组",
                     color = palette.text,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(17.sp, FontWeight.Bold),
                     maxLines = 1,
                     modifier = Modifier.align(Alignment.Center),
                 )
@@ -861,7 +860,7 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .defaultMinSize(minHeight = 34.dp)
+                        .height(34.dp)
                         .then(
                             if (canSave) {
                                 Modifier.glassPressable(
@@ -882,14 +881,14 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
                                 palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)
                             },
                         )
-                        .padding(horizontal = 15.dp, vertical = 7.dp),
+                        .padding(horizontal = 15.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "保存",
                         color = if (canSave) Color.White else palette.text.copy(alpha = 0.36f),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                        maxLines = 1,
                     )
                 }
             }
@@ -1138,8 +1137,7 @@ internal fun BookMetaEditBottomSheet(
                 Text(
                     text = "编辑书籍信息",
                     color = palette.text,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(17.sp, FontWeight.Bold),
                     maxLines = 1,
                     modifier = Modifier.align(Alignment.Center),
                 )
@@ -1147,7 +1145,7 @@ internal fun BookMetaEditBottomSheet(
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .defaultMinSize(minHeight = 34.dp)
+                        .height(34.dp)
                         .then(
                             if (canSave) {
                                 Modifier.glassPressable(
@@ -1168,14 +1166,14 @@ internal fun BookMetaEditBottomSheet(
                                 palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)
                             },
                         )
-                        .padding(horizontal = 15.dp, vertical = 7.dp),
+                        .padding(horizontal = 15.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "保存",
                         color = if (canSave) Color.White else palette.text.copy(alpha = 0.36f),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                        maxLines = 1,
                     )
                 }
             }
@@ -1767,8 +1765,7 @@ internal fun ShelfManagementDialogsAndSheets(
                 Text(
                     text = "合并为系列",
                     color = palette.text,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(17.sp, FontWeight.Bold),
                     maxLines = 1,
                     modifier = Modifier.align(Alignment.Center),
                 )
@@ -1776,7 +1773,7 @@ internal fun ShelfManagementDialogsAndSheets(
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .defaultMinSize(minHeight = 34.dp)
+                        .height(34.dp)
                         .then(
                             if (canGroup) {
                                 Modifier.glassPressable(
@@ -1797,14 +1794,14 @@ internal fun ShelfManagementDialogsAndSheets(
                                 palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)
                             },
                         )
-                        .padding(horizontal = 15.dp, vertical = 7.dp),
+                        .padding(horizontal = 15.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "合并",
                         color = if (canGroup) Color.White else palette.text.copy(alpha = 0.36f),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                        maxLines = 1,
                     )
                 }
             }
@@ -2217,7 +2214,7 @@ internal fun ShelfDialogPillButton(
     // Pure borderless Apple iOS 26 modal pill button (zero fallback hairline borders, atomic press scale).
     Box(
         modifier = modifier
-            .defaultMinSize(minHeight = 44.dp)
+            .height(44.dp)
             .glassPressable(
                 onClick = onClick,
                 shape = CircleShape,
@@ -2226,14 +2223,14 @@ internal fun ShelfDialogPillButton(
             )
             .clip(CircleShape)
             .background(pillBg, CircleShape)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             color = textColor,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+            maxLines = 1,
         )
     }
 }
@@ -2670,8 +2667,7 @@ internal fun ShelfHeaderMenus(
                                 Text(
                                     text = if (isRenameMode) "修改书架名" else "新建书架",
                                     color = palette.text,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(16.sp, FontWeight.Bold),
                                     maxLines = 1,
                                     modifier = Modifier.align(Alignment.Center),
                                 )
@@ -2679,7 +2675,7 @@ internal fun ShelfHeaderMenus(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.CenterEnd)
-                                        .defaultMinSize(minHeight = 32.dp)
+                                        .height(32.dp)
                                         .then(
                                             if (canSubmit) {
                                                 Modifier.glassPressable(
@@ -2700,14 +2696,14 @@ internal fun ShelfHeaderMenus(
                                                 palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)
                                             },
                                         )
-                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                        .padding(horizontal = 14.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         text = if (isRenameMode) "保存" else "创建",
                                         color = if (canSubmit) Color.White else palette.text.copy(alpha = 0.36f),
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                                        maxLines = 1,
                                     )
                                 }
                             }

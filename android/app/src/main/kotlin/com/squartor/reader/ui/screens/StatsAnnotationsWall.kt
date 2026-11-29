@@ -1977,6 +1977,7 @@ private fun StatsAnnotationsEmptyStateCard(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .height(30.dp)
                     .clip(CircleShape)
                     .background(palette.primary.copy(alpha = if (isDark) 0.24f else 0.12f))
                     .glassPressable(
@@ -1985,13 +1986,13 @@ private fun StatsAnnotationsEmptyStateCard(
                         tier = GlassPressTier.CapsuleItem,
                         isDarkSurface = isDark,
                     )
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                    .padding(horizontal = 14.dp),
             ) {
                 Text(
                     text = "重置筛选",
                     color = palette.accentText,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(12.sp, FontWeight.SemiBold),
+                    maxLines = 1,
                 )
             }
         }

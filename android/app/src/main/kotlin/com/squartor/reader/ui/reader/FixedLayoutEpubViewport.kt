@@ -3,12 +3,16 @@ package com.squartor.reader.ui.reader
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.Rect as AndroidRect
 import android.util.LruCache
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -51,6 +55,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -98,9 +103,11 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -112,16 +119,19 @@ import kotlin.coroutines.resume
 internal const val FIXED_LAYOUT_VIRTUAL_HOST = "squartor-fxl.local"
 
 /**
- * 进程级固定版式页位图 LRU 缓存（按字节上限 48MB，约可常驻 8~14 页高清整页画面），
- * 退出再重新进入书籍时当前页 0ms 命中，彻底避免二次打开白屏或闪烁。
+ * 进程级固定版式页位图 LRU 缓存（按设备堆上限动态分配 64MB~128MB，约可常驻 14~22 页高清整页画面），
+ * 同时缓存静态 CSS / 字体 / 复用的图片资源（40MB），翻页与二次打开极速命中。
  */
 internal object FixedLayoutPageBitmapCache {
-    private val maxKb = 48 * 1024
+    private val maxKb: Int = run {
+        val maxHeapKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt().coerceAtLeast(128 * 1024)
+        (maxHeapKb / 5).coerceIn(64 * 1024, 128 * 1024)
+    }
     private val cache = object : LruCache<String, ImageBitmap>(maxKb) {
         override fun sizeOf(key: String, value: ImageBitmap): Int =
             ((value.width.toLong() * value.height.toLong() * 4L) / 1024L).toInt().coerceAtLeast(1)
     }
-    private val sharedAssetCache = object : LruCache<String, ByteArray>(24 * 1024) {
+    private val sharedAssetCache = object : LruCache<String, ByteArray>(40 * 1024) {
         override fun sizeOf(key: String, value: ByteArray): Int = (value.size / 1024).coerceAtLeast(1)
     }
 
@@ -295,23 +305,26 @@ internal fun injectFixedLayoutFitMarkup(
     b.style.transform='scale('+s+')';
     b.style.webkitTransform='scale('+s+')';
   }
-  window.addEventListener('DOMContentLoaded',fit);
-  window.addEventListener('load',function(){
+  var done=false;
+  function mark(){
+    if(done)return;
+    done=true;
     fit();
-    var mark=function(){
-      fit();
-      requestAnimationFrame(function(){
-        requestAnimationFrame(function(){
-          window.__sqFxlPainted=true;
-        });
-      });
-    };
+    requestAnimationFrame(function(){
+      window.__sqFxlPainted=true;
+      try{if(window.__sqFxlBridge&&window.__sqFxlBridge.onPainted){window.__sqFxlBridge.onPainted(location.href||'');}}catch(e){}
+    });
+  }
+  function onLoad(){
+    fit();
     if(document.fonts&&document.fonts.ready){
       document.fonts.ready.then(mark,mark);
     }else{
       mark();
     }
-  });
+  }
+  window.addEventListener('DOMContentLoaded',fit);
+  if(document.readyState==='complete'){onLoad();}else{window.addEventListener('load',onLoad);}
   window.addEventListener('resize',fit);
   fit();
 })();
@@ -506,14 +519,130 @@ private class OffscreenRasterizerWebView(context: Context) : WebView(context) {
     override fun onTouchEvent(event: MotionEvent?): Boolean = false
 }
 
+private val fxlScriptOrStyleRegex =
+    Regex("""<(script|style)\b[^>]*>[\s\S]*?</\1>|<!--[\s\S]*?-->""", RegexOption.IGNORE_CASE)
+private val fxlBodyExtractRegex =
+    Regex("""<body\b[^>]*>([\s\S]*?)</body>""", RegexOption.IGNORE_CASE)
+private val fxlUnsupportedFastPathTagRegex =
+    Regex("""<(canvas|path|rect|circle|ellipse|polygon|polyline|line|text|foreignObject|video|iframe)\b|background-image\s*:|url\s*\(""", RegexOption.IGNORE_CASE)
+private val fxlImageSrcExtractRegex =
+    Regex("""<(?:img|image)\b[^>]*(?:\bsrc|\bxlink:href|\bhref)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+private val fxlHtmlTagStripRegex = Regex("""<[^>]+>""")
+private val fxlWhitespaceEntityRegex = Regex("""(?:&nbsp;|&#160;|&#xA0;|\s)+""", RegexOption.IGNORE_CASE)
+
 /**
- * 单例离屏 WebView 光栅化控制器：
- * - 整本书仅复用 1 个离屏软件图层 WebView，CSS 与内嵌字体只加载一次，翻页零新建/销毁开销；
+ * 纯单图固定版式页直通解码快速路径（如全幅插画页/封面页/章节扉页）：
+ * 仅在 `<body>` 确认零正文文字、零矢量图形/背景图、且仅含单张图片时生效，
+ * 在 IO 线程 ~12ms 直接解码生成居中整页位图，彻底绕开 WebView 排版队列；
+ * 任何含文字/复杂排版的页面均原样走双 WebView 并行光栅化池，零视觉风险。
+ */
+private suspend fun tryFastDecodePureImageSpinePage(
+    epubArchiveSource: String,
+    bookDir: String,
+    spineEntryHref: String,
+    targetWidthPx: Int,
+    targetHeightPx: Int,
+): ImageBitmap? = withContext(Dispatchers.IO) {
+    val cleanSpine = EpubMediaAndResourceReader.normalizeEpubHref(spineEntryHref.substringBefore('#'))
+    if (cleanSpine.isEmpty()) return@withContext null
+    val rawBytes = EpubStreamEngine.readEpubEntryBytes(epubArchiveSource, cleanSpine, bookDir)
+        ?: return@withContext null
+    if (rawBytes.size > 256 * 1024) return@withContext null
+    val html = rawBytes.toString(Charsets.UTF_8)
+    val bodyContent = fxlBodyExtractRegex.find(html)?.groupValues?.getOrNull(1) ?: return@withContext null
+    val cleanedBody = fxlScriptOrStyleRegex.replace(bodyContent, "")
+    if (fxlUnsupportedFastPathTagRegex.containsMatchIn(cleanedBody)) return@withContext null
+    val strippedText = fxlWhitespaceEntityRegex.replace(fxlHtmlTagStripRegex.replace(cleanedBody, ""), "")
+    if (strippedText.isNotEmpty()) return@withContext null
+    val imageMatches = fxlImageSrcExtractRegex.findAll(cleanedBody).toList()
+    if (imageMatches.size != 1) return@withContext null
+    val rawImgSrc = imageMatches[0].groupValues.getOrNull(1)?.trim().orEmpty()
+    if (rawImgSrc.isEmpty() || rawImgSrc.startsWith("data:", ignoreCase = true) ||
+        rawImgSrc.startsWith("http://", ignoreCase = true) || rawImgSrc.startsWith("https://", ignoreCase = true)
+    ) {
+        return@withContext null
+    }
+    val decodedImgSrc = EpubMediaAndResourceReader.decodeLooseUriComponent(rawImgSrc.substringBefore('#').substringBefore('?'))
+    val resolvedImgHref = if (decodedImgSrc.startsWith("/")) {
+        EpubMediaAndResourceReader.normalizeEpubHref(decodedImgSrc.trimStart('/'))
+    } else {
+        EpubMediaAndResourceReader.normalizeEpubHref(
+            EpubMediaAndResourceReader.posixJoin(EpubMediaAndResourceReader.posixDirname(cleanSpine), decodedImgSrc),
+        )
+    }
+    val imgMime = EpubStreamEngine.resolveEpubResourceMimeType(resolvedImgHref)
+    if (!imgMime.startsWith("image/") || imgMime == "image/svg+xml") return@withContext null
+    val imgBytes = FixedLayoutPageBitmapCache.getOrLoadSharedAsset(
+        epubArchiveSource = epubArchiveSource,
+        bookDir = bookDir,
+        entryPath = resolvedImgHref,
+        isCacheableStaticAsset = true,
+    ) ?: return@withContext null
+
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.size, bounds)
+    val srcW = bounds.outWidth
+    val srcH = bounds.outHeight
+    if (srcW <= 0 || srcH <= 0) return@withContext null
+
+    var sample = 1
+    while ((srcW / (sample * 2)) >= targetWidthPx && (srcH / (sample * 2)) >= targetHeightPx) {
+        sample *= 2
+    }
+    val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    val decoded = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.size, decodeOpts)
+        ?: return@withContext null
+    try {
+        val safeW = targetWidthPx.coerceIn(240, 1440)
+        val safeH = targetHeightPx.coerceIn(240, 2400)
+        val out = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+        out.eraseColor(AndroidColor.WHITE)
+        val scale = minOf(safeW.toFloat() / decoded.width.toFloat(), safeH.toFloat() / decoded.height.toFloat())
+        val drawW = (decoded.width * scale).roundToInt().coerceAtLeast(1)
+        val drawH = (decoded.height * scale).roundToInt().coerceAtLeast(1)
+        val left = (safeW - drawW) / 2
+        val top = (safeH - drawH) / 2
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(decoded, null, AndroidRect(left, top, left + drawW, top + drawH), paint)
+        out.prepareToDraw()
+        out.asImageBitmap()
+    } catch (_: Throwable) {
+        null
+    } finally {
+        decoded.recycle()
+    }
+}
+
+/**
+ * 离屏 WebView 光栅化工作节点（由 2 路并行池协同调度）：
+ * - 滑动/翻页期间不阻塞 `loadUrl`，让 Chromium 后台渲染进程全速解析排版与解图；
+ * - 通过 `@JavascriptInterface` 毫秒级回调就绪，消除 25ms JS 轮询与多余延时；
  * - 渲染完成后生成高清 `ImageBitmap` 写入 LRU 缓存，前台 `HorizontalPager` / `LazyColumn` 全程纯 144Hz GPU 贴图。
  */
 private class FixedLayoutOffscreenRasterizer {
     var webView: WebView? = null
+    @Volatile
+    var targetUrl: String? = null
+    @Volatile
     var pendingFinished: CompletableDeferred<Unit>? = null
+    @Volatile
+    var pendingPainted: CompletableDeferred<Unit>? = null
+
+    inner class SqFxlPaintBridge {
+        @JavascriptInterface
+        fun onPainted(url: String?) {
+            val expected = targetUrl
+            if (expected == null || url.isNullOrEmpty() || url.substringBefore('#') == expected.substringBefore('#')) {
+                pendingPainted?.complete(Unit)
+            }
+        }
+    }
+
+    val jsBridge = SqFxlPaintBridge()
 
     suspend fun renderPageToBitmap(
         url: String,
@@ -524,9 +653,11 @@ private class FixedLayoutOffscreenRasterizer {
         val wv = webView ?: return null
         val safeW = targetWidthPx.coerceIn(240, 1440)
         val safeH = targetHeightPx.coerceIn(240, 2400)
-        awaitIdleBeforeDraw?.invoke()
-        val done = CompletableDeferred<Unit>()
-        pendingFinished = done
+        val doneFinished = CompletableDeferred<Unit>()
+        val donePainted = CompletableDeferred<Unit>()
+        targetUrl = url
+        pendingFinished = doneFinished
+        pendingPainted = donePainted
         withContext(Dispatchers.Main) {
             if (wv.width != safeW || wv.height != safeH) {
                 wv.measure(
@@ -535,24 +666,13 @@ private class FixedLayoutOffscreenRasterizer {
                 )
                 wv.layout(0, 0, safeW, safeH)
             }
+            wv.stopLoading()
             wv.loadUrl(url)
         }
-        withTimeoutOrNull(2500L) { done.await() }
-        // 等待内嵌 @font-face 字体、背景图与 2 帧排版绘制完成（最多 600ms，缓存页通常 25ms 内即就绪）
-        var waitedMs = 0
-        while (waitedMs < 600) {
-            val painted = withContext(Dispatchers.Main) {
-                suspendCancellableCoroutine<Boolean> { cont ->
-                    wv.evaluateJavascript("window.__sqFxlPainted ? '1' : '0'") { raw ->
-                        if (cont.isActive) cont.resume(raw?.contains("1") == true)
-                    }
-                }
-            }
-            if (painted) break
-            delay(25L)
-            waitedMs += 25
-        }
-        withTimeoutOrNull(180L) {
+        // 不因用户滚动而阻塞 Chromium 后台加载解析；页面一就绪立刻通知
+        withTimeoutOrNull(2200L) { doneFinished.await() }
+        withTimeoutOrNull(380L) { donePainted.await() }
+        withTimeoutOrNull(120L) {
             withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine<Unit> { cont ->
                     wv.postVisualStateCallback(
@@ -566,8 +686,7 @@ private class FixedLayoutOffscreenRasterizer {
                 }
             }
         }
-        delay(16L)
-        // 在后台线程分配并清白位图，避免 5MB+ 内存分配占用主线程帧预算
+        // 在后台线程分配并清白位图，避免内存分配占用主线程帧预算
         val bmp = withContext(Dispatchers.Default) {
             runCatching {
                 Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888).apply {
@@ -575,7 +694,7 @@ private class FixedLayoutOffscreenRasterizer {
                 }
             }.getOrNull()
         } ?: return null
-        // 严格等待翻页/滚动动画静止后再在主线程执行 wv.draw，确保 144Hz 翻页零掉帧
+        // 仅对离屏预热页在滚动期短暂让路，屏内可见页就绪即立刻提交画面
         awaitIdleBeforeDraw?.invoke()
         val drawn = withContext(Dispatchers.Main) {
             runCatching {
@@ -681,8 +800,22 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
     }
 
     var bitmapTick by remember(book.id) { mutableIntStateOf(0) }
-    val rasterizer = remember(book.id, fxlState.epubArchiveSource) { FixedLayoutOffscreenRasterizer() }
-    var rasterizerAttached by remember(book.id) { mutableStateOf(false) }
+    val workerCount = 2
+    val rasterizers = remember(book.id, fxlState.epubArchiveSource) {
+        List(workerCount) { FixedLayoutOffscreenRasterizer() }
+    }
+    val workerAttached = remember(book.id) { mutableStateListOf(false, false) }
+    val inFlightPages = remember(book.id) { mutableSetOf<Int>() }
+    val workerSignals = remember(book.id) { List(workerCount) { Channel<Unit>(Channel.CONFLATED) } }
+    val notifyAllWorkers = remember(book.id) {
+        {
+            for (ch in workerSignals) {
+                ch.trySend(Unit)
+            }
+        }
+    }
+    val scrollDirRef = remember(book.id) { intArrayOf(1) }
+    val lastCenterRef = remember(book.id) { intArrayOf(fxlState.currentSpineIndex) }
 
     // 封面第 0 页或已命中缓存的页面在 Frame 0 立刻宣告就绪；
     // 未缓存的内页冷打开时，保持 Hero 封面平稳居中展示，等真实页图画好并提交一帧后再宣告就绪，
@@ -715,79 +848,138 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
         }
     }
     val shouldMountRasterizer = !isClosing && (immersiveReady || heroFlightSettled)
-
-    // 顺序光栅化队列：当前页最高优先，翻页静止后再后台预渲染前后多页（+1/-1/+2/+3/+4/-2），
-    // 翻页动画期间绝不抢占主线程绘制，144Hz 丝滑翻页 + 预热页 0ms 瞬出！
-    LaunchedEffect(
-        book.id,
-        rasterizerAttached,
-        renderWidthPx,
-        renderHeightPx,
-        style.readingFlow.isPaged,
-        isClosing,
-    ) {
-        if (!rasterizerAttached || isClosing) return@LaunchedEffect
-        val isUserScrolling: () -> Boolean = {
-            if (style.readingFlow.isPaged) {
-                fxlState.pagerState.isScrollInProgress
-            } else {
-                fxlState.scrollListState.isScrollInProgress
-            }
+    // 第二个 WebView 在首个挂载完成 1 帧后再挂载，避免双实例在同一帧同时初始化
+    var shouldMountSecondWorker by remember(book.id) { mutableStateOf(false) }
+    LaunchedEffect(shouldMountRasterizer, workerAttached[0]) {
+        if (shouldMountRasterizer && workerAttached[0] && !shouldMountSecondWorker) {
+            withFrameNanos { }
+            shouldMountSecondWorker = true
         }
-        suspend fun awaitScrollIdle(extraSettleMs: Long) {
-            while (true) {
-                ensureActive()
+    }
+
+    // 监听当前页变化与阅读方向，实时唤醒 2 路光栅化工作协程
+    LaunchedEffect(book.id, fxlState.currentSpineIndex, workerAttached[0], workerAttached[1]) {
+        val cur = fxlState.currentSpineIndex
+        val prev = lastCenterRef[0]
+        if (cur != prev) {
+            scrollDirRef[0] = if (cur > prev) 1 else -1
+            lastCenterRef[0] = cur
+        }
+        notifyAllWorkers()
+    }
+
+    // 双 WebView 并行动态优先级调度队列：
+    // - 屏内可见页（当前页 + 滚动模式下一页）最高优并行渲染，滚动期间照常后台解码加载、就绪立显；
+    // - 按阅读方向提前预热多达 8 页（+1..+8 / -1..-3），快速连续翻页零白屏等待；
+    // - 正常滑过相邻页时不取消即将画完的页面（避免重复丢弃成果），仅在跨页远跳（>6 页）时立刻抢占新视口。
+    for (workerIdx in 0 until workerCount) {
+        LaunchedEffect(
+            book.id,
+            workerIdx,
+            workerAttached[workerIdx],
+            renderWidthPx,
+            renderHeightPx,
+            style.readingFlow.isPaged,
+            isClosing,
+        ) {
+            if (!workerAttached[workerIdx] || isClosing) return@LaunchedEffect
+            val rasterizer = rasterizers[workerIdx]
+            val isPaged = style.readingFlow.isPaged
+            val isUserScrolling: () -> Boolean = {
+                if (isPaged) {
+                    fxlState.pagerState.isScrollInProgress
+                } else {
+                    fxlState.scrollListState.isScrollInProgress
+                }
+            }
+            suspend fun awaitScrollIdleZeroSettle() {
                 if (isUserScrolling()) {
                     snapshotFlow { !isUserScrolling() }.first { it }
                 }
-                if (extraSettleMs > 0L) {
-                    delay(extraSettleMs)
-                    if (isUserScrolling()) continue
+            }
+            fun pickNextPage(): Pair<Int, Boolean>? {
+                val center = fxlState.currentSpineIndex
+                val forward = scrollDirRef[0] >= 0
+                val offsets = when {
+                    forward && isPaged -> intArrayOf(0, 1, -1, 2, 3, 4, 5, 6, 7, 8, -2, -3)
+                    forward && !isPaged -> intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, -1, -2, -3)
+                    !forward && isPaged -> intArrayOf(0, -1, 1, -2, -3, -4, -5, -6, 2, 3)
+                    else -> intArrayOf(0, 1, -1, -2, -3, -4, -5, -6, 2, 3)
                 }
-                break
-            }
-        }
-        snapshotFlow { fxlState.currentSpineIndex }.distinctUntilChanged().collectLatest { center ->
-            val offsets = if (style.readingFlow.isPaged) {
-                listOf(0, 1, -1, 2, 3, 4, -2)
-            } else {
-                listOf(0, 1, 2, -1, 3, 4, -2)
-            }
-            for (offset in offsets) {
-                ensureActive()
-                val idx = center + offset
-                if (idx !in 0 until fxlState.totalPages) continue
-                if (FixedLayoutPageBitmapCache.getPage(book.id, renderWidthPx, idx) != null) {
-                    if (!reportedReady && idx == fxlState.currentSpineIndex) {
-                        withFrameNanos { }
-                        reportedReady = true
-                        latestOnFirstContentReady()
+                for (offset in offsets) {
+                    val idx = center + offset
+                    if (idx !in 0 until fxlState.totalPages) continue
+                    if (idx in inFlightPages) continue
+                    if (FixedLayoutPageBitmapCache.getPage(book.id, renderWidthPx, idx) != null) {
+                        if (!reportedReady && idx == fxlState.currentSpineIndex) {
+                            reportedReady = true
+                            latestOnFirstContentReady()
+                        }
+                        continue
                     }
+                    val visibleNow = offset == 0 || (!isPaged && (offset == 1 || offset == -1))
+                    return idx to visibleNow
+                }
+                return null
+            }
+
+            while (true) {
+                ensureActive()
+                val next = pickNextPage()
+                if (next == null) {
+                    workerSignals[workerIdx].receive()
                     continue
                 }
-                val isVisiblePriority = offset == 0 || (!style.readingFlow.isPaged && offset == 1)
-                val settleMs = if (isVisiblePriority) 0L else 140L
-                val entryHref = fxlState.meta.spineEntryHrefs.getOrNull(idx) ?: continue
-                val clean = EpubMediaAndResourceReader.normalizeEpubHref(entryHref.substringBefore('#'))
-                val url = "https://$FIXED_LAYOUT_VIRTUAL_HOST/$clean"
-                val rendered = rasterizer.renderPageToBitmap(
-                    url = url,
-                    targetWidthPx = renderWidthPx,
-                    targetHeightPx = renderHeightPx,
-                    awaitIdleBeforeDraw = { awaitScrollIdle(settleMs) },
-                )
-                if (rendered != null) {
-                    FixedLayoutPageBitmapCache.putPage(book.id, renderWidthPx, idx, rendered)
-                    if (idx == 0) {
-                        ReaderImageCache.putBitmap(fxlHeroSrcId, rendered)
+                val (idx, isVisibleNow) = next
+                inFlightPages.add(idx)
+                try {
+                    val entryHref = fxlState.meta.spineEntryHrefs.getOrNull(idx) ?: continue
+                    val clean = EpubMediaAndResourceReader.normalizeEpubHref(entryHref.substringBefore('#'))
+                    val url = "https://$FIXED_LAYOUT_VIRTUAL_HOST/$clean"
+                    var rendered: ImageBitmap? = null
+                    coroutineScope {
+                        var farJumpWatcher: Job? = null
+                        val renderJob = launch {
+                            rendered = tryFastDecodePureImageSpinePage(
+                                epubArchiveSource = fxlState.epubArchiveSource,
+                                bookDir = fxlState.bookDir,
+                                spineEntryHref = entryHref,
+                                targetWidthPx = renderWidthPx,
+                                targetHeightPx = renderHeightPx,
+                            ) ?: rasterizer.renderPageToBitmap(
+                                url = url,
+                                targetWidthPx = renderWidthPx,
+                                targetHeightPx = renderHeightPx,
+                                awaitIdleBeforeDraw = if (isVisibleNow) null else {
+                                    { awaitScrollIdleZeroSettle() }
+                                },
+                            )
+                        }
+                        farJumpWatcher = launch {
+                            snapshotFlow { fxlState.currentSpineIndex }.first { cur ->
+                                abs(cur - idx) > 6
+                            }
+                            renderJob.cancel()
+                        }
+                        renderJob.join()
+                        farJumpWatcher.cancel()
                     }
-                    bitmapTick++
-                    if (!reportedReady && idx == fxlState.currentSpineIndex) {
-                        // 等 Compose 把刚画好的位图提交到画面后再启动 Hero 淡出交接，零白框闪烁
-                        withFrameNanos { }
-                        reportedReady = true
-                        latestOnFirstContentReady()
+                    val finalBmp = rendered
+                    if (finalBmp != null) {
+                        FixedLayoutPageBitmapCache.putPage(book.id, renderWidthPx, idx, finalBmp)
+                        if (idx == 0) {
+                            ReaderImageCache.putBitmap(fxlHeroSrcId, finalBmp)
+                        }
+                        bitmapTick++
+                        if (!reportedReady && idx == fxlState.currentSpineIndex) {
+                            withFrameNanos { }
+                            reportedReady = true
+                            latestOnFirstContentReady()
+                        }
                     }
+                } finally {
+                    inFlightPages.remove(idx)
+                    notifyAllWorkers()
                 }
             }
         }
@@ -887,108 +1079,122 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
     }
 
     Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
-        // 唯一离屏软件图层光栅化 WebView：位于不透明阅读背景正后方、保持在屏内坐标 (0,0) 与 alpha=1f，
-        // 让 Chromium 保持全速排版与字体加载（绝不被后台节流），同时用户完全不可见，也不进入前台 144Hz 翻页与 Hero 冻结层！
+        // 双路离屏软件图层光栅化 WebView 池：位于不透明阅读背景正后方、保持在屏内坐标 (0,0) 与 alpha=1f，
+        // 让 Chromium 保持全速并发排版与解图（绝不被后台节流），同时用户完全不可见，也不进入前台 144Hz 翻页层！
         if (shouldMountRasterizer) {
             val renderWDp = with(LocalDensity.current) { renderWidthPx.toDp() }
             val renderHDp = with(LocalDensity.current) { renderHeightPx.toDp() }
-            AndroidView(
-                factory = { ctx ->
-                    OffscreenRasterizerWebView(ctx).apply {
-                        setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                        setBackgroundColor(AndroidColor.WHITE)
-                        isVerticalScrollBarEnabled = false
-                        isHorizontalScrollBarEnabled = false
-                        overScrollMode = View.OVER_SCROLL_NEVER
-                        isClickable = false
-                        isFocusable = false
-                        isFocusableInTouchMode = false
-                        settings.apply {
-                            javaScriptEnabled = true
-                            domStorageEnabled = false
-                            allowFileAccess = false
-                            allowContentAccess = false
-                            builtInZoomControls = false
-                            displayZoomControls = false
-                            useWideViewPort = true
-                            loadWithOverviewMode = false
-                            textZoom = 100
-                            cacheMode = WebSettings.LOAD_DEFAULT
-                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            blockNetworkLoads = false
-                        }
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
-
-                            override fun shouldInterceptRequest(
-                                view: WebView?,
-                                request: WebResourceRequest?,
-                            ): WebResourceResponse? {
-                                val uri = request?.url ?: return emptyForbiddenResponse()
-                                if (!FIXED_LAYOUT_VIRTUAL_HOST.equals(uri.host, ignoreCase = true)) {
-                                    return emptyForbiddenResponse()
-                                }
-                                val rawPath = uri.path?.trimStart('/').orEmpty()
-                                if (rawPath.isEmpty()) return emptyNotFoundResponse()
-                                val mime = EpubStreamEngine.resolveEpubResourceMimeType(rawPath)
-                                val isHtmlDoc = mime == "application/xhtml+xml" || mime == "text/html"
-                                val isSharedStaticAsset = mime == "text/css" || mime.startsWith("font/")
-                                val bytes = FixedLayoutPageBitmapCache.getOrLoadSharedAsset(
-                                    epubArchiveSource = fxlState.epubArchiveSource,
-                                    bookDir = fxlState.bookDir,
-                                    entryPath = rawPath,
-                                    isCacheableStaticAsset = isSharedStaticAsset,
-                                ) ?: return emptyNotFoundResponse()
-                                val finalBytes = if (isHtmlDoc) {
-                                    val rawText = bytes.toString(Charsets.UTF_8)
-                                    val vp = EpubStreamEngine.parseFixedLayoutViewport(rawText)
-                                    val pw = vp?.first ?: pageW
-                                    val ph = vp?.second ?: pageH
-                                    injectFixedLayoutFitMarkup(
-                                        rawHtml = rawText,
-                                        pageWidth = pw,
-                                        pageHeight = ph,
-                                        isXhtml = mime == "application/xhtml+xml",
-                                    ).toByteArray(Charsets.UTF_8)
-                                } else {
-                                    bytes
-                                }
-                                val headers = mapOf(
-                                    "Access-Control-Allow-Origin" to "*",
-                                    "Cache-Control" to if (isSharedStaticAsset) "public, max-age=86400" else "no-store",
-                                )
-                                return WebResourceResponse(
-                                    mime,
-                                    if (isHtmlDoc || mime == "text/css" || mime == "image/svg+xml") "UTF-8" else null,
-                                    200,
-                                    "OK",
-                                    headers,
-                                    ByteArrayInputStream(finalBytes),
-                                )
+            for (workerIdx in 0 until workerCount) {
+                if (workerIdx == 1 && !shouldMountSecondWorker) continue
+                val worker = rasterizers[workerIdx]
+                AndroidView(
+                    factory = { ctx ->
+                        OffscreenRasterizerWebView(ctx).apply {
+                            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                            setBackgroundColor(AndroidColor.WHITE)
+                            isVerticalScrollBarEnabled = false
+                            isHorizontalScrollBarEnabled = false
+                            overScrollMode = View.OVER_SCROLL_NEVER
+                            isClickable = false
+                            isFocusable = false
+                            isFocusableInTouchMode = false
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = false
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                builtInZoomControls = false
+                                displayZoomControls = false
+                                useWideViewPort = true
+                                loadWithOverviewMode = false
+                                textZoom = 100
+                                cacheMode = WebSettings.LOAD_DEFAULT
+                                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                blockNetworkLoads = false
                             }
+                            addJavascriptInterface(worker.jsBridge, "__sqFxlBridge")
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
 
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                rasterizer.pendingFinished?.complete(Unit)
+                                override fun shouldInterceptRequest(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): WebResourceResponse? {
+                                    val uri = request?.url ?: return emptyForbiddenResponse()
+                                    if (!FIXED_LAYOUT_VIRTUAL_HOST.equals(uri.host, ignoreCase = true)) {
+                                        return emptyForbiddenResponse()
+                                    }
+                                    val rawPath = uri.path?.trimStart('/').orEmpty()
+                                    if (rawPath.isEmpty()) return emptyNotFoundResponse()
+                                    val mime = EpubStreamEngine.resolveEpubResourceMimeType(rawPath)
+                                    val isHtmlDoc = mime == "application/xhtml+xml" || mime == "text/html"
+                                    val isSharedStaticAsset = mime == "text/css" ||
+                                        mime.startsWith("font/") ||
+                                        mime.startsWith("image/") ||
+                                        mime.startsWith("application/font") ||
+                                        mime == "application/vnd.ms-opentype"
+                                    val bytes = FixedLayoutPageBitmapCache.getOrLoadSharedAsset(
+                                        epubArchiveSource = fxlState.epubArchiveSource,
+                                        bookDir = fxlState.bookDir,
+                                        entryPath = rawPath,
+                                        isCacheableStaticAsset = isSharedStaticAsset,
+                                    ) ?: return emptyNotFoundResponse()
+                                    val finalBytes = if (isHtmlDoc) {
+                                        val rawText = bytes.toString(Charsets.UTF_8)
+                                        val vp = EpubStreamEngine.parseFixedLayoutViewport(rawText)
+                                        val pw = vp?.first ?: pageW
+                                        val ph = vp?.second ?: pageH
+                                        injectFixedLayoutFitMarkup(
+                                            rawHtml = rawText,
+                                            pageWidth = pw,
+                                            pageHeight = ph,
+                                            isXhtml = mime == "application/xhtml+xml",
+                                        ).toByteArray(Charsets.UTF_8)
+                                    } else {
+                                        bytes
+                                    }
+                                    val headers = mapOf(
+                                        "Access-Control-Allow-Origin" to "*",
+                                        "Cache-Control" to if (isSharedStaticAsset) "public, max-age=86400" else "no-store",
+                                    )
+                                    return WebResourceResponse(
+                                        mime,
+                                        if (isHtmlDoc || mime == "text/css" || mime == "image/svg+xml") "UTF-8" else null,
+                                        200,
+                                        "OK",
+                                        headers,
+                                        ByteArrayInputStream(finalBytes),
+                                    )
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    val expected = worker.targetUrl
+                                    if (expected == null || url.isNullOrEmpty() || url.substringBefore('#') == expected.substringBefore('#')) {
+                                        worker.pendingFinished?.complete(Unit)
+                                    }
+                                }
                             }
+                            worker.webView = this
+                            workerAttached[workerIdx] = true
                         }
-                        rasterizer.webView = this
-                        rasterizerAttached = true
-                    }
-                },
-                onRelease = { wv ->
-                    rasterizerAttached = false
-                    if (rasterizer.webView === wv) {
-                        rasterizer.webView = null
-                    }
-                    rasterizer.pendingFinished?.complete(Unit)
-                    wv.stopLoading()
-                    wv.webViewClient = WebViewClient()
-                    wv.loadUrl("about:blank")
-                    wv.destroy()
-                },
-                modifier = Modifier.size(width = renderWDp, height = renderHDp),
-            )
+                    },
+                    onRelease = { wv ->
+                        workerAttached[workerIdx] = false
+                        if (worker.webView === wv) {
+                            worker.webView = null
+                        }
+                        worker.pendingFinished?.complete(Unit)
+                        worker.pendingPainted?.complete(Unit)
+                        wv.stopLoading()
+                        runCatching { wv.removeJavascriptInterface("__sqFxlBridge") }
+                        wv.webViewClient = WebViewClient()
+                        wv.loadUrl("about:blank")
+                        wv.destroy()
+                    },
+                    modifier = Modifier.size(width = renderWDp, height = renderHDp),
+                )
+            }
         }
 
         // 不透明前景阅读舞台（完全遮盖后方光栅化 WebView，144Hz 纯 GPU 渲染！）

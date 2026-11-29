@@ -1457,29 +1457,30 @@ internal fun WebDavConfigBottomSheet(
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
+                    .height(34.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onDismiss)
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "取消",
                     color = palette.muted,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(15.5.sp, FontWeight.Medium),
+                    maxLines = 1,
                 )
             }
             Text(
                 text = "配置 WebDAV",
                 color = palette.text,
-                fontSize = 16.5.sp,
-                fontWeight = FontWeight.Bold,
+                style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(16.5.sp, FontWeight.Bold),
                 maxLines = 1,
                 modifier = Modifier.align(Alignment.Center),
             )
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
+                    .height(34.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(enabled = canSave) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1494,14 +1495,14 @@ internal fun WebDavConfigBottomSheet(
                             ),
                         )
                     }
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "保存",
                     color = if (canSave) accentPalette.accentText else palette.muted.copy(alpha = 0.42f),
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(15.5.sp, FontWeight.SemiBold),
+                    maxLines = 1,
                 )
             }
         }

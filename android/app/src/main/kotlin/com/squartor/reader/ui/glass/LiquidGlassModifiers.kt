@@ -1460,3 +1460,23 @@ fun Modifier.glassPressable(
             }
         }
 }
+
+/**
+ * Optically centered single-line text style for compact pill/capsule buttons & sheet header titles
+ * (e.g. 保存 / 创建 / 合并 / 取消).
+ * Overrides Material 3's inherited `bodyLarge` `lineHeight = 24.sp` + `Proportional` alignment +
+ * Android CJK `includeFontPadding = true`, which otherwise shifts CJK glyphs visibly off vertical center.
+ */
+fun opticalCenteredButtonTextStyle(
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    fontWeight: androidx.compose.ui.text.font.FontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+): androidx.compose.ui.text.TextStyle = androidx.compose.ui.text.TextStyle(
+    fontSize = fontSize,
+    lineHeight = fontSize,
+    fontWeight = fontWeight,
+    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+        alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+        trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+    ),
+)

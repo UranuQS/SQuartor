@@ -899,7 +899,7 @@ internal fun CreateShelfQuickDialog(
                 val cancelBg = if (palette.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.11f)
                 Box(
                     modifier = Modifier
-                        .defaultMinSize(minHeight = 44.dp)
+                        .height(44.dp)
                         .glassPressable(
                             onClick = onDismiss,
                             shape = CircleShape,
@@ -908,14 +908,14 @@ internal fun CreateShelfQuickDialog(
                         )
                         .clip(CircleShape)
                         .background(cancelBg, CircleShape)
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .padding(horizontal = 20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "取消",
                         color = palette.text.copy(alpha = 0.82f),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                        maxLines = 1,
                     )
                 }
 
@@ -928,7 +928,7 @@ internal fun CreateShelfQuickDialog(
                 }
                 Box(
                     modifier = Modifier
-                        .defaultMinSize(minHeight = 44.dp)
+                        .height(44.dp)
                         .glassPressable(
                             onClick = { onConfirm(trimmed) },
                             shape = CircleShape,
@@ -938,14 +938,14 @@ internal fun CreateShelfQuickDialog(
                         )
                         .clip(CircleShape)
                         .background(okBg, CircleShape)
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .padding(horizontal = 20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "创建",
                         color = Color.White.copy(alpha = if (okEnabled) 1f else 0.62f),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                        maxLines = 1,
                     )
                 }
             }

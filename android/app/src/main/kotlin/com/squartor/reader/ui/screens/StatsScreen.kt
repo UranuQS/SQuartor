@@ -1687,7 +1687,7 @@ fun StatsScreen(
                 horizontalMarginDp = 20.dp,
                 bottomClearanceDp = expandedStatsSheetBottomClearance,
                 anchorCornerDp = 22.dp,
-                panelCornerDp = 28.dp,
+                panelCornerDp = 22.dp,
                 tintOverride = scopedPanelGlassTint,
                 onPresentingChanged = { leftSheetRawPresentingState.value = it },
                 onOrbVisibilityChanged = { leftSheetRawOrbVisState.floatValue = it },

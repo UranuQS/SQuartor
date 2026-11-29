@@ -787,21 +787,23 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                         ) {
                             Box(
                                 modifier = Modifier
+                                    .height(40.dp)
                                     .clip(CircleShape)
                                     .background(fieldBgColor)
                                     .clickable { showCreateShelfFromDockState.value = false }
-                                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                                    .padding(horizontal = 18.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = "取消",
                                     color = palette.text.copy(alpha = 0.82f),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                                    maxLines = 1,
                                 )
                             }
                             Box(
                                 modifier = Modifier
+                                    .height(40.dp)
                                     .clip(CircleShape)
                                     .background(
                                         if (canConfirmCreate) {
@@ -818,14 +820,14 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                                         }
                                         showCreateShelfFromDockState.value = false
                                     }
-                                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                                    .padding(horizontal = 20.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = "创建",
                                     color = Color.White.copy(alpha = if (canConfirmCreate) 1f else 0.6f),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                                    maxLines = 1,
                                 )
                             }
                         }

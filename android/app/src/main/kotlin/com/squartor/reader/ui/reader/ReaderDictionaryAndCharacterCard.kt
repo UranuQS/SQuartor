@@ -635,17 +635,19 @@ internal fun CharacterNoteEditorPanel(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .height(28.dp)
                     .clip(CircleShape)
                     .background(selectedAccent.copy(alpha = if (glass.dark) 0.24f else 0.14f))
                     .clickable { onSave() }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .padding(horizontal = 14.dp),
             ) {
                 Text(
                     text = "保存",
                     color = selectedAccent,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(12.5.sp, FontWeight.SemiBold),
+                    maxLines = 1,
                 )
             }
         }
