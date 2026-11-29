@@ -275,7 +275,7 @@ fun ReadingNowScreen(
             val cmp = bTime.compareTo(aTime)
             if (cmp != 0) cmp else b.progress.compareTo(a.progress)
         }
-        val nextReading = sortedRecent.filter { it.progress > 0.0 }
+        val nextReading = sortedRecent.filter { it.progress > 0.0 || it.lastReadAtMillis != null }
         // 只有真正翻过（有阅读记录或进度大于 0）的书才配当「在读」主卡，
         // 否则留空回到引导页，避免刚导入的书被想当然地当成在读。
         val nextHero = sortedRecent.firstOrNull { it.lastReadAtMillis != null }

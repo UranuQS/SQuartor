@@ -366,6 +366,32 @@ class BookRepository(internal val context: Context) {
         runCatching { prefs.edit().putBoolean(KEY_ALL_FILES_PROMPT_SHOWN, true).apply() }
     }
 
+    fun savePendingLocateBookId(bookId: String?) {
+        runCatching {
+            val ed = prefs.edit()
+            if (bookId.isNullOrBlank()) ed.remove(KEY_PENDING_LOCATE_BOOK_ID) else ed.putString(KEY_PENDING_LOCATE_BOOK_ID, bookId)
+            ed.commit()
+        }
+    }
+
+    fun consumePendingLocateBookId(): String? = runCatching {
+        val id = prefs.getString(KEY_PENDING_LOCATE_BOOK_ID, null)?.takeIf { it.isNotBlank() }
+        if (id != null) prefs.edit().remove(KEY_PENDING_LOCATE_BOOK_ID).commit()
+        id
+    }.getOrNull()
+
+    fun savePendingAutoRelease(pending: Boolean) {
+        runCatching {
+            prefs.edit().putBoolean(KEY_PENDING_AUTO_RELEASE, pending).commit()
+        }
+    }
+
+    fun consumePendingAutoRelease(): Boolean = runCatching {
+        val pending = prefs.getBoolean(KEY_PENDING_AUTO_RELEASE, false)
+        if (pending) prefs.edit().remove(KEY_PENDING_AUTO_RELEASE).commit()
+        pending
+    }.getOrDefault(false)
+
     fun uploadCloudSync(
         settings: CloudSyncSettings,
         books: List<BookEntry>,
@@ -482,6 +508,8 @@ class BookRepository(internal val context: Context) {
         const val KEY_CLOUD_SYNC = "flutter.cloud_sync_settings.v1"
         internal const val KEY_STORAGE_MIGRATION_V2_DONE = "squartor.storage_migration_v2_done"
         internal const val KEY_ALL_FILES_PROMPT_SHOWN = "squartor.all_files_prompt_shown.v1"
+        internal const val KEY_PENDING_LOCATE_BOOK_ID = "squartor.pending_locate_book_id.v1"
+        internal const val KEY_PENDING_AUTO_RELEASE = "squartor.pending_auto_release.v1"
 
         internal const val FALLBACK_KEY_BOOKS = "books.v1"
         internal const val FALLBACK_KEY_STYLE = "style.v1"

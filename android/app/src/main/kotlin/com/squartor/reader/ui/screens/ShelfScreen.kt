@@ -699,8 +699,8 @@ fun ShelfScreen(
     val tabFilteredBooks = remember(shelfScopedBooks, selectedTab) {
         when (selectedTab) {
             DEFAULT_SHELF_NAME, DEFAULT_SHELF_LABEL -> shelfScopedBooks
-            "在读" -> shelfScopedBooks.filter { it.progress > 0.0 && it.progress < 0.999 }
-            "未读" -> shelfScopedBooks.filter { it.progress <= 0.0 }
+            "在读" -> shelfScopedBooks.filter { (it.progress > 0.0 || it.lastReadAtMillis != null) && it.progress < 0.999 }
+            "未读" -> shelfScopedBooks.filter { it.progress <= 0.0 && it.lastReadAtMillis == null }
             else -> shelfScopedBooks
         }
     }

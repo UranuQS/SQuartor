@@ -585,6 +585,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openBook(bookId: String) = openBookImpl(bookId)
 
+    fun checkBookSourceOnOpen(bookId: String) = checkBookSourceOnOpenImpl(bookId)
+
+    fun relocateAllMissingLinkedBooks() = relocateAllMissingLinkedBooksImpl()
+
     fun recoverMovedBookWithAllFiles(bookId: String) = recoverMovedBookWithAllFilesImpl(bookId)
 
     fun relinkMovedBookFromPickedUri(bookId: String, uri: Uri, resolvedDirectFile: File? = null) =

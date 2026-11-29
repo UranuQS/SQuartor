@@ -572,6 +572,7 @@ internal data class ReaderBookContentState(
 internal fun rememberReaderBookContentState(
     book: BookEntry,
     style: ReadingStyle,
+    suspendLoading: Boolean = false,
     loadChapterBlocks: suspend (BookEntry, Int) -> List<ReaderBlockItem>,
     loadImageBytes: suspend (String) -> ByteArray?,
 ): ReaderBookContentState {
@@ -686,24 +687,32 @@ internal fun rememberReaderBookContentState(
 
     // Load current chapter blocks immediately and prune only far-away entries;
     // adjacent/lookahead chapters are prefetched by the persistent non-cancelling lookahead pipeline below.
-    LaunchedEffect(book.id, book.sourcePath, currentChapterIndex) {
+    LaunchedEffect(book.id, book.sourcePath, book.sourceUri, suspendLoading, currentChapterIndex) {
         if (lastLoadedSourcePathState.value != book.sourcePath) {
             lastLoadedSourcePathState.value = book.sourcePath
             chapterBlocksMap.clear()
             observedChapterSignals.clear()
+            currentChapterIndexState.intValue = book.currentChapterIndex.coerceIn(0, chapterCount - 1)
+            pendingTargetPageState.intValue = book.currentPage.coerceAtLeast(0)
         }
+        if (suspendLoading) return@LaunchedEffect
+
         val distantBlockKeys = chapterBlocksMap.keys.filter { abs(it - currentChapterIndex) > 10 }
         distantBlockKeys.forEach { chapterBlocksMap.remove(it) }
 
         val existingCurrent = chapterBlocksMap[currentChapterIndex]
-        if (existingCurrent == null) {
-            val loaded = ReaderPreloadCache.getBlocks(book.id, currentChapterIndex)
+        if (existingCurrent == null || existingCurrent.isEmpty()) {
+            val loaded = ReaderPreloadCache.getBlocks(book.id, currentChapterIndex)?.takeIf { it.isNotEmpty() }
                 ?: withContext(Dispatchers.IO) {
                     loadChapterBlocks(book, currentChapterIndex)
-                }.also {
-                    ReaderPreloadCache.putBlocks(book.id, currentChapterIndex, it)
+                }.also { blocks ->
+                    if (blocks.isNotEmpty()) {
+                        ReaderPreloadCache.putBlocks(book.id, currentChapterIndex, blocks)
+                    }
                 }
-            contentState.recordChapterBlocks(currentChapterIndex, loaded)
+            if (loaded.isNotEmpty() || existingCurrent == null) {
+                contentState.recordChapterBlocks(currentChapterIndex, loaded)
+            }
         } else if (!observedChapterSignals.containsKey(currentChapterIndex)) {
             observedChapterSignals[currentChapterIndex] = BookMangaDetector.classifyChapterBlocks(existingCurrent)
         }
@@ -827,6 +836,7 @@ internal fun rememberReaderPaginationPipeline(
     footnoteAccentArgb: Int,
     immersiveReady: Boolean,
     isClosing: Boolean,
+    suspendLoading: Boolean = false,
     localTtsController: ReaderTtsController?,
     loadChapterBlocks: suspend (BookEntry, Int) -> List<ReaderBlockItem>,
     loadImageBytes: suspend (String) -> ByteArray?,
@@ -909,6 +919,8 @@ internal fun rememberReaderPaginationPipeline(
     val currentChapterImgVer = chapterImageVersions[currentChapterIndex] ?: 0
     val currentTargetSignature = "$paginationSignature#$currentChapterImgVer#$footnoteAccentArgb"
     val currentBlocksLoaded = chapterBlocksMap.containsKey(currentChapterIndex)
+    val lastPaginatedSourcePathState = remember(book.id) { mutableStateOf(book.sourcePath) }
+    val lastPaginatedBlocksNonEmptyState = remember(book.id) { mutableStateOf(currentBlocks.isNotEmpty()) }
 
     val prevChapterImgVer = chapterImageVersions[currentChapterIndex - 1] ?: 0
     val nextChapterImgVer = chapterImageVersions[currentChapterIndex + 1] ?: 0
@@ -926,6 +938,9 @@ internal fun rememberReaderPaginationPipeline(
 
     LaunchedEffect(
         book.id,
+        book.sourcePath,
+        book.sourceUri,
+        suspendLoading,
         currentChapterIndex,
         currentBlocksLoaded,
         currentBlocks,
@@ -933,6 +948,19 @@ internal fun rememberReaderPaginationPipeline(
         prevChapterImgVer,
         nextChapterImgVer,
     ) {
+        val sourceChanged = lastPaginatedSourcePathState.value != book.sourcePath
+        val blocksJustPopulated = !lastPaginatedBlocksNonEmptyState.value && currentBlocks.isNotEmpty()
+        if (sourceChanged || blocksJustPopulated) {
+            lastPaginatedSourcePathState.value = book.sourcePath
+            lastPaginatedBlocksNonEmptyState.value = currentBlocks.isNotEmpty()
+            chapterPagesMap.clear()
+            chapterPaginatedSigMap.clear()
+            if (sourceChanged) {
+                contentState.pendingTargetPage = book.currentPage.coerceAtLeast(0)
+                contentState.externalJumpEpoch += 1
+            }
+        }
+        if (suspendLoading) return@LaunchedEffect
         // 漫画保持半径必须大于前瞻偏移量（+12），否则会与预加载形成「刚加载就被淘汰再重加载」的死循环。
         val keepRadius = if (detectedImageBook) 28 else 6
         val keepAnchor = if (detectedImageBook && !style.readingFlow.isPaged) {
@@ -953,7 +981,11 @@ internal fun rememberReaderPaginationPipeline(
             val isReflow = hadPagesBefore &&
                 contentState.anchorChapterIndex == currentChapterIndex &&
                 contentState.anchorCharOffset >= 0
-            val pages = ReaderPreloadCache.getPages(book.id, currentChapterIndex, currentTargetSignature)
+            val pages = (if (currentBlocks.isNotEmpty()) {
+                ReaderPreloadCache.getPages(book.id, currentChapterIndex, currentTargetSignature)
+            } else {
+                null
+            })
                 ?: withContext(Dispatchers.Default) {
                     val effectiveBlocks = convertReaderBlocksForScript(currentBlocks, activeChineseScriptMode)
                     NativeStaticLayoutPager.paginateChapter(
@@ -969,7 +1001,7 @@ internal fun rememberReaderPaginationPipeline(
                         footnoteAccentArgb = footnoteAccentArgb,
                     )
                 }.also { computed ->
-                    if (currentChapterImgVer == 0) {
+                    if (currentBlocks.isNotEmpty() && currentChapterImgVer == 0) {
                         ReaderPreloadCache.putPages(book.id, currentChapterIndex, currentTargetSignature, computed)
                     }
                 }
@@ -2209,9 +2241,13 @@ internal fun rememberReaderPaginationPipeline(
     }
 
     // Report reading progress once scroll/curl settles (eliminates mid-swipe ViewModel StateFlow recomposition churn
-    // and avoids bogus intermediate chapter/page reports while an external jump or style reflow is pending)
+    // and avoids bogus intermediate chapter/page reports while an external jump, style reflow, or source recovery is pending)
+    val latestSuspendLoadingForEffects = rememberUpdatedState(suspendLoading)
+    val latestCurrentBlocksEmptyForEffects = rememberUpdatedState(currentBlocks.isEmpty() && !detectedImageBook)
     LaunchedEffect(book.id, style.readingFlow, useCurlStage) {
         snapshotFlow {
+            if (latestSuspendLoadingForEffects.value) return@snapshotFlow null
+            if (latestCurrentBlocksEmptyForEffects.value) return@snapshotFlow null
             if (latestComposedPagesForEffects.value.isEmpty()) return@snapshotFlow null
             if (contentState.pendingReflowTarget != null) return@snapshotFlow null
             val settled = if (style.readingFlow.isPaged) {

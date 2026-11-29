@@ -31,6 +31,17 @@ internal fun AppViewModel.hasAllFilesAccessForRecovery(): Boolean {
 
 internal fun AppViewModel.checkBookSourceOnOpenImpl(bookId: String) {
     if (bookId.isBlank()) return
+    val book = _books.value.firstOrNull { it.id == bookId }
+    if (book != null) {
+        val src = book.sourcePath.trim()
+        val isLocalPath = src.isNotEmpty() && !com.squartor.reader.data.AppContentResolverHolder.isContentUri(src)
+        val localMissingFast = isLocalPath && !File(src).exists() &&
+            (book.bookDir.isBlank() || !File(book.bookDir, book.format.managedFileName()).exists())
+        if (localMissingFast) {
+            // 同步设上恢复中标记，保证 ReaderScreen 在 Frame 0 不会用失效旧路径加载空章、污染进度
+            _sourceRecoveryInProgress.value = true
+        }
+    }
     viewModelScope.launch(Dispatchers.IO) {
         recoverMovedBookSourceImpl(bookId)
     }
@@ -38,9 +49,14 @@ internal fun AppViewModel.checkBookSourceOnOpenImpl(bookId: String) {
 
 /** 同步（IO 线程内）执行：可访问→清除缺失标记；不可访问→尝试自动找回；失败→标记缺失。 */
 internal suspend fun AppViewModel.recoverMovedBookSourceImpl(bookId: String) {
-    val book = _books.value.firstOrNull { it.id == bookId } ?: return
+    val book = _books.value.firstOrNull { it.id == bookId }
+    if (book == null) {
+        _sourceRecoveryInProgress.value = false
+        return
+    }
     if (repository.isBookSourceAccessible(book)) {
         if (_missingSourceBookId.value == bookId) _missingSourceBookId.value = null
+        _sourceRecoveryInProgress.value = false
         return
     }
     _sourceRecoveryInProgress.value = true
@@ -89,7 +105,60 @@ internal fun AppViewModel.recoverMovedBookWithAllFilesImpl(bookId: String) {
         if (_missingSourceBookId.value == bookId) {
             _errorMessage.value = "未找到该文件，可能已被删除"
         }
+        // 顺手把书架上其它同样移动过的引用原书也静默修复掉
+        relocateAllMissingLinkedBooksSyncImpl()
     }
+}
+
+internal fun AppViewModel.relocateAllMissingLinkedBooksImpl() {
+    viewModelScope.launch(Dispatchers.IO) {
+        relocateAllMissingLinkedBooksSyncImpl()
+    }
+}
+
+private fun AppViewModel.relocateAllMissingLinkedBooksSyncImpl() {
+    val root = if (hasAllFilesAccessForRecovery()) Environment.getExternalStorageDirectory() else null
+    val snapshot = _books.value
+    val missing = snapshot.filter {
+        it.storageMode == BookStorageMode.LINKED_URI && !repository.isBookSourceAccessible(it)
+    }
+    if (missing.isEmpty()) return
+    val recoveredById = LinkedHashMap<String, BookEntry>()
+    for (book in missing) {
+        val found = runCatching { repository.locateMovedBookSource(book, root) }.getOrNull()
+        if (found != null && repository.isBookSourceAccessible(found)) {
+            recoveredById[book.id] = found
+        }
+    }
+    if (recoveredById.isEmpty()) return
+    for (id in recoveredById.keys) {
+        ReaderPreloadCache.removeBook(id)
+    }
+    val merged = synchronized(patchLock) {
+        val latestPatched = consumePendingPatchesLocked(_books.value)
+        latestPatched.map { current ->
+            val recovered = recoveredById[current.id] ?: return@map current
+            current.copy(
+                sourcePath = recovered.sourcePath,
+                sourceUri = recovered.sourceUri,
+                storageMode = recovered.storageMode,
+                fileSizeBytes = recovered.fileSizeBytes,
+                sourceSha256 = recovered.sourceSha256 ?: current.sourceSha256,
+                chapters = if (current.chapters.size == recovered.chapters.size) {
+                    recovered.chapters.mapIndexed { idx, ch ->
+                        ch.copy(cachedPageCount = current.chapters[idx].cachedPageCount)
+                    }
+                } else {
+                    recovered.chapters
+                },
+            )
+        }.also { _books.value = it }
+    }
+    val activeMissing = _missingSourceBookId.value
+    if (activeMissing != null && recoveredById.containsKey(activeMissing)) {
+        _missingSourceBookId.value = null
+    }
+    persistBooksAsync(merged)
 }
 
 internal fun AppViewModel.relinkMovedBookFromPickedUriImpl(
@@ -117,10 +186,12 @@ internal fun AppViewModel.relinkMovedBookFromPickedUriImpl(
     }
 }
 
-/** 启动后低优先级为「引用原文件」书籍补记 SHA-256 指纹，用于日后被移动/改名后的精准找回。 */
+/** 启动后自动修复已移动的引用原书，并低优先级补记 SHA-256 指纹，用于日后被移动/改名后的精准找回。 */
 internal fun AppViewModel.backfillSourceFingerprintsImpl() {
     viewModelScope.launch(Dispatchers.IO) {
-        delay(4_000L)
+        delay(350L)
+        relocateAllMissingLinkedBooksSyncImpl()
+        delay(3_500L)
         val pending = _books.value.filter {
             it.sourceSha256.isNullOrBlank() &&
                 it.storageMode == BookStorageMode.LINKED_URI &&

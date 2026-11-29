@@ -98,6 +98,7 @@ fun ReaderScreen(
     onFirstContentReady: () -> Unit = {},
     immersiveReady: Boolean = true,
     isClosing: Boolean = false,
+    suspendLoading: Boolean = false,
     manageSystemBars: Boolean = true,
     heroHiddenCoverSrc: String? = null,
     onHeroCoverTargetChanged: (imageSrc: String?, targetRect: Rect?) -> Unit = { _, _ -> },
@@ -208,6 +209,7 @@ fun ReaderScreen(
     val contentState = rememberReaderBookContentState(
         book = book,
         style = style,
+        suspendLoading = suspendLoading,
         loadChapterBlocks = loadChapterBlocks,
         loadImageBytes = loadImageBytes,
     )
@@ -453,6 +455,7 @@ fun ReaderScreen(
             footnoteAccentArgb = footnoteAccentArgb,
             immersiveReady = immersiveReady,
             isClosing = isClosing,
+            suspendLoading = suspendLoading,
             localTtsController = localTtsController,
             loadChapterBlocks = loadChapterBlocks,
             loadImageBytes = loadImageBytes,

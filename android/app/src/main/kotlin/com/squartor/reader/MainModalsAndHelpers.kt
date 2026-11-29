@@ -838,10 +838,30 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         }
     }
 
-    // 首次进入应用：询问是否开启「所有文件访问权限」（仅弹一次，支持直接跳过）
+    // 首次进入应用：询问是否开启「所有文件访问权限」（仅弹一次，平滑弹性过渡，支持直接跳过）
     val showAllFilesPrompt by viewModel.showAllFilesOnboardingPrompt.collectAsState()
     val isLoadingApp by viewModel.loading.collectAsState()
-    if (showAllFilesPrompt && !isLoadingApp) {
+    val allFilesPromptVisible = showAllFilesPrompt && !isLoadingApp
+    val allFilesPromptTransitionState = remember { MutableTransitionState(false) }
+    allFilesPromptTransitionState.targetState = allFilesPromptVisible
+    if (allFilesPromptTransitionState.currentState || allFilesPromptTransitionState.targetState) {
+        val promptTransition = updateTransition(allFilesPromptTransitionState, label = "allFilesPromptModal")
+        val promptScale by promptTransition.animateFloat(
+            transitionSpec = {
+                if (targetState) {
+                    spring(dampingRatio = 0.86f, stiffness = 460f)
+                } else {
+                    tween(durationMillis = 150, easing = FastOutSlowInEasing)
+                }
+            },
+            label = "allFilesPromptScale",
+        ) { shown -> if (shown) 1f else 0f }
+        val promptAlpha by promptTransition.animateFloat(
+            transitionSpec = {
+                tween(durationMillis = if (targetState) 180 else 140)
+            },
+            label = "allFilesPromptAlpha",
+        ) { shown -> if (shown) 1f else 0f }
         val scrimInteraction = remember { MutableInteractionSource() }
         val cardInteraction = remember { MutableInteractionSource() }
         val secondaryBtnBg = if (isLight) {
@@ -853,7 +873,9 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(45f)
-                .background(Color.Black.copy(alpha = if (isLight) 0.24f else 0.46f))
+                .background(
+                    Color.Black.copy(alpha = (if (isLight) 0.24f else 0.46f) * promptAlpha.coerceIn(0f, 1f)),
+                )
                 .clickable(
                     interactionSource = scrimInteraction,
                     indication = null,
@@ -867,6 +889,12 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     .padding(horizontal = 24.dp)
                     .widthIn(max = 360.dp)
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        val s = 0.88f + (1f - 0.88f) * promptScale
+                        scaleX = s
+                        scaleY = s
+                        alpha = promptAlpha.coerceIn(0f, 1f)
+                    }
                     .clickable(
                         interactionSource = cardInteraction,
                         indication = null,

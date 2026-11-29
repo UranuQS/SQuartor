@@ -137,6 +137,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         pendingLocateMovedBookId = bookId
+        // Android 11+ 开启「所有文件访问权限」可能会触发进程重建，必须落盘记住待找回的 bookId
+        viewModel.repository.savePendingLocateBookId(bookId)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val appIntent = Intent(
                 android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
@@ -151,6 +153,7 @@ class MainActivity : ComponentActivity() {
                     )
                 } catch (_: Throwable) {
                     pendingLocateMovedBookId = null
+                    viewModel.repository.savePendingLocateBookId(null)
                 }
             }
         } else {
@@ -164,12 +167,34 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun finishPendingLocateMovedBook() {
-        val bookId = pendingLocateMovedBookId ?: return
+        val bookId = pendingLocateMovedBookId ?: viewModel.repository.consumePendingLocateBookId() ?: return
         pendingLocateMovedBookId = null
+        viewModel.repository.savePendingLocateBookId(null)
         if (hasAllFilesAccess()) {
             viewModel.recoverMovedBookWithAllFiles(bookId)
         } else {
             Toast.makeText(this, "未开启「所有文件访问权限」，无法自动查找", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun resumePendingAllFilesActionsIfGranted() {
+        val granted = hasAllFilesAccess()
+        val prevGranted = AppViewModel.hasAllFilesAccessFlow.value
+        AppViewModel.updateAllFilesAccessState(granted)
+        if (!granted) return
+        val pendingBookId = pendingLocateMovedBookId ?: viewModel.repository.consumePendingLocateBookId()
+        if (pendingBookId != null) {
+            pendingLocateMovedBookId = null
+            viewModel.repository.savePendingLocateBookId(null)
+            viewModel.recoverMovedBookWithAllFiles(pendingBookId)
+        } else if (!prevGranted) {
+            viewModel.relocateAllMissingLinkedBooks()
+        }
+        val pendingRelease = pendingAutoReleaseAfterAllFilesGrant || viewModel.repository.consumePendingAutoRelease()
+        if (pendingRelease) {
+            pendingAutoReleaseAfterAllFilesGrant = false
+            viewModel.repository.savePendingAutoRelease(false)
+            viewModel.autoReleaseManagedCopiesAllFiles()
         }
     }
 
@@ -193,8 +218,9 @@ class MainActivity : ComponentActivity() {
     ) {
         AppViewModel.updateAllFilesAccessState(hasAllFilesAccess())
         finishPendingLocateMovedBook()
-        if (pendingAutoReleaseAfterAllFilesGrant) {
+        if (pendingAutoReleaseAfterAllFilesGrant || viewModel.repository.consumePendingAutoRelease()) {
             pendingAutoReleaseAfterAllFilesGrant = false
+            viewModel.repository.savePendingAutoRelease(false)
             if (hasAllFilesAccess()) {
                 viewModel.autoReleaseManagedCopiesAllFiles()
             } else {
@@ -422,7 +448,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        AppViewModel.updateAllFilesAccessState(hasAllFilesAccess())
+        resumePendingAllFilesActionsIfGranted()
         requestHighestRefreshRate()
     }
 
@@ -574,6 +600,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         pendingAutoReleaseAfterAllFilesGrant = true
+        viewModel.repository.savePendingAutoRelease(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val appIntent = Intent(
                 android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
