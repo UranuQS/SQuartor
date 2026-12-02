@@ -316,6 +316,7 @@ internal fun ShelfSeriesSubModalsHost(
     onLaunchBook: (BookEntry, Rect?, HeroLandingSlotKind) -> Unit,
     onEditBook: (BookEntry) -> Unit,
     onRemoveFromSeries: (String) -> Unit,
+    onRestartReading: (String) -> Unit = {},
     onGroupSeries: (Set<String>, String) -> Unit,
 ) {
     val effectiveSeriesDialogBackdrop = when {
@@ -344,6 +345,7 @@ internal fun ShelfSeriesSubModalsHost(
         },
         onEditBook = onEditBook,
         onRemoveFromSeries = onRemoveFromSeries,
+        onRestartReading = onRestartReading,
         onGroupSeries = onGroupSeries,
         onActionMenuPresentingChanged = subModalUiState::onActionMenuPresentingChanged,
         onActionMenuOrbVisibilityChanged = subModalUiState::onActionMenuOrbVisibilityChanged,

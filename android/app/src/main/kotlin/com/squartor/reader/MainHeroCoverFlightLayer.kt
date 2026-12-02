@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
@@ -40,7 +41,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -57,6 +60,7 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.ui.glass.AnnotationHeroCardSpec
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.reader.PREDICTED_COVER_TARGET_SENTINEL
 import com.squartor.reader.ui.reader.ReaderImageCache
@@ -734,7 +738,9 @@ internal fun HeroFrozenReaderContentLayer(
     readerBookId: String,
     isClosingNow: Boolean,
     hasHeroCoverOverlay: Boolean,
+    isBitmapOnlyReader: Boolean = false,
     isAnnotationCardLaunch: Boolean = false,
+    hasAnnotationHeroSpec: Boolean = false,
     screenW: Float,
     screenH: Float,
     closeEntryReveal: Float,
@@ -755,6 +761,7 @@ internal fun HeroFrozenReaderContentLayer(
             var bookId: String? = null
             var isClosing = false
             var size: IntSize = IntSize.Zero
+            var recSize: IntSize = IntSize.Zero
         }
     }
     val heroFullyExpandedState = remember(readerBookId) {
@@ -787,22 +794,28 @@ internal fun HeroFrozenReaderContentLayer(
                     val cardH = scratch[HeroGeo.CARD_H]
                     val curCx = cardLeft + cardW * 0.5f
                     val curCy = cardTop + cardH * 0.5f
-                    val uniformScale = minOf(
-                        cardW / screenW.coerceAtLeast(1f),
-                        cardH / screenH.coerceAtLeast(1f),
-                    ).coerceAtLeast(0.05f)
+                    val uniformScale = if (isAnnotationCardLaunch) {
+                        maxOf(
+                            cardW / screenW.coerceAtLeast(1f),
+                            cardH / screenH.coerceAtLeast(1f),
+                        ).coerceAtLeast(0.05f)
+                    } else {
+                        minOf(
+                            cardW / screenW.coerceAtLeast(1f),
+                            cardH / screenH.coerceAtLeast(1f),
+                        ).coerceAtLeast(0.05f)
+                    }
                     transformOrigin = TransformOrigin(0f, 0f)
                     translationX = curCx - screenW * uniformScale * 0.5f
                     translationY = curCy - screenH * uniformScale * 0.5f
                     scaleX = uniformScale
                     scaleY = uniformScale
                 }
-                compositingStrategy = CompositingStrategy.Auto
-                clip = false
                 val freezeOpenActive = !isClosing &&
                     hasHeroCoverOverlay &&
                     !fullyExpanded &&
                     !isSeamless &&
+                    !isBitmapOnlyReader &&
                     readerFirstContentReadyState.value &&
                     revealT > 0.002f
                 // seamless 关书仅在 liveCoverBitmap 就绪时由封面 Hero 1:1 立即接管并隐藏阅读器（杜绝双层封面残影及缓存驱逐闪封面）；
@@ -811,7 +824,10 @@ internal fun HeroFrozenReaderContentLayer(
                 val seamlessTakeover = isClosing && isSeamless && resolveLiveCoverBitmap() != null
                 val closeContentAlpha = when {
                     isSeamless -> heroFlightSmoothstep01(revealT)
-                    isAnnotationCardLaunch -> heroFlightSmoothstep01(((tAvg - 0.16f) / 0.42f).coerceIn(0f, 1f)) * closeEntryReveal
+                    isAnnotationCardLaunch && hasAnnotationHeroSpec ->
+                        // 方案A：退场先在 0.90->0.54 干脆溶出正文到纯净纸底，与 0.46->0.14 浮现的标注卡完全错峰，零重影！
+                        heroFlightSmoothstep01(((tAvg - 0.54f) / 0.36f).coerceIn(0f, 1f)) * closeEntryReveal
+                    isAnnotationCardLaunch -> closeEntryReveal
                     else -> computeNonSeamlessReaderContentAlpha(
                         closing = true,
                         tAvg = tAvg,
@@ -822,8 +838,9 @@ internal fun HeroFrozenReaderContentLayer(
                     (if (isSeamless) revealT <= 0.01f else closeContentAlpha <= 0.005f)
                 val freezeCloseActive = isClosing &&
                     hasHeroCoverOverlay &&
-                    !closeHidden
-                alpha = when {
+                    !closeHidden &&
+                    !isBitmapOnlyReader
+                val resolvedAlpha = when {
                     !isClosing -> when {
                         revealT <= 0.002f -> 0f
                         freezeOpenActive -> 1f // 冻结纹理内部直接调制 alpha，避免 f27..f38 外层套第二层全屏 saveLayer
@@ -833,6 +850,15 @@ internal fun HeroFrozenReaderContentLayer(
                     freezeCloseActive -> 1f
                     else -> closeContentAlpha
                 }
+                // PDF/漫画本身已是预光栅化位图（无字形图集重光栅化开销），直接使用 ModulateAlpha 避免
+                // 关书首帧创建离屏 FBO 重绘整屏 3 张高分漫画位图造成的 31ms GPU 尖峰！
+                compositingStrategy = if (isBitmapOnlyReader && resolvedAlpha in 0.004f..0.996f) {
+                    CompositingStrategy.ModulateAlpha
+                } else {
+                    CompositingStrategy.Auto
+                }
+                clip = false
+                alpha = resolvedAlpha
             }
             .drawWithContent {
                 val revealT = readerContentReveal.value.coerceIn(0f, 1f)
@@ -842,7 +868,10 @@ internal fun HeroFrozenReaderContentLayer(
                 val seamlessTakeover = isClosing && isSeamless && resolveLiveCoverBitmap() != null
                 val closeContentAlpha = when {
                     isSeamless -> heroFlightSmoothstep01(revealT)
-                    isAnnotationCardLaunch -> heroFlightSmoothstep01(((tAvg - 0.16f) / 0.42f).coerceIn(0f, 1f)) * closeEntryReveal
+                    isAnnotationCardLaunch && hasAnnotationHeroSpec ->
+                        // 方案A：退场先在 0.90->0.54 干脆溶出正文到纯净纸底，与 0.46->0.14 浮现的标注卡完全错峰，零重影！
+                        heroFlightSmoothstep01(((tAvg - 0.54f) / 0.36f).coerceIn(0f, 1f)) * closeEntryReveal
+                    isAnnotationCardLaunch -> closeEntryReveal
                     else -> computeNonSeamlessReaderContentAlpha(
                         closing = true,
                         tAvg = tAvg,
@@ -866,8 +895,9 @@ internal fun HeroFrozenReaderContentLayer(
                     hasHeroCoverOverlay &&
                     !fullyExpanded &&
                     !isSeamless &&
+                    !isBitmapOnlyReader &&
                     readerFirstContentReadyState.value
-                val shouldFreezeClose = isClosing && hasHeroCoverOverlay
+                val shouldFreezeClose = isClosing && hasHeroCoverOverlay && !isBitmapOnlyReader
                 if (shouldFreezeOpen || shouldFreezeClose) {
                     val wPx = size.width.roundToInt()
                     val hPx = size.height.roundToInt()
@@ -878,22 +908,48 @@ internal fun HeroFrozenReaderContentLayer(
                             readerTransitionFreezeState.isClosing == isClosing &&
                             readerTransitionFreezeState.size == sizeInt
                         if (!canReuse) {
+                            // 关书溶出期（tAvg 1.0->0.48）采用 1/2 分辨率（像素量降至 1/4），开书飞入淡入期
+                            // （tAvg < 0.995，画面持续缩放且落地即无缝切回 100% 锐利活正文）采用 3/4 分辨率（像素量降 44%），
+                            // 显著压低全屏离屏光栅化与缩放 GPU 填充带宽！
+                            val recW = if (isClosing) (wPx / 2).coerceAtLeast(1) else ((wPx * 3) / 4).coerceAtLeast(1)
+                            val recH = if (isClosing) (hPx / 2).coerceAtLeast(1) else ((hPx * 3) / 4).coerceAtLeast(1)
+                            val recSizeInt = IntSize(recW, recH)
+                            val sx = recW.toFloat() / wPx.toFloat()
+                            val sy = recH.toFloat() / hPx.toFloat()
                             readerTransitionFreezeLayer.alpha = 1f
                             readerTransitionFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                            readerTransitionFreezeLayer.record(size = sizeInt) {
-                                this@drawWithContent.drawContent()
+                            readerTransitionFreezeLayer.record(size = recSizeInt) {
+                                if (recW != wPx || recH != hPx) {
+                                    scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                } else {
+                                    this@drawWithContent.drawContent()
+                                }
                             }
                             readerTransitionFreezeState.recorded = true
                             readerTransitionFreezeState.bookId = readerBookId
                             readerTransitionFreezeState.isClosing = isClosing
                             readerTransitionFreezeState.size = sizeInt
+                            readerTransitionFreezeState.recSize = recSizeInt
                         }
                         readerTransitionFreezeLayer.alpha = if (!isClosing) {
                             heroFlightSmoothstep01(revealT)
                         } else {
                             closeContentAlpha
                         }
-                        drawLayer(readerTransitionFreezeLayer)
+                        val rec = readerTransitionFreezeState.recSize
+                        if (rec.width > 0 && rec.height > 0 && (rec.width != wPx || rec.height != hPx)) {
+                            scale(
+                                scaleX = wPx.toFloat() / rec.width.toFloat(),
+                                scaleY = hPx.toFloat() / rec.height.toFloat(),
+                                pivot = Offset.Zero,
+                            ) {
+                                drawLayer(readerTransitionFreezeLayer)
+                            }
+                        } else {
+                            drawLayer(readerTransitionFreezeLayer)
+                        }
                         return@drawWithContent
                     }
                 }
@@ -906,6 +962,113 @@ internal fun HeroFrozenReaderContentLayer(
             },
     ) {
         content()
+    }
+}
+
+/**
+ * 方案 A：标注卡片共享容器无缝变形层（iOS Apple Notes 风格）。
+ * - 底层原标注卡片在飞行全程隐身（`alpha = 0f`），仅此单卡作为唯一视觉实体起飞与归槽；
+ * - 打开时（`0.04 -> 0.30`）标注卡内容平滑溶出到阅读纸底；
+ * - 退场时等阅读正文在 `0.90 -> 0.54` 完全溶出后，再于 `0.46 -> 0.14` 清晰浮现标注卡内容，
+ *   最后 100% 实心落回空槽完成 0.00px 原子交接（零双层文字重影、零半空淡出）。
+ */
+@Composable
+internal fun HeroAnnotationCardMorphLayer(
+    spec: AnnotationHeroCardSpec,
+    startRect: Rect,
+    rootDensity: Density,
+    activeReaderBookIdState: State<String?>,
+    heroExpandX: Animatable<Float, AnimationVector1D>,
+    heroExpandY: Animatable<Float, AnimationVector1D>,
+    resolveCoverBoxState: (FloatArray) -> Boolean,
+) {
+    val startW = startRect.width.coerceAtLeast(16f)
+    val startH = startRect.height.coerceAtLeast(16f)
+    val startWidthDp = with(rootDensity) { startW.toDp() }
+    val startHeightDp = with(rootDensity) { startH.toDp() }
+    val borderStrokePx = with(rootDensity) { 0.5.dp.toPx().coerceAtLeast(1f) }
+    val scratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
+    val borderScratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
+    val cardFreezeLayer = rememberGraphicsLayer()
+    val freezeRecorded = remember(spec.key) { booleanArrayOf(false) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 1. 冻结标注卡片内容层：按精确起落位尺寸录制一次 GPU 纹理，飞行全程零文字重排
+        Box(
+            modifier = Modifier
+                .size(width = startWidthDp, height = startHeightDp)
+                .graphicsLayer {
+                    val tx = heroExpandX.value.coerceIn(0f, 1f)
+                    val ty = heroExpandY.value.coerceIn(0f, 1f)
+                    val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
+                    val isClosing = activeReaderBookIdState.value == null
+                    val cardAlpha = if (!isClosing) {
+                        1f - heroFlightSmoothstep01(((tAvg - 0.04f) / 0.26f).coerceIn(0f, 1f))
+                    } else {
+                        1f - heroFlightSmoothstep01(((tAvg - 0.14f) / 0.32f).coerceIn(0f, 1f))
+                    }
+                    if (cardAlpha <= 0.004f) {
+                        alpha = 0f
+                    } else {
+                        resolveCoverBoxState(scratch)
+                        val cardLeft = scratch[HeroGeo.CARD_LEFT]
+                        val cardTop = scratch[HeroGeo.CARD_TOP]
+                        val cardW = scratch[HeroGeo.CARD_W]
+                        val scale = (cardW / startW).coerceAtLeast(0.05f)
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        translationX = cardLeft
+                        translationY = cardTop
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = cardAlpha
+                    }
+                }
+                .drawWithContent {
+                    val wPx = size.width.roundToInt()
+                    val hPx = size.height.roundToInt()
+                    if (wPx > 0 && hPx > 0) {
+                        if (!freezeRecorded[0]) {
+                            cardFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                            cardFreezeLayer.record(size = IntSize(wPx, hPx)) {
+                                this@drawWithContent.drawContent()
+                            }
+                            freezeRecorded[0] = true
+                        }
+                        drawLayer(cardFreezeLayer)
+                    }
+                },
+        ) {
+            spec.renderContent()
+        }
+
+        // 2. 与原标注卡片一致的 0.5dp 细边框，在起落点精确贴合、展开全屏途中平滑淡出
+        if (spec.showBorder) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val tx = heroExpandX.value.coerceIn(0f, 1f)
+                        val ty = heroExpandY.value.coerceIn(0f, 1f)
+                        val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
+                        val borderAlpha = 1f - heroFlightSmoothstep01((tAvg / 0.35f).coerceIn(0f, 1f))
+                        if (borderAlpha <= 0.004f) return@drawBehind
+                        resolveCoverBoxState(borderScratch)
+                        val left = borderScratch[HeroGeo.CARD_LEFT]
+                        val top = borderScratch[HeroGeo.CARD_TOP]
+                        val w = borderScratch[HeroGeo.CARD_W]
+                        val h = borderScratch[HeroGeo.CARD_H]
+                        val r = borderScratch[HeroGeo.CARD_CORNER]
+                        val half = borderStrokePx * 0.5f
+                        drawRoundRect(
+                            color = spec.cardBorderColor.copy(alpha = spec.cardBorderColor.alpha * borderAlpha),
+                            topLeft = Offset(left + half, top + half),
+                            size = Size((w - borderStrokePx).coerceAtLeast(1f), (h - borderStrokePx).coerceAtLeast(1f)),
+                            cornerRadius = CornerRadius((r - half).coerceAtLeast(0f), (r - half).coerceAtLeast(0f)),
+                            style = Stroke(width = borderStrokePx),
+                        )
+                    },
+            )
+        }
     }
 }
 

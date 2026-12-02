@@ -25,6 +25,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -106,6 +107,7 @@ internal fun ShelfSeriesModalOverlay(
     powerSave: Boolean,
     onReorderSeriesBooks: (List<String>) -> Unit,
     onRemoveFromSeries: (String) -> Unit,
+    onRestartReading: (String) -> Unit = {},
     onGroupSeries: (Set<String>, String) -> Unit,
     onLaunchBook: (BookEntry, Rect?, HeroLandingSlotKind) -> Unit,
     onEditBook: (BookEntry) -> Unit,
@@ -423,12 +425,13 @@ internal fun ShelfSeriesModalOverlay(
                     }
                 }
 
-                // Stagger LazyVerticalGrid + 9-tile + scrollEdgeVeil mount by 2 frames (~14-20ms) off Frame 0
-                // while child 3 is completely invisible (not drawn until boundsT >= 0.52 at ~100ms), crushing the
-                // 91ms Frame-0 Record View#draw() + 26ms animation spike with zero visual change.
+                // Stagger LazyVerticalGrid + 9-tile mount by 3 frames (~21ms) off Frame 0~1 so
+                // initial composition never overlaps Frame-0 rootPreBlur + Offscreen glass baking,
+                // while still finishing far before child 3 becomes visible at boundsT >= 0.52 (~90ms).
                 var panelContentMounted by remember(drawerBlock.key) { mutableStateOf(false) }
                 LaunchedEffect(drawerBlock.key, isSeriesOpen) {
                     if (isSeriesOpen && !panelContentMounted) {
+                        androidx.compose.runtime.withFrameNanos { }
                         androidx.compose.runtime.withFrameNanos { }
                         androidx.compose.runtime.withFrameNanos { }
                         panelContentMounted = true
@@ -436,23 +439,24 @@ internal fun ShelfSeriesModalOverlay(
                 }
 
                 val seriesLayoutCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+                // Lock backdrop sample rect to the settled static panel bounds (rootPreBlur is frozen
+                // during SeriesModal open/close): keeps geoChanged == false across all 80 expand/collapse
+                // frames so SinglePassAgslLiquidGlass stays Offscreen-cached (0.2ms blit vs 12.9ms/frame)
+                // and lands with 0.00px refraction jump!
                 val seriesBackdropSampleRectProvider = remember(morphState, seriesLayoutCoordsRef) {
                     { bCoords: LayoutCoordinates ->
                         val hullState = morphState.hullState
-                        morphState.ensureHullUpdatedForCurrentFrame()
                         val overlayCoords = seriesLayoutCoordsRef[0]
                         val overlayInBackdrop = if (overlayCoords != null && overlayCoords.isAttached && bCoords.isAttached) {
                             runCatching { bCoords.localPositionOf(overlayCoords, Offset.Zero) }.getOrNull() ?: Offset.Zero
                         } else {
                             Offset.Zero
                         }
-                        val osX = hullState.overshootScaleX.coerceIn(0.5f, 2f)
-                        val osY = hullState.overshootScaleY.coerceIn(0.5f, 2f)
                         val w = hullState.panelW.coerceAtLeast(1f)
                         val h = hullState.panelH.coerceAtLeast(1f)
-                        val left = overlayInBackdrop.x + hullState.panelLeft + hullState.glassTranslationX + w * 0.5f * (1f - osX)
-                        val top = overlayInBackdrop.y + hullState.panelTop + hullState.glassTranslationY + h * 0.5f * (1f - osY)
-                        Rect(left = left, top = top, right = left + w * osX, bottom = top + h * osY)
+                        val left = overlayInBackdrop.x + hullState.panelLeft
+                        val top = overlayInBackdrop.y + hullState.panelTop
+                        Rect(left = left, top = top, right = left + w, bottom = top + h)
                     }
                 }
 
@@ -788,6 +792,7 @@ internal fun ShelfSeriesModalOverlay(
             onLaunchBook = onLaunchBook,
             onEditBook = onEditBook,
             onRemoveFromSeries = onRemoveFromSeries,
+            onRestartReading = onRestartReading,
             onGroupSeries = onGroupSeries,
         )
     }

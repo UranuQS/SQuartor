@@ -422,7 +422,23 @@ internal object VerticalTextLayoutEngine {
                 chapterLogicalOffset = imgEndOffset
 
                 val aspect = resolveImageAspectRatio(src, imageAspectRatios)
-                val desiredHeight = (contentWf / aspect).coerceIn(contentHf * 0.22f, contentHf * 0.96f)
+                val intrinsicDims = NativeStaticLayoutPager.getCachedImageDimensions(src)
+                val imageBox = NativeStaticLayoutPager.computeImageLayoutBox(
+                    aspectRatio = aspect,
+                    intrinsicSizePx = intrinsicDims,
+                    sizeHint = block.imageSizeHint,
+                    safeWidthPx = safeWidth,
+                    safeHeightPx = safeHeight,
+                    density = density,
+                    bodyTextSizePx = bodyPaint.textSize,
+                    isImageOnlyChapter = expandedBlocks.all { b ->
+                        val kl = b.kind.trim().lowercase()
+                        kl == "image" || (!b.imageSrc.isNullOrBlank() && b.text.isBlank())
+                    },
+                    maxHeightFraction = 0.96f,
+                )
+                val desiredHeight = imageBox.heightPx
+                val sliceMaxWidth = if (imageBox.widthPx < safeWidth - 1f) imageBox.widthPx else 0f
                 val centeredY = ((contentHf - desiredHeight) * 0.5f).coerceAtLeast(0f)
                 rawPages.add(
                     Triple(
@@ -433,6 +449,9 @@ internal object VerticalTextLayoutEngine {
                                 height = desiredHeight,
                                 startCharOffset = imgStartOffset,
                                 endCharOffset = imgEndOffset,
+                                maxWidthPx = sliceMaxWidth,
+                                align = block.align,
+                                isSmallOrnament = imageBox.isSmallOrnament,
                             ),
                         ),
                         imgStartOffset,

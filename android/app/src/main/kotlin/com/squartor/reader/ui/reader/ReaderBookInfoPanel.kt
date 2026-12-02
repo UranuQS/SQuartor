@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -144,6 +145,7 @@ internal fun ReaderBookInfoSheet(
     onToggleFavorite: () -> Unit,
     onOpenSeries: (() -> Unit)?,
     onEditBookInfo: (() -> Unit)?,
+    onRestartReading: (() -> Unit)? = null,
     onShareExcerpt: (() -> Unit)?,
     pullOffsetYProvider: (() -> Float)? = null,
     onPullDownDelta: ((Float) -> Unit)? = null,
@@ -508,13 +510,48 @@ internal fun ReaderBookInfoSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "已读 ${(overallProgress * 100f).roundToInt()}%",
-                                color = glass.text,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = if (book.isFinished) "已读完 · 100%" else "已读 ${(overallProgress * 100f).roundToInt()}%",
+                                    color = glass.text,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                                if (book.isFinished && onRestartReading != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(selectedAccent.copy(alpha = if (glass.dark) 0.16f else 0.10f))
+                                            .glassPressable(
+                                                onClick = onRestartReading,
+                                                shape = CircleShape,
+                                                tier = GlassPressTier.CapsuleItem,
+                                                haptic = HapticFeedbackType.TextHandleMove,
+                                                isDarkSurface = glass.dark,
+                                            )
+                                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Replay,
+                                            contentDescription = null,
+                                            tint = selectedAccent,
+                                            modifier = Modifier.size(12.5.dp),
+                                        )
+                                        Text(
+                                            text = "重新阅读",
+                                            color = selectedAccent,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
                             val pageLabel = if (isImageDominantBook && totalPages <= 1 && book.chapters.size > 1) {
                                 "第 ${(currentChapterIndex + 1).coerceIn(1, book.chapters.size)} / ${book.chapters.size} 页"
                             } else {

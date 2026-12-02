@@ -439,29 +439,53 @@ internal fun MangaImagePageSlicesLayer(
                         return@produceState
                     }
                     val prevRatio = NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
+                    val prevDims = NativeStaticLayoutPager.getCachedImageDimensions(el.imageSrc)
                     val decoded = withContext(Dispatchers.IO) {
                         decodeReaderImageBitmap(el.imageSrc, loadImageBytes)
                     }
                     value = decoded
                     decodeDone = true
                     val newRatio = NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
-                    if (decoded != null && (prevRatio == null || (newRatio != null && kotlin.math.abs(newRatio - prevRatio) > 0.015f))) {
+                    val newDims = NativeStaticLayoutPager.getCachedImageDimensions(el.imageSrc)
+                    val ratioChanged = prevRatio == null || (newRatio != null && kotlin.math.abs(newRatio - prevRatio) > 0.015f)
+                    val smallIntrinsicDiscovered = prevDims == null && newDims != null &&
+                        (kotlin.math.min(newDims.first, newDims.second) < 120 || kotlin.math.max(newDims.first, newDims.second) < 360)
+                    if (decoded != null && (ratioChanged || smallIntrinsicDiscovered)) {
                         onImageDecoded(el.imageSrc)
                     }
                 }
 
                 val isSingleImagePage = page.elements.count { it is PageElement.ImageSlice } == 1
-                val imageCornerRadiusDp = resolveReaderImageCornerRadiusDp(isMangaMode)
+                val imageCornerRadiusDp = if (el.isSmallOrnament) {
+                    0.dp
+                } else {
+                    resolveReaderImageCornerRadiusDp(isMangaMode)
+                }
                 val imageCornerShape = RoundedCornerShape(imageCornerRadiusDp)
                 val isFullWidthCenteredMangaPage = isMangaMode && !isScrollPage && isSingleImagePage && !hasTextSlices
                 val isHidden = hiddenImageSrc == el.imageSrc ||
                     (hiddenImageSrc == PREDICTED_COVER_TARGET_SENTINEL && isSingleImagePage)
                 val displayBmp = bmp ?: ReaderImageCache.getBitmap(el.imageSrc)
                 val latestDisplayBmp by rememberUpdatedState(displayBmp)
-                val resolvedSliceAspect = NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
+                val exactIntrinsicAspect = NativeStaticLayoutPager.getCachedImageDimensions(el.imageSrc)
+                    ?.takeIf { it.first > 0 && it.second > 0 }
+                    ?.let { (iw, ih) -> (iw.toFloat() / ih.toFloat()).coerceIn(0.05f, 40f) }
                     ?: displayBmp?.takeIf { it.width > 0 && it.height > 0 }?.let {
-                        (it.width.toFloat() / it.height.toFloat()).coerceIn(0.25f, 4.0f)
+                        (it.width.toFloat() / it.height.toFloat()).coerceIn(0.05f, 40f)
                     }
+                val resolvedSliceAspect = if (el.isSmallOrnament) {
+                    exactIntrinsicAspect ?: NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
+                } else {
+                    NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
+                        ?: displayBmp?.takeIf { it.width > 0 && it.height > 0 }?.let {
+                            (it.width.toFloat() / it.height.toFloat()).coerceIn(0.25f, 4.0f)
+                        }
+                }
+                val sliceBoxWidthPx = if (el.maxWidthPx > 0f) {
+                    el.maxWidthPx.coerceAtMost(contentWidthPx.toFloat())
+                } else {
+                    contentWidthPx.toFloat()
+                }
                 val fittedCornerBoxSize = if (isMangaMode && isScrollPage) {
                     null
                 } else {
@@ -469,7 +493,7 @@ internal fun MangaImagePageSlicesLayer(
                         val fittedRect = com.squartor.reader.computeFittedCoverRectInBox(
                             boxLeft = 0f,
                             boxTop = 0f,
-                            boxWidth = contentWidthPx.toFloat(),
+                            boxWidth = sliceBoxWidthPx,
                             boxHeight = el.height,
                             imageAspect = sliceAspect,
                         )
@@ -516,8 +540,14 @@ internal fun MangaImagePageSlicesLayer(
                         .height(heightDp)
                 }
                 val useMangaLoupe = isMangaMode && style.mangaLoupeEnabled && mangaLoupeState != null
+                val sliceBoxAlignment = when {
+                    isFullWidthCenteredMangaPage -> Alignment.Center
+                    el.maxWidthPx > 0f && el.align == "left" -> Alignment.CenterStart
+                    el.maxWidthPx > 0f && el.align == "right" -> Alignment.CenterEnd
+                    else -> Alignment.Center
+                }
                 Box(
-                    contentAlignment = Alignment.Center,
+                    contentAlignment = sliceBoxAlignment,
                     modifier = containerModifier
                         .onGloballyPositioned { coordsHolder[0] = it }
                         .graphicsLayer {

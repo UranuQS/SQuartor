@@ -88,6 +88,7 @@ import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -137,22 +138,112 @@ internal fun MainTabLayerPrewarmEffects(
             tabLayerCaches[t].bitmap = null
         }
     }
-    // 仅在进入全屏不透明阅读器时统一释放四页 Offscreen FBO 显存，切页高峰期间保持暖缓存零重建
+    // 进入全屏不透明阅读器稳定 2s 后释放四页 Offscreen FBO 显存，退出阅读器回归静止空闲后
+    // 自动按轻重顺序错帧补暖后台页 pageLayers，杜绝读几分钟后退出切页全部命中冷缓存掉帧！
     LaunchedEffect(readerFullyOpaqueState) {
         val opaqueState = readerFullyOpaqueState ?: return@LaunchedEffect
-        snapshotFlow { opaqueState.value }.collect { opaque ->
-            if (opaque && !isTabPagerTransitioningState.value) {
-                for (t in 0..3) {
-                    if (pageLayers[t].compositingStrategy != LayerCompositingStrategy.Auto) {
-                        pageLayers[t].compositingStrategy = LayerCompositingStrategy.Auto
+        var releasedWhileReading = false
+        snapshotFlow { opaqueState.value }.distinctUntilChanged().collectLatest { opaque ->
+            if (opaque) {
+                delay(2_000L)
+                if (opaqueState.value && !isTabPagerTransitioningState.value) {
+                    for (t in 0..3) {
+                        if (pageLayers[t].compositingStrategy != LayerCompositingStrategy.Auto) {
+                            pageLayers[t].compositingStrategy = LayerCompositingStrategy.Auto
+                        }
                     }
+                    releasedWhileReading = true
+                }
+            } else if (releasedWhileReading) {
+                releasedWhileReading = false
+                snapshotFlow {
+                    !overlayCoveringRootState.value &&
+                        !isTabPagerTransitioningState.value &&
+                        !isThemeRevealingState.value &&
+                        activeReaderBookIdState.value == null
+                }.first { it }
+                delay(220L)
+                for (t in listOf(3, 1, 2, 0)) {
+                    if (isTabPagerTransitioningState.value ||
+                        overlayCoveringRootState.value ||
+                        isThemeRevealingState.value ||
+                        activeReaderBookIdState.value != null
+                    ) {
+                        break
+                    }
+                    if (selectedTabState.intValue == t) continue
+                    if (t == 0 && surfaceMaterialMode.usesRealtimeBackdrop && !isWaterfallPreBlurBaked()) {
+                        continue
+                    }
+                    val cache = tabLayerCaches[t]
+                    val epoch = tabEpochProviderRef[0](t)
+                    val layerStrategyOffscreen = pageLayers[t].compositingStrategy == LayerCompositingStrategy.Offscreen
+                    if (layerStrategyOffscreen &&
+                        cache.hasRecorded &&
+                        cache.recordedEpoch == epoch &&
+                        cache.recordedRevision == cache.dirtyRevision
+                    ) {
+                        continue
+                    }
+                    prewarmTabTargetState.intValue = t
+                    prewarmPassState.intValue = 0
+                    withFrameNanos { }
+                    prewarmPassState.intValue = 1
+                    withFrameNanos { }
+                    if (t == 3) {
+                        prewarmPassState.intValue = 2
+                        withFrameNanos { }
+                    }
+                    prewarmTabTargetState.intValue = -1
+                    delay(if (t == 1) 40L else 28L)
                 }
             }
         }
     }
+    // Immediate cold-start prewarm for Tab 3 (设置): Tab 3 renders zero book covers, so NEVER block
+    // or cancel its prewarm on `hasLoadedBooks` / `homeCoverBurstGen` / `shelfCoverBurstGen`!
+    LaunchedEffect(isLight, surfaceMaterialMode, blurBucket) {
+        withFrameNanos { }
+        withFrameNanos { }
+        if (lastPrewarmedIsLight != isLight) {
+            snapshotFlow { !isThemeRevealingState.value && !isTabPagerTransitioningState.value }.first { it }
+            delay(950L)
+        } else {
+            delay(24L)
+        }
+        if (selectedTabState.intValue == 3 ||
+            activeReaderBookIdState.value != null ||
+            showStatsDetailState.value ||
+            showImportPageState.value ||
+            isTabPagerTransitioningState.value ||
+            overlayCoveringRootState.value ||
+            isThemeRevealingState.value
+        ) {
+            return@LaunchedEffect
+        }
+        val cache = tabLayerCaches[3]
+        val epoch = tabEpochProviderRef[0](3)
+        if (!cache.hasRecorded ||
+            cache.recordedEpoch != epoch ||
+            cache.recordedRevision != cache.dirtyRevision
+        ) {
+            prewarmTabTargetState.intValue = 3
+            prewarmPassState.intValue = 0
+            withFrameNanos { }
+            prewarmPassState.intValue = 1
+            withFrameNanos { }
+            // Complete Hero crystal card's 2nd Vitro backdrop pass during idle cold-start prewarm
+            // so first visit & landing on Tab 3 incur 0ms live Vitro shader recording.
+            prewarmPassState.intValue = 2
+            withFrameNanos { }
+            prewarmTabTargetState.intValue = -1
+        }
+    }
     // Keep all 4 tab Offscreen layers warmly retained outside Reader so >1.5s real-human dwells
     // never tear down pageLayers and trigger Frame-0 needsPrepareProvider stalls (readerFullyOpaque releases cleanly above).
-    LaunchedEffect(readyForInitialPrewarm, hasLoadedBooks, homeCoverBurstGen, shelfCoverBurstGen, isLight, surfaceMaterialMode, blurBucket) {
+    // Deliberately exclude `shelfCoverBurstGen` so late off-screen shelf thumbnail bursts NEVER cancel
+    // Tab 3 / Tab 0 prewarm or flat-bitmap baking.
+    LaunchedEffect(readyForInitialPrewarm, hasLoadedBooks, homeCoverBurstGen, isLight, surfaceMaterialMode, blurBucket) {
         if (!readyForInitialPrewarm) return@LaunchedEffect
         // Prewarm background tab GPU RenderNodes (pageLayers) asynchronously without blocking
         // UI thread with multi-tab toImageBitmap() GPU->CPU pixel readbacks.
@@ -163,14 +254,15 @@ internal fun MainTabLayerPrewarmEffects(
             delay(950L)
             lastPrewarmedIsLight = isLight
         } else {
-            delay(if (homeCoverBurstGen <= 1) 60L else 120L)
+            delay(if (homeCoverBurstGen <= 1) 40L else 120L)
             if (isThemeRevealingState.value) {
                 snapshotFlow { !isThemeRevealingState.value }.first { it }
                 delay(240L)
             }
         }
         if (activeReaderBookIdState.value == null && !showStatsDetailState.value && !showImportPageState.value && !isTabPagerTransitioningState.value && !isThemeRevealingState.value) {
-            // 将 4 页全部纳入冷启动首屏稳定后的错帧预热（Tab 3 最轻量优先预热，避免冷启动首次切设置页触发 prepare 冻帧）
+            // 冷启动首屏稳定后按「最轻先暖」顺序（设置 -> 书架 -> 统计 -> 在读）错帧预热 GPU pageLayers，
+            // 让冷启动直接点设置页在 ~16ms 内即命中暖层，且绝不在预热阶段并发触发 toImageBitmap 阻塞 RenderThread。
             for (t in listOf(3, 1, 2, 0)) {
                 if (isTabPagerTransitioningState.value || overlayCoveringRootState.value || isThemeRevealingState.value) break
                 if (selectedTabState.intValue == t) continue
@@ -192,9 +284,42 @@ internal fun MainTabLayerPrewarmEffects(
                 withFrameNanos { }
                 prewarmPassState.intValue = 1
                 withFrameNanos { }
+                if (t == 3) {
+                    prewarmPassState.intValue = 2
+                    withFrameNanos { }
+                }
                 prewarmTabTargetState.intValue = -1
                 delay(if (t == 1) 36L else 24L)
             }
+        }
+    }
+    // Isolated Tab-1-only refresh when late off-screen shelf cover thumbnails finish decoding.
+    LaunchedEffect(shelfCoverBurstGen) {
+        if (shelfCoverBurstGen <= 0 || !readyForInitialPrewarm) return@LaunchedEffect
+        delay(120L)
+        if (selectedTabState.intValue == 1 ||
+            activeReaderBookIdState.value != null ||
+            showStatsDetailState.value ||
+            showImportPageState.value ||
+            isTabPagerTransitioningState.value ||
+            overlayCoveringRootState.value ||
+            isThemeRevealingState.value ||
+            prewarmTabTargetState.intValue >= 0
+        ) {
+            return@LaunchedEffect
+        }
+        val cache = tabLayerCaches[1]
+        val epoch = tabEpochProviderRef[0](1)
+        if (!cache.hasRecorded ||
+            cache.recordedEpoch != epoch ||
+            cache.recordedRevision != cache.dirtyRevision
+        ) {
+            prewarmTabTargetState.intValue = 1
+            prewarmPassState.intValue = 0
+            withFrameNanos { }
+            prewarmPassState.intValue = 1
+            withFrameNanos { }
+            prewarmTabTargetState.intValue = -1
         }
     }
     LaunchedEffect(selectedTabState) {
@@ -218,24 +343,8 @@ internal fun MainTabLayerPrewarmEffects(
             val layerUpToDate = cache.hasRecorded &&
                 cache.recordedRevision == cache.dirtyRevision &&
                 cache.recordedEpoch == curLiveEpoch
-            // Tab 0 & Tab 3 both house multiple nested Vitro glass cards; HWUI re-flushes their nested
-            // RenderEffect FBOs on every tab-slide frame unless TabTransitionOverlay has a flat cached ImageBitmap.
-            val needTab0FlatBitmap = tab == 0 &&
-                surfaceMaterialMode.usesRealtimeBackdrop &&
-                (cache.bitmap == null ||
-                    cache.bitmapRevision != cache.dirtyRevision ||
-                    cache.bitmapEpoch != curLiveEpoch ||
-                    cache.bitmapSize != cache.recordedSize ||
-                    cache.bitmapFlowSec.isNaN() ||
-                    abs(cache.bitmapFlowSec - cache.recordedFlowSec) > 0.35f)
-            val needTab3FlatBitmap = tab == 3 &&
-                surfaceMaterialMode.usesRealtimeBackdrop &&
-                (cache.bitmap == null ||
-                    cache.bitmapRevision != cache.dirtyRevision ||
-                    cache.bitmapEpoch != curLiveEpoch ||
-                    cache.bitmapSize != cache.recordedSize)
-            if (layerUpToDate && !needTab0FlatBitmap && !needTab3FlatBitmap) return@collectLatest
-            val captureDelayMs = if (!cache.hasRecorded) 120L else 220L
+            if (layerUpToDate) return@collectLatest
+            val captureDelayMs = if (!cache.hasRecorded) 260L else 850L
             delay(captureDelayMs)
             if (isTabPagerTransitioningState.value ||
                 overlayCoveringRootState.value ||
@@ -255,169 +364,80 @@ internal fun MainTabLayerPrewarmEffects(
                 withFrameNanos { }
                 captureSnapshotTabTargetState.intValue = -1
             }
-            if (tab == 0 &&
-                surfaceMaterialMode.usesRealtimeBackdrop &&
-                cache.hasRecorded &&
-                cache.recordedSize.width > 0 &&
-                cache.recordedSize.height > 0 &&
-                !isTabPagerTransitioningState.value &&
-                !overlayCoveringRootState.value &&
-                settledDisplayTabState.intValue == 0
-            ) {
+        }
+    }
+    // Single serialized, strictly idle-only flat-bitmap baker for the two heaviest Vitro glass tabs (0 & 3):
+    // - Eliminates the duplicate concurrent toImageBitmap() calls in LaunchedEffect(selectedTabState) that
+    //   previously spawned 6 simultaneous 1080x2400 ImageReaders (60MB) during cold start.
+    // - NEVER fires during active tab slides (`isTabPagerTransitioningState.value`).
+    LaunchedEffect(surfaceMaterialMode) {
+        if (!surfaceMaterialMode.usesRealtimeBackdrop) return@LaunchedEffect
+        snapshotFlow {
+            val blocked = isTabPagerTransitioningState.value ||
+                isThemeRevealingState.value ||
+                overlayCoveringRootState.value ||
+                showAddBookMenuState.value ||
+                addPopoverPresentingState.value ||
+                prewarmTabTargetState.intValue >= 0
+            val sig = tabLayerCaches[0].recordedSignalState.intValue +
+                tabLayerCaches[3].recordedSignalState.intValue * 31
+            blocked to sig
+        }.collectLatest { (blocked, _) ->
+            if (blocked) return@collectLatest
+            delay(950L)
+            val bakeOrder = intArrayOf(3, 0)
+            for (bakedTab in bakeOrder) {
+                if (isTabPagerTransitioningState.value ||
+                    isThemeRevealingState.value ||
+                    overlayCoveringRootState.value ||
+                    showAddBookMenuState.value ||
+                    addPopoverPresentingState.value ||
+                    prewarmTabTargetState.intValue >= 0
+                ) {
+                    break
+                }
+                val cache = tabLayerCaches[bakedTab]
+                if (!cache.hasRecorded || cache.recordedSize.width <= 0 || cache.recordedSize.height <= 0) {
+                    continue
+                }
                 val targetRev = cache.recordedRevision
                 val targetEp = cache.recordedEpoch
                 val targetSz = cache.recordedSize
                 val targetFlow = cache.recordedFlowSec
-                if (cache.bitmap == null ||
-                    cache.bitmapRevision != targetRev ||
-                    cache.bitmapEpoch != targetEp ||
-                    cache.bitmapSize != targetSz ||
-                    cache.bitmapFlowSec.isNaN() ||
-                    abs(cache.bitmapFlowSec - targetFlow) > 0.35f
+                if (targetRev != cache.dirtyRevision) continue
+                val alreadyFresh = cache.bitmap != null &&
+                    cache.bitmapRevision == targetRev &&
+                    cache.bitmapEpoch == targetEp &&
+                    cache.bitmapSize == targetSz &&
+                    (bakedTab != 0 || (!cache.bitmapFlowSec.isNaN() && (targetFlow.isNaN() || abs(cache.bitmapFlowSec - targetFlow) <= 0.20f)))
+                if (alreadyFresh) continue
+
+                withFrameNanos { }
+                if (isTabPagerTransitioningState.value ||
+                    isThemeRevealingState.value ||
+                    overlayCoveringRootState.value ||
+                    !cache.hasRecorded ||
+                    cache.recordedRevision != targetRev ||
+                    cache.recordedEpoch != targetEp ||
+                    cache.recordedSize != targetSz
                 ) {
-                    withFrameNanos { }
-                    if (!isTabPagerTransitioningState.value &&
-                        !overlayCoveringRootState.value &&
-                        settledDisplayTabState.intValue == 0 &&
-                        cache.recordedRevision == targetRev &&
-                        cache.recordedEpoch == targetEp
-                    ) {
-                        val flatBmp = runCatching { pageLayers[0].toImageBitmap() }.getOrNull()
-                        if (flatBmp != null &&
-                            cache.recordedRevision == targetRev &&
-                            cache.recordedEpoch == targetEp
-                        ) {
-                            cache.bitmap = flatBmp
-                            cache.bitmapSize = targetSz
-                            cache.bitmapEpoch = targetEp
-                            cache.bitmapRevision = targetRev
-                            cache.bitmapFlowSec = targetFlow
-                        }
+                    break
+                }
+                val flatBmp = runCatching { pageLayers[bakedTab].toImageBitmap() }.getOrNull()
+                if (flatBmp != null &&
+                    cache.recordedRevision == targetRev &&
+                    cache.recordedEpoch == targetEp &&
+                    cache.dirtyRevision == targetRev
+                ) {
+                    cache.bitmap = flatBmp
+                    cache.bitmapSize = targetSz
+                    cache.bitmapEpoch = targetEp
+                    cache.bitmapRevision = targetRev
+                    if (bakedTab == 0) {
+                        cache.bitmapFlowSec = targetFlow
                     }
                 }
-            }
-            if (tab == 3 &&
-                surfaceMaterialMode.usesRealtimeBackdrop &&
-                cache.hasRecorded &&
-                cache.recordedSize.width > 0 &&
-                cache.recordedSize.height > 0 &&
-                !isTabPagerTransitioningState.value &&
-                !overlayCoveringRootState.value &&
-                settledDisplayTabState.intValue == 3
-            ) {
-                val targetRev = cache.recordedRevision
-                val targetEp = cache.recordedEpoch
-                val targetSz = cache.recordedSize
-                if (cache.bitmap == null ||
-                    cache.bitmapRevision != targetRev ||
-                    cache.bitmapEpoch != targetEp ||
-                    cache.bitmapSize != targetSz
-                ) {
-                    withFrameNanos { }
-                    if (!isTabPagerTransitioningState.value &&
-                        !overlayCoveringRootState.value &&
-                        settledDisplayTabState.intValue == 3 &&
-                        cache.recordedRevision == targetRev &&
-                        cache.recordedEpoch == targetEp
-                    ) {
-                        val flatBmp = runCatching { pageLayers[3].toImageBitmap() }.getOrNull()
-                        if (flatBmp != null &&
-                            cache.recordedRevision == targetRev &&
-                            cache.recordedEpoch == targetEp
-                        ) {
-                            cache.bitmap = flatBmp
-                            cache.bitmapSize = targetSz
-                            cache.bitmapEpoch = targetEp
-                            cache.bitmapRevision = targetRev
-                        }
-                    }
-                }
-            }
-        }
-    }
-    // Same instant flat-bitmap bake for Tab 3 (设置) right after initial prewarm or off-screen record,
-    // so the very first switch into/out of Tab 3 glides on a 0.05ms flat quad with zero Vitro FBO flushes!
-    LaunchedEffect(surfaceMaterialMode) {
-        if (!surfaceMaterialMode.usesRealtimeBackdrop) return@LaunchedEffect
-        val cache = tabLayerCaches[3]
-        snapshotFlow { cache.recordedSignalState.intValue }.collectLatest {
-            if (!cache.hasRecorded || cache.recordedSize.width <= 0 || cache.recordedSize.height <= 0) {
-                return@collectLatest
-            }
-            val targetRev = cache.recordedRevision
-            val targetEp = cache.recordedEpoch
-            val targetSz = cache.recordedSize
-            val alreadyFresh = cache.bitmap != null &&
-                cache.bitmapRevision == targetRev &&
-                cache.bitmapEpoch == targetEp &&
-                cache.bitmapSize == targetSz
-            if (alreadyFresh || targetRev != cache.dirtyRevision) return@collectLatest
-            withFrameNanos { }
-            withFrameNanos { }
-            if (!cache.hasRecorded ||
-                cache.recordedRevision != targetRev ||
-                cache.recordedEpoch != targetEp ||
-                cache.recordedSize != targetSz ||
-                overlayCoveringRootState.value
-            ) {
-                return@collectLatest
-            }
-            val flatBmp = runCatching { pageLayers[3].toImageBitmap() }.getOrNull()
-            if (flatBmp != null &&
-                cache.recordedRevision == targetRev &&
-                cache.recordedEpoch == targetEp &&
-                cache.dirtyRevision == targetRev
-            ) {
-                cache.bitmap = flatBmp
-                cache.bitmapSize = targetSz
-                cache.bitmapEpoch = targetEp
-                cache.bitmapRevision = targetRev
-            }
-        }
-    }
-    // Whenever Tab 0's `pageLayers[0]` is freshly recorded (e.g. on Frame 0 leaving Tab 0 after a
-    // waterfall drift invalidated the stale flat bitmap), immediately bake a flat `ImageBitmap`
-    // once (without waiting to return to Tab 0 or idling 220ms) so rapid A_tabs bursts stay 100%
-    // on the 0.05ms flat quad path instead of re-flushing 6 nested Vitro FBOs on every slide frame.
-    LaunchedEffect(surfaceMaterialMode) {
-        if (!surfaceMaterialMode.usesRealtimeBackdrop) return@LaunchedEffect
-        val cache = tabLayerCaches[0]
-        snapshotFlow { cache.recordedSignalState.intValue }.collectLatest {
-            if (!cache.hasRecorded || cache.recordedSize.width <= 0 || cache.recordedSize.height <= 0) {
-                return@collectLatest
-            }
-            val targetRev = cache.recordedRevision
-            val targetEp = cache.recordedEpoch
-            val targetSz = cache.recordedSize
-            val targetFlow = cache.recordedFlowSec
-            val alreadyFresh = cache.bitmap != null &&
-                cache.bitmapRevision == targetRev &&
-                cache.bitmapEpoch == targetEp &&
-                cache.bitmapSize == targetSz &&
-                !cache.bitmapFlowSec.isNaN() &&
-                (targetFlow.isNaN() || abs(cache.bitmapFlowSec - targetFlow) <= 0.35f)
-            if (alreadyFresh || targetRev != cache.dirtyRevision) return@collectLatest
-            withFrameNanos { }
-            withFrameNanos { }
-            if (!cache.hasRecorded ||
-                cache.recordedRevision != targetRev ||
-                cache.recordedEpoch != targetEp ||
-                cache.recordedSize != targetSz ||
-                overlayCoveringRootState.value
-            ) {
-                return@collectLatest
-            }
-            val flatBmp = runCatching { pageLayers[0].toImageBitmap() }.getOrNull()
-            if (flatBmp != null &&
-                cache.recordedRevision == targetRev &&
-                cache.recordedEpoch == targetEp &&
-                cache.dirtyRevision == targetRev
-            ) {
-                cache.bitmap = flatBmp
-                cache.bitmapSize = targetSz
-                cache.bitmapEpoch = targetEp
-                cache.bitmapRevision = targetRev
-                cache.bitmapFlowSec = targetFlow
+                delay(160L)
             }
         }
     }
@@ -465,6 +485,7 @@ internal fun MainTabsStageContent(
     shelfVisualVersionState: MutableIntState,
     settingsVisualVersionState: MutableIntState,
     shelfTransitionRunningState: MutableState<Boolean>,
+    statsTransitionRunningState: MutableState<Boolean>,
     settingsTransitionRunningState: MutableState<Boolean>,
     isRecentRowInteractingState: MutableState<Boolean>,
     tabEpochProviderRef: Array<(Int) -> Int>,
@@ -538,9 +559,17 @@ internal fun MainTabsStageContent(
     val latestPickFontFile by rememberUpdatedState(onPickFontFile)
 
     // Invalidate cached Tab 0 (Home stats card) & Tab 2 (Stats poster wall) bitmaps whenever
-    // reading stats, daily totals, or book snapshots change (deferring while pager is sliding).
+    // reading stats, daily totals, or book snapshots change (deferring while pager is sliding or
+    // Hero/Series overlays are active so fast exit -> series close -> tab switch keeps warm GPU bitmaps!).
     val statsInvalidationInitRef = remember { booleanArrayOf(false) }
     val pendingStatsCacheInvalidateState = remember { mutableStateOf(false) }
+    val isCacheInvalidationBusyState = remember {
+        derivedStateOf {
+            isTabPagerTransitioningState.value ||
+                retainedReaderBookIdState.value != null ||
+                shelfSeriesSheetRenderedState.value
+        }
+    }
     LaunchedEffect(
         displayTabStats,
         displayTabDailyTotals,
@@ -553,7 +582,7 @@ internal fun MainTabsStageContent(
             statsInvalidationInitRef[0] = true
             return@LaunchedEffect
         }
-        if (isTabPagerTransitioningState.value) {
+        if (isCacheInvalidationBusyState.value) {
             pendingStatsCacheInvalidateState.value = true
         } else {
             tabLayerCaches[2].dirtyRevision++
@@ -566,8 +595,8 @@ internal fun MainTabsStageContent(
             }
         }
     }
-    LaunchedEffect(isTabPagerTransitioningState.value, pendingStatsCacheInvalidateState.value) {
-        if (!isTabPagerTransitioningState.value && pendingStatsCacheInvalidateState.value) {
+    LaunchedEffect(isCacheInvalidationBusyState.value, pendingStatsCacheInvalidateState.value) {
+        if (!isCacheInvalidationBusyState.value && pendingStatsCacheInvalidateState.value) {
             pendingStatsCacheInvalidateState.value = false
             tabLayerCaches[2].dirtyRevision++
             tabLayerCaches[2].bitmap = null
@@ -674,7 +703,8 @@ internal fun MainTabsStageContent(
         derivedStateOf {
             (selectedTabState.intValue == 2 ||
                 activeTransitionToTabState.intValue == 2 ||
-                activeTransitionFromTabState.intValue == 2) &&
+                activeTransitionFromTabState.intValue == 2 ||
+                prewarmTabTargetState.intValue == 2) &&
                 !readerFullyOpaqueState.value &&
                 !showStatsDetailState.value &&
                 !showImportPageState.value
@@ -720,7 +750,8 @@ internal fun MainTabsStageContent(
         derivedStateOf {
             (selectedTabState.intValue == 3 ||
                 activeTransitionToTabState.intValue == 3 ||
-                activeTransitionFromTabState.intValue == 3) &&
+                activeTransitionFromTabState.intValue == 3 ||
+                prewarmTabTargetState.intValue == 3) &&
                 !readerFullyOpaqueState.value &&
                 !showStatsDetailState.value &&
                 !showImportPageState.value
@@ -849,6 +880,13 @@ internal fun MainTabsStageContent(
             },
             onOpenDetail = { showStatsDetailState.value = true },
             onSavePosterImage = { bytes, name -> latestSaveImageToGallery(bytes, name) },
+            onUpdateStatsGroupBySeries = viewModel::updateStatsGroupBySeries,
+            onTransitionRunningChanged = { running ->
+                statsTransitionRunningState.value = running
+                if (!running && settledDisplayTabState.intValue == 2) {
+                    stageVisualInteractionTickState.intValue++
+                }
+            },
         )
     }
     val settingsTabCallbacks = remember(viewModel, stableToggleBrightness) {
@@ -890,6 +928,7 @@ internal fun MainTabsStageContent(
             onGroupSeries = viewModel::groupBooksAsSeries,
             onReorderSeriesBooks = viewModel::reorderSeriesBooks,
             onRemoveFromSeries = viewModel::removeBookFromSeries,
+            onRestartReading = viewModel::restartReadingBook,
             onUpdateBookMeta = { id, title, author, coverFile ->
                 viewModel.updateBookMeta(id, title, author, coverFile)
             },
@@ -1064,8 +1103,8 @@ internal fun MainTabsStageContent(
                 lastTab0CaptureFlowSecRef[0] = curFlow
                 tabLayerCaches[0].recordedFlowSec = curFlow
                 tabLayerCaches[0].recordedSignalState.intValue++
-            } else if (recordedTab == 3) {
-                tabLayerCaches[3].recordedSignalState.intValue++
+            } else if (recordedTab in 1..3) {
+                tabLayerCaches[recordedTab].recordedSignalState.intValue++
             }
         },
     )
@@ -1164,6 +1203,8 @@ private class StatsTabCallbacks(
     val onDeleteAnnotation: (String, String) -> Unit,
     val onOpenDetail: () -> Unit,
     val onSavePosterImage: (ByteArray, String) -> Unit,
+    val onUpdateStatsGroupBySeries: (Boolean) -> Unit = {},
+    val onTransitionRunningChanged: (Boolean) -> Unit = {},
 )
 
 @Stable
@@ -1192,6 +1233,7 @@ private class ShelfTabCallbacks(
     val onGroupSeries: (Set<String>, String) -> Unit,
     val onReorderSeriesBooks: (List<String>) -> Unit,
     val onRemoveFromSeries: (String) -> Unit,
+    val onRestartReading: (String) -> Unit,
     val onUpdateBookMeta: (String, String, String, java.io.File?) -> Unit,
     val onAddShelf: (String) -> Unit,
     val onRenameShelf: (String, String) -> Unit,
@@ -1678,6 +1720,7 @@ private fun Tab1ShelfHost(
         onGroupSeries = callbacks.onGroupSeries,
         onReorderSeriesBooks = callbacks.onReorderSeriesBooks,
         onRemoveFromSeries = callbacks.onRemoveFromSeries,
+        onRestartReading = callbacks.onRestartReading,
         onUpdateBookMeta = callbacks.onUpdateBookMeta,
         onAddShelf = callbacks.onAddShelf,
         onRenameShelf = callbacks.onRenameShelf,
@@ -1730,9 +1773,11 @@ private fun Tab2StatsHost(
         onOpenAnnotation = callbacks.onOpenAnnotation,
         onDeleteBookmark = callbacks.onDeleteBookmark,
         onDeleteAnnotation = callbacks.onDeleteAnnotation,
+        onUpdateGroupBySeries = callbacks.onUpdateStatsGroupBySeries,
         sharedBackdrop = sharedBackdrop,
         requireDockBackdrop = snapshot.requireDockBackdrop,
         isVisibleState = isVisibleState,
+        onTransitionRunningChanged = callbacks.onTransitionRunningChanged,
     )
 }
 

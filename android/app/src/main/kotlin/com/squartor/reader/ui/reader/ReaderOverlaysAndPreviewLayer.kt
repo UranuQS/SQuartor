@@ -365,6 +365,7 @@ internal fun BoxScope.ReaderChromeMountHost(
     readerPaper: ReaderPalette,
     glass: ReaderGlassColors,
     isPaperDark: Boolean,
+    chromeDarkFraction: Float = if (isPaperDark) 1f else 0f,
     readerBackdrop: GlassBackdrop,
     readerRootCoordsHolder: Array<LayoutCoordinates?>,
     safeTop: Dp,
@@ -406,6 +407,7 @@ internal fun BoxScope.ReaderChromeMountHost(
     onUpdateBookRatingAndFavorite: (Float?, Boolean?) -> Unit,
     onOpenSeries: (() -> Unit)?,
     onEditBookInfo: (() -> Unit)?,
+    onRestartReading: (() -> Unit)? = null,
     onShareExcerpt: () -> Unit,
     onDeleteAnnotation: (String) -> Unit,
     hasExportAnnotationsMarkdown: Boolean,
@@ -755,6 +757,7 @@ internal fun BoxScope.ReaderChromeMountHost(
         readerPaper = readerPaper,
         glass = glass,
         isPaperDark = isPaperDark,
+        chromeDarkFraction = chromeDarkFraction,
         readerBackdrop = readerBackdrop,
         readerRootCoordsHolder = readerRootCoordsHolder,
         safeTop = safeTop,
@@ -819,6 +822,22 @@ internal fun BoxScope.ReaderChromeMountHost(
         onUpdateBookRatingAndFavorite = onUpdateBookRatingAndFavorite,
         onOpenSeries = onOpenSeries,
         onEditBookInfo = onEditBookInfo,
+        onRestartReading = if (onRestartReading != null) {
+            {
+                onRestartReading()
+                interaction.overlayState = ReaderOverlayState.None
+                if (pdfReaderState != null) {
+                    pdfReaderState.jumpToPage(0, animated = false)
+                } else if (fixedLayoutState != null) {
+                    fixedLayoutState.jumpToChapter(0, 0)
+                } else {
+                    contentState.previousJumpOrigin = null
+                    contentState.requestExternalJump(0, 0)
+                }
+            }
+        } else {
+            null
+        },
         onShareExcerpt = stableChromeOnShareExcerpt,
         annotations = interaction.bookAnnotations,
         colorSemantics = interaction.colorSemantics,

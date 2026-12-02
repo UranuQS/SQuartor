@@ -160,18 +160,21 @@ class ReaderCurlGeometryTest {
     fun readingStyle_roundTripsShelfViewBrowseAndTapPageTurn() {
         val legacyRestored = ReadingStyle.fromJson(JSONObject("{}"))
         assertTrue(legacyRestored.tapPageTurnEnabled)
-        assertEquals("ListView", legacyRestored.shelfViewMode)
+        assertEquals("Grid3", legacyRestored.shelfViewMode)
         assertEquals("PagedFlip", legacyRestored.shelfBrowseMode)
+        assertFalse(legacyRestored.statsGroupBySeries)
 
         val custom = ReadingStyle(
             tapPageTurnEnabled = false,
-            shelfViewMode = "Grid3",
+            shelfViewMode = "ListView",
             shelfBrowseMode = "ContinuousScroll",
+            statsGroupBySeries = true,
         )
         val restored = ReadingStyle.fromJson(custom.toJson())
         assertFalse(restored.tapPageTurnEnabled)
-        assertEquals("Grid3", restored.shelfViewMode)
+        assertEquals("ListView", restored.shelfViewMode)
         assertEquals("ContinuousScroll", restored.shelfBrowseMode)
+        assertTrue(restored.statsGroupBySeries)
     }
 
     @Test

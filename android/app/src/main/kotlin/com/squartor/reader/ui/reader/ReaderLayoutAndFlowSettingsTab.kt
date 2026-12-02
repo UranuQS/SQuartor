@@ -435,8 +435,10 @@ internal fun ReaderSettingsFlowTab(
             }
         }
 
-        // 2.4 Overlay opacity slider (stays opaque during drag so user sees real sheet opacity!)
-        val opacityVal = globalStyle.readerOverlayOpacity.coerceIn(0f, 1f)
+        // 2.4 Overlay opacity slider (local live preview during drag -> zero full-app recomposition; commits once on release)
+        val liveOpacityState = LocalLiveReaderOverlayOpacityState.current
+        val liveOverride = liveOpacityState?.floatValue?.takeIf { !it.isNaN() }
+        val opacityVal = (liveOverride ?: globalStyle.readerOverlayOpacity).coerceIn(0f, 1f)
         ReaderSheetSliderRow(
             label = "浮层背景不透明度",
             valueLabel = if (opacityVal >= 0.995f) "100%（实心）" else "${(opacityVal * 100f).roundToInt()}%",
@@ -449,7 +451,25 @@ internal fun ReaderSettingsFlowTab(
             enabled = isInteractive,
             onValueChange = { next ->
                 val stepped = ((next * 20f).roundToInt() / 20f).coerceIn(0f, 1f)
+                liveOpacityState?.floatValue = Float.NaN
                 updateGlobalOnlyStyle { it.copy(readerOverlayOpacity = stepped) }
+            },
+            onDragValueChange = { next ->
+                val stepped = ((next * 20f).roundToInt() / 20f).coerceIn(0f, 1f)
+                if (liveOpacityState != null) {
+                    liveOpacityState.floatValue = stepped
+                } else {
+                    updateGlobalOnlyStyle { it.copy(readerOverlayOpacity = stepped) }
+                }
+            },
+            onDragActiveChanged = { active ->
+                if (!active && liveOpacityState != null) {
+                    val finalVal = liveOpacityState.floatValue.takeIf { !it.isNaN() }
+                    liveOpacityState.floatValue = Float.NaN
+                    if (finalVal != null) {
+                        updateGlobalOnlyStyle { it.copy(readerOverlayOpacity = finalVal) }
+                    }
+                }
             },
         )
     }

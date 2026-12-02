@@ -1335,4 +1335,80 @@ class ReaderTypographyAndShelfTest {
         assertTrue(items[12] is ScrollStreamItem.PageBlock)
         assertEquals(1500, heights[12])
     }
+
+    @Test
+    fun buildSeriesCloseFlyingEntries_alwaysKeepsLeadCoverAtFrontWithoutExitFlash() {
+        fun vol(n: Int) = BookEntry(
+            id = "majo-$n",
+            title = "魔女之旅 第${n}卷",
+            author = "白石定規",
+            format = BookFormat.epub,
+            bookDir = "/tmp/majo-$n",
+            sourcePath = "/tmp/majo-$n.epub",
+            importedAtMillis = 1000L + n,
+            chapters = emptyList(),
+        )
+        val v1 = vol(1)
+        val v2 = vol(2)
+        val v3 = vol(3)
+        val v4 = vol(4)
+        val v5 = vol(5)
+        val panelTop = 200f
+        val panelH = 800f
+        val fallbackLead = androidx.compose.ui.geometry.Rect(20f, 280f, 120f, 420f)
+
+        // Case 1: Scrolled 1 row down so Vol 1..3 are still in visibleItemsInfo, peeking 25% under top edge (< 42%)
+        val peekingRowRect = androidx.compose.ui.geometry.Rect(20f, 95f, 120f, 235f) // 35 / 140 = 25% visible
+        val visibleRowRect = androidx.compose.ui.geometry.Rect(20f, 290f, 120f, 430f) // 100% visible
+        val peekingEntries = com.squartor.reader.ui.screens.buildSeriesCloseFlyingEntries(
+            leadBook = v1,
+            resolvedVisible = listOf(
+                Triple(0, v1, peekingRowRect),
+                Triple(1, v2, peekingRowRect),
+                Triple(2, v3, peekingRowRect),
+                Triple(3, v4, visibleRowRect),
+                Triple(4, v5, visibleRowRect),
+            ),
+            panelTop = panelTop,
+            panelH = panelH,
+            targetCornerPx = 12f,
+            fallbackLeadTargetRect = fallbackLead,
+        )
+        assertEquals("Lead cover must be at index 0 as synthetic offscreen lead", v1.id, peekingEntries.first().book.id)
+        assertTrue(peekingEntries.first().isOffscreenLead)
+        assertEquals("Lead cover must never be duplicated", 1, peekingEntries.count { it.book.id == v1.id })
+        assertEquals(listOf(v1.id, v4.id, v5.id), peekingEntries.map { it.book.id })
+
+        // Case 2: Unscrolled (Vol 1 fully visible) -> real lead entry at index 0, isOffscreenLead = false
+        val unscrolledEntries = com.squartor.reader.ui.screens.buildSeriesCloseFlyingEntries(
+            leadBook = v1,
+            resolvedVisible = listOf(
+                Triple(0, v1, visibleRowRect),
+                Triple(1, v2, visibleRowRect),
+            ),
+            panelTop = panelTop,
+            panelH = panelH,
+            targetCornerPx = 12f,
+            fallbackLeadTargetRect = fallbackLead,
+        )
+        assertEquals(v1.id, unscrolledEntries.first().book.id)
+        assertFalse(unscrolledEntries.first().isOffscreenLead)
+        assertEquals(listOf(v1.id, v2.id), unscrolledEntries.map { it.book.id })
+
+        // Case 3: Deeply scrolled (Vol 1 absent from visibleItemsInfo) -> synthetic lead at index 0
+        val deeplyScrolledEntries = com.squartor.reader.ui.screens.buildSeriesCloseFlyingEntries(
+            leadBook = v1,
+            resolvedVisible = listOf(
+                Triple(0, v4, visibleRowRect),
+                Triple(1, v5, visibleRowRect),
+            ),
+            panelTop = panelTop,
+            panelH = panelH,
+            targetCornerPx = 12f,
+            fallbackLeadTargetRect = fallbackLead,
+        )
+        assertEquals(v1.id, deeplyScrolledEntries.first().book.id)
+        assertTrue(deeplyScrolledEntries.first().isOffscreenLead)
+        assertEquals(listOf(v1.id, v4.id, v5.id), deeplyScrolledEntries.map { it.book.id })
+    }
 }

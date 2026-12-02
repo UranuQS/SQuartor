@@ -2208,8 +2208,71 @@ class SettingsAndStatsComposeTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("关于 SQuartor").assertIsDisplayed()
-        composeRule.onNodeWithText("SQuartor Reader").assertIsDisplayed()
+        val brandNodes = composeRule.onAllNodesWithText("SQuartor")
+        brandNodes[0].assertIsDisplayed()
+        brandNodes[1].assertIsDisplayed()
+        composeRule.onNodeWithText("SQuartor Reader").assertDoesNotExist()
+        composeRule.onNodeWithText("检查新版本").assertIsDisplayed()
+        composeRule.onNodeWithText("项目源码").assertIsDisplayed()
+        composeRule.onNodeWithText("版本更新日志").assertIsDisplayed()
+        composeRule.onNodeWithText("日志与配置").assertIsDisplayed()
+        composeRule.onNodeWithText("报告问题").assertIsDisplayed()
+        composeRule.onNodeWithText("引用库").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("SQuartor 樱花景深光幕").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("SQuartor 应用图标").assertIsDisplayed()
+        composeRule.onNodeWithText("至今", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aboutSubPage_semanticVersionComparisonWorks() {
+        assertTrue(com.squartor.reader.ui.screens.compareSemanticVersion("v1.2.0", "1.1.1") > 0)
+        assertEquals(0, com.squartor.reader.ui.screens.compareSemanticVersion("v1.1.1", "1.1.1"))
+        assertTrue(com.squartor.reader.ui.screens.compareSemanticVersion("1.1.0", "1.1.1") < 0)
+    }
+
+    @Test
+    fun settingsFastPropertyMorphOverlay_mountsAndAnimatesWithoutCrash() {
+        var showOverlay by mutableStateOf(false)
+        var hideForPrep by mutableStateOf(true)
+        val anim = androidx.compose.animation.core.Animatable(0f)
+        composeRule.setContent {
+            val l1 = androidx.compose.ui.graphics.rememberGraphicsLayer()
+            val l2 = androidx.compose.ui.graphics.rememberGraphicsLayer()
+            val l3 = androidx.compose.ui.graphics.rememberGraphicsLayer()
+            Box(modifier = Modifier.size(412.dp, 880.dp)) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.fillMaxSize())
+                        if (showOverlay) {
+                            com.squartor.reader.ui.screens.SettingsFastPropertyMorphOverlay(
+                                morphOrigin = Rect(20f, 300f, 400f, 520f),
+                                pushPopAnim = anim,
+                                isClosingProvider = { false },
+                                hideForPrep = hideForPrep,
+                                forcePreRaster = false,
+                                cardOriginCornerPx = 60f,
+                                screenCornerRadiusPx = 110f,
+                                isLightPalette = true,
+                                originCardShellLayer = l1,
+                                isShellRecordedProvider = { false },
+                                shellRecordedSizeProvider = { androidx.compose.ui.unit.IntSize(380, 220) },
+                                subPageFrozenLayer = l2,
+                                isSubPageRecordedProvider = { false },
+                                originCardContentLayer = l3,
+                                isContentRecordedProvider = { false },
+                                contentRecordedSizeProvider = { androidx.compose.ui.unit.IntSize(380, 220) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        showOverlay = true
+        composeRule.waitForIdle()
+        hideForPrep = false
+        composeRule.waitForIdle()
+        showOverlay = false
+        composeRule.waitForIdle()
     }
 }

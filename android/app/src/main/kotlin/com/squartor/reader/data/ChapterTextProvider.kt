@@ -39,6 +39,7 @@ object ChapterTextProvider {
                         inlineSpans = it.inlineSpans,
                         align = it.align,
                         noIndent = it.noIndent,
+                        imageSizeHint = it.imageSizeHint,
                     )
                 }
             }
@@ -57,6 +58,7 @@ object ChapterTextProvider {
                         inlineSpans = it.inlineSpans,
                         align = it.align,
                         noIndent = it.noIndent,
+                        imageSizeHint = it.imageSizeHint,
                     )
                 }
             }

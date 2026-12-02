@@ -47,9 +47,11 @@ import com.squartor.reader.ui.glass.IsolatedAmbientGlassContainer
 import com.squartor.reader.ui.glass.LocalAmbientFlowSeconds
 import com.squartor.reader.ui.glass.LocalAmbientGlowColorsState
 import com.squartor.reader.ui.glass.LocalAppBrightnessMode
+import com.squartor.reader.ui.glass.LocalAnnotationHeroSpecRegistrar
 import com.squartor.reader.ui.glass.LocalBookLaunchTracker
 import com.squartor.reader.ui.glass.LocalDockCenterIconCenterXPxState
 import com.squartor.reader.ui.glass.LocalDockOffscreenHiddenState
+import com.squartor.reader.ui.glass.LocalHeroAnnotationSlotAlpha
 import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
@@ -132,7 +134,14 @@ internal fun SQuartorRootApp(
     val useNativeSplashOnly = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     // 1. Chrome, Dock, Tab & Modal State Host
-    val chromeState = rememberMainChromeAndDockState()
+    val chromeState = rememberMainChromeAndDockState(
+        initialStatsGroupBySeries = style.statsGroupBySeries,
+    )
+    LaunchedEffect(style.statsGroupBySeries) {
+        if (chromeState.sharedTopChromeHost.tab2GroupBySeries != style.statsGroupBySeries) {
+            chromeState.sharedTopChromeHost.tab2GroupBySeries = style.statsGroupBySeries
+        }
+    }
     val tabCoord = chromeState.tabTransitionCoordinator
     val selectedTabState = chromeState.selectedTabState
     val isTabPagerTransitioningState = tabCoord.isTransitioningState
@@ -160,32 +169,23 @@ internal fun SQuartorRootApp(
             chromeState.shelfSeriesSheetRenderedState.value && !chromeState.shelfSeriesSheetOpenState.value
         }
     }
-    val isReturningToOpenSeriesState = remember {
-        derivedStateOf {
-            selectedTabState.intValue == 1 &&
-                chromeState.shelfSeriesSheetOpenState.value &&
-                heroState.activeReaderBookIdState.value == null
-        }
-    }
     val shouldFreezeBackgroundTabsState = remember {
         derivedStateOf {
-            if (isReturningToOpenSeriesState.value) {
-                // Inside an open Series Modal, volume order is locked by seriesOrder and outer shelf order
-                // is frozen by ShelfScreen — allow live progress/read-status updates DURING Hero return
-                // so `已读完` and cover progress bar are already in place when the cover lands (zero flash!).
-                false
-            } else {
-                heroState.retainedReaderBookIdState.value != null ||
-                    heroState.retiringHeroFlights.isNotEmpty() ||
-                    (selectedTabState.intValue == 1 && isSeriesClosingFlightState.value)
-            }
+            // Keep background tabs & root snapshot frozen across ALL active Hero flights (including
+            // returning into a Series Modal), Series collapse flights, and Tab pager slides so exiting
+            // after reading for several minutes NEVER triggers Frame-0 root/Shelf/Stats recomposition!
+            heroState.retainedReaderBookIdState.value != null ||
+                heroState.retiringHeroFlights.isNotEmpty() ||
+                (selectedTabState.intValue == 1 && isSeriesClosingFlightState.value) ||
+                isTabPagerTransitioningState.value
         }
     }
     val heroOrSeriesBusyState = remember {
         derivedStateOf {
             heroState.readerActiveState.value ||
                 heroState.retiringHeroFlights.isNotEmpty() ||
-                isSeriesClosingFlightState.value
+                isSeriesClosingFlightState.value ||
+                isTabPagerTransitioningState.value
         }
     }
     LaunchedEffect(heroOrSeriesBusyState, viewModel) {
@@ -193,37 +193,46 @@ internal fun SQuartorRootApp(
             .distinctUntilChanged()
             .collect { busy -> viewModel.setHeroOrSeriesTransitionBusy(busy) }
     }
-    // Returning from Reader back into a settled-open Series Modal: flush pending progress the instant
-    // Reader begins closing (activeReaderBookId becomes null) so `已读完`, cover bar, and average progress
-    // are ALREADY rendered underneath the flying cover instead of popping in after landing!
+    // Returning from Reader back into a settled-open Series Modal: flush pending progress right AFTER
+    // Hero finishes landing (`retainedReaderBookId == null`) and only if the user is not already rapidly
+    // closing the Series Modal or sliding tabs — zero Frame-0 close stutter while still updating badges promptly!
     LaunchedEffect(viewModel) {
         var wasReaderOpenInSeries = false
         snapshotFlow {
+            val readerRetained = heroState.retainedReaderBookIdState.value != null
             val readerOpen = heroState.activeReaderBookIdState.value != null
             val seriesOpen = selectedTabState.intValue == 1 &&
                 chromeState.shelfSeriesSheetOpenState.value
-            readerOpen to seriesOpen
+            val busy = isSeriesClosingFlightState.value || isTabPagerTransitioningState.value
+            Triple(readerOpen, readerRetained, seriesOpen && !busy)
         }
             .distinctUntilChanged()
-            .collect { (readerOpen, seriesOpen) ->
-                if (readerOpen && seriesOpen) {
+            .collect { (readerOpen, readerRetained, seriesSettledOpen) ->
+                if (readerOpen && seriesSettledOpen) {
                     wasReaderOpenInSeries = true
-                } else if (!readerOpen && seriesOpen && wasReaderOpenInSeries) {
+                } else if (!readerRetained && seriesSettledOpen && wasReaderOpenInSeries) {
                     wasReaderOpenInSeries = false
                     viewModel.flushPendingBookProgress(bookId = null)
-                } else if (!seriesOpen) {
+                } else if (!seriesSettledOpen && !readerRetained) {
                     wasReaderOpenInSeries = false
                 }
             }
     }
     LaunchedEffect(selectedTabState, viewModel) {
-        snapshotFlow { selectedTabState.intValue }
+        snapshotFlow {
+            Triple(
+                selectedTabState.intValue,
+                isTabPagerTransitioningState.value,
+                heroOrSeriesBusyState.value,
+            )
+        }
             .distinctUntilChanged()
-            .collect { tab ->
-                if (tab == 0 && !heroOrSeriesBusyState.value) {
-                    // Switching to Home (`在读`) after exiting a book on another tab commits pending
-                    // progress immediately so Tab 0 prepares & slides in already showing the newly read book
-                    // with zero delayed mid-screen swap!
+            .collect { (tab, tabSliding, busy) ->
+                if (tabSliding || busy) {
+                    viewModel.notifyUserInteractionForDeferredReorder()
+                } else if (tab == 0) {
+                    // Commit pending post-reading progress once settled on Home (`在读`) rather than on
+                    // Frame 0 of the tab slide animation so switching tabs right after reading stays locked 144fps.
                     viewModel.flushPendingBookProgress(bookId = null)
                 } else {
                     viewModel.notifyUserInteractionForDeferredReorder()
@@ -293,6 +302,7 @@ internal fun SQuartorRootApp(
         isRobolectric = isRobolectric,
         useNativeSplashOnly = useNativeSplashOnly,
         onStartupFirstFrameReady = onStartupFirstFrameReady,
+        isTabPagerTransitioningState = isTabPagerTransitioningState,
     )
 
     // 6. Unified Root & Waterfall Backdrops + SharedPreBlurredVitroBackdrop Pipeline
@@ -399,9 +409,11 @@ internal fun SQuartorRootApp(
     val prewarmPassState = remember { mutableIntStateOf(0) }
     val captureSnapshotTabTargetState = remember { mutableIntStateOf(-1) }
     val stageVisualInteractionTickState = remember { mutableIntStateOf(0) }
+    val lastBakedStageRefreshTickRef = remember { intArrayOf(-1) }
     val shelfVisualVersionState = remember { mutableIntStateOf(0) }
     val settingsVisualVersionState = remember { mutableIntStateOf(0) }
     val shelfTransitionRunningState = remember { mutableStateOf(false) }
+    val statsTransitionRunningState = remember { mutableStateOf(false) }
     val settingsTransitionRunningState = remember { mutableStateOf(false) }
     val tabEpochProviderRef = remember { arrayOf<(Int) -> Int>({ 0 }) }
     val liveTabEpochProviderRef = remember { arrayOf<(Int) -> Int>({ 0 }) }
@@ -457,6 +469,7 @@ internal fun SQuartorRootApp(
         isTabInternalTransitionRunning = { tab ->
             when (tab) {
                 1 -> shelfTransitionRunningState.value
+                2 -> statsTransitionRunningState.value
                 3 -> settingsTransitionRunningState.value
                 else -> false
             }
@@ -525,6 +538,8 @@ internal fun SQuartorRootApp(
         LocalGlassDarkTheme provides !isLight,
         LocalBookLaunchTracker provides heroState.stableOpenBookFromTracker,
         LocalHeroBookSlotAlpha provides heroState.heroSlotAlphaProvider,
+        LocalHeroAnnotationSlotAlpha provides heroState.heroAnnotationSlotAlphaProvider,
+        LocalAnnotationHeroSpecRegistrar provides heroState.registerPendingAnnotationHeroSpec,
         LocalPowerSaveMode provides isPowerSave,
         LocalSurfaceMaterialMode provides effectiveSurfaceMaterial,
     ) {
@@ -764,6 +779,7 @@ internal fun SQuartorRootApp(
                             isTabInternalTransitionRunning = { tab ->
                                 when (tab) {
                                     1 -> shelfTransitionRunningState.value
+                                    2 -> statsTransitionRunningState.value
                                     3 -> settingsTransitionRunningState.value
                                     else -> false
                                 }
@@ -816,6 +832,31 @@ internal fun SQuartorRootApp(
                                         skipCornerGlowAndIsolation = false,
                                         transparentBottomOnPagerTransition = false,
                                         renderAmbientBackground = true,
+                                        recordBackdropProvider = {
+                                            val isTabTransitioning = isTabPagerTransitioningState.value && !isThemeRevealingState.value
+                                            val isSettledTab2 = !isTabTransitioning &&
+                                                settledDisplayTabState.intValue == 2 &&
+                                                !isThemeRevealingState.value
+                                            val isSettledTab3 = !isTabTransitioning &&
+                                                settledDisplayTabState.intValue == 3 &&
+                                                !isThemeRevealingState.value
+                                            val anyMiddleOverlayOpen = chromeState.showAddBookMenuState.value ||
+                                                chromeState.addPopoverPresentingState.value ||
+                                                chromeState.showCreateShelfFromDockState.value ||
+                                                chromeState.shelfSeriesSheetRenderedState.value ||
+                                                chromeState.folderImportPresentingState.value ||
+                                                folderScanPreview != null ||
+                                                chromeState.popoverHostState.entries.isNotEmpty() ||
+                                                chromeState.popoverHostState.panelEntries.isNotEmpty() ||
+                                                rootModalHostState.entries.isNotEmpty() ||
+                                                heroState.audiobookSourceCapsuleAlphaState.floatValue < 0.99f
+                                            val skipForSettingsSub = isSettledTab3 &&
+                                                useSharedPreBlur &&
+                                                rootPreBlur.hasBaked &&
+                                                !anyMiddleOverlayOpen &&
+                                                (settingsTransitionRunningState.value || chromeState.settingsSubPageOpenState.value)
+                                            !skipForSettingsSub
+                                        },
                                         modifier = Modifier
                                             .onGloballyPositioned { coords ->
                                                 if (rootBackdropCoordsState.value !== coords) {
@@ -848,6 +889,9 @@ internal fun SQuartorRootApp(
                                                     val isSettledTab0 = !isTabTransitioning &&
                                                         settledDisplayTabState.intValue == 0 &&
                                                         !isThemeRevealingState.value
+                                                    val isSettledTab2 = !isTabTransitioning &&
+                                                        settledDisplayTabState.intValue == 2 &&
+                                                        !isThemeRevealingState.value
                                                     val isSettledTab3 = !isTabTransitioning &&
                                                         settledDisplayTabState.intValue == 3 &&
                                                         !isThemeRevealingState.value
@@ -858,8 +902,17 @@ internal fun SQuartorRootApp(
                                                     val isSettingsSubPageTransition = isSettledTab3 &&
                                                         (settingsTransitionRunningState.value || chromeState.settingsSubPageOpenState.value) &&
                                                         !anyMiddleOverlayOpen
-                                                    if (isSettingsSubPageHiddenChrome || (isSettingsSubPageTransition && rootPreBlur.hasBaked)) {
+                                                    if (isSettingsSubPageHiddenChrome ||
+                                                        (isSettingsSubPageTransition && rootPreBlur.hasBaked)
+                                                    ) {
                                                         return@drawWithContent
+                                                    }
+                                                    val stageRefreshTick = stageVisualInteractionTickState.intValue
+                                                    if (stageRefreshTick != lastBakedStageRefreshTickRef[0]) {
+                                                        lastBakedStageRefreshTickRef[0] = stageRefreshTick
+                                                        if (isSettledTab2) {
+                                                            rootPreBlur.requestGlassPaneRefresh()
+                                                        }
                                                     }
                                                     val rootCoords = rootBackdropCoordsState.value
                                                     val commonSig = (((((if (isLight) 1L else 0L) * 31L +
@@ -932,13 +985,20 @@ internal fun SQuartorRootApp(
                                                             // the 3D card itself runs full 144/185Hz with zero redundant wall replays.
                                                             val statsFlipActive = !isTabTransitioning &&
                                                                 settledDisplayTabState.intValue == 2 &&
-                                                                chromeState.statsAdaptiveChromeHost.wallFlipProgressState.floatValue in 0.005f..0.995f
+                                                                (
+                                                                    chromeState.statsAdaptiveChromeHost.wallFlipProgressState.floatValue in 0.005f..0.995f ||
+                                                                        statsTransitionRunningState.value
+                                                                    )
                                                             rootPreBlur.bakeDualBands(
                                                                 drawScope = this,
                                                                 sourceBackdrop = rootBackdrop,
                                                                 fullResBlurPx = fullBlurPx,
                                                                 downsampleScale = sharedPreBlurDownsampleScale,
-                                                                topBandPx = 156.dp.toPx(),
+                                                                topBandPx = if (!isTabTransitioning && settledDisplayTabState.intValue == 1) {
+                                                                    116.dp.toPx()
+                                                                } else {
+                                                                    156.dp.toPx()
+                                                                },
                                                                 bottomBandPx = if (chromeState.audiobookDockCompactState.isAudiobookMiniVisibleState.value) {
                                                                     176.dp.toPx()
                                                                 } else {
@@ -947,9 +1007,9 @@ internal fun SQuartorRootApp(
                                                                 sourceCoords = rootCoords,
                                                                 skipBlurForFastSlide = false,
                                                                 minBakeIntervalMs = when {
-                                                                    statsFlipActive -> 24L
-                                                                    isTabTransitioning -> 14L
-                                                                    else -> 16L
+                                                                    statsFlipActive -> 16L
+                                                                    isTabTransitioning -> 48L
+                                                                    else -> 28L
                                                                 },
                                                             )
                                                         }
@@ -1039,6 +1099,7 @@ internal fun SQuartorRootApp(
                                                 shelfVisualVersionState = shelfVisualVersionState,
                                                 settingsVisualVersionState = settingsVisualVersionState,
                                                 shelfTransitionRunningState = shelfTransitionRunningState,
+                                                statsTransitionRunningState = statsTransitionRunningState,
                                                 settingsTransitionRunningState = settingsTransitionRunningState,
                                                 isRecentRowInteractingState = chromeState.isRecentRowInteractingState,
                                                 tabEpochProviderRef = tabEpochProviderRef,

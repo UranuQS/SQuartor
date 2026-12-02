@@ -48,8 +48,11 @@ internal fun AudiobookSettingsSubPage(
     onUpdateTtsSettings: (TtsSettings) -> Unit,
     onBack: () -> Unit,
 ) {
-    LaunchedEffect(Unit) {
-        onEnsureVoicesLoaded()
+    val transitionSettled = LocalSettingsSubPageTransitionSettled.current
+    LaunchedEffect(transitionSettled) {
+        if (transitionSettled) {
+            onEnsureVoicesLoaded()
+        }
     }
 
     val view = LocalView.current

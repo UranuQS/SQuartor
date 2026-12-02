@@ -292,7 +292,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             if (!settledOnSettings) return@collectLatest
             val now = android.os.SystemClock.uptimeMillis()
             if (now - lastStorageRefreshMsState.longValue < 5_000L) return@collectLatest
-            delay(260L)
+            delay(520L)
             if (selectedTabState.intValue == 3 && !isTabPagerTransitioningState.value) {
                 lastStorageRefreshMsState.longValue = android.os.SystemClock.uptimeMillis()
                 viewModel.refreshStorageStats()
@@ -1256,38 +1256,30 @@ private fun BoxScope.MainBottomNavigationDockSlot(
             }
         }
     }
-    val isSettingsTab = selectedTabState.intValue == 3 && !isShelfBatchDockActive
-    // Plan 1: On Settings (Tab 3), harmonize the Dock with the serene sapphire/ice-white palette,
-    // hide the unused `+` import orb (unless an import is actively running), and let the main Dock
-    // pill expand smoothly flush to the 20.dp left/right margins aligned with all Settings cards.
+    // Keep palette & contextualAction composition-stable across Tab 0/1/2 <-> Tab 3 so switching
+    // to/from Settings triggers ZERO full-Dock recompositions; Settings accent tint & `+` orb hide
+    // are resolved inside LiquidNavigationDock in draw-phase / snapshotFlow.
     val settingsHeroPrimary = SettingsHeroTheme.primary
-    val effectiveDockPalette = remember(palette, isSettingsTab, settingsHeroPrimary) {
-        if (isSettingsTab) {
-            // 设置页底部导航的选中色跟随 Hero 封面图取色（SettingsHeroTheme），不再写死蓝色。
-            palette.copy(
-                primary = SettingsHeroTheme.accent(palette.isLight, settingsHeroPrimary),
-                primarySoft = SettingsHeroTheme.dockSoft(palette.isLight, settingsHeroPrimary),
-            )
-        } else {
-            palette
-        }
+    val settingsAccentPalette = remember(palette, settingsHeroPrimary) {
+        palette.copy(
+            primary = SettingsHeroTheme.accent(palette.isLight, settingsHeroPrimary),
+            primarySoft = SettingsHeroTheme.dockSoft(palette.isLight, settingsHeroPrimary),
+        )
     }
-    val effectiveContextualAction = if (isSettingsTab && !importInProgress && !importJustCompleted) {
-        null
-    } else {
-        contextualAction
-    }
+    val hideContextualActionOnSettingsTab = !importInProgress && !importJustCompleted
     LiquidNavigationDock(
         selectedIndex = 0,
         selectedIndexState = selectedTabState,
-        palette = effectiveDockPalette,
+        palette = palette,
+        settingsAccentPalette = settingsAccentPalette,
+        hideContextualActionOnSettingsTab = hideContextualActionOnSettingsTab,
         adaptivePhotoOverlayMode = false,
         adaptiveSurfaceIsLightOverride = null,
         adaptiveSurfaceOverrideState = adaptiveDockIsLightOverrideState,
         adaptiveLuminanceState = adaptiveDockLuminanceState,
         hidden = hideDockState.value,
         onSelected = onSelected,
-        contextualAction = effectiveContextualAction,
+        contextualAction = contextualAction,
         onOffscreenSettledChanged = { dockOffscreenSettledState.value = it },
         backdrop = activeDockBackdrop,
         batchMode = isShelfBatchDockActive,

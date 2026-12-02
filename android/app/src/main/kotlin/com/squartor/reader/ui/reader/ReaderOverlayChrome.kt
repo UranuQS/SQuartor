@@ -73,6 +73,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     readerPaper: ReaderPalette,
     glass: ReaderGlassColors,
     isPaperDark: Boolean,
+    chromeDarkFraction: Float = if (isPaperDark) 1f else 0f,
     readerBackdrop: GlassBackdrop,
     readerRootCoordsHolder: Array<LayoutCoordinates?>,
     safeTop: Dp,
@@ -137,6 +138,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     onUpdateBookRatingAndFavorite: (Float?, Boolean?) -> Unit = { _, _ -> },
     onOpenSeries: (() -> Unit)? = null,
     onEditBookInfo: (() -> Unit)? = null,
+    onRestartReading: (() -> Unit)? = null,
     onShareExcerpt: (() -> Unit)? = null,
     annotations: List<ReaderAnnotation> = emptyList(),
     colorSemantics: Map<Int, String> = emptyMap(),
@@ -161,7 +163,14 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     } else {
         lerpColor(effectiveGlassPalette.primarySoft, Color.White, 0.20f)
     }
-    val dockInactiveInk = if (isDockLight) Color(0xFF44424A) else Color(0xFFE6E8F2)
+    val dockInactiveInk = remember(chromeDarkFraction) {
+        val t = chromeDarkFraction.coerceIn(0f, 1f)
+        when {
+            t <= 0.001f -> Color(0xFF44424A)
+            t >= 0.999f -> Color(0xFFE6E8F2)
+            else -> lerpColor(Color(0xFF44424A), Color(0xFFE6E8F2), t)
+        }
+    }
     val dockInactiveSubInk = dockInactiveInk.copy(alpha = 0.78f)
 
     // Anchor rects for bottom Dock orbs/capsule & top-right fused capsule (whole capsule morphs into window)
@@ -592,24 +601,55 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     // 6. Concurrent Liquid Glass morph sheets (every sheet morphs strictly from/to its own origin cell or Dock orb)
     if (anySheetVisible) {
         val themeSwatchColor = remember(palette) { resolveThemeReaderPalette(palette).background }
-        val sheetOpacityMix = remember(isPaperDark, style.readerOverlayOpacity) {
-            resolveReaderSheetOpacityMix(style.readerOverlayOpacity, isPaperDark)
+        val lightSheetOpacityMix = remember(style.readerOverlayOpacity) {
+            resolveReaderSheetOpacityMix(style.readerOverlayOpacity, isDark = false)
         }
-        val sheetBaseColor = if (isPaperDark) Color(0xFF1E2028) else Color(0xFFF6F7FB)
-        val sheetBaseTint = remember(sheetBaseColor, sheetOpacityMix.vitroTintAlpha) {
-            sheetBaseColor.copy(alpha = sheetOpacityMix.vitroTintAlpha)
+        val darkSheetOpacityMix = remember(style.readerOverlayOpacity) {
+            resolveReaderSheetOpacityMix(style.readerOverlayOpacity, isDark = true)
         }
-        val dockOrbChromeTint = remember(isPaperDark, style.glassBlurLevel, readerHudLightTint) {
-            if (!isPaperDark) {
-                readerHudLightTint
-            } else {
-                ios27ChromeTint(
-                    baseTintAlpha = ios27BaseTintAlpha(
-                        blur = style.glassBlurLevel.coerceIn(0f, 1f),
-                        isDark = true,
-                    ),
+        val lightSheetBaseTint = remember(lightSheetOpacityMix.vitroTintAlpha) {
+            Color(0xFFF6F7FB).copy(alpha = lightSheetOpacityMix.vitroTintAlpha)
+        }
+        val darkSheetBaseTint = remember(darkSheetOpacityMix.vitroTintAlpha) {
+            Color(0xFF1E2028).copy(alpha = darkSheetOpacityMix.vitroTintAlpha)
+        }
+        val sheetBaseTint = remember(lightSheetBaseTint, darkSheetBaseTint, chromeDarkFraction) {
+            val t = chromeDarkFraction.coerceIn(0f, 1f)
+            when {
+                t <= 0.001f -> lightSheetBaseTint
+                t >= 0.999f -> darkSheetBaseTint
+                else -> lerpColor(lightSheetBaseTint, darkSheetBaseTint, t)
+            }
+        }
+        val darkDockOrbChromeTint = remember(style.glassBlurLevel) {
+            ios27ChromeTint(
+                baseTintAlpha = ios27BaseTintAlpha(
+                    blur = style.glassBlurLevel.coerceIn(0f, 1f),
                     isDark = true,
-                )
+                ),
+                isDark = true,
+            )
+        }
+        val lightDockOrbChromeTint = remember(style.glassBlurLevel) {
+            ios27ChromeTint(
+                baseTintAlpha = ios27BaseTintAlpha(
+                    blur = style.glassBlurLevel.coerceIn(0f, 1f),
+                    isDark = false,
+                ),
+                isDark = false,
+            )
+        }
+        val dockOrbChromeTint = remember(
+            lightDockOrbChromeTint,
+            darkDockOrbChromeTint,
+            readerHudLightTint,
+            chromeDarkFraction,
+        ) {
+            val t = chromeDarkFraction.coerceIn(0f, 1f)
+            when {
+                t <= 0.001f -> readerHudLightTint
+                t >= 0.999f -> darkDockOrbChromeTint
+                else -> lerpColor(lightDockOrbChromeTint, darkDockOrbChromeTint, t)
             }
         }
         val morphSheetEnv = MorphSheetHostEnv(
@@ -982,6 +1022,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                         },
                         onOpenSeries = onOpenSeries,
                         onEditBookInfo = onEditBookInfo,
+                        onRestartReading = onRestartReading,
                         onShareExcerpt = onShareExcerpt,
                         pullOffsetYProvider = bookInfoPullController.offsetYProvider,
                         onPullDownDelta = bookInfoPullController.onPullDownDelta,

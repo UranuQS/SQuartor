@@ -478,7 +478,7 @@ internal fun ReaderSettingsFontAndMangaTab(
                         modifier = Modifier
                             .glassPressable(
                                 onClick = {
-                                    val turnOffAutoNight = glass.dark &&
+                                    val turnOffAutoNight = (glass.dark || !palette.isLight) &&
                                         latestEffectiveStyle.autoNightPaper &&
                                         (bgId == ReaderBackgroundId.paper || bgId == ReaderBackgroundId.green)
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

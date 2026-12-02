@@ -16,7 +16,10 @@ import android.text.style.TypefaceSpan
 import android.text.style.UnderlineSpan
 import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.graphics.asAndroidBitmap
+import com.squartor.reader.data.CssLength
+import com.squartor.reader.data.CssLengthUnit
 import com.squartor.reader.data.EpubStreamEngine
+import com.squartor.reader.data.ImageSizeHint
 import com.squartor.reader.data.InlineStyleKind
 import com.squartor.reader.data.InlineStyleSpan
 import com.squartor.reader.model.ReadingStyle
@@ -46,6 +49,7 @@ data class ReaderBlockItem(
     val inlineSpans: List<InlineStyleSpan> = emptyList(),
     val align: String? = null,
     val noIndent: Boolean = false,
+    val imageSizeHint: ImageSizeHint? = null,
 )
 
 data class PageFootnoteHit(
@@ -91,6 +95,9 @@ sealed interface PageElement {
         override val height: Float,
         val startCharOffset: Int = 0,
         val endCharOffset: Int = 0,
+        val maxWidthPx: Float = 0f,
+        val align: String? = null,
+        val isSmallOrnament: Boolean = false,
     ) : PageElement
 }
 
@@ -215,6 +222,159 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
 
         fun getCachedAspectRatio(imageSrc: String): Float? =
             NativeLayoutPaintAndCache.getCachedAspectRatio(imageSrc)
+
+        fun getCachedImageDimensions(imageSrc: String): Pair<Int, Int>? =
+            NativeLayoutPaintAndCache.getCachedImageDimensions(imageSrc)
+
+        internal data class ResolvedImageLayoutBox(
+            val widthPx: Float,
+            val heightPx: Float,
+            val isSmallOrnament: Boolean,
+        )
+
+        internal fun computeImageLayoutBox(
+            aspectRatio: Float,
+            intrinsicSizePx: Pair<Int, Int>?,
+            sizeHint: ImageSizeHint?,
+            safeWidthPx: Int,
+            safeHeightPx: Int,
+            density: Float,
+            bodyTextSizePx: Float,
+            isImageOnlyChapter: Boolean = false,
+            maxHeightFraction: Float = 0.96f,
+        ): ResolvedImageLayoutBox {
+            val safeW = safeWidthPx.coerceAtLeast(120).toFloat()
+            val safeH = safeHeightPx.coerceAtLeast(180).toFloat()
+            val safeDensity = density.coerceAtLeast(1f)
+            val safeEm = bodyTextSizePx.coerceAtLeast(12f * safeDensity)
+            val maxAllowedH = (safeH * maxHeightFraction).coerceAtLeast(64f * safeDensity)
+            val minOrnamentPx = 8f * safeDensity
+
+            val exactAspect = intrinsicSizePx
+                ?.takeIf { it.first > 0 && it.second > 0 }
+                ?.let { (iw, ih) -> (iw.toFloat() / ih.toFloat()).coerceIn(0.05f, 40f) }
+                ?: aspectRatio.coerceIn(0.25f, 4.0f)
+
+            fun resolveLenPx(len: CssLength?, isHorizontal: Boolean): Float? {
+                if (len == null || len.unit == CssLengthUnit.AUTO || len.unit == CssLengthUnit.NONE) return null
+                if (!len.value.isFinite() || len.value <= 0f) return null
+                return when (len.unit) {
+                    CssLengthUnit.PX -> len.value * safeDensity
+                    CssLengthUnit.EM -> len.value * safeEm
+                    CssLengthUnit.PERCENT -> (len.value / 100f) * (if (isHorizontal) safeW else safeH)
+                    CssLengthUnit.VW -> (len.value / 100f) * safeW
+                    CssLengthUnit.VH -> (len.value / 100f) * safeH
+                    CssLengthUnit.AUTO, CssLengthUnit.NONE -> null
+                }
+            }
+
+            val rawHintW = sizeHint?.width?.takeIf { it.unit != CssLengthUnit.AUTO && it.unit != CssLengthUnit.NONE }
+            val rawHintH = sizeHint?.height?.takeIf { it.unit != CssLengthUnit.AUTO && it.unit != CssLengthUnit.NONE }
+            val rawMaxW = sizeHint?.maxWidth?.takeIf { it.unit != CssLengthUnit.AUTO && it.unit != CssLengthUnit.NONE }
+            val rawMaxH = sizeHint?.maxHeight?.takeIf { it.unit != CssLengthUnit.AUTO && it.unit != CssLengthUnit.NONE }
+
+            val maxBoundW = (resolveLenPx(rawMaxW, isHorizontal = true) ?: safeW).coerceIn(minOrnamentPx, safeW)
+            val maxBoundH = (resolveLenPx(rawMaxH, isHorizontal = false) ?: maxAllowedH).coerceIn(minOrnamentPx, maxAllowedH)
+
+            val isFullPercentWidthHint = rawHintW != null &&
+                (rawHintW.unit == CssLengthUnit.PERCENT || rawHintW.unit == CssLengthUnit.VW) &&
+                rawHintW.value >= 99f
+            val isFullPercentHeightHint = rawHintH != null &&
+                (rawHintH.unit == CssLengthUnit.PERCENT || rawHintH.unit == CssLengthUnit.VH) &&
+                rawHintH.value >= 99f
+            val isTinyRaster = intrinsicSizePx != null &&
+                intrinsicSizePx.first > 0 && intrinsicSizePx.second > 0 &&
+                max(intrinsicSizePx.first, intrinsicSizePx.second) <= 128
+
+            val effectiveHintW = if (isFullPercentWidthHint && isTinyRaster) null else rawHintW
+            val effectiveHintH = if (isFullPercentHeightHint && isTinyRaster) null else rawHintH
+            val resolvedHintW = resolveLenPx(effectiveHintW, isHorizontal = true)
+            val resolvedHintH = resolveLenPx(effectiveHintH, isHorizontal = false)
+
+            if (resolvedHintW != null || resolvedHintH != null) {
+                var targetW: Float
+                var targetH: Float
+                if (resolvedHintW != null && resolvedHintH != null) {
+                    val boxW = resolvedHintW.coerceIn(minOrnamentPx, maxBoundW)
+                    val boxH = resolvedHintH.coerceIn(minOrnamentPx, maxBoundH)
+                    val boxAspect = boxW / boxH
+                    if (exactAspect > boxAspect) {
+                        targetW = boxW
+                        targetH = (boxW / exactAspect).coerceAtLeast(minOrnamentPx)
+                    } else {
+                        targetH = boxH
+                        targetW = (boxH * exactAspect).coerceAtLeast(minOrnamentPx)
+                    }
+                } else if (resolvedHintW != null) {
+                    targetW = resolvedHintW.coerceIn(minOrnamentPx, maxBoundW)
+                    targetH = targetW / exactAspect
+                    if (targetH > maxBoundH) {
+                        targetH = maxBoundH
+                        targetW = (targetH * exactAspect).coerceAtMost(maxBoundW)
+                    }
+                } else {
+                    targetH = resolvedHintH!!.coerceIn(minOrnamentPx, maxBoundH)
+                    targetW = targetH * exactAspect
+                    if (targetW > maxBoundW) {
+                        targetW = maxBoundW
+                        targetH = (targetW / exactAspect).coerceAtMost(maxBoundH)
+                    }
+                }
+                targetW = targetW.coerceIn(minOrnamentPx, safeW)
+                targetH = targetH.coerceIn(minOrnamentPx, maxAllowedH)
+                val isSmall = targetW < safeW * 0.65f || targetH < safeH * 0.14f
+                return ResolvedImageLayoutBox(
+                    widthPx = targetW,
+                    heightPx = targetH,
+                    isSmallOrnament = isSmall,
+                )
+            }
+
+            if (intrinsicSizePx != null && intrinsicSizePx.first > 0 && intrinsicSizePx.second > 0) {
+                val (iw, ih) = intrinsicSizePx
+                val naturalW = iw.toFloat() * safeDensity
+                val isThinRule = ih <= 64 && exactAspect >= 3.0f
+                val isFullIllustrationCandidate = !isThinRule && (
+                    (isImageOnlyChapter && iw >= 260 && ih >= 320) ||
+                        (max(iw, ih) >= 420 && naturalW >= maxBoundW * 0.55f)
+                    )
+                var targetW = if (isFullIllustrationCandidate) {
+                    maxBoundW
+                } else {
+                    min(naturalW, maxBoundW)
+                }
+                var targetH = targetW / exactAspect
+                if (targetH > maxBoundH) {
+                    targetH = maxBoundH
+                    targetW = (targetH * exactAspect).coerceAtMost(maxBoundW)
+                }
+                targetW = targetW.coerceIn(minOrnamentPx, safeW)
+                targetH = targetH.coerceIn(minOrnamentPx, maxAllowedH)
+                val isSmall = isThinRule || targetW < safeW * 0.65f || targetH < safeH * 0.14f
+                return ResolvedImageLayoutBox(
+                    widthPx = targetW,
+                    heightPx = targetH,
+                    isSmallOrnament = isSmall,
+                )
+            }
+
+            var targetW = maxBoundW
+            var targetH = if (rawMaxW != null || rawMaxH != null) {
+                (targetW / exactAspect).coerceIn(minOrnamentPx, maxBoundH)
+            } else {
+                (targetW / exactAspect).coerceIn(safeH * 0.18f, maxAllowedH)
+            }
+            if (targetH > maxBoundH) {
+                targetH = maxBoundH
+                targetW = (targetH * exactAspect).coerceAtMost(maxBoundW)
+            }
+            val isSmall = (rawMaxW != null || rawMaxH != null) && (targetW < safeW * 0.65f || targetH < safeH * 0.14f)
+            return ResolvedImageLayoutBox(
+                widthPx = targetW,
+                heightPx = targetH,
+                isSmallOrnament = isSmall,
+            )
+        }
 
         fun resolveTypeface(
             context: Context,
@@ -512,6 +672,11 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
             }
             var chapterParaScanIndex = 0
 
+            val isImageOnlyChapter = expandedBlocks.isNotEmpty() && expandedBlocks.all { blk ->
+                val kl = blk.kind.trim().lowercase()
+                kl == "image" || (!blk.imageSrc.isNullOrBlank() && blk.text.isBlank())
+            }
+
             for (block in expandedBlocks) {
                 val kindLower = block.kind.trim().lowercase()
                 val isImageBlock = kindLower == "image" ||
@@ -526,13 +691,30 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                     chapterLogicalOffset = imgEndOffset
 
                     val aspect = resolveImageAspectRatio(src, imageAspectRatios)
-                    val desiredHeight = (safeWidth.toFloat() / aspect)
-                        .coerceIn(safeHeight * 0.18f, safeHeight * 0.96f)
+                    val intrinsicDims = getCachedImageDimensions(src)
+                    val imageBox = computeImageLayoutBox(
+                        aspectRatio = aspect,
+                        intrinsicSizePx = intrinsicDims,
+                        sizeHint = block.imageSizeHint,
+                        safeWidthPx = safeWidth,
+                        safeHeightPx = safeHeight,
+                        density = density,
+                        bodyTextSizePx = bodyPaint.textSize,
+                        isImageOnlyChapter = isImageOnlyChapter,
+                        maxHeightFraction = 0.96f,
+                    )
+                    val desiredHeight = imageBox.heightPx
+                    val sliceMaxWidth = if (imageBox.widthPx < safeWidth - 1f) imageBox.widthPx else 0f
 
                     val remaining = safeHeight - currentY
                     if (currentElements.isNotEmpty() && desiredHeight > remaining) {
-                        if (remaining >= max(desiredHeight * 0.68f, 96f * density)) {
+                        if (!imageBox.isSmallOrnament && remaining >= max(desiredHeight * 0.68f, 96f * density)) {
                             val fittedHeight = remaining.coerceAtLeast(72f * density)
+                            val fittedMaxWidth = if (sliceMaxWidth > 0f && desiredHeight > 0f) {
+                                min(sliceMaxWidth, sliceMaxWidth * (fittedHeight / desiredHeight))
+                            } else {
+                                sliceMaxWidth
+                            }
                             currentElements.add(
                                 PageElement.ImageSlice(
                                     imageSrc = src,
@@ -540,6 +722,9 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                                     height = fittedHeight,
                                     startCharOffset = imgStartOffset,
                                     endCharOffset = imgEndOffset,
+                                    maxWidthPx = fittedMaxWidth,
+                                    align = block.align,
+                                    isSmallOrnament = imageBox.isSmallOrnament,
                                 )
                             )
                             recordPageSpan(imgStartOffset, imgEndOffset)
@@ -551,7 +736,10 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                     }
 
                     val finalHeight = min(desiredHeight, safeHeight.toFloat())
-                    val centeredY = if (currentElements.isEmpty() && finalHeight >= safeHeight * 0.60f) {
+                    val isVerticallyCenteredSolo = currentElements.isEmpty() &&
+                        !imageBox.isSmallOrnament &&
+                        finalHeight >= safeHeight * 0.60f
+                    val centeredY = if (isVerticallyCenteredSolo) {
                         ((safeHeight - finalHeight) * 0.5f).coerceAtLeast(0f)
                     } else {
                         currentY
@@ -563,11 +751,14 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                             height = finalHeight,
                             startCharOffset = imgStartOffset,
                             endCharOffset = imgEndOffset,
+                            maxWidthPx = sliceMaxWidth,
+                            align = block.align,
+                            isSmallOrnament = imageBox.isSmallOrnament,
                         )
                     )
                     recordPageSpan(imgStartOffset, imgEndOffset)
                     currentY = centeredY + finalHeight + paragraphSpacingPx
-                    if (currentY >= safeHeight - 4f || centeredY > 0f) {
+                    if (currentY >= safeHeight - 4f || isVerticallyCenteredSolo) {
                         flushCurrentPage()
                     }
                     continue
@@ -965,8 +1156,20 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                     val imgEndOffset = imgStartOffset + 1
                     chapterLogicalOffset = imgEndOffset
                     val aspect = resolveImageAspectRatio(src, imageAspectRatios)
-                    val desiredHeight = (safeWidth.toFloat() / aspect)
-                        .coerceIn(safeHeight * 0.18f, safeHeight * 0.86f)
+                    val intrinsicDims = getCachedImageDimensions(src)
+                    val imageBox = computeImageLayoutBox(
+                        aspectRatio = aspect,
+                        intrinsicSizePx = intrinsicDims,
+                        sizeHint = block.imageSizeHint,
+                        safeWidthPx = safeWidth,
+                        safeHeightPx = safeHeight,
+                        density = density,
+                        bodyTextSizePx = bodyPaint.textSize,
+                        isImageOnlyChapter = false,
+                        maxHeightFraction = 0.86f,
+                    )
+                    val desiredHeight = imageBox.heightPx
+                    val sliceMaxWidth = if (imageBox.widthPx < safeWidth - 1f) imageBox.widthPx else 0f
                     if (currentElements.isNotEmpty() && currentY + desiredHeight > safeHeight) {
                         flushCurrentPage()
                     }
@@ -978,6 +1181,9 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                             height = finalHeight,
                             startCharOffset = imgStartOffset,
                             endCharOffset = imgEndOffset,
+                            maxWidthPx = sliceMaxWidth,
+                            align = block.align,
+                            isSmallOrnament = imageBox.isSmallOrnament,
                         )
                     )
                     recordPageSpan(imgStartOffset, imgEndOffset)
@@ -1279,16 +1485,29 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
 
                     is PageElement.ImageSlice -> {
                         val bmp = ReaderImageCache.getBitmap(el.imageSrc)?.asAndroidBitmap()?.takeIf { !it.isRecycled }
-                        val aspect = getCachedAspectRatio(el.imageSrc)
-                            ?: if (bmp != null && bmp.height > 0) {
-                                (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.25f, 4.0f)
-                            } else {
-                                (safeWidth.toFloat() / el.height.coerceAtLeast(64f)).coerceIn(0.25f, 4.0f)
-                            }
-                        val desiredHeight = (safeWidth.toFloat() / aspect)
-                            .coerceIn(safeHeight * 0.18f, safeHeight * 0.96f)
+                        val intrinsicDims = getCachedImageDimensions(el.imageSrc)
+                        val exactAspect = if (el.isSmallOrnament && intrinsicDims != null && intrinsicDims.first > 0 && intrinsicDims.second > 0) {
+                            (intrinsicDims.first.toFloat() / intrinsicDims.second.toFloat()).coerceIn(0.05f, 40f)
+                        } else {
+                            getCachedAspectRatio(el.imageSrc)
+                                ?: if (bmp != null && bmp.height > 0) {
+                                    (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.25f, 4.0f)
+                                } else {
+                                    (safeWidth.toFloat() / el.height.coerceAtLeast(64f)).coerceIn(0.25f, 4.0f)
+                                }
+                        }
+                        val effectiveBoxWidth = if (el.maxWidthPx > 0f) {
+                            min(el.maxWidthPx, safeWidth.toFloat())
+                        } else {
+                            safeWidth.toFloat()
+                        }
+                        val desiredHeight = if (el.isSmallOrnament) {
+                            (effectiveBoxWidth / exactAspect).coerceIn(8f * density, safeHeight * 0.96f)
+                        } else {
+                            (effectiveBoxWidth / exactAspect).coerceIn(safeHeight * 0.18f, safeHeight * 0.96f)
+                        }
                         val finalHeight = min(desiredHeight, safeHeight.toFloat())
-                        val drawY = if (isSingleElementImagePage && finalHeight >= safeHeight * 0.60f) {
+                        val drawY = if (isSingleElementImagePage && !el.isSmallOrnament && finalHeight >= safeHeight * 0.60f) {
                             ((safeHeight - finalHeight) * 0.5f).coerceAtLeast(0f)
                         } else {
                             currentY
@@ -1297,6 +1516,7 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                             el.copy(
                                 yOffset = drawY,
                                 height = finalHeight,
+                                maxWidthPx = if (el.maxWidthPx > 0f) effectiveBoxWidth else 0f,
                             )
                         )
                         currentY = drawY + finalHeight + paragraphSpacingPx

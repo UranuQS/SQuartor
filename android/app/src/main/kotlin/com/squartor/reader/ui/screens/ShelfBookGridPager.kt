@@ -61,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -523,6 +524,15 @@ internal fun ShelfListContinuousScroll(
         }
     }
     val topVeilSpec = remember(topInset) { shelfTopScrollEdgeSpec(topInset) }
+    val shelfCanvasBg = if (palette.isLight) Color(0xFFF5F5F7) else Color(0xFF0A0B0F)
+    val topFadeOverlayBrush = remember(shelfCanvasBg) {
+        Brush.verticalGradient(
+            0.00f to shelfCanvasBg,
+            0.42f to shelfCanvasBg.copy(alpha = 0.92f),
+            0.76f to shelfCanvasBg.copy(alpha = 0.48f),
+            1.00f to Color.Transparent,
+        )
+    }
     val topDividerDp = topEdgeClearance + 2.dp
     val dockTopDp = containerHeightDp - dockPillTopFromBottom
     val availStageHeightDp = (dockTopDp - topDividerDp).coerceAtLeast(420.dp)
@@ -537,6 +547,7 @@ internal fun ShelfListContinuousScroll(
         Color.White.copy(alpha = 0.11f)
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(
@@ -545,14 +556,7 @@ internal fun ShelfListContinuousScroll(
             start = 20.dp,
             end = 20.dp,
         ),
-        modifier = Modifier
-            .fillMaxSize()
-            .scrollEdgeVeil(
-                spec = topVeilSpec,
-                enableTop = isListScrolled,
-                enableBottom = false,
-                enabled = true,
-            ),
+        modifier = Modifier.fillMaxSize(),
     ) {
         itemsIndexed(
             items = blocks,
@@ -607,6 +611,16 @@ internal fun ShelfListContinuousScroll(
             }
         }
     }
+    if (isListScrolled) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(topVeilSpec.topFadeEnd)
+                .background(topFadeOverlayBrush),
+        )
+    }
+    }
 }
 
 /**
@@ -614,6 +628,7 @@ internal fun ShelfListContinuousScroll(
  * - 复用 `ShelfUnifiedTrayBookCell` 与标准 3 列间距几何；
  * - 保留 Home->Shelf 形变封面锚点、Reader Hero 锚点与增删重排 `animateItem()`。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ShelfGridContinuousScroll(
     blocks: List<ShelfBookBlock>,
@@ -634,13 +649,29 @@ internal fun ShelfGridContinuousScroll(
     onBlockLongClick: (ShelfBookBlock) -> Unit,
     topInset: Dp = 0.dp,
 ) {
-    val gridState = rememberLazyGridState()
+    val latestIsActiveTarget = rememberUpdatedState(isActiveRenderTarget)
+    val gridState = remember {
+        androidx.compose.foundation.lazy.grid.LazyGridState(
+            prefetchStrategy = TransitionGatedGridPrefetchStrategy(
+                isBusy = { !latestIsActiveTarget.value },
+            ),
+        )
+    }
     val isGridScrolled by remember(gridState) {
         derivedStateOf {
             gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
         }
     }
     val topVeilSpec = remember(topInset) { shelfTopScrollEdgeSpec(topInset) }
+    val shelfCanvasBg = if (palette.isLight) Color(0xFFF5F5F7) else Color(0xFF0A0B0F)
+    val topFadeOverlayBrush = remember(shelfCanvasBg) {
+        Brush.verticalGradient(
+            0.00f to shelfCanvasBg,
+            0.42f to shelfCanvasBg.copy(alpha = 0.92f),
+            0.76f to shelfCanvasBg.copy(alpha = 0.48f),
+            1.00f to Color.Transparent,
+        )
+    }
     val colGapDp = 13.dp
     val rowGapDp = 12.dp
     val stackHeadroomDp = 5.dp
@@ -659,7 +690,30 @@ internal fun ShelfGridContinuousScroll(
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
     val shelfMorphState = LocalHomeShelfMorphState.current
     val shelfPagerTransState = LocalPagerTransitioningState.current
+    val liveTileCoords = remember { HashMap<String, Pair<ShelfBookBlock, LayoutCoordinates>>() }
 
+    LaunchedEffect(gridState.isScrollInProgress, isActiveRenderTarget, shelfMorphState) {
+        if (!gridState.isScrollInProgress && isActiveRenderTarget && shelfMorphState != null && !shelfMorphState.isActiveState.value) {
+            for ((key, entry) in liveTileCoords) {
+                val (blk, coords) = entry
+                if (!coords.isAttached) continue
+                val rect = coords.unclippedBoundsInRoot()
+                if (!rect.isEmpty && rect.left >= -4f && rect.top >= -4f) {
+                    val lead = blk.books.firstOrNull() ?: continue
+                    shelfMorphState.tab1VisibleCovers[key] = ShelfMorphCoverAnchor(
+                        blockKey = key,
+                        leadBook = lead,
+                        bookIds = blk.books.mapTo(HashSet()) { it.id },
+                        boundsInRoot = rect,
+                        cornerRadiusDp = 10f,
+                        coords = coords,
+                    )
+                }
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         state = gridState,
@@ -671,14 +725,7 @@ internal fun ShelfGridContinuousScroll(
             start = 20.dp,
             end = 20.dp,
         ),
-        modifier = Modifier
-            .fillMaxSize()
-            .scrollEdgeVeil(
-                spec = topVeilSpec,
-                enableTop = isGridScrolled,
-                enableBottom = false,
-                enabled = true,
-            ),
+        modifier = Modifier.fillMaxSize(),
     ) {
         items(
             items = blocks,
@@ -686,11 +733,14 @@ internal fun ShelfGridContinuousScroll(
         ) { block ->
             val blockSelected = block.books.isNotEmpty() && block.books.all { it.id in selectedBookIds }
             val partiallySelected = !blockSelected && block.books.any { it.id in selectedBookIds }
-            val onCoverPlacedItem = remember(block.key, isActiveRenderTarget, shelfMorphState, shelfPagerTransState, block) {
+            val cachedBookIds = remember(block) { block.books.mapTo(HashSet()) { it.id } }
+            val onCoverPlacedItem = remember(block.key, isActiveRenderTarget, shelfMorphState, shelfPagerTransState, block, cachedBookIds) {
                 if (isActiveRenderTarget) {
                     { coords: LayoutCoordinates ->
                         onBlockPlaced(block, coords)
-                        if (shelfMorphState != null && coords.isAttached) {
+                        liveTileCoords[block.key] = block to coords
+                        // 快速惯性滚动期跳过 15 格全树矩阵 unclippedBoundsInRoot() 与对象分配；停稳后由 LaunchedEffect 一次同步
+                        if (shelfMorphState != null && coords.isAttached && !gridState.isScrollInProgress) {
                             val isSettled = !shelfMorphState.isActiveState.value &&
                                 shelfPagerTransState?.value != true
                             val existing = shelfMorphState.tab1VisibleCovers[block.key]
@@ -704,7 +754,7 @@ internal fun ShelfGridContinuousScroll(
                                 shelfMorphState.tab1VisibleCovers[block.key] = ShelfMorphCoverAnchor(
                                     blockKey = block.key,
                                     leadBook = lead,
-                                    bookIds = block.books.mapTo(HashSet()) { it.id },
+                                    bookIds = cachedBookIds,
                                     boundsInRoot = rect,
                                     cornerRadiusDp = 10f,
                                     coords = coords,
@@ -739,6 +789,16 @@ internal fun ShelfGridContinuousScroll(
                     .animateItem(),
             )
         }
+    }
+    if (isGridScrolled) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(topVeilSpec.topFadeEnd)
+                .background(topFadeOverlayBrush),
+        )
+    }
     }
 }
 

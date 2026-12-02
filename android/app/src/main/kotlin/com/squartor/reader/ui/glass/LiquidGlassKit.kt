@@ -176,7 +176,20 @@ enum class HeroLandingSlotKind {
     Other,
 }
 
+@androidx.compose.runtime.Immutable
+data class AnnotationHeroCardSpec(
+    val key: String,
+    val cardBgColor: Color,
+    val cardBorderColor: Color,
+    val showBorder: Boolean,
+    val renderContent: @Composable () -> Unit,
+)
+
 val LocalBookLaunchTracker = compositionLocalOf<((BookEntry, Rect?, HeroLandingSlotKind) -> Unit)?> { null }
+
+val LocalHeroAnnotationSlotAlpha = compositionLocalOf<(String) -> Float> { { 1f } }
+
+val LocalAnnotationHeroSpecRegistrar = compositionLocalOf<((AnnotationHeroCardSpec?) -> Unit)?> { null }
 
 val LocalPowerSaveMode = compositionLocalOf { false }
 
@@ -1111,6 +1124,12 @@ fun Modifier.ios27GlassSurface(
     }
     val useSinglePassAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
+        // Never intercept interactive Vitro Liquid Glass controls (Reader HUD orbs/capsules,
+        // FusedGlassCapsule, interactive buttons): those rely on Vitro's native GlassEffectState
+        // for 2D jelly drag, press swell, and touch specular highlights (while still skipping
+        // Vitro's blur pass via backdropPreBlurred -> blurRadius = 0.dp below!).
+        !isInteractive &&
+        state == null &&
         !forceHeroFastFrostedBlit &&
         !forceNativeFrostedBlit &&
         preBlurredHolder != null &&

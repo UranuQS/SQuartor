@@ -266,6 +266,20 @@ internal fun SharedTopLeftTitlePill(
     val isStatsAnnotationsWall = statsAdaptiveChrome?.wallFaceState?.value ==
         com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
     val tab2SeriesTitle = host.tab2ActiveSeriesTitle
+    // Retain last non-null series title & volume count while crossfading out (`1f -> 0f`)
+    // so exiting a series NEVER flashes `<  | 0卷` for 1-2 frames!
+    val retainedSeriesRef = remember {
+        object {
+            var title: String = ""
+            var volumeCount: Int = 0
+        }
+    }
+    if (tab2SeriesTitle != null) {
+        retainedSeriesRef.title = tab2SeriesTitle
+        retainedSeriesRef.volumeCount = host.tab2ActiveSeriesVolumeCount
+    }
+    val displayTab2SeriesTitle = tab2SeriesTitle ?: retainedSeriesRef.title
+    val displayTab2SeriesVolCount = if (tab2SeriesTitle != null) host.tab2ActiveSeriesVolumeCount else retainedSeriesRef.volumeCount
     val isStatsSeriesMode by remember(activeChromeTabState, host, statsAdaptiveChrome) {
         derivedStateOf {
             activeChromeTabState.value == 2 &&
@@ -414,7 +428,7 @@ internal fun SharedTopLeftTitlePill(
     val tab2LabelState = if (isStatsAnnotationsWall) tab2AnnotLabelState else tab2PosterLabelState
     val tab2DisplayPrimaryBadge = tab2LabelState.primaryBadge
     val tab2DisplaySecondaryBadge = tab2LabelState.secondaryBadge
-    val tab2SeriesVolText = "${host.tab2ActiveSeriesVolumeCount}卷"
+    val tab2SeriesVolText = "${displayTab2SeriesVolCount}卷"
 
     val baseTextStyle = LocalTextStyle.current
     val tab0Halo = remember(useTab0WashInk, isLight, tab0Wash) {
@@ -531,6 +545,7 @@ internal fun SharedTopLeftTitlePill(
         tab2DisplaySecondaryBadge,
         isStatsAnnotationsWall,
         tab2SeriesTitle,
+        displayTab2SeriesTitle,
         tab2SeriesVolText,
         minPillPx,
         maxBadgeWidthPx,
@@ -587,8 +602,8 @@ internal fun SharedTopLeftTitlePill(
             periodW + statsGapPx + durW + tab2TrailPx + 2f)
             .coerceIn(minPillPx, maxTab2LeftWidthPx)
 
-        val tab2SeriesW = if (tab2SeriesTitle != null) {
-            val sTitleW = textMeasurer.measure(tab2SeriesTitle, style = seriesTitleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val tab2SeriesW = if (displayTab2SeriesTitle.isNotEmpty()) {
+            val sTitleW = textMeasurer.measure(displayTab2SeriesTitle, style = seriesTitleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
             val sVolW = textMeasurer.measure(tab2SeriesVolText, style = statsPeriodStyle, maxLines = 1, softWrap = false).size.width.toFloat()
             val seriesFixedPx = with(density) { (15.dp + 20.dp + 4.dp + 7.dp + 1.dp + 7.dp + 12.dp).toPx() }
             (seriesFixedPx + sTitleW + sVolW + 2f).coerceIn(minPillPx, maxTab2LeftWidthPx)
@@ -1901,7 +1916,7 @@ internal fun SharedTopLeftTitlePill(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = tab2SeriesTitle.orEmpty(),
+                        text = displayTab2SeriesTitle,
                         color = tab2PrimaryInk,
                         style = seriesTitleStyle,
                         maxLines = 1,

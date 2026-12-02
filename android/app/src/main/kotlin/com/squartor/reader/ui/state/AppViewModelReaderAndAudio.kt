@@ -348,8 +348,15 @@ internal fun AppViewModel.updateStyleImpl(newStyle: ReadingStyle) {
 
     val paginationChanged = stylePaginationDiffers(previous, newStyle)
 
-    _style.value = newStyle
-    pendingStyleToSave = newStyle
+    if (newStyle.seriesDrawerGridMode != previous.seriesDrawerGridMode) {
+        _seriesDrawerGridMode.value = newStyle.seriesDrawerGridMode
+    }
+    if (newStyle.statsGroupBySeries != previous.statsGroupBySeries) {
+        _statsGroupBySeries.value = newStyle.statsGroupBySeries
+    }
+    val mergedStyle = buildPersistableStyle(newStyle)
+    _style.value = mergedStyle
+    pendingStyleToSave = mergedStyle
     styleSaveJob?.cancel()
     styleSaveJob = viewModelScope.launch(Dispatchers.IO) {
         delay(150L)
@@ -490,14 +497,23 @@ internal fun AppViewModel.tickActiveReadingSessionImpl(
         isUserActive = isReaderUserActive(nowElapsedMs),
     )
     if (emitted != null) {
-        recordReadingSessionSliceImpl(
-            bookId = emitted.bookId,
-            startEpochMs = emitted.startEpochMs,
-            endEpochMs = emitted.endEpochMs,
-            durationSec = emitted.durationSec,
-            source = emitted.source,
-            synchronousDiskWrite = false,
-        )
+        if (deferredReorderBusy) {
+            // While actively reading inside an opaque Reader or mid-Hero/Series/Tab transition,
+            // buffer 10s reading slices so root StateFlows (`_readingStats` / `_dailyReadingTotals`)
+            // never churn every 10s; flushed atomically on idle settle or synchronously on `onPause`.
+            synchronized(readingStatsLock) {
+                pendingDeferredSessionSlices.add(emitted)
+            }
+        } else {
+            recordReadingSessionSliceImpl(
+                bookId = emitted.bookId,
+                startEpochMs = emitted.startEpochMs,
+                endEpochMs = emitted.endEpochMs,
+                durationSec = emitted.durationSec,
+                source = emitted.source,
+                synchronousDiskWrite = false,
+            )
+        }
     }
 }
 
@@ -512,15 +528,53 @@ internal fun AppViewModel.commitDeferredSessionSlicesImpl(
         }
     } ?: return
     if (!_style.value.trackReadingStats) return
-    for (emitted in drained) {
-        recordReadingSessionSliceImpl(
-            bookId = emitted.bookId,
-            startEpochMs = emitted.startEpochMs,
-            endEpochMs = emitted.endEpochMs,
-            durationSec = emitted.durationSec,
-            source = emitted.source,
-            synchronousDiskWrite = synchronousDiskWrite,
-        )
+    val validSlices = drained.filter { it.durationSec > 0 && it.bookId.isNotBlank() }
+    if (validSlices.isEmpty()) return
+    // Coalesce all buffered reading slices (e.g. 18~60 slices after reading several minutes) into
+    // ONE single atomic StateFlow update + ONE single disk save, avoiding N root recompositions!
+    val nextStats = synchronized(readingStatsLock) {
+        val currentStats = _readingStats.value
+        val updated = LinkedHashMap<String, Map<String, Int>>(currentStats)
+        val mutableBookMaps = HashMap<String, LinkedHashMap<String, Int>>()
+        for (emitted in validSlices) {
+            val dateKey = AppViewModel.formatDateKey(emitted.localDate())
+            val bookMap = mutableBookMaps.getOrPut(emitted.bookId) {
+                LinkedHashMap<String, Int>(updated[emitted.bookId] ?: emptyMap()).also {
+                    updated[emitted.bookId] = it
+                }
+            }
+            bookMap[dateKey] = (bookMap[dateKey] ?: 0) + emitted.durationSec
+        }
+        _readingStats.value = updated
+        _dailyReadingTotals.value = AppViewModel.computeDailyTotals(updated)
+        _readingSessions.value = _readingSessions.value + validSlices
+        pendingStatsDirty = true
+        updated
+    }
+    if (synchronousDiskWrite) {
+        repository.saveReadingStats(nextStats, synchronous = true)
+        synchronized(readingStatsLock) {
+            if (_readingStats.value === nextStats) {
+                pendingStatsDirty = false
+            }
+        }
+        persistScope.launch {
+            for (session in validSlices) {
+                repository.appendReadingSession(session)
+            }
+        }
+    } else {
+        persistScope.launch {
+            repository.saveReadingStats(nextStats, synchronous = false)
+            synchronized(readingStatsLock) {
+                if (_readingStats.value === nextStats) {
+                    pendingStatsDirty = false
+                }
+            }
+            for (session in validSlices) {
+                repository.appendReadingSession(session)
+            }
+        }
     }
 }
 
@@ -537,9 +591,9 @@ internal fun AppViewModel.flushActiveReadingSessionIfAnyImpl(
         endSession = endSession,
     )
     if (emitted != null && _style.value.trackReadingStats) {
-        // When closing a book during an active Hero transition, defer StateFlow mutation until
-        // post-Hero deferred commit so Frame 0 of closing & Hero landing suffer zero root recomposition.
-        if (endSession && !synchronousDiskWrite && deferredReorderBusy) {
+        // When closing a book during an active Hero/Reader/Series/Tab transition, defer StateFlow
+        // mutation until post-transition idle commit so Frame 0 of closing suffers zero root recomposition.
+        if (endSession && !synchronousDiskWrite && (deferredReorderBusy || _activeBookId.value != null)) {
             synchronized(readingStatsLock) {
                 pendingDeferredSessionSlices.add(emitted)
             }
@@ -624,7 +678,7 @@ private fun AppViewModel.stageEarnedLastReadTimestamp(bookId: String, nowMillis:
     }
 }
 
-internal fun AppViewModel.openBookImpl(bookId: String) {
+internal fun AppViewModel.openBookImpl(bookId: String, previewOnly: Boolean = false) {
     if (bookId.isBlank()) return
     val nowElapsed = SystemClock.elapsedRealtime()
     notifyReaderUserActivity(nowElapsed)
@@ -632,21 +686,65 @@ internal fun AppViewModel.openBookImpl(bookId: String) {
     activeBookOpenedAtElapsedMs = nowElapsed
     activeBookPageTurnCount = 0
     activeBookLastReadEarned = false
+    activeBookPreviewOnly = previewOnly
+    if (lastClosedBookId == bookId) {
+        lastClosedBookWasPreviewOnly = false
+    }
     _activeBookId.value = bookId
     checkBookSourceOnOpenImpl(bookId)
 
     // 3-second misclick guard: do NOT overwrite lastReadAtMillis on open Frame 0.
     // Only mark lastReadAtMillis earned after >= 3,000ms dwell (or >= 1 real page turn).
+    // Preview-only opens (e.g. clicking an annotation card) never mutate progress or lastReadAtMillis.
     misclickDwellCommitJob?.cancel()
-    misclickDwellCommitJob = viewModelScope.launch {
-        delay(HeroMotionSpec.MISCLICK_DWELL_THRESHOLD_MS)
-        if (_activeBookId.value == bookId) {
-            activeBookLastReadEarned = true
-            if (stageEarnedLastReadTimestamp(bookId)) {
-                scheduleDeferredBookPatchCommitImpl(minDelayMs = 0L, debounceDelayMs = 1200L)
+    misclickDwellCommitJob = if (previewOnly) {
+        null
+    } else {
+        viewModelScope.launch {
+            delay(HeroMotionSpec.MISCLICK_DWELL_THRESHOLD_MS)
+            if (_activeBookId.value == bookId && !activeBookPreviewOnly) {
+                activeBookLastReadEarned = true
+                if (stageEarnedLastReadTimestamp(bookId)) {
+                    scheduleDeferredBookPatchCommitImpl(minDelayMs = 0L, debounceDelayMs = 1200L)
+                }
             }
         }
     }
+}
+
+internal fun AppViewModel.restartReadingBookImpl(bookId: String) {
+    if (bookId.isBlank()) return
+    val nowMillis = System.currentTimeMillis()
+    if (_activeBookId.value == bookId) {
+        activeBookPreviewOnly = false
+        activeBookLastReadEarned = true
+    }
+    if (lastClosedBookId == bookId) {
+        lastClosedBookWasPreviewOnly = false
+    }
+    synchronized(patchLock) {
+        pendingBookPatches.remove(bookId)
+    }
+    val current = _books.value
+    var changed = false
+    val updated = current.map { book ->
+        if (book.id == bookId) {
+            changed = true
+            book.copy(
+                currentChapterIndex = 0,
+                currentPage = 0,
+                progress = 0.0,
+                finishedAtMillis = null,
+                lastReadAtMillis = nowMillis,
+                startedAtMillis = book.startedAtMillis ?: nowMillis,
+            )
+        } else {
+            book
+        }
+    }
+    if (!changed) return
+    _books.value = updated
+    persistBooksDebounced(updated, delayMs = 200L)
 }
 
 internal fun AppViewModel.closeActiveBookImpl(bookId: String?) {
@@ -661,18 +759,24 @@ internal fun AppViewModel.closeActiveBookImpl(bookId: String?) {
     misclickDwellCommitJob?.cancel()
     misclickDwellCommitJob = null
     val targetId = bookId ?: _activeBookId.value
+    val wasPreviewOnly = activeBookPreviewOnly && (targetId == null || _activeBookId.value == targetId)
     lastClosedBookId = targetId
+    lastClosedBookWasPreviewOnly = wasPreviewOnly
     lastBookCloseNanoMs = System.nanoTime() / 1_000_000L
     lastUiInteractionElapsedMs = nowElapsed
     val dwellMs = (nowElapsed - activeBookOpenedAtElapsedMs).coerceAtLeast(0L)
-    val earnedLastRead = activeBookLastReadEarned ||
-        HeroMotionSpec.shouldCommitLastReadTimestamp(dwellMs, activeBookPageTurnCount)
+    val earnedLastRead = !wasPreviewOnly && (
+        activeBookLastReadEarned ||
+            HeroMotionSpec.shouldCommitLastReadTimestamp(dwellMs, activeBookPageTurnCount)
+        )
     if (bookId == null || _activeBookId.value == bookId) {
         _activeBookId.value = null
+        activeBookPreviewOnly = false
         if (targetId == null || _missingSourceBookId.value == targetId) {
             _missingSourceBookId.value = null
         }
     }
+    if (wasPreviewOnly) return
     if (targetId != null) {
         if (earnedLastRead) {
             stageEarnedLastReadTimestamp(targetId, nowMillis)
@@ -718,6 +822,14 @@ internal fun AppViewModel.updateBookProgressImpl(
 ) {
     val nowElapsed = SystemClock.elapsedRealtime()
     notifyReaderUserActivity(nowElapsed)
+    val isActiveOpenNow = _activeBookId.value == bookId
+    val isPreviewSession = (isActiveOpenNow && activeBookPreviewOnly) || (
+        !isActiveOpenNow &&
+            lastClosedBookWasPreviewOnly &&
+            lastClosedBookId == bookId &&
+            ((System.nanoTime() / 1_000_000L) - lastBookCloseNanoMs) in 0L..2500L
+        )
+    if (isPreviewSession) return
     val currentBooks = _books.value
     val stored = currentBooks.firstOrNull { it.id == bookId } ?: return
     val existingPatch = synchronized(patchLock) { pendingBookPatches[bookId] }
@@ -1204,9 +1316,11 @@ internal fun AppViewModel.importFontFileImpl(file: File) {
             _fonts.value = nextFonts
             repository.saveFonts(nextFonts)
 
-            val nextStyle = _style.value.copy(
-                fontName = imported.name,
-                fontPath = imported.path,
+            val nextStyle = buildPersistableStyle(
+                _style.value.copy(
+                    fontName = imported.name,
+                    fontPath = imported.path,
+                ),
             )
             pendingStyleToSave = null
             styleSaveJob?.cancel()

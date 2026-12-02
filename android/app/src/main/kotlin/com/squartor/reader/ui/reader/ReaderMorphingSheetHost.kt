@@ -49,6 +49,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInRoot
@@ -58,6 +61,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
@@ -139,6 +143,15 @@ private class ReaderSheetPanelGeometry {
 
 internal val MorphSheetDefaultGhostAlphaProvider: () -> Float = { 1f }
 internal val MorphSheetDefaultDragOffsetProvider: () -> Float = { 0f }
+
+/**
+ * 局部实时浮层不透明度覆写通道（Float.NaN 表示未在拖动滑块）：
+ * 拖动「浮层背景不透明度」滑块时仅局部刷新 ReaderMorphGlassShell 与滑块标签，
+ * 避免每滑动 5% 触发全局 AppViewModel.readingStyle 更新导致整棵应用树（57ms UI）与底图（19ms GPU）重绘；
+ * 松手时一次性落盘提交到 ReadingStyle。
+ */
+internal val LocalLiveReaderOverlayOpacityState =
+    androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableFloatState?> { null }
 
 internal class ReaderSheetMorphValues(
     val rawWidthTState: State<Float>,
@@ -561,6 +574,19 @@ private fun ReaderMorphGlassShell(
     val isGhostedInvisible by remember(sheetGhostAlphaProvider) {
         derivedStateOf { sheetGhostAlphaProvider() <= 0.01f }
     }
+    val liveOpacityOverride = LocalLiveReaderOverlayOpacityState.current?.floatValue?.takeIf { !it.isNaN() }
+    val effectiveIsSolid = if (liveOpacityOverride != null) liveOpacityOverride >= 0.995f else isSolidReaderSheet
+    val liveOpacityMix = if (liveOpacityOverride != null) {
+        resolveReaderSheetOpacityMix(liveOpacityOverride, isPaperDark)
+    } else {
+        null
+    }
+    val effectiveSheetBaseTint = if (liveOpacityMix != null) {
+        sheetBaseTint.copy(alpha = liveOpacityMix.vitroTintAlpha)
+    } else {
+        sheetBaseTint
+    }
+    val effectivePostVitroVeilAlpha = liveOpacityMix?.postVitroVeilAlpha ?: postVitroVeilAlpha
     val stableEndShape = remember(resolvedEndCornerDp) {
         RoundedCornerShape(resolvedEndCornerDp)
     }
@@ -624,7 +650,7 @@ private fun ReaderMorphGlassShell(
                             }
                     }
                     else -> {
-                        val skipVitroAtRestSolid = isSolidReaderSheet && !isMorphingBounds
+                        val skipVitroAtRestSolid = effectiveIsSolid && !isMorphingBounds
                         val skipVitroGlass = skipVitroAtRestSolid || isGhostedInvisible
                         Modifier
                             .drawBehind {
@@ -641,7 +667,7 @@ private fun ReaderMorphGlassShell(
                                 style = style,
                                 variant = Ios27GlassVariant.ReaderSheet,
                                 backdrop = isolatedSheetBackdrop,
-                                tintOverride = sheetBaseTint,
+                                tintOverride = effectiveSheetBaseTint,
                                 showContrastBorder = false,
                                 darkPaperOverride = isPaperDark,
                                 isHidden = skipVitroGlass,
@@ -653,7 +679,7 @@ private fun ReaderMorphGlassShell(
                                 val r = sheetGeom.curCornerPx.coerceIn(0f, minOf(size.width, size.height) * 0.5f)
                                 // Smoothly bridge Vitro's 0.85x tint alpha ceiling up to 1.00 so 90%->95%->100% is C¹-continuous
                                 // with a single stable modifier chain (zero GlassNode detach/recreate across 95% <-> 100%).
-                                val effectivePostVeil = if (isSolidReaderSheet) 1f else postVitroVeilAlpha
+                                val effectivePostVeil = if (effectiveIsSolid) 1f else effectivePostVitroVeilAlpha
                                 if (effectivePostVeil > 0.003f) {
                                     val veilRamp = if (skipVitroAtRestSolid) {
                                         1f
@@ -664,13 +690,13 @@ private fun ReaderMorphGlassShell(
                                     val veilA = (effectivePostVeil * smoothRamp).coerceIn(0f, 1f)
                                     if (veilA > 0.003f) {
                                         drawRoundRect(
-                                            color = sheetBaseTint.copy(alpha = veilA),
+                                            color = effectiveSheetBaseTint.copy(alpha = veilA),
                                             cornerRadius = CornerRadius(r, r),
                                         )
                                     }
                                 }
-                                if (!isSolidReaderSheet) {
-                                    val alphaDeficit = (dockOrbChromeTint.alpha - sheetBaseTint.alpha).coerceAtLeast(0f)
+                                if (!effectiveIsSolid) {
+                                    val alphaDeficit = (dockOrbChromeTint.alpha - effectiveSheetBaseTint.alpha).coerceAtLeast(0f)
                                     if (alphaDeficit > 0.004f) {
                                         val dockBlend = (1f - (morph.boundsT / 0.35f)).coerceIn(0f, 1f)
                                         val overlayAlpha = (alphaDeficit * dockBlend * 0.45f).coerceIn(0f, 0.38f)
@@ -883,6 +909,14 @@ internal fun ReaderMorphingSheetHost(
     }
 
     val sheetConsumeInteraction = remember { MutableInteractionSource() }
+    val sheetContentFreezeLayer = rememberGraphicsLayer()
+    val sheetContentFreezeState = remember {
+        object {
+            var recorded = false
+            var size = IntSize.Zero
+            var targetOpen = false
+        }
+    }
 
     Layout(
         content = {
@@ -942,41 +976,10 @@ internal fun ReaderMorphingSheetHost(
             )
 
             // [2] Sheet content: PageWheel overflows cleanly horizontally along capsule edge without shrinking,
-            // while tall panels scale fit inside morphing glass bubble (reusable Path, zero per-frame alloc)
+            // while tall panels scale fit inside morphing glass bubble.
+            // 变形中（boundsT < 0.985f）将面板内容录制为单张离屏贴图一次复用，消除 40 帧分数缩放下的文本/开关重绘与双层裁切！
             Box(
                 modifier = Modifier
-                    .drawWithContent {
-                        val insetPx = 1.dp.toPx()
-                        val effW: Float
-                        val effH: Float
-                        if (isPageWheel) {
-                            effW = (sheetGeom.curW - insetPx * 2f).coerceAtLeast(1f)
-                            effH = (sheetGeom.curH - insetPx * 2f).coerceAtLeast(1f)
-                        } else {
-                            val targetW = sheetGeom.endW.coerceAtLeast(1f)
-                            val targetH = sheetGeom.endH.coerceAtLeast(1f)
-                            val fitScale = minOf(sheetGeom.curW / targetW, sheetGeom.curH / targetH)
-                                .coerceIn(0.16f, 1.0f)
-                            effW = (minOf(sheetGeom.curW, targetW * fitScale) - insetPx * 2f).coerceAtLeast(1f)
-                            effH = (minOf(sheetGeom.curH, targetH * fitScale) - insetPx * 2f).coerceAtLeast(1f)
-                        }
-                        val effCorner = (sheetGeom.curCornerPx - insetPx).coerceAtLeast(0f)
-                        val left = (size.width - effW) * 0.5f
-                        val top = (size.height - effH) * 0.5f
-                        contentClipPath.rewind()
-                        contentClipPath.addRoundRect(
-                            RoundRect(
-                                left = left,
-                                top = top,
-                                right = left + effW,
-                                bottom = top + effH,
-                                cornerRadius = CornerRadius(effCorner, effCorner),
-                            ),
-                        )
-                        clipPath(contentClipPath) {
-                            this@drawWithContent.drawContent()
-                        }
-                    }
                     .graphicsLayer {
                         val curBoundsT = morph.boundsT
                         val curContentAlpha = if (isPageWheel) {
@@ -997,12 +1000,87 @@ internal fun ReaderMorphingSheetHost(
                             val targetH = sheetGeom.endH.coerceAtLeast(1f)
                             minOf(sheetGeom.curW / targetW, sheetGeom.curH / targetH).coerceIn(0.16f, 1.0f)
                         }
-                        alpha = curContentAlpha
+                        val useFreezeNow = !isPageWheel && contentMounted && curBoundsT in 0.01f..0.985f && curContentAlpha > 0.004f
+                        alpha = if (useFreezeNow) 1f else curContentAlpha
                         scaleX = contentScale
                         scaleY = contentScale
                         transformOrigin = TransformOrigin(0.5f, 0.5f)
                         shape = RoundedCornerShape(resolvedEndCornerDp)
-                        clip = true
+                        clip = !isPageWheel
+                    }
+                    .drawWithContent {
+                        val curBoundsT = morph.boundsT
+                        val curContentAlpha = if (isPageWheel) {
+                            if (targetOpen) {
+                                ((curBoundsT - 0.16f) / 0.28f).coerceIn(0f, 1f)
+                            } else {
+                                ((curBoundsT - 0.44f) / 0.36f).coerceIn(0f, 1f)
+                            }
+                        } else if (targetOpen) {
+                            ((curBoundsT - 0.08f) / 0.30f).coerceIn(0f, 1f)
+                        } else {
+                            ((curBoundsT - 0.50f) / 0.36f).coerceIn(0f, 1f)
+                        }
+                        if (curContentAlpha <= 0.004f) {
+                            if (sheetContentFreezeState.recorded) {
+                                sheetContentFreezeState.recorded = false
+                                sheetContentFreezeLayer.alpha = 1f
+                                sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                            }
+                            return@drawWithContent
+                        }
+                        if (isPageWheel) {
+                            val insetPx = 1.dp.toPx()
+                            val effW = (sheetGeom.curW - insetPx * 2f).coerceAtLeast(1f)
+                            val effH = (sheetGeom.curH - insetPx * 2f).coerceAtLeast(1f)
+                            val effCorner = (sheetGeom.curCornerPx - insetPx).coerceAtLeast(0f)
+                            val left = (size.width - effW) * 0.5f
+                            val top = (size.height - effH) * 0.5f
+                            contentClipPath.rewind()
+                            contentClipPath.addRoundRect(
+                                RoundRect(
+                                    left = left,
+                                    top = top,
+                                    right = left + effW,
+                                    bottom = top + effH,
+                                    cornerRadius = CornerRadius(effCorner, effCorner),
+                                ),
+                            )
+                            clipPath(contentClipPath) {
+                                this@drawWithContent.drawContent()
+                            }
+                            return@drawWithContent
+                        }
+                        val useFreezeNow = contentMounted && curBoundsT in 0.01f..0.985f
+                        if (useFreezeNow) {
+                            val wPx = size.width.roundToInt()
+                            val hPx = size.height.roundToInt()
+                            if (wPx > 0 && hPx > 0) {
+                                val sizeInt = IntSize(wPx, hPx)
+                                val canReuse = sheetContentFreezeState.recorded &&
+                                    sheetContentFreezeState.size == sizeInt &&
+                                    sheetContentFreezeState.targetOpen == targetOpen
+                                if (!canReuse) {
+                                    sheetContentFreezeLayer.alpha = 1f
+                                    sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                    sheetContentFreezeLayer.record(size = sizeInt) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    sheetContentFreezeState.recorded = true
+                                    sheetContentFreezeState.size = sizeInt
+                                    sheetContentFreezeState.targetOpen = targetOpen
+                                }
+                                sheetContentFreezeLayer.alpha = curContentAlpha
+                                drawLayer(sheetContentFreezeLayer)
+                                return@drawWithContent
+                            }
+                        }
+                        if (sheetContentFreezeState.recorded) {
+                            sheetContentFreezeState.recorded = false
+                            sheetContentFreezeLayer.alpha = 1f
+                            sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                        }
+                        this@drawWithContent.drawContent()
                     },
             ) {
                 if (contentMounted) {

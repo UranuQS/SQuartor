@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
@@ -395,6 +396,7 @@ internal fun IsolatedAmbientGlassContainer(
     skipCornerGlowAndIsolation: Boolean = LocalRootHandlesBottomAmbient.current,
     skipTopBackgroundFill: Boolean = false,
     fillFullHeightBackdropAlpha: () -> Float = { 0f },
+    recordBackdropProvider: () -> Boolean = { true },
     ambientBackground: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
@@ -405,6 +407,9 @@ internal fun IsolatedAmbientGlassContainer(
     val isDockHidden = dockHiddenState?.value == true
     val captureToLayer = backdrop != null && isolateBottomGlow && !skipCornerGlowAndIsolation
     val contentLayer = if (captureToLayer) rememberGraphicsLayer() else null
+    val sharedDirectBackdropLayer = remember(backdrop, isolateBottomGlow) {
+        if (backdrop != null && !isolateBottomGlow) com.squartor.reader.extractVitroBackdropLayer(backdrop) else null
+    }
     val topFadeHeightCache = remember { floatArrayOf(-1f) }
     val topFadeBrushCache = remember(paletteBackgroundColor) { arrayOfNulls<Brush>(1) }
     Box(
@@ -412,8 +417,29 @@ internal fun IsolatedAmbientGlassContainer(
             .fillMaxSize()
             .then(
                 if (backdrop != null && !isolateBottomGlow) {
-                    Modifier
-                        .glassBackdrop(backdrop)
+                    val captureMod = if (sharedDirectBackdropLayer != null) {
+                        Modifier
+                            .onGloballyPositioned { coords ->
+                                writeAttachedVitroBackdropCoordinates(backdrop, coords)
+                            }
+                            .drawWithContent {
+                                if (recordBackdropProvider()) {
+                                    val w = size.width.toInt().coerceAtLeast(1)
+                                    val h = size.height.toInt().coerceAtLeast(1)
+                                    sharedDirectBackdropLayer.record(
+                                        size = androidx.compose.ui.unit.IntSize(w, h),
+                                    ) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    drawLayer(sharedDirectBackdropLayer)
+                                } else {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                    } else {
+                        Modifier.glassBackdrop(backdrop)
+                    }
+                    captureMod
                         .layout { measurable, constraints ->
                             val p = measurable.measure(constraints)
                             layout(p.width, p.height) { p.place(0, 0) }

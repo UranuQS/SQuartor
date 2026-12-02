@@ -93,6 +93,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Icon
@@ -723,6 +724,7 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
     onLaunchBook: (BookEntry, Rect?) -> Unit,
     onEditBook: (BookEntry) -> Unit,
     onRemoveFromSeries: (String) -> Unit,
+    onRestartReading: (String) -> Unit = {},
     onGroupSeries: (Set<String>, String) -> Unit,
     onActionMenuPresentingChanged: (Boolean) -> Unit = {},
     onActionMenuOrbVisibilityChanged: (Float) -> Unit = {},
@@ -737,30 +739,47 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
     // Single Volume Action Compact Morphing Vitro Popover (anchors directly to tile `...` glass orb)
     val volumeMenuItems = remember(lastActionVolume, parentBlock?.books?.size, palette.isLight, haptics) {
         val actionVolume = lastActionVolume ?: return@remember emptyList()
-        listOf(
-            VitroGlassPopoverItem(
-                label = "编辑书籍信息",
-                icon = Icons.Rounded.Edit,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    seriesActionTargetBookState.value = null
-                    onEditBook(actionVolume)
-                },
-            ),
-            VitroGlassPopoverItem(
-                label = "移出当前系列",
-                icon = Icons.Rounded.DeleteOutline,
-                tint = Color(0xFFEF4444),
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    seriesActionTargetBookState.value = null
-                    onRemoveFromSeries(actionVolume.id)
-                    if ((parentBlock?.books?.size ?: 0) <= 2) {
-                        activeSeriesBlockKeyState.value = null
-                    }
-                },
-            ),
-        )
+        buildList {
+            if (actionVolume.isFinished) {
+                add(
+                    VitroGlassPopoverItem(
+                        label = "重新阅读",
+                        icon = Icons.Rounded.Replay,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            seriesActionTargetBookState.value = null
+                            onRestartReading(actionVolume.id)
+                        },
+                    ),
+                )
+            }
+            add(
+                VitroGlassPopoverItem(
+                    label = "编辑书籍信息",
+                    icon = Icons.Rounded.Edit,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        seriesActionTargetBookState.value = null
+                        onEditBook(actionVolume)
+                    },
+                ),
+            )
+            add(
+                VitroGlassPopoverItem(
+                    label = "移出当前系列",
+                    icon = Icons.Rounded.DeleteOutline,
+                    tint = Color(0xFFEF4444),
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        seriesActionTargetBookState.value = null
+                        onRemoveFromSeries(actionVolume.id)
+                        if ((parentBlock?.books?.size ?: 0) <= 2) {
+                            activeSeriesBlockKeyState.value = null
+                        }
+                    },
+                ),
+            )
+        }
     }
     VitroGlassPopoverMenu(
         visible = currentActionVolume != null && volumeMenuItems.isNotEmpty(),

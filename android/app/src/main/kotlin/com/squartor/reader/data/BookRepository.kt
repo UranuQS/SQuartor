@@ -542,14 +542,67 @@ class BookRepository(internal val context: Context) {
             return value.lowercase().replace(Regex("""\s+"""), "").trim()
         }
 
+        /**
+         * Stable content identity key intentionally EXCLUDING mutable [BookEntry.wordCount]
+         * (which `cacheBookExtendedMeta` refines after first open) so re-importing the same
+         * folder into another shelf never creates duplicate copies of already-opened books.
+         */
         fun duplicateKey(book: BookEntry): String {
             return listOf(
                 book.format.name,
                 normalizeIdentityText(book.title),
                 normalizeIdentityText(book.author),
                 book.chapters.size.toString(),
-                (book.wordCount ?: -1).toString(),
             ).joinToString("|")
+        }
+
+        internal fun externalSourceLocationKeys(book: BookEntry): List<String> {
+            val keys = ArrayList<String>(2)
+            val uri = book.sourceUri?.trim()?.takeIf { it.isNotEmpty() }
+            if (uri != null) {
+                keys.add("uri:$uri")
+            }
+            val rawPath = book.sourcePath.trim()
+            if (rawPath.isNotEmpty() &&
+                !rawPath.startsWith("content://") &&
+                book.storageMode == BookStorageMode.LINKED_URI
+            ) {
+                val canonical = runCatching { File(rawPath).canonicalPath }.getOrDefault(rawPath)
+                keys.add("path:$canonical")
+            }
+            return keys
+        }
+
+        /**
+         * Authoritative duplicate predicate used by both folder/file import and startup dedup:
+         * 1. Same persisted SAF `sourceUri` or same external linked file path -> always same book
+         *    (even if the user later edited title/author or opened the book).
+         * 2. Same `(format, normalizedTitle, normalizedAuthor, chapters.size)` with matching
+         *    `fileSizeBytes` (within 4 KiB, or when either entry predates `fileSizeBytes`).
+         */
+        fun areDuplicateBooks(a: BookEntry, b: BookEntry): Boolean {
+            if (a.id == b.id) return true
+            val uriA = a.sourceUri?.trim()?.takeIf { it.isNotEmpty() }
+            val uriB = b.sourceUri?.trim()?.takeIf { it.isNotEmpty() }
+            if (uriA != null && uriB != null && uriA == uriB) return true
+
+            if (a.storageMode == BookStorageMode.LINKED_URI &&
+                b.storageMode == BookStorageMode.LINKED_URI &&
+                a.sourcePath.isNotBlank() &&
+                b.sourcePath.isNotBlank() &&
+                !a.sourcePath.startsWith("content://") &&
+                !b.sourcePath.startsWith("content://")
+            ) {
+                val pathA = runCatching { File(a.sourcePath).canonicalPath }.getOrDefault(a.sourcePath.trim())
+                val pathB = runCatching { File(b.sourcePath).canonicalPath }.getOrDefault(b.sourcePath.trim())
+                if (pathA == pathB) return true
+            }
+
+            if (duplicateKey(a) != duplicateKey(b)) return false
+            if (a.fileSizeBytes > 0L && b.fileSizeBytes > 0L) {
+                return kotlin.math.abs(a.fileSizeBytes - b.fileSizeBytes) <= 4096L
+            }
+            return true
         }
 
         fun syncStrictKey(book: BookEntry): String {

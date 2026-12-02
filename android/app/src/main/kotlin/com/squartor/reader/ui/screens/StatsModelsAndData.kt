@@ -424,7 +424,13 @@ internal fun resolveSeriesGroupKeyAndTitle(book: BookEntry): Pair<String, String
         return "book:${book.id}" to cleanBookTitle(book.title)
     }
     if (overrideName != null) {
-        return "series:${normalizeSeriesKey(overrideName)}" to overrideName
+        val normalizedBase = normalizeSeriesBaseTitle(overrideName)
+        val normalizedKey = normalizeSeriesKey(normalizedBase)
+        return if (normalizedKey.length >= 2) {
+            "series:$normalizedKey" to (if (normalizedBase == overrideName) overrideName else normalizedBase)
+        } else {
+            "series:${normalizeSeriesKey(overrideName)}" to overrideName
+        }
     }
     val base = normalizeSeriesBaseTitle(cleanBookTitle(book.title))
     val key = normalizeSeriesKey(base)
@@ -433,6 +439,54 @@ internal fun resolveSeriesGroupKeyAndTitle(book: BookEntry): Pair<String, String
     } else {
         "book:${book.id}" to cleanBookTitle(book.title)
     }
+}
+
+internal data class LibrarySeriesResolution(
+    val seriesKeyByBookId: Map<String, String>,
+    val seriesBooksByKey: Map<String, List<BookEntry>>,
+    val seriesTitleByKey: Map<String, String>,
+)
+
+internal fun resolveLibrarySeriesBuckets(books: List<BookEntry>): LibrarySeriesResolution {
+    val buckets = LinkedHashMap<String, MutableList<BookEntry>>()
+    val titles = HashMap<String, String>()
+    val keyByBookId = HashMap<String, String>(books.size * 2)
+    for (b in books) {
+        val (sKey, sTitle) = resolveSeriesGroupKeyAndTitle(b)
+        buckets.getOrPut(sKey) { ArrayList() }.add(b)
+        titles.putIfAbsent(sKey, sTitle)
+        keyByBookId[b.id] = sKey
+    }
+
+    // Self-heal orphaned single-book stray folder `seriesOverride`s (identical to Shelf `buildShelfBookBlocks`):
+    // if a book carries an explicit `seriesOverride` (not `__ungrouped__`) forming a 1-book bucket,
+    // AND its natural title series already exists in the library, reunite it back into its natural series.
+    val orphanKeysToMerge = ArrayList<Pair<String, String>>()
+    for ((sKey, bucketBooks) in buckets) {
+        if (bucketBooks.size != 1) continue
+        val sole = bucketBooks.first()
+        val rawOverride = sole.seriesOverride?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+        if (rawOverride == com.squartor.reader.model.SERIES_OVERRIDE_UNGROUPED) continue
+        val naturalBase = normalizeSeriesBaseTitle(cleanBookTitle(sole.title))
+        val naturalNormKey = normalizeSeriesKey(naturalBase)
+        val naturalGroupKey = "series:$naturalNormKey"
+        if (naturalGroupKey != sKey && naturalNormKey.length >= 2 && buckets.containsKey(naturalGroupKey)) {
+            orphanKeysToMerge.add(sKey to naturalGroupKey)
+        }
+    }
+    for ((orphanKey, targetKey) in orphanKeysToMerge) {
+        val removed = buckets.remove(orphanKey) ?: continue
+        titles.remove(orphanKey)
+        buckets[targetKey]?.addAll(removed)
+        for (b in removed) {
+            keyByBookId[b.id] = targetKey
+        }
+    }
+    return LibrarySeriesResolution(
+        seriesKeyByBookId = keyByBookId,
+        seriesBooksByKey = buckets,
+        seriesTitleByKey = titles,
+    )
 }
 
 internal fun buildPosterWallSnapshot(
@@ -657,13 +711,12 @@ internal fun buildPosterWallSnapshot(
         .sortedWith(compareByDescending<PosterWallBookUnit> { it.seconds }.thenBy { it.id })
 
     // Group all library books by series key so flipping any multi-volume series reveals ALL volumes in that series
-    val allLibrarySeriesBuckets = LinkedHashMap<String, MutableList<BookEntry>>()
-    val allLibrarySeriesTitles = HashMap<String, String>()
+    val seriesResolution = resolveLibrarySeriesBuckets(books)
+    val allLibrarySeriesBuckets = seriesResolution.seriesBooksByKey
+    val allLibrarySeriesTitles = seriesResolution.seriesTitleByKey
+    val resolvedSeriesKeyByBookId = seriesResolution.seriesKeyByBookId
     val allTimeSecondsByBookId = HashMap<String, Int>(books.size)
     for (b in books) {
-        val (sKey, sTitle) = resolveSeriesGroupKeyAndTitle(b)
-        allLibrarySeriesBuckets.getOrPut(sKey) { ArrayList() }.add(b)
-        allLibrarySeriesTitles.putIfAbsent(sKey, sTitle)
         val sumAll = bookStats[b.id]?.values?.sumOf { it.coerceAtLeast(0) } ?: 0
         allTimeSecondsByBookId[b.id] = sumAll
     }
@@ -671,9 +724,10 @@ internal fun buildPosterWallSnapshot(
     val seriesBuckets = LinkedHashMap<String, MutableList<Pair<BookEntry, Int>>>()
     val seriesTitleByKey = HashMap<String, String>()
     for (unit in singleUnits) {
-        val (sKey, sTitle) = resolveSeriesGroupKeyAndTitle(unit.leadBook)
+        val (fallbackKey, fallbackTitle) = resolveSeriesGroupKeyAndTitle(unit.leadBook)
+        val sKey = resolvedSeriesKeyByBookId[unit.leadBook.id] ?: fallbackKey
         seriesBuckets.getOrPut(sKey) { ArrayList() }.add(unit.leadBook to unit.seconds)
-        seriesTitleByKey.putIfAbsent(sKey, allLibrarySeriesTitles[sKey] ?: sTitle)
+        seriesTitleByKey.putIfAbsent(sKey, allLibrarySeriesTitles[sKey] ?: fallbackTitle)
     }
 
     val seriesSubUnitsBySeriesId = HashMap<String, List<PosterWallBookUnit>>()

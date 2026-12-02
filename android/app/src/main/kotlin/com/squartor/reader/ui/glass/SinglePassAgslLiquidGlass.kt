@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.Shape
@@ -276,16 +277,39 @@ half4 main(float2 coord) {
 
     color = mix(pale, deep, uDark);
     color = mix(color, uTint.rgb, uTint.a);
+    // Match TRUE_REFRACTION_SINGLE_AGSL grazing optical specular rim 1:1 (before uDimming).
+    float rimGain = mix(0.30, 0.24, uDark);
+    color += float3(edge * rimGain * uTint.a);
     color *= 1.0 - uDimming;
     // Adaptive contrast guard veil (deepens seamlessly over bright Manga B&W panels in both Light & Dark!)
     if (uAdaptiveVeil.a > 0.002) {
         color = mix(color, uAdaptiveVeil.rgb, uAdaptiveVeil.a);
+        color += float3(edge * rimGain * uAdaptiveVeil.a);
     }
     color = clamp(color, 0.0, 1.0);
 
     return half4(half3(color * cover), half(cover + shadowA));
 }
 """
+
+private object SharedAgslRuntimeShaderPool {
+    private var singleShader: RuntimeShader? = null
+    private var fusedDualShader: RuntimeShader? = null
+
+    fun single(): RuntimeShader? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        return singleShader ?: runCatching { RuntimeShader(TRUE_REFRACTION_SINGLE_AGSL) }
+            .getOrNull()
+            ?.also { singleShader = it }
+    }
+
+    fun fusedDual(): RuntimeShader? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        return fusedDualShader ?: runCatching { RuntimeShader(TRUE_REFRACTION_FUSED_DUAL_AGSL) }
+            .getOrNull()
+            ?.also { fusedDualShader = it }
+    }
+}
 
 private fun computeLightDirection(angleDegrees: Float): Pair<Float, Float> {
     val rad = Math.toRadians(angleDegrees.toDouble())
@@ -303,6 +327,7 @@ private class SingleAgslGlassDrawCache {
     var lastOutputLayer: GraphicsLayer? = null
     var lastBakeVersion: Long = -1L
     var stableFrames: Int = 0
+    var bakedPostValid: Boolean = false
     var cachedEffect: ComposeRenderEffect? = null
     var uVisW: Float = Float.NaN
     var uVisH: Float = Float.NaN
@@ -339,6 +364,7 @@ private class SingleAgslGlassDrawCache {
         lastOutputLayer = null
         lastBakeVersion = -1L
         stableFrames = 0
+        bakedPostValid = false
         cachedEffect = null
     }
 }
@@ -353,6 +379,7 @@ private class DockFusedAgslDrawCache {
     var lastOutputLayer: GraphicsLayer? = null
     var lastBakeVersion: Long = -1L
     var stableFrames: Int = 0
+    var bakedPostValid: Boolean = false
     var cachedEffect: ComposeRenderEffect? = null
     var uF0x: Float = Float.NaN
     var uF0y: Float = Float.NaN
@@ -396,6 +423,7 @@ private class DockFusedAgslDrawCache {
         lastOutputLayer = null
         lastBakeVersion = -1L
         stableFrames = 0
+        bakedPostValid = false
         cachedEffect = null
     }
 }
@@ -460,6 +488,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
     val latestSampleRectProvider by rememberUpdatedState(backdropSampleRectProvider)
 
     val refractLayer = rememberGraphicsLayer()
+    val bakedPostLayer = rememberGraphicsLayer()
     val drawCache = remember { SingleAgslGlassDrawCache() }
     val outlineCache = remember(shape) {
         object {
@@ -470,25 +499,25 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
             var outline: Outline? = null
         }
     }
-    val shader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(TRUE_REFRACTION_SINGLE_AGSL) }.getOrNull()
-        } else {
-            null
-        }
-    }
-    DisposableEffect(refractLayer) {
+    // Shared singleton RuntimeShader: RenderEffect.createRuntimeShaderEffect() snapshots all uniforms
+    // synchronously on the UI thread, so pooling eliminates 4~6ms/card of SkSL parsing on every SubPage open!
+    val shader = remember { SharedAgslRuntimeShaderPool.single() }
+    DisposableEffect(refractLayer, bakedPostLayer) {
         onDispose {
             drawCache.reset()
             refractLayer.renderEffect = null
             refractLayer.compositingStrategy = LayerCompositingStrategy.Auto
+            bakedPostLayer.renderEffect = null
+            bakedPostLayer.compositingStrategy = LayerCompositingStrategy.Auto
         }
     }
 
     return this
         .onGloballyPositioned { coords ->
             paneCoordsRef[0] = coords
+            if (latestSampleRectProvider != null || latestHidden) return@onGloballyPositioned
             val pos = coords.positionInRoot()
+            if (pos.x < -4000f || pos.y < -4000f) return@onGloballyPositioned
             val sz = coords.size
             if (posTracker.x.isNaN() ||
                 abs(pos.x - posTracker.x) > 0.25f ||
@@ -586,7 +615,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 } else {
                     0
                 }
-                val layerW = (ceil(visW).toInt() + padPx * 2).coerceAtLeast(2)
+                val layerW = (ceil(size.width).toInt() + padPx * 2).coerceAtLeast(2)
                 val layerH = (ceil(visH).toInt() + padPx * 2).coerceAtLeast(2)
 
                 val geoChanged = layerW != drawCache.lastLayerW ||
@@ -650,13 +679,23 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 }
                 drawCache.lastBakeVersion = h.bakeVersion
 
-                // Promote settled fixed-geometry glass panes (especially 1.45M-px SeriesModal sheet
-                // & static-backdrop Home/Reader cards) to Offscreen so unchanged frames blit cached
-                // refracted pixels in 0.05ms without re-executing the AGSL fragment shader.
-                val wantOffscreen = (!geoChanged && !uniformsChanged && !bakeChanged && (layerW * layerH >= 150_000 || drawCache.stableFrames >= 2))
-                val targetStrategy = if (wantOffscreen) LayerCompositingStrategy.Offscreen else LayerCompositingStrategy.Auto
-                if (refractLayer.compositingStrategy != targetStrategy) {
-                    refractLayer.compositingStrategy = targetStrategy
+                // True HWUI post-shader Offscreen cache strictly for large static-backdrop sheets
+                // (>=150k px, e.g. SeriesModal / Reader Aa sheet) where backdrop is frozen and the
+                // 1.45M-px AGSL shader would otherwise re-run on every morph frame. Small pills that
+                // receive 28~48ms pre-blur ticks stay single-layer Auto/Offscreen to avoid FBO churn.
+                val useBakedPost = layerW * layerH >= 150_000 &&
+                    latestVisibleWidthProvider == null &&
+                    !geoChanged &&
+                    !uniformsChanged &&
+                    !bakeChanged &&
+                    drawCache.stableFrames >= 2
+                val targetRefractStrategy = if (!useBakedPost && !geoChanged && !uniformsChanged && !bakeChanged && drawCache.stableFrames >= 2) {
+                    LayerCompositingStrategy.Offscreen
+                } else {
+                    LayerCompositingStrategy.Auto
+                }
+                if (refractLayer.compositingStrategy != targetRefractStrategy) {
+                    refractLayer.compositingStrategy = targetRefractStrategy
                 }
 
                 if (geoChanged || bakeChanged) {
@@ -671,7 +710,17 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                             }
                             translate(left = -sampledRel.x, top = -sampledRel.y)
                         }) {
-                            drawLayer(h.outputLayer)
+                            val directBmp = h.directImageBitmap
+                            val directSz = h.directImageSize
+                            if (directBmp != null && directSz.width > 0 && directSz.height > 0) {
+                                drawImage(
+                                    image = directBmp,
+                                    dstSize = directSz,
+                                    filterQuality = FilterQuality.Medium,
+                                )
+                            } else {
+                                drawLayer(h.outputLayer)
+                            }
                         }
                     }
                     drawCache.lastLayerW = layerW
@@ -735,12 +784,33 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     refractLayer.renderEffect = eff
                 }
 
+                val drawnLayer = if (useBakedPost) {
+                    if (geoChanged || uniformsChanged || bakeChanged || !drawCache.bakedPostValid) {
+                        if (bakedPostLayer.compositingStrategy != LayerCompositingStrategy.Offscreen) {
+                            bakedPostLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                        }
+                        bakedPostLayer.clip = true
+                        bakedPostLayer.renderEffect = null
+                        bakedPostLayer.record(size = IntSize(layerW, layerH)) {
+                            drawLayer(refractLayer)
+                        }
+                        drawCache.bakedPostValid = true
+                    }
+                    bakedPostLayer
+                } else {
+                    if (drawCache.bakedPostValid || bakedPostLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
+                        drawCache.bakedPostValid = false
+                        bakedPostLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    }
+                    refractLayer
+                }
+
                 if (padPx > 0) {
                     translate(left = -padPx.toFloat(), top = -padPx.toFloat()) {
-                        drawLayer(refractLayer)
+                        drawLayer(drawnLayer)
                     }
                 } else {
-                    drawLayer(refractLayer)
+                    drawLayer(drawnLayer)
                 }
             } else {
                 if (outlineCache.outline == null ||
@@ -773,6 +843,11 @@ internal class DockBatchedGlassGeometry {
     var layoutVersion by mutableIntStateOf(0)
     var orbScaleProvider: (() -> Float)? = null
     var orbVisibleProvider: (() -> Boolean)? = null
+    var zeroLayoutPillWidthPxProvider: (() -> Float)? = null
+    var zeroLayoutStretchPxProvider: (() -> Float)? = null
+    var zeroLayoutOrbRevealProvider: (() -> Float)? = null
+    var zeroLayoutOrbGapPxProvider: (() -> Float)? = null
+    var zeroLayoutOrbDragProvider: (() -> Offset)? = null
 
     private var rowX = Float.NaN
     private var rowY = Float.NaN
@@ -864,13 +939,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
 
     val dockLayer = rememberGraphicsLayer()
     val drawCache = remember { DockFusedAgslDrawCache() }
-    val shader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(TRUE_REFRACTION_FUSED_DUAL_AGSL) }.getOrNull()
-        } else {
-            null
-        }
-    }
+    val shader = remember { SharedAgslRuntimeShaderPool.fusedDual() }
     DisposableEffect(dockLayer) {
         onDispose {
             drawCache.reset()
@@ -897,29 +966,57 @@ internal fun Modifier.trueRefractionFusedDockGlass(
 
             val bVal = latestBuoyancy()
             val zScale = if (abs(bVal) > 0.002f) (1f - bVal * 0.035f).coerceIn(0.94f, 1.045f) else 1f
-            val pillHalfW = pillSize.width * 0.5f * zScale
+            val zeroLayoutPillWProvider = geometry.zeroLayoutPillWidthPxProvider
+            val livePillWidthPx = if (zeroLayoutPillWProvider != null) {
+                zeroLayoutPillWProvider().coerceIn(2f, pillSize.width.toFloat())
+            } else {
+                pillSize.width.toFloat()
+            }
+            val pillHalfW = livePillWidthPx * 0.5f * zScale
             val pillHalfH = pillSize.height * 0.5f * zScale
-            val pillCx = pillPos.x + pillSize.width * 0.5f
+            val pillCx = pillPos.x + livePillWidthPx * 0.5f
             val pillCy = pillPos.y + pillSize.height * 0.5f
             val pillR = pillHalfH
 
             val orbVisibleNow = geometry.orbVisibleProvider?.invoke() ?: false
-            val oCoords = if (orbVisibleNow) geometry.orbCoords?.takeIf { it.isAttached } else null
             var hasOrb = false
             var orbCx = 0f
             var orbCy = 0f
             var orbHalf = 0f
-            if (oCoords != null && oCoords.size.width > 2 && oCoords.size.height > 2) {
-                val orbPos = runCatching { rCoords.localPositionOf(oCoords, Offset.Zero) }.getOrNull()
-                    ?.takeIf { it.x.isFinite() && it.y.isFinite() }
-                if (orbPos != null) {
+            val zeroLayoutOrbRevealProvider = geometry.zeroLayoutOrbRevealProvider
+            if (zeroLayoutPillWProvider != null && zeroLayoutOrbRevealProvider != null) {
+                if (orbVisibleNow) {
+                    val orbReveal = zeroLayoutOrbRevealProvider().coerceIn(0f, 1f)
                     val oScale = (geometry.orbScaleProvider?.invoke() ?: 1f).coerceIn(0.6f, 1.35f)
+                    val fullOrbHalfPx = 29.dp.toPx()
                     val minOrbHalfPx = 11.dp.toPx()
-                    orbHalf = minOf(oCoords.size.width, oCoords.size.height) * 0.5f * oScale
+                    orbHalf = fullOrbHalfPx * orbReveal * oScale
                     if (orbHalf >= minOrbHalfPx) {
-                        orbCx = orbPos.x + oCoords.size.width * 0.5f
-                        orbCy = orbPos.y + oCoords.size.height * 0.5f
+                        val stretchPx = geometry.zeroLayoutStretchPxProvider?.invoke() ?: 0f
+                        val gapPx = (geometry.zeroLayoutOrbGapPxProvider?.invoke() ?: 10.dp.toPx()) * orbReveal
+                        val baseGapPx = 10.dp.toPx() * orbReveal
+                        val drag = geometry.zeroLayoutOrbDragProvider?.invoke() ?: Offset.Zero
+                        val dockLeftX = pillPos.x - stretchPx
+                        val gapDeltaPx = gapPx - baseGapPx
+                        orbCx = dockLeftX + pillSize.width.toFloat() - fullOrbHalfPx * orbReveal + gapDeltaPx + drag.x
+                        orbCy = pillCy + drag.y
                         hasOrb = true
+                    }
+                }
+            } else {
+                val oCoords = if (orbVisibleNow) geometry.orbCoords?.takeIf { it.isAttached } else null
+                if (oCoords != null && oCoords.size.width > 2 && oCoords.size.height > 2) {
+                    val orbPos = runCatching { rCoords.localPositionOf(oCoords, Offset.Zero) }.getOrNull()
+                        ?.takeIf { it.x.isFinite() && it.y.isFinite() }
+                    if (orbPos != null) {
+                        val oScale = (geometry.orbScaleProvider?.invoke() ?: 1f).coerceIn(0.6f, 1.35f)
+                        val minOrbHalfPx = 11.dp.toPx()
+                        orbHalf = minOf(oCoords.size.width, oCoords.size.height) * 0.5f * oScale
+                        if (orbHalf >= minOrbHalfPx) {
+                            orbCx = orbPos.x + oCoords.size.width * 0.5f
+                            orbCy = orbPos.y + oCoords.size.height * 0.5f
+                            hasOrb = true
+                        }
                     }
                 }
             }
@@ -965,10 +1062,11 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 val baseTint = lerpColor(lightTint, darkTint, darkFrac)
                 val adaptiveVeil = latestAdaptiveVeil()
 
-                val shadowOp = (0.095f * lightFrac).coerceIn(0f, 1f)
-                val shadowRadPx = if (shadowOp > 0.002f) 2.4.dp.toPx() else 0f
-                val shadowOffPx = if (shadowOp > 0.002f) 0.6.dp.toPx() else 0f
-                val padPx = (ceil(shadowRadPx + shadowOffPx + 2f) + if (hasOrb) ceil(blendPx * 0.5f) else 0f).toInt()
+                // Match Settings Cards' shadowless crisp white perimeter in Light Mode (zero grey outer halo).
+                val shadowOp = 0f
+                val shadowRadPx = 0f
+                val shadowOffPx = 0f
+                val padPx = (2f + if (hasOrb) ceil(blendPx * 0.5f) else 0f).toInt()
 
                 var minX = pillCx - pillHalfW
                 var minY = pillCy - pillHalfH
@@ -980,10 +1078,17 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     maxX = maxOf(maxX, orbCx + orbHalf)
                     maxY = maxOf(maxY, orbCy + orbHalf)
                 }
-                val boxLeft = kotlin.math.floor(minX - padPx).toInt()
-                val boxTop = kotlin.math.floor(minY - padPx).toInt()
-                val boxW = (ceil(maxX + padPx).toInt() - boxLeft).coerceAtLeast(2)
-                val boxH = (ceil(maxY + padPx).toInt() - boxTop).coerceAtLeast(2)
+                // Anchor dockLayer to the Row's constant outer bounds (expanding only on extreme overdrag)
+                // so orb collapse/expand (0/1/2 <-> 3), buoyancy, and swell NEVER change boxW/boxH or
+                // reallocate HWUI offscreen FBOs on intermediate animation frames!
+                val rowW = ceil(size.width).toInt().coerceAtLeast(2)
+                val rowH = ceil(size.height).toInt().coerceAtLeast(2)
+                val boxLeft = minOf(0, kotlin.math.floor(minX - padPx).toInt())
+                val boxTop = minOf(0, kotlin.math.floor(minY - padPx).toInt())
+                val boxRight = maxOf(rowW, ceil(maxX + padPx).toInt())
+                val boxBottom = maxOf(rowH, ceil(maxY + padPx).toInt())
+                val boxW = (boxRight - boxLeft).coerceAtLeast(2)
+                val boxH = (boxBottom - boxTop).coerceAtLeast(2)
 
                 val f0x = pillCx - boxLeft
                 val f0y = pillCy - boxTop

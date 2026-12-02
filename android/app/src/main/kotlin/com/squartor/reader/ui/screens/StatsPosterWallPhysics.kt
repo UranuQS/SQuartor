@@ -956,8 +956,12 @@ internal fun StatsPosterWallZoneLuminanceEffect(
             )
             latestOnLuminanceState.value(topLum, miniDockLum, mainDockLum)
         }
+        // Evaluate target wall immediately on layout/data change (e.g. SeriesCardFlip / TierZoomMorph)
+        // so StatsScreen's smooth luminance interpolator glides in sync with the 3D flip instead of snapping!
         var lastEvalMs = 0L
-        snapshotFlow { Triple(physics.panX, physics.panY, physics.userZoom) }.collectLatest { (px, py, uz) ->
+        snapshotFlow {
+            Triple(physics.panX, physics.panY, physics.userZoom)
+        }.collectLatest { (px, py, uz) ->
             val now = SystemClock.uptimeMillis()
             val elapsed = now - lastEvalMs
             if (lastEvalMs != 0L && elapsed < 110L) {

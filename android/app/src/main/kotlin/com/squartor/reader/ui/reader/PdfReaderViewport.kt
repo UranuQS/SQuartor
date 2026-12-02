@@ -249,8 +249,16 @@ internal fun rememberPdfReaderState(
                 }
             }
         } else {
-            snapshotFlow { scrollListState.firstVisibleItemIndex }.distinctUntilChanged().collect { idx ->
-                val clamped = idx.coerceIn(0, state.totalPages - 1)
+            snapshotFlow {
+                val lastPageIdx = (state.totalPages - 1).coerceAtLeast(0)
+                val visItems = scrollListState.layoutInfo.visibleItemsInfo
+                val lastVisibleIdx = visItems.lastOrNull()?.index ?: -1
+                if (!scrollListState.canScrollForward && visItems.isNotEmpty() && lastVisibleIdx >= lastPageIdx) {
+                    lastPageIdx
+                } else {
+                    scrollListState.firstVisibleItemIndex.coerceIn(0, lastPageIdx)
+                }
+            }.distinctUntilChanged().collect { clamped ->
                 if (state.currentPageIndex != clamped) {
                     state.currentPageIndex = clamped
                 }
@@ -259,7 +267,19 @@ internal fun rememberPdfReaderState(
     }
 
     val latestOnProgressChanged by rememberUpdatedState(onProgressChanged)
+    var lastReportedPdfKey by remember(book.id) {
+        mutableStateOf(
+            if (initialPage == book.currentChapterIndex) {
+                initialPage to initialTotal
+            } else {
+                null
+            },
+        )
+    }
     LaunchedEffect(state.currentPageIndex, state.totalPages) {
+        val key = state.currentPageIndex to state.totalPages
+        if (lastReportedPdfKey == key) return@LaunchedEffect
+        lastReportedPdfKey = key
         latestOnProgressChanged(state.currentPageIndex, 0, 1, state.overallProgress)
     }
 
@@ -274,6 +294,7 @@ internal fun BoxScope.PdfReaderStageLayer(
     effectiveGlassPalette: AppPalette,
     isPaperDark: Boolean,
     activeReaderBackdrop: GlassBackdrop?,
+    paperWipeState: ReaderPaperWipeState? = null,
     immersiveReady: Boolean,
     isClosing: Boolean,
     heroHiddenCoverSrc: String?,
@@ -364,21 +385,25 @@ internal fun BoxScope.PdfReaderStageLayer(
     }
 
     // 100% 后台 IO 预渲染队列（PdfRenderer 全程在 IO 线程渲染，0ms 占用主线程！）：
-    // 优先画当前页，随即预渲染前后多页，翻页与连续滚动全程 144Hz 零掉帧。
+    // 开书 Hero 飞行期 (!immersiveReady) 最多只渲染当前单页（且首页命中封面缩略图时延后至落地后升级 1080p），
+    // 落地后 (immersiveReady) 再预渲染前后邻页，彻底消除在读页打开 PDF 漫画时的 46MB 位图洪峰与 8 次重组掉帧。
     LaunchedEffect(
         book.id,
         pdfState.session,
         renderWidthPx,
         style.readingFlow.isPaged,
+        immersiveReady,
         isClosing,
     ) {
         val activeSession = pdfState.session ?: return@LaunchedEffect
         if (isClosing) return@LaunchedEffect
         snapshotFlow { pdfState.currentPageIndex }.distinctUntilChanged().collectLatest { center ->
-            val offsets = if (style.readingFlow.isPaged) {
-                listOf(0, 1, -1, 2, 3, 4, -2)
+            val offsets = if (!immersiveReady) {
+                if (center == 0 && coverFallbackThumb != null) emptyList() else listOf(0)
+            } else if (style.readingFlow.isPaged) {
+                listOf(0, 1, -1, 2)
             } else {
-                listOf(0, 1, 2, -1, 3, 4, -2)
+                listOf(0, 1, 2, -1)
             }
             for (offset in offsets) {
                 ensureActive()
@@ -392,14 +417,28 @@ internal fun BoxScope.PdfReaderStageLayer(
                     }
                     continue
                 }
+                // Pace background off-screen PDFium renders so native C++ rasterization & bitmap
+                // allocation never saturate CPU/GC concurrently with Hero landing or page turn frames.
+                if (offset != 0) {
+                    delay(if (abs(offset) == 1) 60L else 120L)
+                    ensureActive()
+                }
+                val prevAspect = activeSession.getCachedAspectRatio(idx)
                 val rendered = activeSession.renderPageBitmap(idx, renderWidthPx)
                 if (rendered != null) {
                     PdfPageBitmapCache.putPage(book.id, renderWidthPx, idx, rendered)
                     if (idx == 0) {
                         ReaderImageCache.putBitmap(pdfHeroSrcId, rendered)
                     }
-                    bitmapTick++
-                    aspectTick++
+                    // Only trigger Compose invalidation for visible/adjacent pages (|offset| <= 1);
+                    // farther pre-renders stay warm in PdfPageBitmapCache with 0 UI redraw cost.
+                    if (abs(offset) <= 1) {
+                        bitmapTick++
+                    }
+                    val nextAspect = activeSession.getCachedAspectRatio(idx)
+                    if (!style.readingFlow.isPaged && abs(nextAspect - prevAspect) > 0.01f) {
+                        aspectTick++
+                    }
                     if (!reportedReady && idx == pdfState.currentPageIndex) {
                         withFrameNanos { }
                         reportedReady = true
@@ -407,15 +446,23 @@ internal fun BoxScope.PdfReaderStageLayer(
                     }
                 }
             }
-            // In scroll mode, pre-peek aspect ratios for a few extra pages ahead so heights never jump
-            if (!style.readingFlow.isPaged) {
+            // In scroll mode, pre-peek aspect ratios for a few extra pages ahead only AFTER Hero settles
+            if (immersiveReady && !style.readingFlow.isPaged) {
+                delay(240L)
+                var anyAspectChanged = false
                 for (ahead in 5..10) {
                     ensureActive()
                     val idx = center + ahead
                     if (idx !in 0 until activeSession.pageCount) break
-                    activeSession.getPageAspectRatio(idx)
+                    val prevAspect = activeSession.getCachedAspectRatio(idx)
+                    val nextAspect = activeSession.getPageAspectRatio(idx)
+                    if (abs(nextAspect - prevAspect) > 0.01f) {
+                        anyAspectChanged = true
+                    }
                 }
-                aspectTick++
+                if (anyAspectChanged) {
+                    aspectTick++
+                }
             }
         }
     }
@@ -552,9 +599,12 @@ internal fun BoxScope.PdfReaderStageLayer(
                             onPostBackdropDraw?.invoke(this)
                         }
                         .glassBackdrop(activeReaderBackdrop)
+                        .readerPaperWipeStage(paperWipeState)
                         .background(readerPaper.background)
                 } else {
-                    Modifier.background(readerPaper.background)
+                    Modifier
+                        .readerPaperWipeStage(paperWipeState)
+                        .background(readerPaper.background)
                 },
             )
             .then(
@@ -770,9 +820,13 @@ internal fun BoxScope.PdfReaderStageLayer(
             }
         } else if (style.readingFlow.isPaged) {
             val isZoomed by remember { derivedStateOf { zoomScaleAnim.value > 1.02f } }
+            val densityLocal = LocalDensity.current
+            val availWPx = (screenWidthPx - horizPadPx * 2f).coerceAtLeast(1f)
+            val availHPx = (screenHeightPx - topPadPx - bottomPadPx).coerceAtLeast(1f)
+            val availAspect = availWPx / availHPx
             HorizontalPager(
                 state = pdfState.pagerState,
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = if (immersiveReady || isClosing) 1 else 0,
                 reverseLayout = style.mangaRtlEnabled,
                 userScrollEnabled = allowsViewportScroll && !isZoomed,
                 modifier = Modifier
@@ -794,7 +848,18 @@ internal fun BoxScope.PdfReaderStageLayer(
                 }
                 val hideForHeroFlight = pageIndex == 0 &&
                     (heroHiddenCoverSrc == pdfHeroSrcId || heroHiddenCoverSrc == PREDICTED_COVER_TARGET_SENTINEL)
-                BoxWithConstraints(
+                val fittedWPx: Float
+                val fittedHPx: Float
+                if (availAspect > pageAspect) {
+                    fittedHPx = availHPx
+                    fittedWPx = availHPx * pageAspect
+                } else {
+                    fittedWPx = availWPx
+                    fittedHPx = availWPx / pageAspect
+                }
+                val fittedW = with(densityLocal) { fittedWPx.toDp() }
+                val fittedH = with(densityLocal) { fittedHPx.toDp() }
+                Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxSize()
@@ -805,17 +870,6 @@ internal fun BoxScope.PdfReaderStageLayer(
                             end = horizPadDp,
                         ),
                 ) {
-                    val availW = maxWidth
-                    val availH = maxHeight
-                    val fittedW: Dp
-                    val fittedH: Dp
-                    if (availW / availH > pageAspect) {
-                        fittedH = availH
-                        fittedW = availH * pageAspect
-                    } else {
-                        fittedW = availW
-                        fittedH = availW / pageAspect
-                    }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -823,10 +877,16 @@ internal fun BoxScope.PdfReaderStageLayer(
                             .graphicsLayer {
                                 alpha = if (hideForHeroFlight) 0f else 1f
                             }
-                            .shadow(
-                                elevation = if (isPaperDark) 10.dp else 4.dp,
-                                shape = RoundedCornerShape(3.dp),
-                                clip = false,
+                            .then(
+                                if (immersiveReady && !isClosing) {
+                                    Modifier.shadow(
+                                        elevation = if (isPaperDark) 10.dp else 4.dp,
+                                        shape = RoundedCornerShape(3.dp),
+                                        clip = false,
+                                    )
+                                } else {
+                                    Modifier
+                                },
                             )
                             .clip(RoundedCornerShape(3.dp))
                             .background(pageBackingColor)

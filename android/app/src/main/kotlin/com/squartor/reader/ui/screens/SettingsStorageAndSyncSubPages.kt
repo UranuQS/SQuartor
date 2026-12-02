@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -27,9 +28,12 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -46,6 +50,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -111,6 +116,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -123,6 +129,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -132,6 +139,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -141,15 +151,21 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -187,12 +203,14 @@ import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalRootHandlesBottomAmbient
+import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.StatusBarEdgeVeil
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27ElevatedDockSurface
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.ios27LiftedInnerPillSurface
+import com.squartor.reader.ui.glass.vitroInteractiveCard
 import com.squartor.reader.ui.state.AppViewModel
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
@@ -210,6 +228,7 @@ import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.tanh
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -268,25 +287,40 @@ internal fun StorageSubPage(
         else -> 0L
     }
     val showRelinkCard = managedCopyCount > 0 || storageStats.bookFilesBytes > 0L || relinkInProgress
-    val managedCopyEntries = remember(books, diskManagedStats) {
+    val transitionSettled = LocalSettingsSubPageTransitionSettled.current
+    val initialManagedCopyEntries = remember(books) {
         books.mapNotNull { book ->
-            val diskSize = if (book.bookDir.isNotBlank()) {
-                val f = java.io.File(book.bookDir, book.format.managedFileName())
-                if (f.exists() && f.isFile) f.length().coerceAtLeast(0L) else 0L
-            } else {
-                0L
-            }
-            val effectiveSize = when {
-                diskSize > 0L -> diskSize
-                book.storageMode == BookStorageMode.MANAGED_COPY -> book.fileSizeBytes.coerceAtLeast(0L)
-                else -> 0L
-            }
-            if (diskSize > 0L || book.storageMode == BookStorageMode.MANAGED_COPY) {
-                book to effectiveSize
+            if (book.storageMode == BookStorageMode.MANAGED_COPY) {
+                book to book.fileSizeBytes.coerceAtLeast(0L)
             } else {
                 null
             }
         }.sortedByDescending { it.second }
+    }
+    var managedCopyEntries by remember(books) { mutableStateOf(initialManagedCopyEntries) }
+    LaunchedEffect(books, diskManagedStats, transitionSettled) {
+        if (!transitionSettled) return@LaunchedEffect
+        val scanned = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            books.mapNotNull { book ->
+                val diskSize = if (book.bookDir.isNotBlank()) {
+                    val f = java.io.File(book.bookDir, book.format.managedFileName())
+                    if (f.exists() && f.isFile) f.length().coerceAtLeast(0L) else 0L
+                } else {
+                    0L
+                }
+                val effectiveSize = when {
+                    diskSize > 0L -> diskSize
+                    book.storageMode == BookStorageMode.MANAGED_COPY -> book.fileSizeBytes.coerceAtLeast(0L)
+                    else -> 0L
+                }
+                if (diskSize > 0L || book.storageMode == BookStorageMode.MANAGED_COPY) {
+                    book to effectiveSize
+                } else {
+                    null
+                }
+            }.sortedByDescending { it.second }
+        }
+        managedCopyEntries = scanned
     }
     val powerSave = LocalPowerSaveMode.current
     var selectedBucketIndex by remember { mutableStateOf<Int?>(null) }
@@ -1619,75 +1653,5 @@ internal fun WebDavConfigBottomSheet(
     }
 }
 
-@Composable
-internal fun AboutSubPage(
-    palette: AppPalette,
-    onBack: () -> Unit,
-) {
-    val accentPalette = rememberSettingsAccentPalette(palette)
-    SubPageScaffold(
-        title = "关于 SQuartor",
-        palette = palette,
-        onBack = onBack,
-    ) {
-        FrostedSectionCard(
-            header = "应用信息",
-            palette = palette,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(
-                            width = 0.6.dp,
-                            color = if (palette.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(14.dp),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Image(
-                        painter = androidx.compose.ui.res.painterResource(id = com.squartor.reader.R.drawable.ic_squartor_about_icon),
-                        contentDescription = "SQuartor 应用图标",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                val aboutContext = androidx.compose.ui.platform.LocalContext.current
-                val aboutVersionName = remember(aboutContext) {
-                    com.squartor.reader.resolveAppVersionName(aboutContext)
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "SQuartor Reader",
-                        color = palette.text,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "v$aboutVersionName",
-                        color = palette.muted,
-                        fontSize = 13.sp,
-                        style = TabularNumStyle,
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-            SettingsRowDivider(palette, startIndent = 0.dp, endIndent = 0.dp)
-            Spacer(modifier = Modifier.height(12.dp))
-            StorageMetricRow(
-                label = "版本",
-                value = com.squartor.reader.resolveAppVersionName(androidx.compose.ui.platform.LocalContext.current),
-                palette = palette,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            StorageMetricRow(label = "字体", value = "NotoSansSC-VF", palette = palette)
-            Spacer(modifier = Modifier.height(10.dp))
-            StorageMetricRow(label = "渲染", value = "Jetpack Compose · Vitro", palette = palette)
-        }
-    }
-}
+
 

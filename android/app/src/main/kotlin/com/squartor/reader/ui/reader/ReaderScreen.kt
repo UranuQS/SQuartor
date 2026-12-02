@@ -125,6 +125,8 @@ fun ReaderScreen(
     loadColorSemantics: () -> Map<Int, String> = { emptyMap() },
     onUpdateColorSemantic: (Int, String) -> Unit = { _, _ -> },
     onExportAnnotationsMarkdown: (() -> String)? = null,
+    onRestartReading: (() -> Unit)? = null,
+    initialAnchorCharOffset: Int = -1,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
@@ -185,36 +187,38 @@ fun ReaderScreen(
         }
     }
 
-    val readerPaper = remember(style.readerBackground, style.autoNightPaper, palette) {
+    val targetReaderPaper = remember(style.readerBackground, style.autoNightPaper, palette) {
         resolveEffectiveReaderPalette(style, palette)
     }
+    val paperWipeState = rememberReaderPaperWipeState(
+        bookKey = book.id,
+        targetPaper = targetReaderPaper,
+        isClosing = isClosing,
+    )
+    val readerPaper = paperWipeState.displayedPaper
     val isPaperDark = remember(readerPaper) { readerPaper.background.luminance() < 0.5f }
+    val pageAccentPalette = remember(palette, style, isPaperDark) {
+        if (palette.isLight == !isPaperDark) palette else style.resolvePalette(isLight = !isPaperDark)
+    }
+    // Unified root-level wipe: both the page AND the floating Liquid Glass Aa sheet / Dock flip
+    // atomically ONCE behind the pixel-frozen OLD full-screen snapshot, then sweep smoothly left-to-right
+    // together in pure GPU draw phase (0 recompositions, 0 Vitro AGSL re-blurs during the 420ms sweep!).
     val glass = remember(palette, readerPaper, style.readerOverlayOpacity) {
         ReaderGlassColors.from(palette, readerPaper, style.readerOverlayOpacity)
     }
-    val effectiveGlassPalette = remember(palette, style, isPaperDark) {
-        if (palette.isLight == !isPaperDark) palette else style.resolvePalette(isLight = !isPaperDark)
-    }
-    val footnoteAccentArgb = remember(effectiveGlassPalette, isPaperDark) {
+    val effectiveGlassPalette = pageAccentPalette
+    val isChromeDark = isPaperDark
+    val chromeDarkFraction = if (isChromeDark) 1f else 0f
+    val footnoteAccentArgb = remember(pageAccentPalette, isPaperDark) {
         if (isPaperDark) {
-            lerpColor(effectiveGlassPalette.primarySoft, Color.White, 0.22f).toArgb()
+            lerpColor(pageAccentPalette.primarySoft, Color.White, 0.22f).toArgb()
         } else {
-            effectiveGlassPalette.accentText.toArgb()
+            pageAccentPalette.accentText.toArgb()
         }
     }
     val readerBackdrop = rememberGlassBackdrop()
     val readerRootCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
     var showEditBookMetaSheet by remember(book.id) { mutableStateOf(false) }
-
-    val contentState = rememberReaderBookContentState(
-        book = book,
-        style = style,
-        suspendLoading = suspendLoading,
-        loadChapterBlocks = loadChapterBlocks,
-        loadImageBytes = loadImageBytes,
-    )
-    val chapterCount = contentState.chapterCount
-    val detectedImageBook = contentState.detectedImageBook
 
     // 检测 EPUB 3 固定版式（pre-paginated 图文/课本/画册），保留原书底图+内嵌字体+绝对坐标排版；
     // 本地文件同步快速检查（<4ms，且带缓存），确保 Frame 0 即进入固定版式层，绝不先挂载流式层再半途跳变！
@@ -261,6 +265,19 @@ fun ReaderScreen(
     val activeFixedLayoutMeta = fixedLayoutMeta?.takeIf { it.isFixedLayout && it.spineEntryHrefs.isNotEmpty() }
     val isFixedLayoutBook = activeFixedLayoutMeta != null
     val isPdfBook = book.format == BookFormat.pdf
+    val isCustomPageBook = isFixedLayoutBook || isPdfBook
+
+    val contentState = rememberReaderBookContentState(
+        book = book,
+        style = style,
+        suspendLoading = suspendLoading || isCustomPageBook,
+        loadChapterBlocks = loadChapterBlocks,
+        loadImageBytes = loadImageBytes,
+        initialAnchorCharOffset = initialAnchorCharOffset,
+    )
+    val chapterCount = contentState.chapterCount
+    val detectedImageBook = contentState.detectedImageBook
+
     val pdfReaderState = if (isPdfBook) {
         rememberPdfReaderState(
             book = book,
@@ -270,7 +287,6 @@ fun ReaderScreen(
     } else {
         null
     }
-    val isCustomPageBook = isFixedLayoutBook || isPdfBook
     val isMangaUiMode = detectedImageBook || isPdfBook
     val fixedLayoutState = if (activeFixedLayoutMeta != null) {
         rememberFixedLayoutReaderState(
@@ -394,6 +410,7 @@ fun ReaderScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .readerPaperWipeStage(paperWipeState)
             .background(readerPaper.background)
             .onSizeChanged { sz ->
                 if (sz.width > 0 && readerBoxWidthPx != sz.width) {
@@ -430,6 +447,14 @@ fun ReaderScreen(
         val contentWidthPx = (screenWidthPx - horizontalMarginPx * 2).coerceAtLeast(120)
         val contentHeightPx = (screenHeightPx - topMarginPx - bottomMarginPx).coerceAtLeast(180)
         val textArgb = readerPaper.text.toArgb()
+        // Defer background chapter re-pagination until the 420ms paper wipe finishes so StaticLayout
+        // allocation & GC never contend with GPU sweep frames (bodyPaint/titlePaint update immediately).
+        var paginationTextArgb by remember(book.id) { mutableIntStateOf(textArgb) }
+        LaunchedEffect(textArgb, paperWipeState.isTransitionActive) {
+            if (!paperWipeState.isTransitionActive && paginationTextArgb != textArgb) {
+                paginationTextArgb = textArgb
+            }
+        }
         val paragraphSpacingPx = (style.paragraphSpacing.coerceIn(0f, 30f) * density).roundToInt()
         val bodyPaint = remember(style, density, textArgb) {
             NativeStaticLayoutPager.createBodyPaint(context, style, density, textArgb)
@@ -451,11 +476,12 @@ fun ReaderScreen(
             contentHeightPx = contentHeightPx,
             paragraphSpacingPx = paragraphSpacingPx,
             density = density,
-            textArgb = textArgb,
+            textArgb = paginationTextArgb,
             footnoteAccentArgb = footnoteAccentArgb,
             immersiveReady = immersiveReady,
             isClosing = isClosing,
-            suspendLoading = suspendLoading,
+            suspendLoading = suspendLoading || isCustomPageBook,
+            bypassForCustomViewport = isCustomPageBook,
             localTtsController = localTtsController,
             loadChapterBlocks = loadChapterBlocks,
             loadImageBytes = loadImageBytes,
@@ -998,6 +1024,7 @@ fun ReaderScreen(
         val persistentReaderBackdrop = if (
             !powerSaveActive &&
             surfaceMaterial.usesRealtimeBackdrop &&
+            (!isClosing || hasActiveReaderGlassOverlay) &&
             (readerBackdropEverActivated || hasActiveReaderGlassOverlay)
         ) {
             readerBackdrop
@@ -1114,32 +1141,56 @@ fun ReaderScreen(
             pdfReaderState = pdfReaderState,
         )
 
+        // 仅纳入真正会改变阅读底图画面的排版字段；排除 readerOverlayOpacity / tapToTurnPage / volumeKeyTurnPage /
+        // mangaRtlEnabled 等浮层与交互设置，拖动「浮层背景不透明度」滑块时实现 0 次全屏高斯重烘焙！
+        val readerPageVisualStyleSig = run {
+            var h = style.fontSize.toBits().toLong()
+            h = h * 31L + style.fontWeightValue.toLong()
+            h = h * 31L + style.lineHeight.toBits().toLong()
+            h = h * 31L + style.fontName.hashCode().toLong()
+            h = h * 31L + (style.fontPath?.hashCode()?.toLong() ?: 0L)
+            h = h * 31L + style.readerBackground.ordinal.toLong()
+            h = h * 31L + (if (style.autoNightPaper) 1L else 0L)
+            h = h * 31L + style.readingFlow.ordinal.toLong()
+            h = h * 31L + style.mangaEnhancePreset.hashCode().toLong()
+            h = h * 31L + style.pageMargin.toBits().toLong()
+            h = h * 31L + style.verticalMargin.toBits().toLong()
+            h = h * 31L + style.chineseScriptMode.hashCode().toLong()
+            h = h * 31L + (if (style.verticalWriting) 1L else 0L)
+            h = h * 31L + style.paragraphSpacing.toBits().toLong()
+            h = h * 31L + style.letterSpacing.toBits().toLong()
+            h
+        }
         val readerStaticPageSig = ((((((book.id.hashCode().toLong() * 31L +
             (pdfReaderState?.currentPageIndex ?: fixedLayoutState?.displayChapterIndex ?: pagination.displayChapterIndex).toLong()) * 31L +
             (pdfReaderState?.currentPageIndex ?: fixedLayoutState?.currentSpineIndex ?: pagination.currentPageIndex).toLong()) * 31L +
             (if (isPaperDark) 1L else 0L)) * 31L +
             readerPaper.background.toArgb().toLong()) * 31L +
-            style.hashCode().toLong()) * 31L +
+            readerPageVisualStyleSig) * 31L +
             surfaceMaterial.ordinal.toLong()) * 31L +
             (if (isCustomPageBook) 1L else 0L)
 
+        val liveOverlayOpacityState = remember { androidx.compose.runtime.mutableFloatStateOf(Float.NaN) }
         CompositionLocalProvider(
-            LocalGlassDarkTheme provides isPaperDark,
+            LocalGlassDarkTheme provides isChromeDark,
             LocalVitroBackdrop provides effectiveReaderGlassBackdrop,
             com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides readerPreBlurredLayers,
             com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides readerPreBlurredHolders,
             LocalKyantBackdrop provides null,
             LocalReadingStyle provides style,
             LocalReaderMangaMode provides isMangaUiMode,
+            LocalSuspendMangaEnhanceShader provides (!immersiveReady || isClosing),
+            LocalLiveReaderOverlayOpacityState provides liveOverlayOpacityState,
         ) {
             if (pdfReaderState != null) {
                 PdfReaderStageLayer(
                     book = book,
                     style = style,
                     readerPaper = readerPaper,
-                    effectiveGlassPalette = effectiveGlassPalette,
+                    effectiveGlassPalette = pageAccentPalette,
                     isPaperDark = isPaperDark,
                     activeReaderBackdrop = persistentReaderBackdrop,
+                    paperWipeState = null,
                     immersiveReady = immersiveReady,
                     isClosing = isClosing,
                     heroHiddenCoverSrc = heroHiddenCoverSrc,
@@ -1184,9 +1235,10 @@ fun ReaderScreen(
                     book = book,
                     style = style,
                     readerPaper = readerPaper,
-                    effectiveGlassPalette = effectiveGlassPalette,
+                    effectiveGlassPalette = pageAccentPalette,
                     isPaperDark = isPaperDark,
                     activeReaderBackdrop = persistentReaderBackdrop,
+                    paperWipeState = null,
                     immersiveReady = immersiveReady,
                     isClosing = isClosing,
                     heroHiddenCoverSrc = heroHiddenCoverSrc,
@@ -1214,7 +1266,7 @@ fun ReaderScreen(
                                     downsampleScale = readerPreBlurScale,
                                     sourceCoords = readerRootCoordsHolder[0],
                                     minBakeIntervalMs = if (readerPageStatic || labReaderFreezeSheet) 60_000L else 0L,
-                                    contentSignature = readerStaticPageSig,
+                                    contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
                                 )
                             }
                         }
@@ -1228,9 +1280,10 @@ fun ReaderScreen(
                     book = book,
                     style = style,
                     readerPaper = readerPaper,
-                    effectiveGlassPalette = effectiveGlassPalette,
+                    effectiveGlassPalette = pageAccentPalette,
                     isPaperDark = isPaperDark,
                     activeReaderBackdrop = persistentReaderBackdrop,
+                    paperWipeState = null,
                     immersiveReady = immersiveReady,
                     isClosing = isClosing,
                     showRecapCard = showRecapCard,
@@ -1271,7 +1324,7 @@ fun ReaderScreen(
                                     downsampleScale = readerPreBlurScale,
                                     sourceCoords = readerRootCoordsHolder[0],
                                     minBakeIntervalMs = if (readerPageStatic || labReaderFreezeSheet) 60_000L else 0L,
-                                    contentSignature = readerStaticPageSig,
+                                    contentSignature = if (readerPageStatic) readerStaticPageSig else Long.MIN_VALUE,
                                 )
                             }
                         }
@@ -1287,7 +1340,7 @@ fun ReaderScreen(
                     state = mangaLoupeState,
                     paperBackground = readerPaper.background,
                     isDarkSurface = isPaperDark,
-                    accentColor = effectiveGlassPalette.accentText,
+                    accentColor = pageAccentPalette.accentText,
                     topSafeInset = safeTop,
                 )
             }
@@ -1302,9 +1355,10 @@ fun ReaderScreen(
                 importedFonts = importedFonts,
                 palette = palette,
                 effectiveGlassPalette = effectiveGlassPalette,
-                readerPaper = readerPaper,
+                readerPaper = targetReaderPaper,
                 glass = glass,
-                isPaperDark = isPaperDark,
+                isPaperDark = isChromeDark,
+                chromeDarkFraction = chromeDarkFraction,
                 readerBackdrop = effectiveReaderChromeBackdrop,
                 readerRootCoordsHolder = readerRootCoordsHolder,
                 safeTop = safeTop,
@@ -1346,6 +1400,7 @@ fun ReaderScreen(
                 onUpdateBookRatingAndFavorite = onUpdateBookRatingAndFavorite,
                 onOpenSeries = onOpenSeries,
                 onEditBookInfo = onEditBookInfo ?: if (onUpdateBookMeta != null) ({ showEditBookMetaSheet = true }) else null,
+                onRestartReading = onRestartReading,
                 onShareExcerpt = { shareCurrentExcerpt() },
                 onDeleteAnnotation = { id -> deleteAnnotationById(id) },
                 hasExportAnnotationsMarkdown = onExportAnnotationsMarkdown != null,

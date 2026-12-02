@@ -43,6 +43,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
@@ -230,7 +231,10 @@ internal class VitroPopoverMorphSprings(
         arrivedAtStart -> 0f
         isFromLargeOrb -> if (collapseMetric() <= 0.015f) 0f else 1f
         hasBorderlessAnchor -> {
-            val fadeRaw = ((collapseMetric() - 0.05f) / 0.26f).coerceIn(0f, 1f)
+            // Borderless text anchors (e.g. Settings dropdowns): melt the outer glass frame + specular rim
+            // smoothly over `0.72 -> 0.04` in sync with the collapsing box so the border NEVER lingers bright
+            // and snaps off at the last frame!
+            val fadeRaw = ((collapseMetric() - 0.04f) / 0.68f).coerceIn(0f, 1f)
             fadeRaw * fadeRaw * (3f - 2f * fadeRaw)
         }
         else -> {
@@ -551,6 +555,11 @@ internal fun DrawScope.drawPopoverHoverHighlightPill(
     drawPath(path = highlightPath, brush = fillBrush, alpha = hlAlpha.coerceIn(0f, 1f))
 }
 
+enum class VitroPopoverPlacement {
+    CoverAnchor,
+    AdjacentVertical,
+}
+
 internal data class PopoverParentFrameLayout(
     val startRect: Rect,
     val startW: Float,
@@ -584,11 +593,14 @@ internal fun computePopoverParentFrameLayout(
     parentInsetPx: Float,
     parentRisePx: Float,
     pParentLayout: Float,
+    placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
+    anchorGapPx: Float = 0f,
+    bottomClearancePx: Float = 0f,
 ): PopoverParentFrameLayout {
     val endW = (directStartRect?.width ?: effectiveWidthPx.toFloat()).coerceAtLeast(1f)
     val endH = (directStartRect?.height ?: contentHeightPx.toFloat()).coerceAtLeast(1f)
 
-    val startRect = if (rawAnchor != null && rawAnchor != Rect.Zero) {
+    val anchorRect = if (rawAnchor != null && rawAnchor != Rect.Zero) {
         rawAnchor.translate(-overlayOriginInRoot.x, -overlayOriginInRoot.y)
     } else {
         Rect(
@@ -598,27 +610,67 @@ internal fun computePopoverParentFrameLayout(
             bottom = marginPx + fallbackAnchorPx * 2f,
         )
     }
-    val startW = startRect.width.coerceAtLeast(16f)
-    val startH = startRect.height.coerceAtLeast(16f)
 
     val maxEndLeft = (overlayWf - marginPx - endW).coerceAtLeast(marginPx)
     val maxEndTop = (overlayHf - marginPx - endH).coerceAtLeast(marginPx)
-    val anchoredRight = startRect.center.x >= overlayWf * 0.5f
-    val anchoredBottom = startRect.center.y >= overlayHf * 0.55f
-    val endLeft = if (directStartRect != null) {
-        directStartRect.left.coerceIn(4f, (overlayWf - endW - 4f).coerceAtLeast(4f))
-    } else if (anchoredRight) {
-        (startRect.right - endW).coerceIn(marginPx, maxEndLeft)
+    val anchoredRight = anchorRect.center.x >= overlayWf * 0.5f
+    val anchoredBottom: Boolean
+    val endLeft: Float
+    val endTop: Float
+    val startRect: Rect
+
+    if (placement == VitroPopoverPlacement.AdjacentVertical && directStartRect == null) {
+        val effectiveBottomLimit = (overlayHf - maxOf(marginPx, bottomClearancePx))
+            .coerceAtLeast(marginPx + endH)
+        val belowTop = anchorRect.bottom + anchorGapPx
+        val aboveTop = anchorRect.top - anchorGapPx - endH
+        val fitsBelow = belowTop + endH <= effectiveBottomLimit
+        val fitsAbove = aboveTop >= marginPx
+        val openAbove = !fitsBelow && (
+            fitsAbove || (anchorRect.top - marginPx) > (effectiveBottomLimit - anchorRect.bottom)
+            )
+        anchoredBottom = openAbove
+        endLeft = if (anchoredRight) {
+            (anchorRect.right - endW).coerceIn(marginPx, maxEndLeft)
+        } else {
+            anchorRect.left.coerceIn(marginPx, maxEndLeft)
+        }
+        val maxBelowTop = (effectiveBottomLimit - endH).coerceAtLeast(marginPx)
+        endTop = if (openAbove) {
+            aboveTop.coerceIn(marginPx, maxEndTop)
+        } else {
+            belowTop.coerceIn(marginPx, maxBelowTop)
+        }
+        val seedW = minOf(anchorRect.width * 0.72f, endW).coerceAtLeast(48f)
+        val seedH = minOf(endH * 0.34f, 44f).coerceAtLeast(24f)
+        val seedLeft = if (anchoredRight) {
+            (endLeft + endW - seedW).coerceIn(marginPx, (overlayWf - marginPx - seedW).coerceAtLeast(marginPx))
+        } else {
+            endLeft
+        }
+        val seedTop = if (openAbove) (endTop + endH - seedH) else endTop
+        startRect = Rect(seedLeft, seedTop, seedLeft + seedW, seedTop + seedH)
     } else {
-        startRect.left.coerceIn(marginPx, maxEndLeft)
+        anchoredBottom = anchorRect.center.y >= overlayHf * 0.55f
+        endLeft = if (directStartRect != null) {
+            directStartRect.left.coerceIn(4f, (overlayWf - endW - 4f).coerceAtLeast(4f))
+        } else if (anchoredRight) {
+            (anchorRect.right - endW).coerceIn(marginPx, maxEndLeft)
+        } else {
+            anchorRect.left.coerceIn(marginPx, maxEndLeft)
+        }
+        endTop = if (directStartRect != null) {
+            directStartRect.top.coerceIn(4f, (overlayHf - endH - 4f).coerceAtLeast(4f))
+        } else if (anchoredBottom) {
+            (anchorRect.bottom - endH).coerceIn(marginPx, maxEndTop)
+        } else {
+            anchorRect.top.coerceIn(marginPx, maxEndTop)
+        }
+        startRect = anchorRect
     }
-    val endTop = if (directStartRect != null) {
-        directStartRect.top.coerceIn(4f, (overlayHf - endH - 4f).coerceAtLeast(4f))
-    } else if (anchoredBottom) {
-        (startRect.bottom - endH).coerceIn(marginPx, maxEndTop)
-    } else {
-        startRect.top.coerceIn(marginPx, maxEndTop)
-    }
+
+    val startW = startRect.width.coerceAtLeast(16f)
+    val startH = startRect.height.coerceAtLeast(16f)
 
     val baseCurW = lerpFloat(startW, endW, widthMorphT)
         .coerceIn(16f, (overlayWf - 8f).coerceAtLeast(16f))
@@ -844,6 +896,9 @@ internal class VitroPopoverEntry(
     tintOverride: Color = Color.Unspecified,
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
+    placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
+    anchorGapDp: Dp = 8.dp,
+    bottomClearanceDp: Dp = 0.dp,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
 ) {
@@ -862,6 +917,9 @@ internal class VitroPopoverEntry(
     var tintOverride by mutableStateOf(tintOverride)
     var saturationOverride by mutableFloatStateOf(saturationOverride)
     var textShadow by mutableStateOf(textShadow)
+    var placement by mutableStateOf(placement)
+    var anchorGapDp by mutableStateOf(anchorGapDp)
+    var bottomClearanceDp by mutableStateOf(bottomClearanceDp)
     var onPresentingChanged by mutableStateOf(onPresentingChanged)
     internal var onOrbVisibilityChanged by mutableStateOf(onOrbVisibilityChanged)
 }
@@ -942,7 +1000,15 @@ internal fun VitroPopoverGlassPane(
                 if (isFromLargeOrb) {
                     Modifier
                 } else {
-                    Modifier.graphicsLayer { alpha = surfaceAlphaProvider() }
+                    Modifier.graphicsLayer {
+                        val a = surfaceAlphaProvider()
+                        alpha = a
+                        compositingStrategy = if (a in 0.004f..0.996f) {
+                            CompositingStrategy.Offscreen
+                        } else {
+                            CompositingStrategy.Auto
+                        }
+                    }
                 },
             )
             .drawBehind {

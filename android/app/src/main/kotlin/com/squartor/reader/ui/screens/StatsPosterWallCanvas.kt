@@ -96,6 +96,7 @@ internal fun FullUncroppedPinchCanvas(
     onZoneLuminanceEvaluated: (topLum: Float, miniDockLum: Float, mainDockLum: Float) -> Unit,
     isTopBarHidden: Boolean = false,
     ambientLibraryBooks: List<BookEntry> = emptyList(),
+    onWallTransitionRunningChanged: (Boolean) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
@@ -110,9 +111,11 @@ internal fun FullUncroppedPinchCanvas(
         )
     }
 
-    // Pre-allocated 3D camera & matrix (zero GC allocation during 144Hz 3D card flip!)
+    // Pre-allocated 3D camera, matrix & sheen scratch (zero GC allocation during 144Hz 3D card flip!)
     val camera3d = remember { AndroidCamera3D() }
     val matrix3d = remember { AndroidMatrix() }
+    val flipRenderScratch = remember { SeriesFlipRenderScratch() }
+    val latestOnWallTransitionRunningState = rememberUpdatedState(onWallTransitionRunningChanged)
 
     // Build ambient library pool for surrounding manga-panel echo tiles so outer monochrome frames
     // showcase diverse covers across the user's library — except when drilled inside a series,
@@ -468,6 +471,13 @@ internal fun FullUncroppedPinchCanvas(
                 onCameraFocusedChanged = latestOnCameraFocusedChangedState.value,
             )
         }
+        val isWallTransitionRunning = physics.frozenTransitionLayer != null
+        LaunchedEffect(isWallTransitionRunning) {
+            latestOnWallTransitionRunningState.value(isWallTransitionRunning)
+        }
+        DisposableEffect(Unit) {
+            onDispose { latestOnWallTransitionRunningState.value(false) }
+        }
 
         LaunchedEffect(effectiveCanvasLayout, wallUnitById, thumbsByUnitId, effectiveTileLabels, physics.frozenTransitionLayer == null) {
             physics.updateStableSnapshotIfIdle(
@@ -596,9 +606,9 @@ internal fun FullUncroppedPinchCanvas(
                 }
             }
 
-            // Single-shot Offscreen GraphicsLayers for `周/月/年/全部` TierZoomMorph & `单本/系列` GroupingMorph:
-            // Records old & new walls ONCE on Frame 0 and composites 2 GPU textured quads per frame instead of
-            // redrawing ~100 live tiles + ColorMatrix + manga screentone + 40 drawText calls every frame (144Hz!).
+            // Single-shot Offscreen GraphicsLayers for `SeriesCardFlip`, `TierZoomMorph`, & `GroupingMorph`:
+            // Records old & new walls ONCE on Frame 0 and composites GPU textured quads per frame instead of
+            // redrawing ~50-100 live tiles + ColorMatrix + manga screentone + 50-75 perspective drawText calls!
             val morphOutLayer = rememberGraphicsLayer()
             val morphInLayer = rememberGraphicsLayer()
             val morphCacheState = remember {
@@ -607,12 +617,18 @@ internal fun FullUncroppedPinchCanvas(
                     var nonce = -1
                     var w = 0
                     var h = 0
+                    var inCoverTick = -1
+                    var outFlipTiles: List<SeriesFlipTileEntry> = emptyList()
+                    var inFlipTiles: List<SeriesFlipTileEntry> = emptyList()
                     fun release() {
                         if (recorded) {
                             recorded = false
                             nonce = -1
                             w = 0
                             h = 0
+                            inCoverTick = -1
+                            outFlipTiles = emptyList()
+                            inFlipTiles = emptyList()
                             morphOutLayer.alpha = 1f
                             morphInLayer.alpha = 1f
                             morphOutLayer.compositingStrategy = LayerCompositingStrategy.Auto
@@ -637,19 +653,22 @@ internal fun FullUncroppedPinchCanvas(
                 if (frozen != null && transP < 0.998f) {
                     val isMorph = frozen.kind == WallTransitionKind.TierZoomMorph ||
                         frozen.kind == WallTransitionKind.GroupingMorph
+                    val isSeriesFlip = frozen.kind == WallTransitionKind.SeriesCardFlip
                     val wPx = size.width.roundToInt()
                     val hPx = size.height.roundToInt()
-                    if (isMorph && wPx > 0 && hPx > 0) {
+                    if ((isMorph || isSeriesFlip) && wPx > 0 && hPx > 0) {
                         val curNonce = physics.handledTransitionNonce
-                        if (!morphCacheState.recorded ||
+                        val needFullRecord = !morphCacheState.recorded ||
                             morphCacheState.nonce != curNonce ||
                             morphCacheState.w != wPx ||
                             morphCacheState.h != hPx
-                        ) {
-                            val layerSize = IntSize(wPx, hPx)
+                        val needRefreshInLayer = !needFullRecord && morphCacheState.inCoverTick != coverTick
+                        val layerSize = IntSize(wPx, hPx)
+                        if (needFullRecord) {
                             morphOutLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
                             morphOutLayer.alpha = 1f
                             morphOutLayer.record(size = layerSize) {
+                                drawRect(Color(0xFF0A0B0F))
                                 drawLayerVisiblePosterTiles(
                                     layerLayout = frozen.layout,
                                     layerUnitMap = frozen.unitById,
@@ -669,9 +688,26 @@ internal fun FullUncroppedPinchCanvas(
                                     metrics = drawMetrics,
                                 )
                             }
+                            if (isSeriesFlip) {
+                                morphCacheState.outFlipTiles = buildSeriesFlipTileEntries(
+                                    layout = frozen.layout,
+                                    panX = frozen.panX,
+                                    panY = frozen.panY,
+                                    zoom = frozen.zoom,
+                                    viewportW = size.width,
+                                    viewportH = size.height,
+                                    originPx = frozen.originPx,
+                                    screenDiag = screenDiag,
+                                )
+                            } else {
+                                morphCacheState.outFlipTiles = emptyList()
+                            }
+                        }
+                        if (needFullRecord || needRefreshInLayer) {
                             morphInLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
                             morphInLayer.alpha = 1f
                             morphInLayer.record(size = layerSize) {
+                                drawRect(Color(0xFF0A0B0F))
                                 drawLayerVisiblePosterTiles(
                                     layerLayout = canvasLayout,
                                     layerUnitMap = wallUnitById,
@@ -691,30 +727,59 @@ internal fun FullUncroppedPinchCanvas(
                                     metrics = drawMetrics,
                                 )
                             }
+                            if (isSeriesFlip) {
+                                morphCacheState.inFlipTiles = buildSeriesFlipTileEntries(
+                                    layout = canvasLayout,
+                                    panX = physics.panX,
+                                    panY = physics.panY,
+                                    zoom = physics.userZoom,
+                                    viewportW = size.width,
+                                    viewportH = size.height,
+                                    originPx = frozen.originPx,
+                                    screenDiag = screenDiag,
+                                )
+                            } else {
+                                morphCacheState.inFlipTiles = emptyList()
+                            }
                             morphCacheState.recorded = true
                             morphCacheState.nonce = curNonce
                             morphCacheState.w = wPx
                             morphCacheState.h = hPx
+                            morphCacheState.inCoverTick = coverTick
                         }
-                        val isTier = frozen.kind == WallTransitionKind.TierZoomMorph
-                        val widening = frozen.direction > 0f
-                        val outDelta = if (isTier) (if (widening) -0.12f else 0.14f) else (if (widening) -0.08f else 0.08f)
-                        val inStart = if (isTier) (if (widening) 1.12f else 0.88f) else (if (widening) 1.07f else 0.92f)
-                        val outScale = 1f + outDelta * transP
-                        val inScale = inStart + (1f - inStart) * transP
-                        val outAlpha = (1f - transP * 1.16f).coerceIn(0f, 1f)
-                        val inAlpha = ((transP - 0.05f) / 0.95f).coerceIn(0f, 1f)
-                        val pivot = Offset(size.width * 0.5f, size.height * 0.5f)
-                        if (outAlpha > 0.01f) {
-                            morphOutLayer.alpha = outAlpha
-                            withTransform({ scale(outScale, outScale, pivot = pivot) }) {
-                                drawLayer(morphOutLayer)
+                        if (isSeriesFlip) {
+                            drawCachedSeriesCardFlipFrame(
+                                outLayer = morphOutLayer,
+                                inLayer = morphInLayer,
+                                outTiles = morphCacheState.outFlipTiles,
+                                inTiles = morphCacheState.inFlipTiles,
+                                direction = frozen.direction,
+                                transP = transP,
+                                camera3d = camera3d,
+                                matrix3d = matrix3d,
+                                scratch = flipRenderScratch,
+                            )
+                        } else {
+                            val isTier = frozen.kind == WallTransitionKind.TierZoomMorph
+                            val widening = frozen.direction > 0f
+                            val outDelta = if (isTier) (if (widening) -0.12f else 0.14f) else (if (widening) -0.08f else 0.08f)
+                            val inStart = if (isTier) (if (widening) 1.12f else 0.88f) else (if (widening) 1.07f else 0.92f)
+                            val outScale = 1f + outDelta * transP
+                            val inScale = inStart + (1f - inStart) * transP
+                            val outAlpha = (1f - transP * 1.16f).coerceIn(0f, 1f)
+                            val inAlpha = ((transP - 0.05f) / 0.95f).coerceIn(0f, 1f)
+                            val pivot = Offset(size.width * 0.5f, size.height * 0.5f)
+                            if (outAlpha > 0.01f) {
+                                morphOutLayer.alpha = outAlpha
+                                withTransform({ scale(outScale, outScale, pivot = pivot) }) {
+                                    drawLayer(morphOutLayer)
+                                }
                             }
-                        }
-                        if (inAlpha > 0.01f) {
-                            morphInLayer.alpha = inAlpha
-                            withTransform({ scale(inScale, inScale, pivot = pivot) }) {
-                                drawLayer(morphInLayer)
+                            if (inAlpha > 0.01f) {
+                                morphInLayer.alpha = inAlpha
+                                withTransform({ scale(inScale, inScale, pivot = pivot) }) {
+                                    drawLayer(morphInLayer)
+                                }
                             }
                         }
                     } else {

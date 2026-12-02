@@ -276,28 +276,6 @@ internal fun SeriesVolumeGridTile(
             }
             if (!skipCoverAndAnimationsForClosing && reorderProgress < 0.99f) {
                 val currentOrbVisibility by rememberUpdatedState(actionOrbVisibilityProvider)
-                val orbLandScale = remember(book.id) { Animatable(1f) }
-                val orbLanded by remember(book.id) {
-                    derivedStateOf { currentOrbVisibility() >= 0.15f }
-                }
-                var orbLandArmed by remember(book.id) { mutableStateOf(false) }
-                LaunchedEffect(book.id) {
-                    snapshotFlow { orbLanded }.collect { landedNow ->
-                        if (landedNow) {
-                            if (orbLandArmed) {
-                                orbLandScale.snapTo(0.84f)
-                                orbLandScale.animateTo(
-                                    targetValue = 1f,
-                                    animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
-                                    initialVelocity = 1.6f,
-                                )
-                            }
-                            orbLandArmed = false
-                        } else {
-                            orbLandArmed = true
-                        }
-                    }
-                }
                 val actionPressed by actionInteraction.collectIsPressedAsState()
                 val orbScale by animateFloatAsState(
                     targetValue = if (actionPressed) 0.90f else 1f,
@@ -349,7 +327,7 @@ internal fun SeriesVolumeGridTile(
                             val modeVis = (1f - reorderProgress).coerceIn(0f, 1f)
                             val vis = (coverAlpha * currentChromeAlphaProvider() * currentOrbVisibility() * modeVis).coerceIn(0f, 1f)
                             val modeScale = 0.84f + 0.16f * modeVis
-                            val totalScale = (orbScale * orbLandScale.value * modeScale).coerceIn(0.6f, 1.35f)
+                            val totalScale = (orbScale * modeScale).coerceIn(0.6f, 1.35f)
                             alpha = vis
                             scaleX = totalScale
                             scaleY = totalScale
@@ -360,14 +338,6 @@ internal fun SeriesVolumeGridTile(
                         .then(
                             if (interactive && !isReorderMode) {
                                 Modifier
-                                    .vitroFingerSpotlight(
-                                        shape = CircleShape,
-                                        accentColor = palette.primary,
-                                        isDarkSurface = !isLight,
-                                        enabled = true,
-                                        maxRadiusDp = 28.dp,
-                                        intensity = 1.05f,
-                                    )
                                     .semantics {
                                         role = Role.Button
                                         contentDescription = "分卷操作"
@@ -395,43 +365,10 @@ internal fun SeriesVolumeGridTile(
                     )
                 }
             }
-            val initiallyHadProgress = remember(book.id) { book.progress > 0.0 }
             val latestCoverAlpha by rememberUpdatedState(coverAlpha)
             val latestHeroSlotAlpha by rememberUpdatedState(heroSlotAlpha)
             if (book.progress > 0.0) {
                 val targetProgressFraction = book.progress.toFloat().coerceIn(0.06f, 1f)
-                val animatedProgressFraction by animateFloatAsState(
-                    targetValue = targetProgressFraction,
-                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-                    label = "seriesTileProgressFrac",
-                )
-                val initialVisible = initiallyHadProgress &&
-                    latestCoverAlpha >= 0.5f &&
-                    latestHeroSlotAlpha(book.id) >= 0.5f
-                val barRevealAlpha = remember(book.id) {
-                    Animatable(if (initialVisible) 1f else 0f)
-                }
-                LaunchedEffect(book.id) {
-                    var needsSmoothReveal = !initialVisible
-                    snapshotFlow {
-                        latestCoverAlpha >= 0.5f && latestHeroSlotAlpha(book.id) >= 0.5f
-                    }
-                        .distinctUntilChanged()
-                        .collect { visibleNow ->
-                            if (!visibleNow) {
-                                needsSmoothReveal = true
-                                barRevealAlpha.snapTo(0f)
-                            } else if (needsSmoothReveal) {
-                                needsSmoothReveal = false
-                                barRevealAlpha.animateTo(
-                                    targetValue = 1f,
-                                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-                                )
-                            } else {
-                                barRevealAlpha.snapTo(1f)
-                            }
-                        }
-                }
                 val primaryColor = palette.primary
                 Box(
                     modifier = Modifier
@@ -439,12 +376,13 @@ internal fun SeriesVolumeGridTile(
                         .fillMaxWidth()
                         .height(3.dp)
                         .drawBehind {
-                            val a = (latestCoverAlpha * barRevealAlpha.value * currentChromeAlphaProvider()).coerceIn(0f, 1f)
+                            val heroVis = if (latestHeroSlotAlpha(book.id) >= 0.5f) 1f else 0f
+                            val a = (latestCoverAlpha * heroVis * currentChromeAlphaProvider()).coerceIn(0f, 1f)
                             if (a > 0.002f) {
                                 drawRect(color = Color.Black.copy(alpha = 0.34f * a))
                                 drawRect(
                                     color = primaryColor.copy(alpha = a),
-                                    size = Size(size.width * animatedProgressFraction, size.height),
+                                    size = Size(size.width * targetProgressFraction, size.height),
                                 )
                             }
                         },
@@ -469,29 +407,20 @@ internal fun SeriesVolumeGridTile(
                 overflow = TextOverflow.Ellipsis,
             )
             val statusText = when {
-                progressPct >= 100 -> "已读完"
+                book.isFinished || progressPct >= 100 -> "已读完"
                 progressPct > 0 -> "已读 $progressPct%"
                 else -> "未读"
             }
-            AnimatedContent(
-                targetState = statusText,
-                transitionSpec = {
-                    fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
-                        fadeOut(tween(140, easing = FastOutSlowInEasing))
+            Text(
+                text = statusText,
+                color = if (progressPct in 1..99) {
+                    accentOnGlass
+                } else {
+                    palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
                 },
-                label = "seriesTileStatusFade",
-            ) { labelText ->
-                Text(
-                    text = labelText,
-                    color = if (progressPct in 1..99) {
-                        accentOnGlass
-                    } else {
-                        palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
-                    },
-                    fontSize = 10.5.sp,
-                    maxLines = 1,
-                )
-            }
+                fontSize = 10.5.sp,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -613,14 +542,18 @@ internal fun SeriesVolumeRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = if (progressPct > 0) "已读 $progressPct%" else "未读",
-                    color = if (progressPct in 1..99) {
+                    text = when {
+                        book.isFinished || progressPct >= 100 -> "已读完"
+                        progressPct > 0 -> "已读 $progressPct%"
+                        else -> "未读"
+                    },
+                    color = if (!book.isFinished && progressPct in 1..99) {
                         accentOnGlass
                     } else {
                         palette.text.copy(alpha = if (isLight) 0.58f else 0.66f)
                     },
                     fontSize = 11.sp,
-                    fontWeight = if (progressPct in 1..99) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (!book.isFinished && progressPct in 1..99) FontWeight.SemiBold else FontWeight.Normal,
                 )
                 Text(
                     text = "· ${book.safeCurrentChapter.title}",

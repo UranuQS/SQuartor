@@ -62,6 +62,7 @@ import com.squartor.reader.model.ReaderBackgroundId
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.readerPalettes
 import com.squartor.reader.model.resolveThemeReaderPalette
+import com.squartor.reader.ui.glass.AnnotationHeroCardSpec
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.reader.AudiobookHostBridge
 import com.squartor.reader.ui.reader.AudiobookMorphOriginStyle
@@ -100,6 +101,18 @@ internal class RetiringHeroFlight(
 }
 
 /**
+ * Transient jump position for annotation preview sessions: opens the reader directly at the
+ * annotation's chapter/page without overwriting the book's saved progress or `已读完` state.
+ */
+internal data class AnnotationJumpTarget(
+    val bookId: String,
+    val chapterIndex: Int,
+    val page: Int,
+    val pageCount: Int,
+    val charOffset: Int = -1,
+)
+
+/**
  * Centralized Reader lifecycle, Hero 3-axis spring flight, Shelf-series double-back retargeting,
  * parallel retiring Hero flight pool, and Audiobook host bridge state holder.
  */
@@ -109,6 +122,8 @@ internal class MainReaderHeroState(
     val retainedReaderBookIdState: MutableState<String?>,
     val launchSourceRectState: MutableState<Rect?>,
     val launchSlotKindState: MutableState<HeroLandingSlotKind>,
+    val launchAnnotationSpecState: MutableState<AnnotationHeroCardSpec?>,
+    val launchAnnotationJumpTargetState: MutableState<AnnotationJumpTarget?>,
     val launchOriginTabState: MutableIntState,
     val retiringHeroFlights: SnapshotStateList<RetiringHeroFlight>,
     val shelfBookBoundsResolverState: MutableState<((String) -> Rect?)?>,
@@ -127,6 +142,8 @@ internal class MainReaderHeroState(
     val heroMountReaderState: MutableState<Boolean>,
     val readerActiveState: State<Boolean>,
     val heroSlotAlphaProvider: (String) -> Float,
+    val heroAnnotationSlotAlphaProvider: (String) -> Float,
+    val registerPendingAnnotationHeroSpec: (AnnotationHeroCardSpec?) -> Unit,
     val stableOpenBookFromTracker: (BookEntry, Rect?, HeroLandingSlotKind) -> Unit,
     val stableOpenBook: (BookEntry) -> Unit,
     val stableOpenAnnotation: (BookEntry, Int, Int, Rect?) -> Unit,
@@ -152,6 +169,9 @@ internal fun rememberMainReaderHeroCoordinator(
 
     val launchSourceRectState = remember { mutableStateOf<Rect?>(null) }
     val launchSlotKindState = remember { mutableStateOf(HeroLandingSlotKind.Other) }
+    val launchAnnotationSpecState = remember { mutableStateOf<AnnotationHeroCardSpec?>(null) }
+    val launchAnnotationJumpTargetState = remember { mutableStateOf<AnnotationJumpTarget?>(null) }
+    val pendingAnnotationSpecRef = remember { arrayOfNulls<AnnotationHeroCardSpec>(1) }
     val launchOriginTabState = remember { mutableIntStateOf(chromeState.selectedTabState.intValue) }
     val retiringHeroFlights = remember { mutableStateListOf<RetiringHeroFlight>() }
     val retiringFlightIdSeq = remember { longArrayOf(0L) }
@@ -594,6 +614,9 @@ internal fun rememberMainReaderHeroCoordinator(
             retainedReaderBookIdState.value = null
             launchSourceRectState.value = null
             launchSlotKindState.value = HeroLandingSlotKind.Other
+            launchAnnotationSpecState.value = null
+            launchAnnotationJumpTargetState.value = null
+            pendingAnnotationSpecRef[0] = null
             launchedFromSeriesSheetState.value = false
             readerFirstContentReadyState.value = false
             heroMountReaderState.value = false
@@ -642,34 +665,50 @@ internal fun rememberMainReaderHeroCoordinator(
         book: BookEntry,
         sourceRect: Rect?,
         slotKind: HeroLandingSlotKind = HeroLandingSlotKind.Other,
+        previewOnly: Boolean = false,
+        annotationJumpTarget: AnnotationJumpTarget? = null,
     ) {
         handoffExistingPrimaryIfInterrupting(book.id)
         retainedReaderBookIdState.value = book.id
         activeReaderBookIdState.value = book.id
         launchSourceRectState.value = sourceRect
         launchSlotKindState.value = slotKind
+        launchAnnotationSpecState.value = if (slotKind == HeroLandingSlotKind.AnnotationCard) {
+            pendingAnnotationSpecRef[0]
+        } else {
+            pendingAnnotationSpecRef[0] = null
+            null
+        }
+        launchAnnotationJumpTargetState.value = annotationJumpTarget
         launchOriginTabState.intValue = selectedTabState.intValue
         launchedFromSeriesSheetState.value = selectedTabState.intValue == 1 && shelfSeriesSheetOpenState.value
         lastTrackedBookIdRef[0] = book.id
         lastTrackedTimeMsRef[0] = SystemClock.uptimeMillis()
         chromeState.dismissOverlaysForBookOpen()
-        viewModel.openBook(book)
+        viewModel.openBook(book, previewOnly = previewOnly)
     }
 
-    fun openBook(book: BookEntry) {
+    fun openBook(
+        book: BookEntry,
+        previewOnly: Boolean = false,
+        annotationJumpTarget: AnnotationJumpTarget? = null,
+    ) {
         handoffExistingPrimaryIfInterrupting(book.id)
         val now = SystemClock.uptimeMillis()
         val recentlyTracked = lastTrackedBookIdRef[0] == book.id && (now - lastTrackedTimeMsRef[0]) in 0L..150L
         if (!recentlyTracked) {
             launchSourceRectState.value = null
             launchSlotKindState.value = HeroLandingSlotKind.Other
+            launchAnnotationSpecState.value = null
+            pendingAnnotationSpecRef[0] = null
         }
+        launchAnnotationJumpTargetState.value = annotationJumpTarget
         retainedReaderBookIdState.value = book.id
         activeReaderBookIdState.value = book.id
         launchOriginTabState.intValue = selectedTabState.intValue
         launchedFromSeriesSheetState.value = selectedTabState.intValue == 1 && shelfSeriesSheetOpenState.value
         chromeState.dismissOverlaysForBookOpen()
-        viewModel.openBook(book)
+        viewModel.openBook(book, previewOnly = previewOnly)
     }
 
     // 阅读器开启时仅在前台 RESUMED 且 90s 内有交互时按单调时钟精准记账；暂停/锁屏/退出均立即冲刷剩余秒数并写入会话日志
@@ -722,6 +761,19 @@ internal fun rememberMainReaderHeroCoordinator(
             if (hiddenByPrimary || hiddenByRetiring) 0f else 1f
         }
     }
+    val heroAnnotationSlotAlphaProvider = remember {
+        { annotationKey: String ->
+            val spec = launchAnnotationSpecState.value
+            val hasRetained = retainedReaderBookIdState.value != null
+            val hasLaunchRect = launchSourceRectState.value?.let { it.width >= 8f && it.height >= 8f } == true
+            if (hasRetained && hasLaunchRect && spec != null && spec.key == annotationKey) 0f else 1f
+        }
+    }
+    val registerPendingAnnotationHeroSpec = remember {
+        { spec: AnnotationHeroCardSpec? ->
+            pendingAnnotationSpecRef[0] = spec
+        }
+    }
 
     val currentOpenBookFromTracker by rememberUpdatedState { book: BookEntry, sourceRect: Rect?, slotKind: HeroLandingSlotKind ->
         openBookFromTracker(book, sourceRect, slotKind)
@@ -759,13 +811,14 @@ internal fun rememberMainReaderHeroCoordinator(
             }
             else -> 0
         }
-        viewModel.updateBookProgress(
+        // 标注临时预览模式：仅定位到该标注位置，不覆写书架保存的阅读进度、lastReadAtMillis 或已读完状态
+        val jumpTarget = AnnotationJumpTarget(
             bookId = book.id,
             chapterIndex = safeChapterIndex,
             page = resolvedPage,
             pageCount = resolvedPageCount,
+            charOffset = charOffset,
         )
-        viewModel.flushPendingBookProgress(bookId = book.id)
         val targetBook = book.copy(
             currentChapterIndex = safeChapterIndex,
             currentPage = resolvedPage,
@@ -776,9 +829,15 @@ internal fun rememberMainReaderHeroCoordinator(
                 book = targetBook,
                 sourceRect = sourceRect,
                 slotKind = HeroLandingSlotKind.AnnotationCard,
+                previewOnly = true,
+                annotationJumpTarget = jumpTarget,
             )
         } else {
-            openBook(targetBook)
+            openBook(
+                book = targetBook,
+                previewOnly = true,
+                annotationJumpTarget = jumpTarget,
+            )
         }
     }
     val stableOpenAnnotation = remember {
@@ -853,6 +912,8 @@ internal fun rememberMainReaderHeroCoordinator(
             retainedReaderBookIdState = retainedReaderBookIdState,
             launchSourceRectState = launchSourceRectState,
             launchSlotKindState = launchSlotKindState,
+            launchAnnotationSpecState = launchAnnotationSpecState,
+            launchAnnotationJumpTargetState = launchAnnotationJumpTargetState,
             launchOriginTabState = launchOriginTabState,
             retiringHeroFlights = retiringHeroFlights,
             shelfBookBoundsResolverState = shelfBookBoundsResolverState,
@@ -871,6 +932,8 @@ internal fun rememberMainReaderHeroCoordinator(
             heroMountReaderState = heroMountReaderState,
             readerActiveState = readerActiveState,
             heroSlotAlphaProvider = heroSlotAlphaProvider,
+            heroAnnotationSlotAlphaProvider = heroAnnotationSlotAlphaProvider,
+            registerPendingAnnotationHeroSpec = registerPendingAnnotationHeroSpec,
             stableOpenBookFromTracker = stableOpenBookFromTracker,
             stableOpenBook = stableOpenBook,
             stableOpenAnnotation = stableOpenAnnotation,
@@ -917,7 +980,10 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
         }
     }
     val heroUnifiedSharpLayer = rememberGraphicsLayer()
-    val heroBlurScratchLayer = rememberGraphicsLayer()
+    val heroUnifiedSharpQuarterLayer = rememberGraphicsLayer()
+    val heroBlurScratchL1 = rememberGraphicsLayer()
+    val heroBlurScratchL2 = rememberGraphicsLayer()
+    val heroBlurScratchL3 = rememberGraphicsLayer()
     val heroUnifiedBlurL1Layer = rememberGraphicsLayer()
     val heroUnifiedBlurL2Layer = rememberGraphicsLayer()
     val heroUnifiedBlurL3Layer = rememberGraphicsLayer()
@@ -1029,20 +1095,10 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     heroState.heroExpandY.value >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
                 val isReaderOpaqueNow = readerFullyOpaqueState?.value ?: readerFullyOpaque
                 if (isReaderOpaqueNow || isHeroObscuredNow) {
-                    if (heroUnifiedFreezeState.recorded) {
-                        heroUnifiedFreezeState.recorded = false
-                        heroUnifiedFreezeState.bakedL1 = false
-                        heroUnifiedFreezeState.bakedL2 = false
-                        heroUnifiedFreezeState.bakedL3 = false
-                        heroUnifiedSharpLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                        heroBlurScratchLayer.renderEffect = null
-                        heroBlurScratchLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                        for (lvl in arrayOf(heroUnifiedBlurL1Layer, heroUnifiedBlurL2Layer, heroUnifiedBlurL3Layer)) {
-                            lvl.renderEffect = null
-                            lvl.alpha = 1f
-                            lvl.compositingStrategy = LayerCompositingStrategy.Auto
-                        }
-                    }
+                    // Retain the already-baked sharp + 1/4-res 3-level blur pyramid while the Reader is
+                    // open so Frame 0 of Close back to Tab 0 (`在读页` live Waterfall + Hero Glass Card) or
+                    // Series Modal reuses warm GPU textures with 0ms live re-record & 0ms Gaussian blur bake!
+                    // All 4 layers are cleanly released to Auto once Hero Close settles (`currentBookId == null`).
                     return@drawWithContent
                 }
                 if ((currentBookId != null || hasActiveRetiringDepth) && !isThemeRevealing && !isTabSlidingNow) {
@@ -1059,16 +1115,17 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                         0f
                     }
                     val tAvg = maxOf(primaryDepth, retiringMaxDepth).coerceIn(0f, 1f)
-                    val bypassFreeze = isDoubleBackSeriesCollapsing &&
-                        (tAvg <= 0.004f || heroBlurPyramidEffects == null || isPowerSave)
+                    // Fast double-back Series collapse: bypass per-frame full-screen sharp re-record +
+                    // dual Gaussian blur re-bakes so the collapsing Series Modal & accelerating Hero run at 144fps!
+                    val bypassFreeze = isDoubleBackSeriesCollapsing ||
+                        (tAvg <= 0.004f && (heroBlurPyramidEffects == null || isPowerSave))
                     if (wPx > 0 && hPx > 0 && !bypassFreeze) {
                         val sizeInt = IntSize(wPx, hPx)
                         val dsW = (wPx / 4).coerceAtLeast(1)
                         val dsH = (hPx / 4).coerceAtLeast(1)
                         // Reuse already-baked sharp + 3-level blur pyramid across parallel retiring -> next book
                         // opens on the same (size, isLight, tab, seriesOpen) so rapid Book A -> Book B switches incur 0 re-record!
-                        val canReuse = !isDoubleBackSeriesCollapsing &&
-                            heroUnifiedFreezeState.recorded &&
+                        val canReuse = heroUnifiedFreezeState.recorded &&
                             heroUnifiedFreezeState.seriesOpen == seriesOpenNow &&
                             heroUnifiedFreezeState.isLight == isLight &&
                             heroUnifiedFreezeState.tab == curTab &&
@@ -1079,6 +1136,20 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             heroUnifiedSharpLayer.renderEffect = null
                             heroUnifiedSharpLayer.record(size = sizeInt) {
                                 this@drawWithContent.drawContent()
+                            }
+                            // Pre-downsample once into a 1/4-res Offscreen texture (270x600 = 1/16 pixels)
+                            // so L1/L2/L3 Gaussian blurs sample a tiny 270x600 FBO instead of 1080x2400!
+                            val dsSizeInit = IntSize(dsW, dsH)
+                            val sxInit = dsW.toFloat() / wPx.toFloat()
+                            val syInit = dsH.toFloat() / hPx.toFloat()
+                            heroUnifiedSharpQuarterLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                            heroUnifiedSharpQuarterLayer.clip = true
+                            heroUnifiedSharpQuarterLayer.renderEffect = null
+                            heroUnifiedSharpQuarterLayer.record(size = dsSizeInit) {
+                                drawRect(color = palette.background)
+                                scale(scaleX = sxInit, scaleY = syInit, pivot = Offset.Zero) {
+                                    drawLayer(heroUnifiedSharpLayer)
+                                }
                             }
                             heroUnifiedFreezeState.bakedL1 = false
                             heroUnifiedFreezeState.bakedL2 = false
@@ -1098,45 +1169,55 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             heroUnifiedFreezeState.dsHeight = dsH
                         }
                         if (effects != null && !isPowerSave && tAvg > 0.004f) {
-                            val sx = heroUnifiedFreezeState.dsWidth.toFloat() / wPx.toFloat()
-                            val sy = heroUnifiedFreezeState.dsHeight.toFloat() / hPx.toFloat()
                             val dsSizeNow = IntSize(heroUnifiedFreezeState.dsWidth, heroUnifiedFreezeState.dsHeight)
-                            fun bakeLevel(layer: GraphicsLayer, effect: androidx.compose.ui.graphics.RenderEffect) {
-                                // Apply RenderEffect on the transient Auto scratch layer and bake ONCE into the
-                                // Offscreen pyramid level with renderEffect = null so HWUI caches a flat 270x600
-                                // texture and NEVER re-runs Gaussian blur or traverses child Vitro layers on
-                                // subsequent Hero open/close frames!
-                                heroBlurScratchLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                                heroBlurScratchLayer.clip = true
-                                heroBlurScratchLayer.renderEffect = effect
-                                heroBlurScratchLayer.record(size = dsSizeNow) {
-                                    drawRect(color = palette.background)
-                                    scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
-                                        drawLayer(heroUnifiedSharpLayer)
-                                    }
+                            fun bakeLevel(
+                                scratch: GraphicsLayer,
+                                layer: GraphicsLayer,
+                                effect: androidx.compose.ui.graphics.RenderEffect,
+                            ) {
+                                // Each pyramid level owns its own dedicated Auto scratch layer so baking
+                                // L2/L3 NEVER mutates or invalidates L1/L2's recorded DisplayList, and
+                                // samples the pre-downsampled 270x600 quarter layer (16x less GPU bandwidth!).
+                                scratch.compositingStrategy = LayerCompositingStrategy.Auto
+                                scratch.clip = true
+                                scratch.renderEffect = effect
+                                scratch.record(size = dsSizeNow) {
+                                    drawLayer(heroUnifiedSharpQuarterLayer)
                                 }
                                 layer.compositingStrategy = LayerCompositingStrategy.Offscreen
                                 layer.clip = true
                                 layer.renderEffect = null
                                 layer.alpha = 1f
                                 layer.record(size = dsSizeNow) {
-                                    drawLayer(heroBlurScratchLayer)
+                                    drawLayer(scratch)
                                 }
                             }
-                            // 懒烘焙模糊金字塔：首帧 (tAvg <= 0.004f) 仅录 sharp 层，L1/L2/L3 按进度错峰到 3 个独立帧单次烘焙
+                            // 懒烘焙模糊金字塔：首帧 (tAvg <= 0.004f) 仅录 sharp 层；
+                            // 关书首帧 (tAvg >= 0.90f) L3 已接近 100% 不透明，先只烘焙 L3，待 tAvg 落入 0.90f 下再错峰烘焙 L2，
+                            // 避免关书首帧同帧录制 sharp + 双级高斯模糊 (L2+L3) 造成掉帧尖峰！
                             val needL1 = tAvg < 0.52f
-                            val needL2 = if (!isDoubleBackSeriesCollapsing) tAvg >= 0.14f else tAvg >= 0.18f
-                            val needL3 = if (!isDoubleBackSeriesCollapsing) tAvg >= 0.45f else tAvg >= 0.52f
-                            if (needL1 && !heroUnifiedFreezeState.bakedL1) {
-                                bakeLevel(heroUnifiedBlurL1Layer, effects[0])
+                            val needL2 = tAvg in 0.14f..0.90f
+                            val needL3 = tAvg >= 0.45f
+                            // Cap lazy pyramid bakes to at most ONE Gaussian level per frame so a fast
+                            // spring step crossing 0.45f never stacks L2 + L3 blurs in the same VSync!
+                            var bakedLevelThisFrame = false
+                            if (needL3 && !heroUnifiedFreezeState.bakedL3 && tAvg >= 0.52f) {
+                                bakeLevel(heroBlurScratchL3, heroUnifiedBlurL3Layer, effects[2])
+                                heroUnifiedFreezeState.bakedL3 = true
+                                bakedLevelThisFrame = true
+                            }
+                            if (!bakedLevelThisFrame && needL1 && !heroUnifiedFreezeState.bakedL1) {
+                                bakeLevel(heroBlurScratchL1, heroUnifiedBlurL1Layer, effects[0])
                                 heroUnifiedFreezeState.bakedL1 = true
+                                bakedLevelThisFrame = true
                             }
-                            if (needL2 && !heroUnifiedFreezeState.bakedL2) {
-                                bakeLevel(heroUnifiedBlurL2Layer, effects[1])
+                            if (!bakedLevelThisFrame && needL2 && !heroUnifiedFreezeState.bakedL2) {
+                                bakeLevel(heroBlurScratchL2, heroUnifiedBlurL2Layer, effects[1])
                                 heroUnifiedFreezeState.bakedL2 = true
+                                bakedLevelThisFrame = true
                             }
-                            if (needL3 && !heroUnifiedFreezeState.bakedL3) {
-                                bakeLevel(heroUnifiedBlurL3Layer, effects[2])
+                            if (!bakedLevelThisFrame && needL3 && !heroUnifiedFreezeState.bakedL3) {
+                                bakeLevel(heroBlurScratchL3, heroUnifiedBlurL3Layer, effects[2])
                                 heroUnifiedFreezeState.bakedL3 = true
                             }
                             val upX = wPx.toFloat() / heroUnifiedFreezeState.dsWidth.toFloat()
@@ -1181,11 +1262,18 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                         }
                                         else -> {
                                             val u = smooth01((tAvg - 0.52f) / 0.48f)
-                                            heroUnifiedBlurL2Layer.alpha = 1f
-                                            heroUnifiedBlurL3Layer.alpha = u
-                                            scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
-                                                drawLayer(heroUnifiedBlurL2Layer)
-                                                drawLayer(heroUnifiedBlurL3Layer)
+                                            if (heroUnifiedFreezeState.bakedL2) {
+                                                heroUnifiedBlurL2Layer.alpha = 1f
+                                                heroUnifiedBlurL3Layer.alpha = u
+                                                scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
+                                                    drawLayer(heroUnifiedBlurL2Layer)
+                                                    drawLayer(heroUnifiedBlurL3Layer)
+                                                }
+                                            } else {
+                                                heroUnifiedBlurL3Layer.alpha = 1f
+                                                scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
+                                                    drawLayer(heroUnifiedBlurL3Layer)
+                                                }
                                             }
                                         }
                                     }
@@ -1245,8 +1333,11 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     heroUnifiedFreezeState.bakedL2 = false
                     heroUnifiedFreezeState.bakedL3 = false
                     heroUnifiedSharpLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                    heroBlurScratchLayer.renderEffect = null
-                    heroBlurScratchLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    heroUnifiedSharpQuarterLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    for (sc in arrayOf(heroBlurScratchL1, heroBlurScratchL2, heroBlurScratchL3)) {
+                        sc.renderEffect = null
+                        sc.compositingStrategy = LayerCompositingStrategy.Auto
+                    }
                     for (lvl in arrayOf(heroUnifiedBlurL1Layer, heroUnifiedBlurL2Layer, heroUnifiedBlurL3Layer)) {
                         lvl.renderEffect = null
                         lvl.alpha = 1f
@@ -1371,8 +1462,18 @@ internal fun MainReaderHeroOverlayHost(
     onPickFontFile: () -> Unit,
 ) {
     val retainedId = heroState.retainedReaderBookIdState.value
-    val displayedReaderBook = remember(books, retainedId) {
-        retainedId?.let { id -> books.firstOrNull { it.id == id } }
+    val annotationJumpTarget = heroState.launchAnnotationJumpTargetState.value
+    val displayedReaderBook = remember(books, retainedId, annotationJumpTarget) {
+        val base = retainedId?.let { id -> books.firstOrNull { it.id == id } } ?: return@remember null
+        if (annotationJumpTarget != null && annotationJumpTarget.bookId == base.id) {
+            base.copy(
+                currentChapterIndex = annotationJumpTarget.chapterIndex,
+                currentPage = annotationJumpTarget.page,
+                pageCount = annotationJumpTarget.pageCount,
+            )
+        } else {
+            base
+        }
     }
     val displayedReaderBookState = rememberUpdatedState(displayedReaderBook)
 
@@ -1416,6 +1517,8 @@ internal fun MainReaderHeroOverlayHost(
         retainedReaderBookIdState = heroState.retainedReaderBookIdState,
         launchSourceRectState = heroState.launchSourceRectState,
         launchSlotKindState = heroState.launchSlotKindState,
+        launchAnnotationSpecState = heroState.launchAnnotationSpecState,
+        launchAnnotationJumpTargetState = heroState.launchAnnotationJumpTargetState,
         launchOriginTabState = heroState.launchOriginTabState,
         tabCoord = tabCoord,
         launchedFromSeriesSheetState = heroState.launchedFromSeriesSheetState,

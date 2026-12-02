@@ -736,7 +736,7 @@ internal object EpubMediaAndResourceReader {
         return resolvedSource to actualEntryHref
     }
 
-    internal fun readEpubImageBoundsRatio(imageUri: String): Float? {
+    internal fun readEpubImageBounds(imageUri: String): Pair<Int, Int>? {
         return try {
             val (epubSource, entryHref) = resolveEpubImageSourceLocation(imageUri, "") ?: return null
             SafZipReader.withReader(epubSource) { reader ->
@@ -764,7 +764,7 @@ internal object EpubMediaAndResourceReader {
                     }
                 }
                 if (opts.outWidth > 0 && opts.outHeight > 0) {
-                    opts.outWidth.toFloat() / opts.outHeight.toFloat()
+                    opts.outWidth to opts.outHeight
                 } else {
                     null
                 }
@@ -773,6 +773,9 @@ internal object EpubMediaAndResourceReader {
             null
         }
     }
+
+    internal fun readEpubImageBoundsRatio(imageUri: String): Float? =
+        readEpubImageBounds(imageUri)?.let { (w, h) -> w.toFloat() / h.toFloat() }
 
     internal fun readEpubImageBytes(epubPath: String, entryHref: String): ByteArray? {
         return try {

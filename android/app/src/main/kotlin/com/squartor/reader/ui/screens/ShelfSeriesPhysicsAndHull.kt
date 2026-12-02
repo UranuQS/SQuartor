@@ -246,6 +246,90 @@ internal fun computeSeriesOriginCornerPx(
     }
 }
 
+internal fun isSeriesEntryRectVisibleInPanel(
+    rect: Rect,
+    panelTop: Float,
+    panelBottom: Float,
+    minVisibleFraction: Float = 0.40f,
+): Boolean {
+    val overlapTop = maxOf(rect.top, panelTop)
+    val overlapBottom = minOf(rect.bottom, panelBottom)
+    val visibleH = (overlapBottom - overlapTop).coerceAtLeast(0f)
+    val visibleFrac = visibleH / rect.height.coerceAtLeast(1f)
+    return visibleFrac >= minVisibleFraction &&
+        rect.top < panelBottom - 2f &&
+        rect.bottom > panelTop + 2f
+}
+
+internal fun buildSeriesCloseFlyingEntries(
+    leadBook: BookEntry?,
+    resolvedVisible: List<Triple<Int, BookEntry, Rect>>,
+    panelTop: Float,
+    panelH: Float,
+    targetCornerPx: Float,
+    fallbackLeadTargetRect: Rect,
+    maxItems: Int = MAX_SERIES_FLYING_ITEMS,
+): List<SeriesFlyingEntry> {
+    val panelBottom = panelTop + panelH
+    val hasPanelBounds = panelH > 1f
+    val leadResolved = leadBook?.let { lead ->
+        resolvedVisible.firstOrNull { it.second.id == lead.id }
+    }
+    val leadMeaningfullyVisible = leadResolved != null && (
+        !hasPanelBounds ||
+            isSeriesEntryRectVisibleInPanel(
+                rect = leadResolved.third,
+                panelTop = panelTop,
+                panelBottom = panelBottom,
+                minVisibleFraction = 0.42f,
+            )
+        )
+    val captured = ArrayList<SeriesFlyingEntry>(maxItems)
+    if (leadBook != null) {
+        if (leadMeaningfullyVisible && leadResolved != null) {
+            captured.add(
+                SeriesFlyingEntry(
+                    book = leadBook,
+                    slotIndex = leadResolved.first,
+                    capturedTargetRect = leadResolved.third,
+                    targetCornerPx = targetCornerPx,
+                    isOffscreenLead = false,
+                ),
+            )
+        } else {
+            // Modal was scrolled past volume #0 (or volume #0 is barely peeking under the top edge):
+            // insert leadBook as synthetic front cover so stack top ALWAYS matches the shelf lead
+            // cover at T=0 while scrolled visible volumes gather behind it with zero exit flash.
+            captured.add(
+                SeriesFlyingEntry(
+                    book = leadBook,
+                    slotIndex = 0,
+                    capturedTargetRect = fallbackLeadTargetRect,
+                    targetCornerPx = targetCornerPx,
+                    isOffscreenLead = true,
+                ),
+            )
+        }
+    }
+    for ((idx, book, localRect) in resolvedVisible) {
+        if (captured.size >= maxItems) break
+        if (leadBook != null && book.id == leadBook.id) continue
+        if (hasPanelBounds && !isSeriesEntryRectVisibleInPanel(localRect, panelTop, panelBottom)) {
+            continue
+        }
+        captured.add(
+            SeriesFlyingEntry(
+                book = book,
+                slotIndex = idx,
+                capturedTargetRect = localRect,
+                targetCornerPx = targetCornerPx,
+                isOffscreenLead = false,
+            ),
+        )
+    }
+    return captured
+}
+
 internal fun computeSeriesDeterministicTargetRect(
     slotIndex: Int,
     isGridMode: Boolean,
@@ -403,36 +487,8 @@ internal class SeriesMorphState(
                         modalListState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
                     }
                     val targetCorner = if (isGridMode) gridTileCornerPx else listRowCornerPx
-                    val captured = ArrayList<SeriesFlyingEntry>(MAX_SERIES_FLYING_ITEMS)
-                    val orderedVisible = visibleIds
-                        .mapNotNull { booksById[it] }
-                        .take(MAX_SERIES_FLYING_ITEMS)
-                    val leadBook = liveBooks.firstOrNull()
-                    val leadVisibleAtFront = leadBook != null && orderedVisible.firstOrNull()?.id == leadBook.id
-                    if (leadBook != null && !leadVisibleAtFront && orderedVisible.isNotEmpty()) {
-                        // Modal was scrolled past volume #0: add leadBook as synthetic front cover so stack
-                        // top matches the shelf lead cover at T=0 while scrolled visible volumes gather behind it.
-                        val fallbackLeadTarget = computeSeriesDeterministicTargetRect(
-                            slotIndex = 0,
-                            isGridMode = isGridMode,
-                            panelLeft = hullState.panelLeft,
-                            panelTop = hullState.panelTop,
-                            panelW = hullState.panelW,
-                            topClearancePx = hullState.topClearancePx,
-                            density = density,
-                        )
-                        captured.add(
-                            SeriesFlyingEntry(
-                                book = leadBook,
-                                slotIndex = 0,
-                                capturedTargetRect = fallbackLeadTarget,
-                                targetCornerPx = targetCorner,
-                                isOffscreenLead = true,
-                            ),
-                        )
-                    }
-                    for ((idx, book) in orderedVisible.withIndex()) {
-                        if (captured.size >= MAX_SERIES_FLYING_ITEMS) break
+                    val orderedVisible = visibleIds.mapNotNull { booksById[it] }
+                    val resolvedVisible = orderedVisible.mapIndexed { idx, book ->
                         val liveLocalRect = seriesTileCoverCoords[book.id]
                             ?.let { resolveRestingLocalRect(it) }
                             ?: seriesLiveState.openTileRects[book.id]
@@ -448,16 +504,26 @@ internal class SeriesMorphState(
                                 topClearancePx = hullState.topClearancePx,
                                 density = density,
                             )
-                        captured.add(
-                            SeriesFlyingEntry(
-                                book = book,
-                                slotIndex = idx,
-                                capturedTargetRect = localRect,
-                                targetCornerPx = targetCorner,
-                                isOffscreenLead = false,
-                            ),
-                        )
+                        Triple(idx, book, localRect)
                     }
+                    val leadBook = liveBooks.firstOrNull()
+                    val fallbackLeadTarget = computeSeriesDeterministicTargetRect(
+                        slotIndex = 0,
+                        isGridMode = isGridMode,
+                        panelLeft = hullState.panelLeft,
+                        panelTop = hullState.panelTop,
+                        panelW = hullState.panelW,
+                        topClearancePx = hullState.topClearancePx,
+                        density = density,
+                    )
+                    val captured = buildSeriesCloseFlyingEntries(
+                        leadBook = leadBook,
+                        resolvedVisible = resolvedVisible,
+                        panelTop = hullState.panelTop,
+                        panelH = hullState.panelH,
+                        targetCornerPx = targetCorner,
+                        fallbackLeadTargetRect = fallbackLeadTarget,
+                    )
                     if (captured.isNotEmpty()) {
                         closeSnapshotRef[0] = captured
                         hullState.invalidate()
@@ -598,13 +664,10 @@ internal class SeriesMorphState(
                 hullState.itemCrossesEdge[i] = false
             } else {
                 if (firstNonLeadIdx < 0) firstNonLeadIdx = i
-                val overlapTop = maxOf(targetR.top, hullState.panelTop)
-                val overlapBottom = minOf(targetR.bottom, panelBottom)
-                val visibleH = (overlapBottom - overlapTop).coerceAtLeast(0f)
-                val visibleFrac = visibleH / targetR.height.coerceAtLeast(1f)
-                val isVisible = visibleFrac >= 0.40f &&
-                    targetR.top < panelBottom - 2f &&
-                    targetR.bottom > hullState.panelTop + 2f
+                // Never evict designated lead entry at index 0 (preventing a non-lead volume from stealing
+                // stackIdx = 0 and causing a cover snap/flash when the overlay hands off to the shelf tile).
+                val isVisible = (i == 0 && !hasOffscreenLead) ||
+                    isSeriesEntryRectVisibleInPanel(targetR, hullState.panelTop, panelBottom)
                 hullState.itemActive[i] = isVisible
                 hullState.itemCrossesEdge[i] = isVisible &&
                     (targetR.top < hullState.panelTop + 1f || targetR.bottom > panelBottom - 1f)

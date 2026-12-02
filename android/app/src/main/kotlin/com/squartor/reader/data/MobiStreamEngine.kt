@@ -434,18 +434,21 @@ object MobiStreamEngine {
         }.getOrNull()
     }
 
-    fun readMobiImageBoundsRatio(imageUri: String): Float? {
+    fun readMobiImageBounds(imageUri: String): Pair<Int, Int>? {
         val bytes = readMobiImageBytes(imageUri) ?: return null
         return runCatching {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             if (opts.outWidth > 0 && opts.outHeight > 0) {
-                (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.25f, 4.0f)
+                opts.outWidth to opts.outHeight
             } else {
                 null
             }
         }.getOrNull()
     }
+
+    fun readMobiImageBoundsRatio(imageUri: String): Float? =
+        readMobiImageBounds(imageUri)?.let { (w, h) -> (w.toFloat() / h.toFloat()).coerceIn(0.25f, 4.0f) }
 
     fun listMobiGalleryImages(book: BookEntry): List<BookImageItem> {
         if (book.format != BookFormat.mobi) return emptyList()

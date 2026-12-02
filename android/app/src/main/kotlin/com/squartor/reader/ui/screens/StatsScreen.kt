@@ -262,7 +262,9 @@ fun StatsScreen(
     onOpenAnnotation: ((BookEntry, Int, Int, Rect?) -> Unit)? = null,
     onDeleteBookmark: ((bookId: String, bookmarkId: String) -> Unit)? = null,
     onDeleteAnnotation: ((bookId: String, annotationId: String) -> Unit)? = null,
+    onUpdateGroupBySeries: ((Boolean) -> Unit)? = null,
     annotationsByBook: Map<String, List<ReaderAnnotation>>? = null,
+    onTransitionRunningChanged: (Boolean) -> Unit = {},
 ) {
     val latestIsVisibleParam = rememberUpdatedState(isVisible)
     val resolvedIsVisibleState = remember(isVisibleState) {
@@ -301,7 +303,12 @@ fun StatsScreen(
     var granularityOrdinal by rememberSaveable { mutableIntStateOf(0) }
     val granularity = StatsGranularity.entries[granularityOrdinal.coerceIn(0, StatsGranularity.entries.lastIndex)]
     var periodOffset by rememberSaveable(granularityOrdinal) { mutableIntStateOf(0) }
-    var groupBySeries by rememberSaveable { mutableStateOf(false) }
+    var groupBySeries by rememberSaveable { mutableStateOf(style.statsGroupBySeries) }
+    LaunchedEffect(style.statsGroupBySeries) {
+        if (groupBySeries != style.statsGroupBySeries) {
+            groupBySeries = style.statsGroupBySeries
+        }
+    }
 
     var selectedSpineIndex by remember(granularity, periodOffset) { mutableStateOf<Int?>(null) }
     var isScrubbing by remember { mutableStateOf(false) }
@@ -370,6 +377,9 @@ fun StatsScreen(
     val topZoneLumState = remember { mutableFloatStateOf(0.25f) }
     val miniDockZoneLumState = remember { mutableFloatStateOf(0.25f) }
     val mainDockZoneLumState = remember { mutableFloatStateOf(0.25f) }
+    val targetTopZoneLumState = remember { mutableFloatStateOf(0.25f) }
+    val targetMiniDockZoneLumState = remember { mutableFloatStateOf(0.25f) }
+    val targetMainDockZoneLumState = remember { mutableFloatStateOf(0.25f) }
 
     LaunchedEffect(posterFeedbackToast) {
         if (posterFeedbackToast != null) {
@@ -407,32 +417,48 @@ fun StatsScreen(
     }
     val unitById = remember(activeUnits) { activeUnits.associateBy { it.id } }
 
-    // Warm lightweight thumbs & 3x3 luminance grids for visible books AND series members
-    val wallWarmBooks = remember(snapshot, activeUnits, groupBySeries) {
+    // Warm lightweight thumbs & 3x3 luminance grids for visible books AND series members BEFORE tap
+    // (prioritizing top visible series with up to 36 volumes so tapping a 26-volume series hits 100%
+    // memory cache with ZERO mid-flip disk decode / coverTick recomposition storms!).
+    val wallWarmBooks = remember(snapshot, activeUnits, topLevelUnits, groupBySeries) {
         buildList {
-            activeUnits.take(36).forEach { add(it.leadBook) }
-            snapshot.rankedSingleBooks.take(24).forEach { add(it.leadBook) }
+            activeUnits.take(40).forEach { add(it.leadBook) }
             if (groupBySeries) {
+                topLevelUnits.take(8).forEach { unit ->
+                    snapshot.seriesSubUnitsBySeriesId[unit.id]?.take(36)?.forEach { add(it.leadBook) }
+                }
                 snapshot.seriesSubUnitsBySeriesId.values.forEach { subs ->
                     subs.take(12).forEach { add(it.leadBook) }
                 }
             }
-        }.distinctBy { it.id }
+            snapshot.rankedSingleBooks.take(24).forEach { add(it.leadBook) }
+        }.filter { !it.coverPath.isNullOrBlank() }.distinctBy { it.id }
     }
     LaunchedEffect(wallWarmBooks) {
-        wallWarmBooks.forEach { book ->
-            if (!book.coverPath.isNullOrBlank()) {
-                CoverAssetCache.ensureLoaded(book)
-            }
+        if (wallWarmBooks.isNotEmpty()) {
+            CoverAssetCache.preloadBooks(
+                books = wallWarmBooks,
+                includeExtendedAssets = true,
+                coalesceBatchUpdates = true,
+                isHomeRelevant = false,
+            )
         }
     }
 
-    val requestSeriesFlip: (String?, Offset) -> Unit = { targetSeriesId, originPx ->
+    val latestOnTransitionRunningChangedState = rememberUpdatedState(onTransitionRunningChanged)
+    var isPosterWallTransitionRunning by remember { mutableStateOf(false) }
+    fun performSeriesFlip(
+        targetSeriesId: String?,
+        originPx: Offset,
+        playHaptic: Boolean,
+    ) {
         showActivitySheet = false
         selectedSpineIndex = null
         isScrubbing = false
         dismissCameraFocusNonce++
-        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        if (playHaptic) {
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
         transitionRequestNonce++
         pendingTransitionRequest = WallTransitionRequest(
             kind = WallTransitionKind.SeriesCardFlip,
@@ -442,13 +468,17 @@ fun StatsScreen(
         )
         activeSeriesDrillDownId = targetSeriesId
     }
+    val requestSeriesFlip: (String?, Offset) -> Unit = { targetSeriesId, originPx ->
+        performSeriesFlip(targetSeriesId, originPx, playHaptic = true)
+    }
 
     // System back exits camera focus first, then series drill-down, then flips AnnotationsWall back to PosterWall
     BackHandler(enabled = resolvedIsVisibleState.value && isCameraFocused && !isAnnotationsWall) {
         dismissCameraFocusNonce++
     }
     BackHandler(enabled = resolvedIsVisibleState.value && !isCameraFocused && activeSeriesDrillDownId != null && !isAnnotationsWall) {
-        requestSeriesFlip(null, Offset(view.width * 0.5f, view.height * 0.45f))
+        // System edge-back gesture already provides its own crisp haptic; skip redundant CLOCK_TICK!
+        performSeriesFlip(null, Offset(view.width * 0.5f, view.height * 0.45f), playHaptic = false)
     }
     BackHandler(enabled = resolvedIsVisibleState.value && isAnnotationsWall) {
         toggleWallFaceLocal()
@@ -864,7 +894,7 @@ fun StatsScreen(
         val origin = leftAnchorBounds?.center ?: Offset(view.width * 0.25f, view.height * 0.10f)
         requestSeriesFlip(null, origin)
     }
-    val toggleSeriesAction = {
+    val toggleSeriesAction: () -> Unit = {
         dismissCameraFocusNonce++
         showActivitySheet = false
         selectedSpineIndex = null
@@ -881,6 +911,7 @@ fun StatsScreen(
             activeSeriesDrillDownId = null
         }
         groupBySeries = nextSeries
+        onUpdateGroupBySeries?.invoke(nextSeries)
     }
     val clickExportAction = {
         dismissCameraFocusNonce++
@@ -1048,6 +1079,22 @@ fun StatsScreen(
             }
         }
     }
+    val latestOnTransitionRunningChanged by rememberUpdatedState(onTransitionRunningChanged)
+    val isDualFaceFlipRunning by remember {
+        derivedStateOf { wallFlipProgressState.value in 0.0015f..0.9985f }
+    }
+    LaunchedEffect(isDualFaceFlipRunning) {
+        latestOnTransitionRunningChanged(isPosterWallTransitionRunning || isDualFaceFlipRunning)
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnTransitionRunningChanged(false) }
+    }
+    val stableOnWallTransitionRunningChanged = remember {
+        { running: Boolean ->
+            isPosterWallTransitionRunning = running
+            latestOnTransitionRunningChangedState.value(running || isDualFaceFlipRunning)
+        }
+    }
     val flipRimStroke = remember(density) { Stroke(width = 1.15f * density) }
     val flipStageShadowBrush = remember(isDark) {
         Brush.radialGradient(
@@ -1133,26 +1180,77 @@ fun StatsScreen(
             }
         }
     }
+    val zoneLumInitializedRef = remember { booleanArrayOf(false) }
+    val smoothTopLumAnim = remember { Animatable(0.25f) }
+    val smoothMiniLumAnim = remember { Animatable(0.25f) }
+    val smoothDockLumAnim = remember { Animatable(0.25f) }
+    val lumSmoothSpec = remember {
+        spring<Float>(dampingRatio = 1f, stiffness = 190f)
+    }
+    LaunchedEffect(sharedTopChromeHost, adaptiveChromeHost) {
+        snapshotFlow {
+            Triple(
+                targetTopZoneLumState.floatValue,
+                targetMiniDockZoneLumState.floatValue,
+                targetMainDockZoneLumState.floatValue,
+            )
+        }.collectLatest { (tgtTop, tgtMini, tgtDock) ->
+            fun publishLums(t: Float, m: Float, d: Float) {
+                topZoneLumState.floatValue = t
+                miniDockZoneLumState.floatValue = m
+                mainDockZoneLumState.floatValue = d
+                if (!latestIsAnnotationsWall) {
+                    if (sharedTopChromeHost != null) {
+                        sharedTopChromeHost.tab2TopLumState.floatValue = t
+                        sharedTopChromeHost.tab2BotLumState.floatValue = maxOf(m, d)
+                    }
+                    if (adaptiveChromeHost != null && latestHasActiveUnits) {
+                        adaptiveChromeHost.dockZoneLuminanceState.floatValue = d
+                    }
+                }
+            }
+            if (!zoneLumInitializedRef[0]) {
+                zoneLumInitializedRef[0] = true
+                smoothTopLumAnim.snapTo(tgtTop)
+                smoothMiniLumAnim.snapTo(tgtMini)
+                smoothDockLumAnim.snapTo(tgtDock)
+                publishLums(tgtTop, tgtMini, tgtDock)
+            } else {
+                kotlinx.coroutines.coroutineScope {
+                    val j1 = launch {
+                        smoothTopLumAnim.animateTo(tgtTop, animationSpec = lumSmoothSpec) {
+                            publishLums(value, smoothMiniLumAnim.value, smoothDockLumAnim.value)
+                        }
+                    }
+                    val j2 = launch {
+                        smoothMiniLumAnim.animateTo(tgtMini, animationSpec = lumSmoothSpec) {
+                            publishLums(smoothTopLumAnim.value, value, smoothDockLumAnim.value)
+                        }
+                    }
+                    val j3 = launch {
+                        smoothDockLumAnim.animateTo(tgtDock, animationSpec = lumSmoothSpec) {
+                            publishLums(smoothTopLumAnim.value, smoothMiniLumAnim.value, value)
+                        }
+                    }
+                    j1.join(); j2.join(); j3.join()
+                    publishLums(smoothTopLumAnim.value, smoothMiniLumAnim.value, smoothDockLumAnim.value)
+                }
+            }
+        }
+    }
     val stableOnZoneLuminanceEvaluated = remember(sharedTopChromeHost, adaptiveChromeHost) {
         { rawTopLum: Float, rawMiniDockLum: Float, rawMainDockLum: Float ->
             if (!latestIsAnnotationsWall) {
                 // Feed real sampled per-zone luminance into Top Capsules, Mini-Dock, and Main Dock
-                // so smoked dark glass dynamically deepens over bright white manga-B&W panels (zero white-on-white!).
+                // through smooth critically-damped Animatable targets so adaptive glass veil glides
+                // continuously with the 3D flip / pan rather than snapping abruptly in 1 frame!
                 val mangaPaperBoost = if (latestEchoCoverFilter == com.squartor.reader.model.StatsEchoCoverFilter.mangaBw) 0.24f else 0f
                 val topLum = (rawTopLum.coerceIn(0f, 1f) + mangaPaperBoost).coerceIn(0.08f, 0.94f)
                 val miniLum = (rawMiniDockLum.coerceIn(0f, 1f) + mangaPaperBoost).coerceIn(0.08f, 0.94f)
                 val dockLum = (rawMainDockLum.coerceIn(0f, 1f) + mangaPaperBoost).coerceIn(0.08f, 0.94f)
-                val bottomCombinedLum = maxOf(miniLum, dockLum)
-                topZoneLumState.floatValue = topLum
-                miniDockZoneLumState.floatValue = miniLum
-                mainDockZoneLumState.floatValue = dockLum
-                if (sharedTopChromeHost != null) {
-                    sharedTopChromeHost.tab2TopLumState.floatValue = topLum
-                    sharedTopChromeHost.tab2BotLumState.floatValue = bottomCombinedLum
-                }
-                if (adaptiveChromeHost != null && latestHasActiveUnits) {
-                    adaptiveChromeHost.dockZoneLuminanceState.floatValue = dockLum
-                }
+                targetTopZoneLumState.floatValue = topLum
+                targetMiniDockZoneLumState.floatValue = miniLum
+                targetMainDockZoneLumState.floatValue = dockLum
                 if (unifiedChromeIsLight) {
                     unifiedChromeIsLight = false
                 }
@@ -1406,6 +1504,7 @@ fun StatsScreen(
                                         onOpenBookFromFocusedTile = stableOnOpenBookFromFocusedTile,
                                         onZoneLuminanceEvaluated = stableOnZoneLuminanceEvaluated,
                                         ambientLibraryBooks = books,
+                                        onWallTransitionRunningChanged = stableOnWallTransitionRunningChanged,
                                     )
                                 }
                             }

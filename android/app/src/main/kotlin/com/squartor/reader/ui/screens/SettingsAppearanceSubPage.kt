@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -525,6 +526,38 @@ internal fun HonestLiquidGlassLivePreview(
     )
     val artworkBackdrop = rememberGlassBackdrop()
     val effectiveBackdrop = if (powerSave || !previewEffectiveMaterial.usesRealtimeBackdrop) null else artworkBackdrop
+    val subPageSettled = LocalSettingsSubPageTransitionSettled.current
+    val previewPreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
+        blurLevel = previewStyle.glassBlurLevel,
+        material = previewEffectiveMaterial,
+        enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
+        liquidPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale,
+    )
+    val previewPreBlurDp = com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp(
+        blurLevel = previewStyle.glassBlurLevel,
+        material = previewEffectiveMaterial,
+        enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
+    )
+    val usePreviewPreBlur = effectiveBackdrop != null &&
+        !isRobolectric &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        previewPreBlurScale > 0f &&
+        previewPreBlurDp > 0.01f
+    val previewPreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(
+        enabled = usePreviewPreBlur,
+    )
+    val previewControlBackdrop = if (usePreviewPreBlur && previewPreBlur.backdrop != null) {
+        previewPreBlur.backdrop
+    } else {
+        effectiveBackdrop
+    }
+    val previewPreBlurredHolders = remember(usePreviewPreBlur, previewPreBlur) {
+        if (usePreviewPreBlur && previewPreBlur.backdrop != null) listOf(previewPreBlur) else emptyList()
+    }
+    val previewPreBlurredLayers = remember(usePreviewPreBlur, previewPreBlur) {
+        if (usePreviewPreBlur && previewPreBlur.backdrop != null) listOf(previewPreBlur.outputLayer) else emptyList()
+    }
+    val artworkCoordsRef = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     val cardShape = RoundedCornerShape(22.dp)
     val previewLight = !previewIsDark
     val previewHalo = remember(previewLight, previewEffectiveMaterial) {
@@ -608,15 +641,22 @@ internal fun HonestLiquidGlassLivePreview(
         effectiveBackdrop != null &&
         effectiveBakedBitmap != null
 
-    LaunchedEffect(targetBakeKey, isLiveEditing, isNightBlendSettled, effectiveBackdrop != null, cachedBitmap != null) {
-        if (isRobolectric || isLiveEditing || !isNightBlendSettled || effectiveBackdrop == null) {
+    LaunchedEffect(
+        targetBakeKey,
+        isLiveEditing,
+        isNightBlendSettled,
+        effectiveBackdrop != null,
+        cachedBitmap != null,
+        subPageSettled,
+    ) {
+        if (isRobolectric || isLiveEditing || !isNightBlendSettled || !subPageSettled || effectiveBackdrop == null) {
             return@LaunchedEffect
         }
         if (previewBoxSize.width <= 0 || previewBoxSize.height <= 0) return@LaunchedEffect
         if (cachedBitmap != null || (bakedPreviewBitmap != null && bakedPreviewKey == targetBakeKey)) return@LaunchedEffect
+        kotlinx.coroutines.delay(120L)
         withFrameNanos { }
-        withFrameNanos { }
-        if (recordedPreviewKeyRef[0] == targetBakeKey && !isLiveEditing && isNightBlendSettled) {
+        if (recordedPreviewKeyRef[0] == targetBakeKey && !isLiveEditing && isNightBlendSettled && subPageSettled) {
             val bmp = runCatching { previewBakeLayer.toImageBitmap() }.getOrNull()
             if (bmp != null) {
                 AppearancePreviewBakedCache.put(targetBakeKey, bmp)
@@ -632,6 +672,8 @@ internal fun HonestLiquidGlassLivePreview(
         LocalSurfaceMaterialMode provides previewEffectiveMaterial,
         LocalVitroBackdrop provides null,
         LocalKyantBackdrop provides null,
+        com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides previewPreBlurredHolders,
+        com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides previewPreBlurredLayers,
     ) {
         Box(
             modifier = Modifier
@@ -678,7 +720,7 @@ internal fun HonestLiquidGlassLivePreview(
                         .fillMaxSize()
                         .drawWithContent {
                             val sizeInt = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                            if (!isRobolectric && effectiveBackdrop != null && !isLiveEditing && isNightBlendSettled &&
+                            if (!isRobolectric && subPageSettled && effectiveBackdrop != null && !isLiveEditing && isNightBlendSettled &&
                                 sizeInt.width > 0 && sizeInt.height > 0
                             ) {
                                 previewBakeLayer.record(size = sizeInt) {
@@ -691,29 +733,44 @@ internal fun HonestLiquidGlassLivePreview(
                             }
                         },
                 ) {
-                    // Layer 1: Settings Hero Day <-> Night placeholder artwork crossfade (shared pre-decoded cache, 0-recomposition fade)
-                    val dayPainter = rememberSettingsHeroPainter(R.drawable.settings_hero_day)
-                    val nightPainter = rememberSettingsHeroPainter(R.drawable.settings_hero_night)
+                    // Layer 1: Settings Hero artwork (shared pre-decoded lossless PNG cache, 0-recomposition)
+                    val heroPainter = rememberSettingsHeroPainter(R.drawable.settings_hero)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .then(if (effectiveBackdrop != null) Modifier.glassBackdrop(effectiveBackdrop) else Modifier),
+                            .then(
+                                if (effectiveBackdrop != null) {
+                                    Modifier
+                                        .onGloballyPositioned { coords -> artworkCoordsRef[0] = coords }
+                                        .drawWithContent {
+                                            drawContent()
+                                            if (usePreviewPreBlur) {
+                                                val pSig = ((if (previewIsDark) 1L else 0L) * 31L +
+                                                    (previewPreBlurDp * 100f).roundToInt().toLong()) * 31L +
+                                                    (nightBlendState.value * 200f).roundToInt().toLong()
+                                                previewPreBlur.bakeFrom(
+                                                    drawScope = this,
+                                                    sourceBackdrop = effectiveBackdrop,
+                                                    fullResBlurPx = previewPreBlurDp.dp.toPx(),
+                                                    downsampleScale = previewPreBlurScale,
+                                                    sourceCoords = artworkCoordsRef[0],
+                                                    minBakeIntervalMs = if (!isNightBlendSettled) 16L else 0L,
+                                                    contentSignature = pSig,
+                                                )
+                                            }
+                                        }
+                                        .glassBackdrop(effectiveBackdrop)
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
                         Image(
-                            painter = dayPainter,
+                            painter = heroPainter,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             alignment = BiasAlignment(horizontalBias = 0.26f, verticalBias = -0.22f),
                             modifier = Modifier.fillMaxSize(),
-                        )
-                        Image(
-                            painter = nightPainter,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            alignment = BiasAlignment(horizontalBias = 0.26f, verticalBias = -0.22f),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { alpha = nightBlendState.value },
                         )
                     }
 
@@ -745,7 +802,7 @@ internal fun HonestLiquidGlassLivePreview(
                                 shape = CircleShape,
                                 palette = previewPalette,
                                 style = previewStyle,
-                                backdrop = effectiveBackdrop,
+                                backdrop = previewControlBackdrop,
                                 shadowScale = 0.55f,
                                 isInteractive = useLiveVitroPreview,
                                 showFingerHighlight = false,
@@ -794,7 +851,7 @@ internal fun HonestLiquidGlassLivePreview(
                                     shape = CircleShape,
                                     palette = previewPalette,
                                     style = previewStyle,
-                                    backdrop = effectiveBackdrop,
+                                    backdrop = previewControlBackdrop,
                                     shadowScale = 0.66f,
                                     isInteractive = useLiveVitroPreview,
                                     showFingerHighlight = false,
@@ -828,7 +885,7 @@ internal fun HonestLiquidGlassLivePreview(
                                     shape = CircleShape,
                                     palette = previewPalette,
                                     style = previewStyle,
-                                    backdrop = effectiveBackdrop,
+                                    backdrop = previewControlBackdrop,
                                     shadowScale = 0.66f,
                                     isInteractive = useLiveVitroPreview,
                                     showFingerHighlight = false,

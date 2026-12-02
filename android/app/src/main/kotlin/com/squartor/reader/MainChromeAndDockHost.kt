@@ -133,7 +133,9 @@ internal class MainChromeAndDockState(
 }
 
 @Composable
-internal fun rememberMainChromeAndDockState(): MainChromeAndDockState {
+internal fun rememberMainChromeAndDockState(
+    initialStatsGroupBySeries: Boolean = false,
+): MainChromeAndDockState {
     val selectedTabState = rememberSaveable { mutableIntStateOf(0) }
     val showStatsDetailState = rememberSaveable { mutableStateOf(false) }
     val showImportPageState = rememberSaveable { mutableStateOf(false) }
@@ -162,7 +164,11 @@ internal fun rememberMainChromeAndDockState(): MainChromeAndDockState {
         }
     }
     val sharedPagerChevronHost = remember { SharedPagerChevronHost() }
-    val sharedTopChromeHost = remember { SharedTopChromeHost() }
+    val sharedTopChromeHost = remember {
+        SharedTopChromeHost().apply {
+            tab2GroupBySeries = initialStatsGroupBySeries
+        }
+    }
     val popoverHostState = rememberVitroPopoverHostState()
     val homeShelfMorphState = remember {
         HomeShelfMorphState(
@@ -276,17 +282,20 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
     val latestPowerSaveState = rememberUpdatedState(isPowerSave)
 
     val waterfallFlowCoolDownReadyState = remember { mutableStateOf(true) }
-    LaunchedEffect(tabTransitionCoordinator) {
+    LaunchedEffect(tabTransitionCoordinator, retainedReaderBookIdState) {
         snapshotFlow {
-            tabTransitionCoordinator.isTransitioningState.value to tabTransitionCoordinator.settledTabState.intValue
-        }.collectLatest { (isTrans, settledTab) ->
-            if (isTrans || settledTab != 0) {
+            Triple(
+                tabTransitionCoordinator.isTransitioningState.value,
+                tabTransitionCoordinator.settledTabState.intValue,
+                retainedReaderBookIdState.value != null,
+            )
+        }.collectLatest { (isTrans, settledTab, readerRetained) ->
+            if (isTrans || settledTab != 0 || readerRetained) {
                 waterfallFlowCoolDownReadyState.value = false
             } else if (!waterfallFlowCoolDownReadyState.value) {
-                // Resume smooth drift immediately after tab landing (single-frame settle) so
-                // returning to Tab 0 never exhibits a half-second frozen waterfall stall,
-                // while rapid switching bursts still stay paused while `isTrans == true`.
-                delay(16L)
+                // 切回 Tab 0 或 Hero 关书落位后错峰 96ms 再恢复瀑布流 60fps 漂移与预模糊，
+                // 避免关书最后一帧与全屏 Vitro 液态玻璃解冻同帧叠加触发 60ms 掉帧尖峰。
+                delay(96L)
                 waterfallFlowCoolDownReadyState.value = true
             }
         }
@@ -313,7 +322,7 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
     }
     val sharedFlowSecondsState = rememberAmbientFlowSeconds(
         isActiveState = ambientFlowActiveState,
-        minFrameIntervalNanos = 16_000_000L,
+        minFrameIntervalNanos = 27_000_000L,
     )
 
     val latestIsLightForTabTransState = rememberUpdatedState(isLight)
@@ -389,26 +398,25 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                 if (fromTab == 0 || toTab == 0) {
                     val curFlow = sharedFlowSecondsState.floatValue
                     val tab0Cache = tabLayerCaches[0]
-                    // 仅当离开静置在读页且动态瀑布流实际发生漂移 (>0.35s) 时，同步刷新 pageLayer0 与 waterfallSlideLayer，
-                    // 确保两张切页快照严格对齐同一时刻（杜绝切回在读页时大卡片玻璃底图错位与延迟 1s 突变）；
-                    // 高频连续切页期间瀑布流暂停 (delta == 0s)，100% 命中旧快照，保持极限帧率零回退。
+                    // 与上方 isWaterfallSlideFresh 的 1.8s 容差保持严格对齐：静置短停或高频连切期间
+                    // 复用已录制好的 pageLayer0 与 waterfallSlideLayer，杜绝点击离场 Frame 0 同步重录全屏造成 16ms+ 尖峰。
                     val tab0FlowDrifted = fromTab == 0 && (
                         tab0Cache.recordedFlowSec.isNaN() ||
-                            abs(tab0Cache.recordedFlowSec - curFlow) > 0.35f ||
+                            abs(tab0Cache.recordedFlowSec - curFlow) > 1.8f ||
                             (tab0Cache.bitmap != null &&
-                                (tab0Cache.bitmapFlowSec.isNaN() || abs(tab0Cache.bitmapFlowSec - curFlow) > 0.35f))
+                                (tab0Cache.bitmapFlowSec.isNaN() || abs(tab0Cache.bitmapFlowSec - curFlow) > 1.8f))
                         )
                     if (!tab0Cache.hasRecorded || tab0FlowDrifted) {
                         tab0Cache.dirtyRevision++
                         tab0Cache.bitmap = null
                     }
-                    // Leaving Tab 0 after quiet-dwell drift: mark slide FBO stale while keeping
+                    // Leaving Tab 0 after quiet-dwell drift (>1.8s): mark slide FBO stale while keeping
                     // sharedRecorded = true so canFastCopySharedWaterfall skips prepare & copies
                     // sharedWaterfallLayer in 0.05ms on Frame 0 (0.00px cover jump on return!).
                     if (fromTab == 0 &&
                         waterfallSlideCache.recorded &&
                         (waterfallSlideCache.flowSec.isNaN() ||
-                            abs(waterfallSlideCache.flowSec - curFlow) > 0.35f)
+                            abs(waterfallSlideCache.flowSec - curFlow) > 1.8f)
                     ) {
                         waterfallSlideCache.recorded = false
                     }
@@ -760,7 +768,7 @@ internal fun MainGlobalAudiobookMiniBarHost(
     )
 }
 
-internal const val WATERFALL_MIN_BAKE_INTERVAL_MS = 16L
+internal const val WATERFALL_MIN_BAKE_INTERVAL_MS = 84L
 
 /**
  * Tab-0 persistent top diagonal cover waterfall producer, status-bar scrim, warm `waterfallSlideLayer`
@@ -1046,7 +1054,9 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                 secondaryGlow = palette.primarySoft,
                 flowTimeProvider = { sharedFlowSecondsState.floatValue },
                 surfaceBgColor = palette.background,
-                pauseFlowProvider = { isTabPagerTransitioningState.value },
+                pauseFlowProvider = {
+                    isTabPagerTransitioningState.value || (retainedReaderBookIdState?.value != null)
+                },
                 glowColorsState = ambientGlowColorsState,
             )
             Box(

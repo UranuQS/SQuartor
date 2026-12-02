@@ -21,6 +21,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RenderEffect
@@ -309,12 +311,14 @@ internal class SharedPreBlurredVitroBackdrop(
     val readyTickState: androidx.compose.runtime.MutableIntState =
         androidx.compose.runtime.mutableIntStateOf(0)
 
-    fun attachSourceCoords(sourceBackdrop: GlassBackdrop, coords: LayoutCoordinates?) {
+    fun attachSourceCoords(sourceBackdrop: GlassBackdrop? = null, coords: LayoutCoordinates?) {
         val prev = sourceCoords
         val target = backdrop
         if (coords != null && coords.isAttached) {
             sourceCoords = coords
-            writeAttachedVitroBackdropCoordinates(sourceBackdrop, coords)
+            if (sourceBackdrop != null) {
+                writeAttachedVitroBackdropCoordinates(sourceBackdrop, coords)
+            }
             if (target != null) {
                 writeAttachedVitroBackdropCoordinates(target, coords)
             }
@@ -337,6 +341,20 @@ internal class SharedPreBlurredVitroBackdrop(
         private set
     var bakedInvSy: Float = 1f
         private set
+    var directImageBitmap: ImageBitmap? = null
+        private set
+    var directImageSize: IntSize = IntSize.Zero
+        private set
+    var isFrozenSnapshot: Boolean = false
+        private set
+    private var needsReadyNotifyOnNextBake: Boolean = false
+    private var bakedFullHeightPx: Int = 0
+    private var bakedTopBandPx: Int = 0
+    private var bakedBotAtlasY: Float = 0f
+    private var lastBakeWasSingleAtlasDualBand: Boolean = false
+    private var lastBakeWasTwoBandDualBand: Boolean = false
+    private var frozenTopAtlasBmp: ImageBitmap? = null
+    private var frozenBottomBandBmp: ImageBitmap? = null
     private var bakedFullResBlurPx: Float = -1f
     private var bakedDownsampleScale: Float = -1f
 
@@ -366,6 +384,14 @@ internal class SharedPreBlurredVitroBackdrop(
         lastCompositeWasTab0 = false
         hasBaked = false
         hasBakedBottom = false
+        directImageBitmap = null
+        directImageSize = IntSize.Zero
+        isFrozenSnapshot = false
+        needsReadyNotifyOnNextBake = false
+        frozenTopAtlasBmp = null
+        frozenBottomBandBmp = null
+        lastBakeWasSingleAtlasDualBand = false
+        lastBakeWasTwoBandDualBand = false
         bakedFullResBlurPx = -1f
         bakedDownsampleScale = -1f
     }
@@ -511,6 +537,94 @@ internal class SharedPreBlurredVitroBackdrop(
         )
     }
 
+    /**
+     * Self-contained offscreen bake directly from an in-memory [ImageBitmap] (e.g. cached
+     * `SettingsAtmosphereGlowBitmapCache` bitmap). Never references a transient `GlassBackdrop`
+     * `GraphicsLayer`, so `outputLayer` stays 100% valid even when never drawn onscreen until a
+     * SubPage opens later (completely prevents disposed/empty black `srcLayer` in Light Mode!).
+     */
+    fun bakeImageBitmap(
+        drawScope: DrawScope,
+        bitmap: ImageBitmap,
+        fullResBlurPx: Float,
+        downsampleScale: Float,
+        sourceCoords: LayoutCoordinates? = null,
+        contentSignature: Long = Long.MIN_VALUE,
+    ) {
+        val targetBackdrop = backdrop ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val wPx = drawScope.size.width.roundToInt()
+        val hPx = drawScope.size.height.roundToInt()
+        if (wPx <= 4 || hPx <= 4 || downsampleScale <= 0.01f) return
+
+        val resolved = sourceCoords?.takeIf { it.isAttached }
+        if (resolved != null) {
+            writeAttachedVitroBackdropCoordinates(targetBackdrop, resolved)
+            this.sourceCoords = resolved
+        }
+        val unchanged = hasBaked &&
+            contentSignature != Long.MIN_VALUE &&
+            contentSignature == lastContentSig &&
+            bakedFullWidthPx == wPx &&
+            bakedRegionHeightPx == hPx &&
+            kotlin.math.abs(bakedFullResBlurPx - fullResBlurPx) < 0.05f &&
+            kotlin.math.abs(bakedDownsampleScale - downsampleScale) < 0.005f
+        if (unchanged) return
+
+        // Release any stale auxiliary Offscreen FBOs so Android 16 HWUI can never evict an
+        // unreferenced Offscreen backdrop to transparent black (0,0,0) during mid-close subpage
+        // switches. `bitmap` (e.g. 270×600 SettingsAtmosphereGlowBitmapCache radial blobs) is
+        // already far smoother than a screen-space Gaussian blur; recording `drawImage(bitmap)`
+        // directly into `outputLayer` (LayerCompositingStrategy.Auto) is permanently backed by
+        // the cached ImageBitmap, 100% immune to FBO eviction, and saves ~2.6MB VRAM + flush cost.
+        if (halfResLayer.compositingStrategy != LayerCompositingStrategy.Auto || halfResLayer.renderEffect != null) {
+            halfResLayer.renderEffect = null
+            halfResLayer.compositingStrategy = LayerCompositingStrategy.Auto
+        }
+        if (downsampleLayer.compositingStrategy != LayerCompositingStrategy.Auto || downsampleLayer.renderEffect != null) {
+            downsampleLayer.renderEffect = null
+            downsampleLayer.compositingStrategy = LayerCompositingStrategy.Auto
+        }
+        if (bakedLayer.compositingStrategy != LayerCompositingStrategy.Auto || bakedLayer.renderEffect != null) {
+            bakedLayer.renderEffect = null
+            bakedLayer.compositingStrategy = LayerCompositingStrategy.Auto
+        }
+
+        val fullSize = IntSize(wPx, hPx)
+        outputLayer.clip = true
+        outputLayer.renderEffect = null
+        outputLayer.compositingStrategy = LayerCompositingStrategy.Auto
+        with(drawScope) {
+            outputLayer.record(size = fullSize) {
+                drawImage(
+                    image = bitmap,
+                    dstSize = fullSize,
+                    filterQuality = FilterQuality.Medium,
+                )
+            }
+        }
+        val notifyReady = !hasBaked || (contentSignature != Long.MIN_VALUE && contentSignature != lastContentSig)
+        bakedFullWidthPx = wPx
+        bakedRegionHeightPx = hPx
+        bakedInvSx = 1f
+        bakedInvSy = 1f
+        directImageBitmap = bitmap
+        directImageSize = fullSize
+        bakedFullResBlurPx = fullResBlurPx
+        bakedDownsampleScale = downsampleScale
+        lastBakeUptimeMs = SystemClock.uptimeMillis()
+        lastContentSig = contentSignature
+        lastCompositeWasTab0 = false
+        lastCompositedWaterfallVersion = -1L
+        lastBakeWasSingleAtlasDualBand = false
+        lastBakeWasTwoBandDualBand = false
+        hasBaked = true
+        bakeVersion++
+        if (notifyReady) {
+            readyTickState.intValue++
+        }
+    }
+
     fun bakeTopRegion(
         drawScope: DrawScope,
         sourceBackdrop: GlassBackdrop,
@@ -581,12 +695,16 @@ internal class SharedPreBlurredVitroBackdrop(
         bakedRegionHeightPx = regionHPx
         bakedInvSx = invSx
         bakedInvSy = invSy
+        directImageBitmap = null
+        directImageSize = IntSize.Zero
         bakedFullResBlurPx = fullResBlurPx
         bakedDownsampleScale = downsampleScale
         lastBakeUptimeMs = if (minBakeIntervalMs > 0L) nowMs else SystemClock.uptimeMillis()
         lastContentSig = contentSignature
         lastCompositeWasTab0 = false
         lastCompositedWaterfallVersion = -1L
+        lastBakeWasSingleAtlasDualBand = false
+        lastBakeWasTwoBandDualBand = false
         hasBaked = true
         bakeVersion++
         updateCoords(sourceBackdrop, targetBackdrop, sourceCoords)
@@ -701,10 +819,14 @@ internal class SharedPreBlurredVitroBackdrop(
         bakedRegionHeightPx = hPx
         bakedInvSx = wfInvSx
         bakedInvSy = wfInvSy
+        directImageBitmap = null
+        directImageSize = IntSize.Zero
         bakedFullResBlurPx = fullResBlurPx
         bakedDownsampleScale = downsampleScale
         lastCompositeWasTab0 = true
         lastCompositedWaterfallVersion = waterfallSource.bakeVersion
+        lastBakeWasSingleAtlasDualBand = false
+        lastBakeWasTwoBandDualBand = false
         hasBaked = true
         bakeVersion++
         updateCoords(sourceBackdrop, targetBackdrop, sourceCoords)
@@ -732,6 +854,7 @@ internal class SharedPreBlurredVitroBackdrop(
         skipBlurForFastSlide: Boolean = false,
         minBakeIntervalMs: Long = 0L,
     ) {
+        if (isFrozenSnapshot) return
         val targetBackdrop = backdrop ?: return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val wPx = drawScope.size.width.roundToInt()
@@ -742,6 +865,7 @@ internal class SharedPreBlurredVitroBackdrop(
         val botH = bottomBandPx.roundToInt().coerceIn(8, hPx)
         val nowMs = if (minBakeIntervalMs > 0L) SystemClock.uptimeMillis() else 0L
         if (!skipBlurForFastSlide &&
+            !needsReadyNotifyOnNextBake &&
             minBakeIntervalMs > 0L &&
             hasBaked &&
             !lastCompositeWasTab0 &&
@@ -767,6 +891,8 @@ internal class SharedPreBlurredVitroBackdrop(
             bakedRegionHeightPx = hPx
             cachedBottomSig = Long.MIN_VALUE
             hasBakedBottom = false
+            lastBakeWasSingleAtlasDualBand = false
+            lastBakeWasTwoBandDualBand = false
             hasBaked = true
             bakeVersion++
             updateCoords(sourceBackdrop, targetBackdrop, sourceCoords)
@@ -837,6 +963,9 @@ internal class SharedPreBlurredVitroBackdrop(
             bakedInvSy = invSyTop
             bakedBottomInvSx = invSx
             bakedBottomInvSy = invSyBot
+            lastBakeWasSingleAtlasDualBand = false
+            lastBakeWasTwoBandDualBand = true
+            bakedBotAtlasY = 0f
         } else {
             // 185Hz Single-Atlas Fast Path (0.35x..0.5x LiquidGlass):
             // 1) Record both bands into `downsampleLayer` (`Auto` + `renderEffect = blurEffect`),
@@ -911,13 +1040,20 @@ internal class SharedPreBlurredVitroBackdrop(
             bakedInvSy = invSyTop
             bakedBottomInvSx = invSx
             bakedBottomInvSy = invSyBot
+            lastBakeWasSingleAtlasDualBand = true
+            lastBakeWasTwoBandDualBand = false
+            bakedBotAtlasY = botAtlasY
         }
 
         bakedFullWidthPx = wPx
+        bakedFullHeightPx = hPx
+        bakedTopBandPx = topH
         bakedRegionHeightPx = topH + botH
         bakedBottomTopPx = bottomTop
         cachedBottomSig = Long.MIN_VALUE
         hasBakedBottom = false
+        directImageBitmap = null
+        directImageSize = IntSize.Zero
         bakedFullResBlurPx = fullResBlurPx
         bakedDownsampleScale = downsampleScale
         lastBakeUptimeMs = SystemClock.uptimeMillis()
@@ -925,6 +1061,126 @@ internal class SharedPreBlurredVitroBackdrop(
         hasBaked = true
         bakeVersion++
         updateCoords(sourceBackdrop, targetBackdrop, sourceCoords)
+        if (needsReadyNotifyOnNextBake) {
+            needsReadyNotifyOnNextBake = false
+            readyTickState.intValue++
+        }
+    }
+
+    /**
+     * Freezes the already-blurred tiny dual-band atlas (`~378×316`, `< 0.5ms`) into static
+     * [ImageBitmap](s) and detaches [outputLayer] from live `srcLayer` so child `RenderNode`
+     * invalidations (e.g. Stats 3D `SeriesCardFlip` exposing the `#0A0B0F` stage void) can NEVER
+     * propagate dirty bits through HWUI and flash top/bottom glass chrome charcoal-black mid-flip!
+     */
+    suspend fun freezeDualBandAtlasSnapshot(
+        density: androidx.compose.ui.unit.Density,
+        layoutDirection: LayoutDirection,
+        shouldStayFrozen: () -> Boolean = { true },
+    ): Boolean {
+        if (!shouldStayFrozen()) return false
+        if (!hasBaked || bakedFullWidthPx <= 4 || bakedFullHeightPx <= 4) return false
+        if (!lastBakeWasSingleAtlasDualBand && !lastBakeWasTwoBandDualBand) return false
+        val wPx = bakedFullWidthPx
+        val hPx = bakedFullHeightPx
+        val topH = bakedTopBandPx.coerceIn(8, hPx)
+        val bottomTop = bakedBottomTopPx.coerceIn(0f, hPx.toFloat())
+        val invSx = bakedInvSx
+        val invSyTop = bakedInvSy
+        val invSyBot = bakedBottomInvSy
+        if (lastBakeWasSingleAtlasDualBand) {
+            val atlasBmp = try {
+                bakedLayer.toImageBitmap()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                return false
+            }
+            // Re-check AFTER suspending PixelCopy readback so a late callback can NEVER overwrite
+            // `outputLayer` with a stale pre-flip bitmap after the flip has already unfrozen!
+            if (!shouldStayFrozen()) return false
+            val botAtlasY = bakedBotAtlasY
+            frozenTopAtlasBmp = atlasBmp
+            frozenBottomBandBmp = null
+            outputLayer.compositingStrategy = LayerCompositingStrategy.Auto
+            outputLayer.record(
+                density = density,
+                layoutDirection = layoutDirection,
+                size = IntSize(wPx, hPx),
+            ) {
+                withTransform({
+                    clipRect(left = 0f, top = 0f, right = wPx.toFloat(), bottom = topH.toFloat())
+                    scale(scaleX = invSx, scaleY = invSyTop, pivot = Offset.Zero)
+                }) {
+                    drawImage(image = atlasBmp, filterQuality = FilterQuality.Medium)
+                }
+                withTransform({
+                    clipRect(left = 0f, top = bottomTop, right = wPx.toFloat(), bottom = hPx.toFloat())
+                    translate(left = 0f, top = bottomTop - botAtlasY * invSyBot)
+                    scale(scaleX = invSx, scaleY = invSyBot, pivot = Offset.Zero)
+                }) {
+                    drawImage(image = atlasBmp, filterQuality = FilterQuality.Medium)
+                }
+            }
+        } else {
+            val topBmp = try {
+                bakedLayer.toImageBitmap()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                return false
+            }
+            if (!shouldStayFrozen()) return false
+            val botBmp = try {
+                bottomBakedLayer.toImageBitmap()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                return false
+            }
+            if (!shouldStayFrozen()) return false
+            frozenTopAtlasBmp = topBmp
+            frozenBottomBandBmp = botBmp
+            outputLayer.compositingStrategy = LayerCompositingStrategy.Auto
+            outputLayer.record(
+                density = density,
+                layoutDirection = layoutDirection,
+                size = IntSize(wPx, hPx),
+            ) {
+                withTransform({
+                    scale(scaleX = invSx, scaleY = invSyTop, pivot = Offset.Zero)
+                }) {
+                    drawImage(image = topBmp, filterQuality = FilterQuality.Medium)
+                }
+                withTransform({
+                    translate(left = 0f, top = bottomTop)
+                    scale(scaleX = invSx, scaleY = invSyBot, pivot = Offset.Zero)
+                }) {
+                    drawImage(image = botBmp, filterQuality = FilterQuality.Medium)
+                }
+            }
+        }
+        isFrozenSnapshot = true
+        needsReadyNotifyOnNextBake = false
+        bakeVersion++
+        readyTickState.intValue++
+        return true
+    }
+
+    fun requestGlassPaneRefresh() {
+        needsReadyNotifyOnNextBake = true
+        lastBakeUptimeMs = 0L
+    }
+
+    fun unfreezeSnapshot() {
+        val hadFrozen = isFrozenSnapshot || frozenTopAtlasBmp != null || frozenBottomBandBmp != null
+        isFrozenSnapshot = false
+        frozenTopAtlasBmp = null
+        frozenBottomBandBmp = null
+        if (hadFrozen) {
+            needsReadyNotifyOnNextBake = true
+            lastBakeUptimeMs = 0L
+        }
     }
 }
 
@@ -1117,7 +1373,17 @@ internal fun Modifier.nativePreBlurredFrostedSurface(
                             }
                             translate(left = -sampleRect.left, top = -sampleRect.top)
                         }) {
-                            drawLayer(h.outputLayer)
+                            val directBmp = h.directImageBitmap
+                            val directSz = h.directImageSize
+                            if (directBmp != null && directSz.width > 0 && directSz.height > 0) {
+                                drawImage(
+                                    image = directBmp,
+                                    dstSize = directSz,
+                                    filterQuality = FilterQuality.Medium,
+                                )
+                            } else {
+                                drawLayer(h.outputLayer)
+                            }
                         }
                         val veil = latestVeil
                         if (veil.alpha > 0.002f) {

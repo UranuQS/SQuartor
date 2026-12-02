@@ -394,6 +394,7 @@ internal object NativeLayoutPaintAndCache {
 
     private val typefaceCache = object : LruCache<String, Typeface>(64) {}
     private val aspectRatioCache = object : LruCache<String, Float>(256) {}
+    private val intrinsicSizeCache = object : LruCache<String, Long>(256) {}
 
     private val inlineImgTagRegex = Regex(
         """<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["'][^>]*>""",
@@ -515,8 +516,10 @@ internal object NativeLayoutPaintAndCache {
     fun recordImageDimensions(imageSrc: String, width: Int, height: Int) {
         if (imageSrc.isNotBlank() && width > 0 && height > 0) {
             val ratio = (width.toFloat() / height.toFloat()).coerceIn(0.25f, 4.0f)
+            val packed = (width.toLong() shl 32) or (height.toLong() and 0xFFFFFFFFL)
             synchronized(aspectRatioCache) {
                 aspectRatioCache.put(imageSrc, ratio)
+                intrinsicSizeCache.put(imageSrc, packed)
             }
         }
     }
@@ -537,6 +540,16 @@ internal object NativeLayoutPaintAndCache {
         synchronized(aspectRatioCache) {
             return aspectRatioCache.get(imageSrc)
         }
+    }
+
+    fun getCachedImageDimensions(imageSrc: String): Pair<Int, Int>? {
+        if (imageSrc.isBlank()) return null
+        val packed = synchronized(aspectRatioCache) {
+            intrinsicSizeCache.get(imageSrc)
+        } ?: return null
+        val w = (packed ushr 32).toInt()
+        val h = (packed and 0xFFFFFFFFL).toInt()
+        return if (w > 0 && h > 0) w to h else null
     }
 
     fun resolveTypeface(
@@ -857,25 +870,29 @@ internal object NativeLayoutPaintAndCache {
         overrides: Map<String, Float>,
     ): Float {
         overrides[imageSrc]?.let { return it.coerceIn(0.25f, 4.0f) }
-        getCachedAspectRatio(imageSrc)?.let { return it.coerceIn(0.25f, 4.0f) }
+        val cachedRatio = getCachedAspectRatio(imageSrc)
+        val cachedDims = getCachedImageDimensions(imageSrc)
+        if (cachedRatio != null && cachedDims != null) {
+            return cachedRatio.coerceIn(0.25f, 4.0f)
+        }
 
-        val decodedRatio: Float? = try {
+        val decodedBounds: Pair<Int, Int>? = try {
             when {
                 imageSrc.startsWith("sq-epub://", ignoreCase = true) -> {
-                    com.squartor.reader.data.EpubStreamEngine.readEpubImageBoundsRatio(imageSrc)
+                    com.squartor.reader.data.EpubStreamEngine.readEpubImageBounds(imageSrc)
                 }
                 imageSrc.startsWith("sq-cbz://", ignoreCase = true) -> {
-                    com.squartor.reader.data.CbzStreamEngine.readCbzImageBoundsRatio(imageSrc)
+                    com.squartor.reader.data.CbzStreamEngine.readCbzImageBounds(imageSrc)
                 }
                 imageSrc.startsWith("sq-mobi://", ignoreCase = true) -> {
-                    com.squartor.reader.data.MobiStreamEngine.readMobiImageBoundsRatio(imageSrc)
+                    com.squartor.reader.data.MobiStreamEngine.readMobiImageBounds(imageSrc)
                 }
                 imageSrc.startsWith("file://", ignoreCase = true) -> {
                     val path = UriOrFilePath(imageSrc.removePrefix("file://"))
-                    decodeBoundsRatioFromFile(path)
+                    decodeBoundsFromFile(path)
                 }
                 imageSrc.startsWith("/") -> {
-                    decodeBoundsRatioFromFile(imageSrc)
+                    decodeBoundsFromFile(imageSrc)
                 }
                 imageSrc.startsWith("data:image/", ignoreCase = true) -> {
                     val commaIdx = imageSrc.indexOf(',')
@@ -885,7 +902,7 @@ internal object NativeLayoutPaintAndCache {
                         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                         if (opts.outWidth > 0 && opts.outHeight > 0) {
-                            opts.outWidth.toFloat() / opts.outHeight.toFloat()
+                            opts.outWidth to opts.outHeight
                         } else null
                     } else null
                 }
@@ -895,12 +912,12 @@ internal object NativeLayoutPaintAndCache {
             null
         }
 
-        if (decodedRatio != null && decodedRatio > 0f) {
-            val clamped = decodedRatio.coerceIn(0.25f, 4.0f)
-            synchronized(aspectRatioCache) {
-                aspectRatioCache.put(imageSrc, clamped)
-            }
-            return clamped
+        if (decodedBounds != null && decodedBounds.first > 0 && decodedBounds.second > 0) {
+            recordImageDimensions(imageSrc, decodedBounds.first, decodedBounds.second)
+            return (decodedBounds.first.toFloat() / decodedBounds.second.toFloat()).coerceIn(0.25f, 4.0f)
+        }
+        if (cachedRatio != null) {
+            return cachedRatio.coerceIn(0.25f, 4.0f)
         }
         return 0.75f
     }
@@ -913,13 +930,13 @@ internal object NativeLayoutPaintAndCache {
         }
     }
 
-    private fun decodeBoundsRatioFromFile(path: String): Float? {
+    private fun decodeBoundsFromFile(path: String): Pair<Int, Int>? {
         val file = File(path)
         if (!file.exists() || !file.canRead()) return null
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, opts)
         return if (opts.outWidth > 0 && opts.outHeight > 0) {
-            opts.outWidth.toFloat() / opts.outHeight.toFloat()
+            opts.outWidth to opts.outHeight
         } else {
             null
         }

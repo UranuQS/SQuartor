@@ -299,13 +299,16 @@ internal fun ShelfBookGridListPageContent(
         if (prev !== pageBlocks && prev != pageBlocks) {
             val currentKeys = pageBlocks.mapTo(HashSet()) { it.key }
             if (!powerSave && trackCoords) {
+                val removedCount = prev.count { it.key !in currentKeys && it.key !in allBlockKeys }
+                val allowRemovedGhosts = removedCount in 1..4
                 prev.forEachIndexed { oldIdx, oldBlock ->
+                    val stillInShelf = oldBlock.key in allBlockKeys
                     if (oldBlock.key !in currentKeys &&
-                        oldBlock.key in allBlockKeys &&
+                        (stillInShelf || allowRemovedGhosts) &&
                         listGhosts.none { it.second.first.key == oldBlock.key }
                     ) {
                         val newGlobalIdx = allBlockIndexMap[oldBlock.key] ?: -1
-                        val pushedDownward = newGlobalIdx >= (pageIdx + 1) * 3
+                        val pushedDownward = stillInShelf && newGlobalIdx >= (pageIdx + 1) * 3
                         listGhosts.add(oldIdx to (oldBlock to pushedDownward))
                     }
                 }
@@ -339,12 +342,17 @@ internal fun ShelfBookGridListPageContent(
             val (ghostBlock, pushedDownward) = ghostMeta
             key("ghost-list-${ghostBlock.key}") {
                 val ghostProg = remember { Animatable(0f) }
+                val isRemovedFromList = ghostBlock.key !in allBlockKeys
                 LaunchedEffect(ghostBlock.key) {
                     ghostProg.animateTo(
                         targetValue = 1f,
                         animationSpec = tween(
-                            durationMillis = if (pushedDownward) 185 else 145,
-                            easing = FastOutLinearInEasing,
+                            durationMillis = when {
+                                isRemovedFromList -> 230
+                                pushedDownward -> 185
+                                else -> 145
+                            },
+                            easing = if (isRemovedFromList) FastOutSlowInEasing else FastOutLinearInEasing,
                         ),
                     )
                     listGhosts.remove(entry)
@@ -357,7 +365,11 @@ internal fun ShelfBookGridListPageContent(
                         .graphicsLayer {
                             val p = ghostProg.value
                             translationY = if (pushedDownward) ghostDropPx * p else 0f
-                            val s = 1f - (if (pushedDownward) 0.06f else 0.03f) * p
+                            val s = 1f - (when {
+                                isRemovedFromList -> 0.12f
+                                pushedDownward -> 0.06f
+                                else -> 0.03f
+                            }) * p
                             scaleX = s
                             scaleY = s
                             alpha = (1f - p).coerceIn(0f, 1f)
@@ -371,8 +383,8 @@ internal fun ShelfBookGridListPageContent(
                         isSelectionMode = isSelectionMode,
                         isSelected = false,
                         isPartial = false,
-                        activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
-                        seriesSlotAlpha = seriesSlotAlpha,
+                        activeSeriesOverlayKeyState = null,
+                        seriesSlotAlpha = AlwaysOneFloatProvider,
                         onCoverPlaced = null,
                         onClick = { _ -> },
                         onLongClick = {},
@@ -672,13 +684,16 @@ internal fun ShelfBookGridPage(
             if (prev !== visibleBlocks && prev != visibleBlocks) {
                 val currentKeys = visibleBlocks.mapTo(HashSet()) { it.key }
                 if (!powerSave && trackCoords) {
+                    val removedCount = prev.count { it.key !in currentKeys && it.key !in allBlockKeys }
+                    val allowRemovedGhosts = removedCount in 1..4
                     prev.forEachIndexed { oldIdx, oldBlock ->
+                        val stillInShelf = oldBlock.key in allBlockKeys
                         if (oldBlock.key !in currentKeys &&
-                            oldBlock.key in allBlockKeys &&
+                            (stillInShelf || allowRemovedGhosts) &&
                             gridGhosts.none { it.second.first.key == oldBlock.key }
                         ) {
                             val newGlobalIdx = allBlockIndexMap[oldBlock.key] ?: -1
-                            val pushedDownward = newGlobalIdx >= (pageIdx + 1) * 9
+                            val pushedDownward = stillInShelf && newGlobalIdx >= (pageIdx + 1) * 9
                             gridGhosts.add(oldIdx to (oldBlock to pushedDownward))
                         }
                     }
@@ -697,12 +712,17 @@ internal fun ShelfBookGridPage(
                 val targetXDp = (cellW + colGap) * col
                 val targetYDp = (cellH + rowGap) * row
                 val ghostProg = remember { Animatable(0f) }
+                val isRemovedFromGrid = ghostBlock.key !in allBlockKeys
                 LaunchedEffect(ghostBlock.key) {
                     ghostProg.animateTo(
                         targetValue = 1f,
                         animationSpec = tween(
-                            durationMillis = if (pushedDownward) 185 else 145,
-                            easing = FastOutLinearInEasing,
+                            durationMillis = when {
+                                isRemovedFromGrid -> 240
+                                pushedDownward -> 185
+                                else -> 145
+                            },
+                            easing = if (isRemovedFromGrid) FastOutSlowInEasing else FastOutLinearInEasing,
                         ),
                     )
                     gridGhosts.remove(entry)
@@ -714,7 +734,11 @@ internal fun ShelfBookGridPage(
                         .graphicsLayer {
                             val p = ghostProg.value
                             translationY = if (pushedDownward) ghostDropPx * p else 0f
-                            val s = 1f - (if (pushedDownward) 0.06f else 0.03f) * p
+                            val s = 1f - (when {
+                                isRemovedFromGrid -> 0.14f
+                                pushedDownward -> 0.06f
+                                else -> 0.03f
+                            }) * p
                             scaleX = s
                             scaleY = s
                             alpha = (1f - p).coerceIn(0f, 1f)
@@ -726,8 +750,8 @@ internal fun ShelfBookGridPage(
                         isSelectionMode = isSelectionMode,
                         isSelected = false,
                         isPartial = false,
-                        activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
-                        seriesSlotAlpha = seriesSlotAlpha,
+                        activeSeriesOverlayKeyState = null,
+                        seriesSlotAlpha = AlwaysOneFloatProvider,
                         onCoverPlaced = null,
                         onClick = { _ -> },
                         onLongClick = {},

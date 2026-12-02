@@ -617,7 +617,7 @@ data class ReadingStyle(
     val reverseTapPageTurn: Boolean = false,
     val volumeKeyPageTurn: Boolean = false,
     val reverseVolumeKeyPageTurn: Boolean = false,
-    val shelfViewMode: String = "ListView",
+    val shelfViewMode: String = "Grid3",
     val shelfBrowseMode: String = "PagedFlip",
     val firstLineIndent: Boolean = true,
     val dimJapaneseText: Boolean = false,
@@ -649,6 +649,7 @@ data class ReadingStyle(
     val mangaDoublePageLandscape: Boolean = true,
     val chineseScriptMode: String = "original",
     val seriesDrawerGridMode: Boolean = true,
+    val statsGroupBySeries: Boolean = false,
 ) {
     val fontWeight: FontWeight
         get() = FontWeight(fontWeightValue.coerceIn(100, 900))
@@ -816,6 +817,7 @@ data class ReadingStyle(
         put("mangaDoublePageLandscape", mangaDoublePageLandscape)
         put("chineseScriptMode", normalizeChineseScriptModeKey(chineseScriptMode))
         put("seriesDrawerGridMode", seriesDrawerGridMode)
+        put("statsGroupBySeries", statsGroupBySeries)
     }
 
     companion object {
@@ -880,7 +882,7 @@ data class ReadingStyle(
                 reverseTapPageTurn = obj.optBoolean("reverseTapPageTurn", false),
                 volumeKeyPageTurn = obj.optBoolean("volumeKeyPageTurn", false),
                 reverseVolumeKeyPageTurn = obj.optBoolean("reverseVolumeKeyPageTurn", false),
-                shelfViewMode = obj.optString("shelfViewMode").ifBlank { "ListView" },
+                shelfViewMode = obj.optString("shelfViewMode").ifBlank { "Grid3" },
                 shelfBrowseMode = obj.optString("shelfBrowseMode").ifBlank { "PagedFlip" },
                 firstLineIndent = obj.optBoolean("firstLineIndent", true),
                 dimJapaneseText = obj.optBoolean("dimJapaneseText", false),
@@ -945,6 +947,7 @@ data class ReadingStyle(
                     obj.optString("chineseScriptMode").takeIf { it.isNotEmpty() && !obj.isNull("chineseScriptMode") },
                 ),
                 seriesDrawerGridMode = obj.optBoolean("seriesDrawerGridMode", true),
+                statsGroupBySeries = obj.optBoolean("statsGroupBySeries", false),
             )
         }
 

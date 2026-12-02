@@ -186,6 +186,22 @@ internal fun resolveAdaptiveDockFallbackBg(darkFrac: Float): Color = lerpColor(
     darkFrac.coerceIn(0f, 1f),
 )
 
+internal fun blendDockAdaptiveVeils(a: Color, b: Color): Color {
+    val aa = a.alpha.coerceIn(0f, 1f)
+    val ba = b.alpha.coerceIn(0f, 1f)
+    if (aa <= 0.002f) return b
+    if (ba <= 0.002f) return a
+    val sumA = aa + ba
+    val outA = (aa + ba * (1f - aa)).coerceIn(0f, 0.92f)
+    val t = (ba / sumA).coerceIn(0f, 1f)
+    return Color(
+        red = a.red + (b.red - a.red) * t,
+        green = a.green + (b.green - a.green) * t,
+        blue = a.blue + (b.blue - a.blue) * t,
+        alpha = outA,
+    )
+}
+
 internal fun resolveAdaptiveDockVeilColor(
     appIsLight: Boolean,
     blurLevel: Float,
@@ -200,8 +216,8 @@ internal fun resolveAdaptiveDockVeilColor(
             lightFrac = 1f - df,
             luminance = luminance,
             // Over bright white Manga B&W panels in Dark Mode, treat dark smoked guard at full
-            // standalone contrast so white Dock icons stay effortlessly legible in BOTH Light & Dark modes.
-            standaloneNeutralVitro = df >= 0.5f && luminance >= 0.48f,
+            // standalone contrast without introducing a df == 0.5f mid-transition step jump.
+            standaloneNeutralVitro = !appIsLight && luminance >= 0.48f,
         )
     }
     return if (appIsLight) {
@@ -243,6 +259,7 @@ private inline fun drawBlendedOpticalRim(
 @Composable
 internal fun LiquidDockPillBase(
     animatedPillWidthState: State<Dp>,
+    fixedFullWidthState: State<Dp>? = null,
     stretch: DockSpring,
     swell: DockSpring,
     buoyancy: DockSpring,
@@ -274,6 +291,9 @@ internal fun LiquidDockPillBase(
     lightRestCapsuleFill: Color,
     darkBaseRestCapsuleFill: Color,
     darkPhotoRestCapsuleFill: Color,
+    settingsLightRestCapsuleFill: Color = lightRestCapsuleFill,
+    settingsDarkBaseRestCapsuleFill: Color = darkBaseRestCapsuleFill,
+    settingsAccentFracState: State<Float>? = null,
     lightRestCapsuleStroke: Color,
     darkBaseRestCapsuleStroke: Color,
     darkPhotoRestCapsuleStroke: Color,
@@ -294,7 +314,12 @@ internal fun LiquidDockPillBase(
     val useFusedAgslPill = vitroBackdrop != null && dockFusionGeo != null && !powerSave
     Box(
         modifier = Modifier.layout { measurable, _ ->
-            val w = animatedPillWidthState.value.roundToPx().coerceAtLeast(1)
+            val compactT = compactProgressState?.value?.coerceIn(0f, 1f) ?: 0f
+            val w = if (fixedFullWidthState != null && compactT <= 0.0005f) {
+                fixedFullWidthState.value.roundToPx().coerceAtLeast(1)
+            } else {
+                animatedPillWidthState.value.roundToPx().coerceAtLeast(1)
+            }
             val h = TOTAL_CONTAINER_HEIGHT_DP.dp.roundToPx().coerceAtLeast(1)
             val placeable = measurable.measure(Constraints.fixed(w, h))
             layout(w, h) {
@@ -313,7 +338,12 @@ internal fun LiquidDockPillBase(
             modifier = Modifier
                 .align(Alignment.Center)
                 .layout { measurable, _ ->
-                    val baseW = animatedPillWidthState.value.roundToPx().coerceAtLeast(1)
+                    val compactT = compactProgressState?.value?.coerceIn(0f, 1f) ?: 0f
+                    val baseW = if (fixedFullWidthState != null && compactT <= 0.0005f) {
+                        fixedFullWidthState.value.roundToPx().coerceAtLeast(1)
+                    } else {
+                        animatedPillWidthState.value.roundToPx().coerceAtLeast(1)
+                    }
                     val baseH = BAR_HEIGHT_DP.dp.roundToPx().coerceAtLeast(1)
                     val s = swell.value
                     val hasSwell = abs(s) > 0.005f
@@ -397,7 +427,7 @@ internal fun LiquidDockPillBase(
                 .then(
                     if (useFusedAgslPill) {
                         Modifier.onGloballyPositioned { coords ->
-                            dockFusionGeo?.updatePillCoords(coords)
+                            dockFusionGeo.updatePillCoords(coords)
                         }
                     } else if (vitroBackdrop != null && nativeFrostedHolder != null) {
                         Modifier.nativePreBlurredFrostedSurface(
@@ -562,7 +592,7 @@ internal fun LiquidDockPillBase(
             val lightFrac = 1f - darkFrac
             val photoFrac = photoOverlayFracState.value.coerceIn(0f, 1f)
             val lifted = lift.value.coerceIn(0f, 1.08f)
-            val lensRectPx = computeLensRectPx(size.width)
+            val lensRectPx = computeLensRectPx(animatedPillWidthState.value.toPx())
             // 静止态保留纯正无边框柔和熏色/浅霜滑块；一旦按下/拖动抬升，旧实心底色迅速褪成完全透明清澈水滴
             val restPlatterAlpha = ((1f - lifted) * (1f - lifted)).coerceIn(0f, 1f) * batchFade
             val glowReachPx = GLOW_REACH_DP.dp.toPx() * (1f + GLOW_GROWTH * glowSpread.value)
@@ -595,8 +625,23 @@ internal fun LiquidDockPillBase(
 
             // 1) 静止选区：与统计小 Dock 100% 同源的无边框平贴主题淡色胶囊；抬升时自动淡出露出澄澈透明液体内部
             if (restPlatterAlpha > 0.005f && lensRectPx.width > 1f && lensRectPx.height > 1f) {
-                val darkRestFill = lerpColor(darkBaseRestCapsuleFill, darkPhotoRestCapsuleFill, photoFrac)
-                val curRestFill = lerpColor(lightRestCapsuleFill, darkRestFill, darkFrac)
+                val sFrac = (settingsAccentFracState?.value ?: 0f).coerceIn(0f, 1f)
+                val effLightRestFill = if (sFrac <= 0.001f) {
+                    lightRestCapsuleFill
+                } else if (sFrac >= 0.999f) {
+                    settingsLightRestCapsuleFill
+                } else {
+                    lerpColor(lightRestCapsuleFill, settingsLightRestCapsuleFill, sFrac)
+                }
+                val effDarkBaseRestFill = if (sFrac <= 0.001f) {
+                    darkBaseRestCapsuleFill
+                } else if (sFrac >= 0.999f) {
+                    settingsDarkBaseRestCapsuleFill
+                } else {
+                    lerpColor(darkBaseRestCapsuleFill, settingsDarkBaseRestCapsuleFill, sFrac)
+                }
+                val darkRestFill = lerpColor(effDarkBaseRestFill, darkPhotoRestCapsuleFill, photoFrac)
+                val curRestFill = lerpColor(effLightRestFill, darkRestFill, darkFrac)
                 drawRoundRect(
                     color = curRestFill.copy(alpha = curRestFill.alpha * restPlatterAlpha),
                     topLeft = lensRectPx.topLeft,
@@ -680,7 +725,7 @@ internal fun LiquidDockActionOrb(
     palette: AppPalette,
     hidden: Boolean,
     isSlideVisible: Boolean,
-    orbVisible: Boolean,
+    orbVisibleState: State<Boolean>,
     batchMode: Boolean,
     batchDeleteArmed: Boolean = false,
     activeAction: DockContextualAction?,
@@ -729,6 +774,7 @@ internal fun LiquidDockActionOrb(
     statsAnnotationsFaceState: State<Boolean>? = null,
     statsWallFlipTickState: State<Int>? = null,
     onStatsToggleWallFace: (() -> Unit)? = null,
+    zeroLayoutMode: Boolean = false,
 ) {
     val latestImportSpinActive = rememberUpdatedState(importSpinActive)
     val currentBatchMode by rememberUpdatedState(batchMode)
@@ -788,15 +834,19 @@ internal fun LiquidDockActionOrb(
     }
     val showAddOrbIcon by remember { derivedStateOf { statsFlipMorphAnim.value < 0.99f } }
     val showSwapOrbIcon by remember { derivedStateOf { statsFlipMorphAnim.value > 0.01f } }
-    val actionGlassVisible by remember {
+    val actionGlassVisibleState = remember {
         derivedStateOf { orbRevealState.value.coerceIn(0f, 1f) * ORB_SIZE_DP >= 18f }
     }
-    val actionGlassAttached = if (unmountWhenOffscreen) {
-        !hidden && actionGlassVisible
-    } else {
-        actionGlassVisible
+    val actionGlassAttachedState = remember(unmountWhenOffscreen, hidden) {
+        derivedStateOf {
+            if (unmountWhenOffscreen) {
+                !hidden && actionGlassVisibleState.value
+            } else {
+                actionGlassVisibleState.value
+            }
+        }
     }
-    val showOrbIcon by remember {
+    val showOrbIconState = remember {
         derivedStateOf { orbRevealState.value.coerceIn(0f, 1f) * ORB_SIZE_DP >= 28f }
     }
     val orbCoroutineScope = rememberCoroutineScope()
@@ -828,14 +878,18 @@ internal fun LiquidDockActionOrb(
             (revealAlpha * presence).coerceIn(0f, 1f)
         }
     }
-    val orbGlassHidden by remember(effectiveOrbPresenceState) {
+    val orbGlassHiddenState = remember(effectiveOrbPresenceState) {
         derivedStateOf { effectiveOrbPresenceState.value <= 0.01f }
     }
-    val orbSlotActive = !hidden && isSlideVisible && orbVisible &&
-        (batchMode || activeAction != null)
-    val actionEnabledState = remember(orbSlotActive, batchMode, staticHideOrb) {
+    val orbSlotActiveState = remember(hidden, isSlideVisible, batchMode, activeAction, orbVisibleState) {
         derivedStateOf {
-            orbSlotActive && (batchMode || !orbHiddenFlagState.value)
+            !hidden && isSlideVisible && orbVisibleState.value &&
+                (batchMode || activeAction != null)
+        }
+    }
+    val actionEnabledState = remember(orbSlotActiveState, batchMode, staticHideOrb) {
+        derivedStateOf {
+            orbSlotActiveState.value && (batchMode || !orbHiddenFlagState.value)
         }
     }
 
@@ -843,7 +897,7 @@ internal fun LiquidDockActionOrb(
     val useFusedAgslOrb = vitroBackdrop != null && dockFusionGeo != null && !powerSave
     val actionGlassState = rememberSafeGlassEffectState(
         interactionSource = actionInteractionSource,
-        active = useLiveVitroOrb && actionGlassAttached && !orbGlassHidden,
+        active = useLiveVitroOrb && actionGlassAttachedState.value && !orbGlassHiddenState.value,
     )
     val orbLandScale = remember { Animatable(1f) }
     val actionPressScaleState = animateFloatAsState(
@@ -852,17 +906,14 @@ internal fun LiquidDockActionOrb(
         label = "dockOrbPressScale",
     )
     if (dockFusionGeo != null) {
-        val attachedState = rememberUpdatedState(actionGlassAttached)
-        val visibleState = rememberUpdatedState(actionGlassVisible)
-        val hiddenState = rememberUpdatedState(orbGlassHidden)
         SideEffect {
             dockFusionGeo.orbScaleProvider = {
                 (orbLandScale.value * actionPressScaleState.value).coerceIn(0.6f, 1.35f)
             }
             dockFusionGeo.orbVisibleProvider = {
-                attachedState.value &&
-                    visibleState.value &&
-                    !hiddenState.value &&
+                actionGlassAttachedState.value &&
+                    actionGlassVisibleState.value &&
+                    !orbGlassHiddenState.value &&
                     effectiveOrbPresenceState.value > 0.02f
             }
         }
@@ -884,11 +935,13 @@ internal fun LiquidDockActionOrb(
                 (latestOrbVisibilityProvider?.invoke() ?: if (orbHiddenFlagState.value) 0f else 1f) < 0.15f
         }
     }
-    val popoverOrbLanded = orbSlotActive && !popoverOrbHidden
+    val popoverOrbLanded by remember(orbSlotActiveState) {
+        derivedStateOf { orbSlotActiveState.value && !popoverOrbHidden }
+    }
     var popoverOrbArmed by remember { mutableStateOf(false) }
 
-    LaunchedEffect(popoverOrbLanded, orbSlotActive) {
-        if (!orbSlotActive) {
+    LaunchedEffect(popoverOrbLanded, orbSlotActiveState) {
+        if (!orbSlotActiveState.value) {
             popoverOrbArmed = false
             orbLandScale.snapTo(1f)
         } else if (popoverOrbLanded) {
@@ -916,29 +969,44 @@ internal fun LiquidDockActionOrb(
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Spacer(
-            modifier = Modifier.layout { measurable, _ ->
-                val clamped = orbRevealState.value.coerceIn(0f, 1f)
-                val gapPx = (actionGapDpState.value.toPx() * clamped).roundToInt().coerceAtLeast(0)
-                val placeable = measurable.measure(Constraints.fixed(gapPx, 0))
-                layout(gapPx, 0) {
-                    placeable.placeRelative(0, 0)
-                }
-            },
-        )
+        if (!zeroLayoutMode) {
+            Spacer(
+                modifier = Modifier.layout { measurable, _ ->
+                    val clamped = orbRevealState.value.coerceIn(0f, 1f)
+                    val gapPx = (actionGapDpState.value.toPx() * clamped).roundToInt().coerceAtLeast(0)
+                    val placeable = measurable.measure(Constraints.fixed(gapPx, 0))
+                    layout(gapPx, 0) {
+                        placeable.placeRelative(0, 0)
+                    }
+                },
+            )
+        }
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .layout { measurable, _ ->
-                    val clamped = orbRevealState.value.coerceIn(0f, 1f)
-                    val orbPx = (ORB_SIZE_DP.dp.toPx() * clamped).roundToInt().coerceAtLeast(0)
+                    val orbPx = if (zeroLayoutMode) {
+                        val settledHidden = !orbVisibleState.value && orbRevealState.value <= 0.01f
+                        if (settledHidden) 0 else ORB_SIZE_DP.dp.roundToPx().coerceAtLeast(1)
+                    } else {
+                        val clamped = orbRevealState.value.coerceIn(0f, 1f)
+                        (ORB_SIZE_DP.dp.toPx() * clamped).roundToInt().coerceAtLeast(0)
+                    }
                     val placeable = measurable.measure(Constraints.fixed(orbPx, orbPx))
                     layout(orbPx, orbPx) {
                         placeable.placeRelative(0, 0)
                     }
                 }
+                .graphicsLayer {
+                    if (zeroLayoutMode) {
+                        val clamped = orbRevealState.value.coerceIn(0f, 1f)
+                        translationX = (ORB_SIZE_DP * 0.5f).dp.toPx() * (1f - clamped)
+                    } else {
+                        translationX = 0f
+                    }
+                }
                 .onGloballyPositioned { coords ->
-                    if (!currentBatchMode && orbVisible && orbRevealState.value > 0.85f) {
+                    if (!currentBatchMode && orbVisibleState.value && orbRevealState.value > 0.85f) {
                         val rect = coords.boundsInRoot()
                         if (rect != lastReportedOrbBoundsState.value) {
                             lastReportedOrbBoundsState.value = rect
@@ -949,8 +1017,7 @@ internal fun LiquidDockActionOrb(
                 .offset {
                     IntOffset(orbDragX.value.roundToInt(), orbDragY.value.roundToInt())
                 }
-                .pointerInput(orbSlotActive, actionInteractionSource) {
-                    if (!orbSlotActive) return@pointerInput
+                .pointerInput(batchMode, activeAction, actionInteractionSource) {
                     val maxPullPx = 14.dp.toPx()
                     val commitRadiusPx = 42.dp.toPx()
                     awaitEachGesture {
@@ -1034,7 +1101,7 @@ internal fun LiquidDockActionOrb(
                         // Keep alpha = 1f when live Vitro orb is hidden so GlassNode.draw() executes
                         // arrange() -> clear(pane) via Glass.Identity instead of skipping draw() and
                         // leaving a frozen orb/plus pixel ghost in the backdrop.
-                        alpha = if (orbGlassHidden && vitroBackdrop != null) 1f else effectiveOrbPresenceState.value
+                        alpha = if (orbGlassHiddenState.value && vitroBackdrop != null) 1f else effectiveOrbPresenceState.value
                     }
                     .drawBehind {
                         val darkFrac = darkSurfaceFracState.value.coerceIn(0f, 1f)
@@ -1042,8 +1109,8 @@ internal fun LiquidDockActionOrb(
                         if (!useFusedAgslOrb &&
                             vitroBackdrop != null &&
                             isBackgroundGlassSuspended &&
-                            actionGlassVisible &&
-                            !orbGlassHidden &&
+                            actionGlassVisibleState.value &&
+                            !orbGlassHiddenState.value &&
                             effectiveOrbPresenceState.value > 0.02f &&
                             size.width > 1f &&
                             size.height > 1f
@@ -1066,8 +1133,8 @@ internal fun LiquidDockActionOrb(
                             !powerSave &&
                             !isDockGlassSuspended &&
                             shadowSlideVis > 0.02f &&
-                            actionGlassVisible &&
-                            !orbGlassHidden &&
+                            actionGlassVisibleState.value &&
+                            !orbGlassHiddenState.value &&
                             effectiveOrbPresenceState.value > 0.02f &&
                             size.width > 1f &&
                             size.height > 1f &&
@@ -1096,12 +1163,12 @@ internal fun LiquidDockActionOrb(
                         }
                     }
                     .then(
-                        if (actionGlassAttached) {
-                            if (useFusedAgslOrb) {
-                                Modifier.onGloballyPositioned { coords ->
-                                    dockFusionGeo?.updateOrbCoords(coords)
-                                }
-                            } else if (vitroBackdrop != null && nativeFrostedHolder != null) {
+                        if (useFusedAgslOrb) {
+                            Modifier.onGloballyPositioned { coords ->
+                                dockFusionGeo.updateOrbCoords(coords)
+                            }
+                        } else if (actionGlassAttachedState.value) {
+                            if (vitroBackdrop != null && nativeFrostedHolder != null) {
                                 Modifier.nativePreBlurredFrostedSurface(
                                     shape = CircleShape,
                                     holder = nativeFrostedHolder,
@@ -1110,7 +1177,7 @@ internal fun LiquidDockActionOrb(
                                     rimBrush = null,
                                     fallbackColor = if (appIsLight) Color(0xFFFDFDFF).copy(alpha = 0.86f) else Color(0xFF1D1F26).copy(alpha = 0.86f),
                                     suspended = isBackgroundGlassSuspended,
-                                    hidden = orbGlassHidden,
+                                    hidden = orbGlassHiddenState.value,
                                 )
                             } else if (vitroBackdrop != null) {
                                 // Use staticActionGlass (isInteractive = false) so tapping `+` / `⇄` never
@@ -1119,11 +1186,11 @@ internal fun LiquidDockActionOrb(
                                 Modifier.glassEffect(
                                     backdrop = vitroBackdrop,
                                     glass = when {
-                                        orbGlassHidden || isBackgroundGlassSuspended -> Glass.Identity
+                                        orbGlassHiddenState.value || isBackgroundGlassSuspended -> Glass.Identity
                                         else -> staticActionGlass
                                     },
                                     shape = CircleShape,
-                                    state = if (isOrbLandBouncing || orbGlassHidden) null else actionGlassState,
+                                    state = if (isOrbLandBouncing || orbGlassHiddenState.value) null else actionGlassState,
                                     interactionSource = null,
                                 )
                             } else {
@@ -1145,12 +1212,12 @@ internal fun LiquidDockActionOrb(
                         shape = CircleShape,
                         accentColor = palette.primary,
                         isDarkSurface = !appIsLight,
-                        enabled = !orbGlassHidden && actionEnabledState.value,
+                        enabled = if (useFusedAgslOrb) (!hidden && (batchMode || activeAction != null)) else (!orbGlassHiddenState.value && actionEnabledState.value),
                         maxRadiusDp = 56.dp,
                         intensity = 1.15f,
                     ),
             ) {
-                if ((!useFusedAgslOrb && actionGlassAttached && !orbGlassHidden && vitroBackdrop != null) ||
+                if ((!useFusedAgslOrb && actionGlassAttachedState.value && !orbGlassHiddenState.value && vitroBackdrop != null) ||
                     (!batchMode && orbRingAlphaAnim.value > 0.005f)
                 ) {
                     Canvas(modifier = Modifier.matchParentSize()) {
@@ -1159,8 +1226,8 @@ internal fun LiquidDockActionOrb(
                         val lum = adaptiveLuminanceState?.value ?: -1f
                         val fusionT = computeFusionContactProgress().coerceIn(0f, 1f)
                         if (!useFusedAgslOrb &&
-                            actionGlassAttached &&
-                            !orbGlassHidden &&
+                            actionGlassAttachedState.value &&
+                            !orbGlassHiddenState.value &&
                             vitroBackdrop != null &&
                             effectiveOrbPresenceState.value > 0.02f &&
                             size.minDimension > 2f
@@ -1258,7 +1325,7 @@ internal fun LiquidDockActionOrb(
                         }
                     }
                 }
-                if (showOrbIcon) {
+                if (useFusedAgslOrb || showOrbIconState.value) {
                     val orbIconMode = when {
                         batchMode -> DockOrbIconMode.BATCH_CLOSE
                         showImportCompletedCheck -> DockOrbIconMode.IMPORT_COMPLETE
@@ -1266,14 +1333,14 @@ internal fun LiquidDockActionOrb(
                     }
                     AnimatedContent(
                         targetState = orbIconMode,
-                        // Hide icon pixels when orbGlassHidden == true, AND smoothly scale + fade out
+                        // Hide icon pixels when orbGlassHiddenState == true, AND smoothly scale + fade out
                         // across orbRevealState 0.92 -> 0.45 so the `+` arms never touch or poke onto
                         // the shrinking orb's circular rim as 4 cardinal white dots!
                         modifier = Modifier
                             .clip(CircleShape)
                             .graphicsLayer {
                                 val revealT = ((orbRevealState.value.coerceIn(0f, 1f) - 0.56f) / 0.36f).coerceIn(0f, 1f)
-                                alpha = if (orbGlassHidden) 0f else revealT
+                                alpha = if (orbGlassHiddenState.value) 0f else revealT
                                 val baseScale = if (orbIconMode == DockOrbIconMode.ACTION) importSpinScale else 1f
                                 val activeScale = baseScale * (0.48f + 0.52f * revealT)
                                 scaleX = activeScale

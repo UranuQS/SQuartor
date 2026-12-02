@@ -459,7 +459,7 @@ internal class DockSpring(initial: Float) {
         velocity = vel.toFloat()
         acceleration = acc.toFloat()
 
-        if (abs(disp) < 0.0008 && abs(vel) < 0.008) {
+        if (abs(disp) < 0.0025 && abs(vel) < 0.025) {
             value = target
             velocity = 0f
             acceleration = 0f

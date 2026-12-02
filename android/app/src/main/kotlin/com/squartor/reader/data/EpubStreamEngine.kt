@@ -38,6 +38,33 @@ data class InlineStyleSpan(
     val fontScale: Float? = null,
 )
 
+enum class CssLengthUnit {
+    PX,
+    PERCENT,
+    EM,
+    VW,
+    VH,
+    AUTO,
+    NONE,
+}
+
+data class CssLength(
+    val value: Float,
+    val unit: CssLengthUnit,
+) {
+    companion object {
+        val AUTO = CssLength(0f, CssLengthUnit.AUTO)
+        val NONE = CssLength(0f, CssLengthUnit.NONE)
+    }
+}
+
+data class ImageSizeHint(
+    val width: CssLength? = null,
+    val height: CssLength? = null,
+    val maxWidth: CssLength? = null,
+    val maxHeight: CssLength? = null,
+)
+
 data class EpubBlock(
     val kind: String,
     val text: String,
@@ -45,6 +72,7 @@ data class EpubBlock(
     val inlineSpans: List<InlineStyleSpan> = emptyList(),
     val align: String? = null,
     val noIndent: Boolean = false,
+    val imageSizeHint: ImageSizeHint? = null,
 )
 
 object EpubStreamEngine {
@@ -93,6 +121,10 @@ object EpubStreamEngine {
         var noIndent: Boolean? = null,
         var displayNone: Boolean? = null,
         var backgroundImageHref: String? = null,
+        var width: CssLength? = null,
+        var height: CssLength? = null,
+        var maxWidth: CssLength? = null,
+        var maxHeight: CssLength? = null,
     )
 
     internal data class CssRule(
@@ -773,6 +805,9 @@ object EpubStreamEngine {
         epubPath: String,
         chapter: ReaderChapter,
     ): String = readChapterText(chapter = chapter, fallbackEpubPath = epubPath)
+
+    fun readEpubImageBounds(imageUri: String): Pair<Int, Int>? =
+        EpubMediaAndResourceReader.readEpubImageBounds(imageUri)
 
     fun readEpubImageBoundsRatio(imageUri: String): Float? =
         EpubMediaAndResourceReader.readEpubImageBoundsRatio(imageUri)

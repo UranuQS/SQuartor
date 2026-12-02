@@ -658,6 +658,28 @@ fun buildShelfBookBlocks(books: List<BookEntry>): List<ShelfBookBlock> {
         }
     }
 
+    // Self-heal orphaned single-book stray folder `seriesOverride`s (e.g. from legacy folder re-imports):
+    // if a book carries an explicit `seriesOverride` (not `__ungrouped__`) that forms a 1-book group,
+    // AND its natural title series already exists in `groups`, reunite it back into its natural series.
+    val orphanKeysToMerge = mutableListOf<Pair<String, String>>()
+    for ((key, groupBooks) in groups) {
+        if (groupBooks.size != 1) continue
+        val sole = groupBooks.first()
+        val rawOverride = sole.seriesOverride?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+        if (rawOverride == "__ungrouped__") continue
+        val naturalBase = normalizeSeriesBaseTitle(sole.title)
+        val naturalNormKey = normalizeSeriesKey(naturalBase)
+        val naturalGroupKey = "series::$naturalNormKey"
+        if (naturalGroupKey != key && naturalNormKey.isNotEmpty() && groups.containsKey(naturalGroupKey)) {
+            bookNormalizedKeys[sole.id] = naturalNormKey
+            orphanKeysToMerge.add(key to naturalGroupKey)
+        }
+    }
+    for ((orphanKey, targetKey) in orphanKeysToMerge) {
+        val removed = groups.remove(orphanKey) ?: continue
+        groups[targetKey]?.addAll(removed)
+    }
+
     val comparator = Comparator<BookEntry> { a, b ->
         val ao = a.seriesOrder
         val bo = b.seriesOrder

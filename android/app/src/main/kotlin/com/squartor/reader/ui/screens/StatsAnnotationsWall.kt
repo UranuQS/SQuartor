@@ -95,15 +95,19 @@ import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.model.cleanBookTitle
+import com.squartor.reader.ui.glass.AnnotationHeroCardSpec
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27LiquidSegmentedPill
+import com.squartor.reader.ui.glass.LocalAnnotationHeroSpecRegistrar
+import com.squartor.reader.ui.glass.LocalHeroAnnotationSlotAlpha
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
+import com.squartor.reader.ui.glass.VitroPopoverPlacement
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.reader.ReaderGalleryThumbCache
 import com.squartor.reader.ui.reader.ReaderImageCache
@@ -789,6 +793,8 @@ internal fun StatsAnnotationsWallContent(
     val cardPrimaryText = if (isDark) Color(0xFFF4F6FA) else Color(0xFF14161F)
     val cardSecondaryText = if (isDark) Color(0xFFA8ADBE) else Color(0xFF565B6C)
     val cardSubtleText = if (isDark) Color(0xFF7B8094) else Color(0xFF818799)
+    val heroAnnotationSlotAlpha = LocalHeroAnnotationSlotAlpha.current
+    val registerAnnotationHeroSpec = LocalAnnotationHeroSpecRegistrar.current
 
     Box(
         modifier = modifier
@@ -969,8 +975,10 @@ internal fun StatsAnnotationsWallContent(
                                 if (item.book.format != BookFormat.txt) CoverAssetCache.getThumb(item.book.id) else null
                             }
                             var cardRect by remember(item.key) { mutableStateOf<Rect?>(null) }
+                            val isActionTarget = actionTargetItem?.key == item.key
 
                             if (item.isMangaBook && item.kind == StatsAnnotationItemKind.Bookmark) {
+                                var latestMangaPageThumb by remember(item.key) { mutableStateOf<ImageBitmap?>(null) }
                                 StatsMangaBookmarkMasonryCard(
                                     item = item,
                                     bookCoverThumb = bookThumb,
@@ -982,9 +990,41 @@ internal fun StatsAnnotationsWallContent(
                                     cardBorderColor = cardBorderColor,
                                     primaryText = cardPrimaryText,
                                     secondaryText = cardSecondaryText,
+                                    isActionHighlighted = isActionTarget,
+                                    slotAlphaProvider = { heroAnnotationSlotAlpha(item.key) },
                                     resolveMangaBookmarkThumb = resolveMangaBookmarkThumb,
+                                    onPageThumbReady = { latestMangaPageThumb = it },
                                     onMeasuredBounds = { cardRect = it },
                                     onClick = {
+                                        val capturedPageThumb = latestMangaPageThumb
+                                        registerAnnotationHeroSpec?.invoke(
+                                            AnnotationHeroCardSpec(
+                                                key = item.key,
+                                                cardBgColor = cardBgColor,
+                                                cardBorderColor = cardBorderColor,
+                                                showBorder = isDark || isCleanMinimal,
+                                                renderContent = {
+                                                    StatsMangaBookmarkMasonryCard(
+                                                        item = item,
+                                                        bookCoverThumb = bookThumb,
+                                                        nowMillis = nowMillis,
+                                                        palette = palette,
+                                                        isDark = isDark,
+                                                        isCleanMinimal = isCleanMinimal,
+                                                        cardBgColor = cardBgColor,
+                                                        cardBorderColor = cardBorderColor,
+                                                        primaryText = cardPrimaryText,
+                                                        secondaryText = cardSecondaryText,
+                                                        isHeroProxy = true,
+                                                        preloadedPageThumb = capturedPageThumb,
+                                                        resolveMangaBookmarkThumb = null,
+                                                        onMeasuredBounds = {},
+                                                        onClick = {},
+                                                        onLongPress = {},
+                                                    )
+                                                },
+                                            ),
+                                        )
                                         onOpenAnnotation(item.book, item.chapterIndex, item.charOffset.coerceAtLeast(0), cardRect)
                                     },
                                     onLongPress = {
@@ -1007,8 +1047,38 @@ internal fun StatsAnnotationsWallContent(
                                     primaryText = cardPrimaryText,
                                     secondaryText = cardSecondaryText,
                                     subtleText = cardSubtleText,
+                                    isActionHighlighted = isActionTarget,
+                                    slotAlphaProvider = { heroAnnotationSlotAlpha(item.key) },
                                     onMeasuredBounds = { cardRect = it },
                                     onClick = {
+                                        registerAnnotationHeroSpec?.invoke(
+                                            AnnotationHeroCardSpec(
+                                                key = item.key,
+                                                cardBgColor = cardBgColor,
+                                                cardBorderColor = cardBorderColor,
+                                                showBorder = isDark || isCleanMinimal,
+                                                renderContent = {
+                                                    StatsTextAnnotationMasonryCard(
+                                                        item = item,
+                                                        bookCoverThumb = bookThumb,
+                                                        nowMillis = nowMillis,
+                                                        colorSemantics = colorSemantics,
+                                                        palette = palette,
+                                                        isDark = isDark,
+                                                        isCleanMinimal = isCleanMinimal,
+                                                        cardBgColor = cardBgColor,
+                                                        cardBorderColor = cardBorderColor,
+                                                        primaryText = cardPrimaryText,
+                                                        secondaryText = cardSecondaryText,
+                                                        subtleText = cardSubtleText,
+                                                        isHeroProxy = true,
+                                                        onMeasuredBounds = {},
+                                                        onClick = {},
+                                                        onLongPress = {},
+                                                    )
+                                                },
+                                            ),
+                                        )
                                         onOpenAnnotation(item.book, item.chapterIndex, item.charOffset.coerceAtLeast(0), cardRect)
                                     },
                                     onLongPress = {
@@ -1115,6 +1185,9 @@ internal fun StatsAnnotationsWallContent(
             width = 196.dp,
             anchorCornerDp = 18.dp,
             anchorIcon = null,
+            placement = VitroPopoverPlacement.AdjacentVertical,
+            anchorGapDp = 10.dp,
+            bottomClearanceDp = bottomDockPadding,
         )
     }
 }
@@ -1464,6 +1537,9 @@ private fun StatsTextAnnotationMasonryCard(
     primaryText: Color,
     secondaryText: Color,
     subtleText: Color,
+    isActionHighlighted: Boolean = false,
+    isHeroProxy: Boolean = false,
+    slotAlphaProvider: () -> Float = { 1f },
     onMeasuredBounds: (Rect) -> Unit,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
@@ -1490,41 +1566,52 @@ private fun StatsTextAnnotationMasonryCard(
 
     Column(
         verticalArrangement = Arrangement.spacedBy(9.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .onGloballyPositioned { coords ->
-                if (coords.isAttached) onMeasuredBounds(coords.boundsInRoot())
-            }
-            .then(
-                if (isCleanMinimal) {
-                    Modifier.shadow(
-                        elevation = if (isDark) 3.dp else 2.dp,
-                        shape = cardShape,
-                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.18f else 0.045f),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.055f),
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .clip(cardShape)
-            .background(cardBgColor)
-            .then(
-                if (isDark || isCleanMinimal) {
-                    Modifier.border(width = 0.5.dp, color = cardBorderColor, shape = cardShape)
-                } else {
-                    Modifier
-                },
-            )
-            .glassPressable(
-                onClick = onClick,
-                shape = cardShape,
-                tier = GlassPressTier.Row,
-                isDarkSurface = isDark,
-                onLongPressStart = { onLongPress() },
-                longPressDelayMs = 360L,
-            )
-            .padding(12.dp),
+        modifier = if (isHeroProxy) {
+            Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .graphicsLayer { alpha = slotAlphaProvider() }
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) onMeasuredBounds(coords.boundsInRoot())
+                }
+                .then(
+                    if (isCleanMinimal) {
+                        Modifier.shadow(
+                            elevation = if (isDark) 3.dp else 2.dp,
+                            shape = cardShape,
+                            ambientColor = Color.Black.copy(alpha = if (isDark) 0.18f else 0.045f),
+                            spotColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.055f),
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .clip(cardShape)
+                .background(cardBgColor)
+                .then(
+                    when {
+                        isActionHighlighted -> Modifier.border(
+                            width = 1.25.dp,
+                            color = palette.primary.copy(alpha = if (isDark) 0.72f else 0.56f),
+                            shape = cardShape,
+                        )
+                        isDark || isCleanMinimal -> Modifier.border(width = 0.5.dp, color = cardBorderColor, shape = cardShape)
+                        else -> Modifier
+                    },
+                )
+                .glassPressable(
+                    onClick = onClick,
+                    shape = cardShape,
+                    tier = GlassPressTier.Row,
+                    isDarkSurface = isDark,
+                    onLongPressStart = { onLongPress() },
+                    longPressDelayMs = 360L,
+                )
+                .padding(12.dp)
+        },
     ) {
         // Header row: kind pill + relative timestamp
         Row(
@@ -1717,25 +1804,35 @@ private fun StatsMangaBookmarkMasonryCard(
     cardBorderColor: Color,
     primaryText: Color,
     secondaryText: Color,
+    isActionHighlighted: Boolean = false,
+    isHeroProxy: Boolean = false,
+    preloadedPageThumb: ImageBitmap? = null,
+    slotAlphaProvider: () -> Float = { 1f },
     resolveMangaBookmarkThumb: (suspend (book: BookEntry, chapterIndex: Int, pageIndex: Int) -> ImageBitmap?)?,
+    onPageThumbReady: ((ImageBitmap?) -> Unit)? = null,
     onMeasuredBounds: (Rect) -> Unit,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
 ) {
     val cardShape = RoundedCornerShape(18.dp)
     val pageThumb by produceState<ImageBitmap?>(
-        initialValue = null,
+        initialValue = preloadedPageThumb,
         item.book.id,
         item.chapterIndex,
         item.pageIndex,
         resolveMangaBookmarkThumb,
+        preloadedPageThumb,
     ) {
-        if (resolveMangaBookmarkThumb != null) {
-            value = withContext(Dispatchers.IO) {
+        if (preloadedPageThumb != null) {
+            value = preloadedPageThumb
+        } else if (resolveMangaBookmarkThumb != null) {
+            val loaded = withContext(Dispatchers.IO) {
                 runCatching {
                     resolveMangaBookmarkThumb(item.book, item.chapterIndex, item.pageIndex)
                 }.getOrNull()
             }
+            value = loaded
+            onPageThumbReady?.invoke(loaded)
         }
     }
     val fallbackSpineColor = remember(item.book.id, palette.primary, isDark) {
@@ -1748,40 +1845,49 @@ private fun StatsMangaBookmarkMasonryCard(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .onGloballyPositioned { coords ->
-                if (coords.isAttached) onMeasuredBounds(coords.boundsInRoot())
-            }
-            .then(
-                if (isCleanMinimal) {
-                    Modifier.shadow(
-                        elevation = if (isDark) 3.dp else 2.dp,
-                        shape = cardShape,
-                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.18f else 0.045f),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.055f),
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .clip(cardShape)
-            .background(cardBgColor)
-            .then(
-                if (isDark || isCleanMinimal) {
-                    Modifier.border(width = 0.5.dp, color = cardBorderColor, shape = cardShape)
-                } else {
-                    Modifier
-                },
-            )
-            .glassPressable(
-                onClick = onClick,
-                shape = cardShape,
-                tier = GlassPressTier.Row,
-                isDarkSurface = isDark,
-                onLongPressStart = { onLongPress() },
-                longPressDelayMs = 360L,
-            ),
+        modifier = if (isHeroProxy) {
+            Modifier.fillMaxWidth()
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .graphicsLayer { alpha = slotAlphaProvider() }
+                .onGloballyPositioned { coords ->
+                    if (coords.isAttached) onMeasuredBounds(coords.boundsInRoot())
+                }
+                .then(
+                    if (isCleanMinimal) {
+                        Modifier.shadow(
+                            elevation = if (isDark) 3.dp else 2.dp,
+                            shape = cardShape,
+                            ambientColor = Color.Black.copy(alpha = if (isDark) 0.18f else 0.045f),
+                            spotColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.055f),
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .clip(cardShape)
+                .background(cardBgColor)
+                .then(
+                    when {
+                        isActionHighlighted -> Modifier.border(
+                            width = 1.25.dp,
+                            color = palette.primary.copy(alpha = if (isDark) 0.72f else 0.56f),
+                            shape = cardShape,
+                        )
+                        isDark || isCleanMinimal -> Modifier.border(width = 0.5.dp, color = cardBorderColor, shape = cardShape)
+                        else -> Modifier
+                    },
+                )
+                .glassPressable(
+                    onClick = onClick,
+                    shape = cardShape,
+                    tier = GlassPressTier.Row,
+                    isDarkSurface = isDark,
+                    onLongPressStart = { onLongPress() },
+                    longPressDelayMs = 360L,
+                )
+        },
     ) {
         // Tall portrait manga page thumbnail + corner page bookmark badge
         Box(

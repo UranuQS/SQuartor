@@ -578,6 +578,9 @@ private fun ChromeTopSearchQuickJumpPill(
         val effectiveBackdrop = if (chromePowerSave || !surfaceMaterial.usesRealtimeBackdrop) null else readerBackdrop
         val isolatedBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
         val useLiveVitro = isolatedBackdrop != null && surfaceMaterial.usesOpticalRefraction && !chromePowerSave
+        val quickJumpGlassState = rememberSafeGlassEffectState(
+            active = useLiveVitro && enabled,
+        )
         val safeTotalHits = totalHits.coerceAtLeast(1)
         val displayHitNumber = (activeHitIndex.coerceAtLeast(0) + 1).coerceIn(1, safeTotalHits)
         Row(
@@ -604,6 +607,7 @@ private fun ChromeTopSearchQuickJumpPill(
                     backdrop = isolatedBackdrop,
                     tintOverride = readerHudLightTint,
                     isInteractive = useLiveVitro && enabled,
+                    state = if (useLiveVitro) quickJumpGlassState else null,
                     showContrastBorder = !useLiveVitro,
                     darkPaperOverride = isPaperDark,
                     shadowScale = if (useLiveVitro) 1f else 0f,

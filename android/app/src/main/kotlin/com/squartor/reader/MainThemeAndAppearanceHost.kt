@@ -249,6 +249,7 @@ internal fun rememberMainStartupPreload(
     isRobolectric: Boolean,
     useNativeSplashOnly: Boolean,
     onStartupFirstFrameReady: () -> Unit,
+    isTabPagerTransitioningState: State<Boolean>? = null,
 ): MainStartupPreloadBundle {
     val context = LocalContext.current
     // 异步预热阅读器正文/标题可变字体 + 设置页封面图/取色/氛围光贴图，防止首次切至设置页或开书在主线程同步解码引起掉帧
@@ -354,18 +355,35 @@ internal fun rememberMainStartupPreload(
             }
         }
         if (thumbOnlyTargets.isNotEmpty()) {
-            delay(480L)
+            delay(560L)
             val missingThumbs = thumbOnlyTargets.filter { book ->
                 CoverAssetCache.getThumb(book.id) == null
             }
             if (missingThumbs.isNotEmpty()) {
-                CoverAssetCache.preloadBooks(
-                    missingThumbs,
-                    includeExtendedAssets = false,
-                    coalesceBatchUpdates = true,
-                    isHomeRelevant = false,
-                )
-                shelfCoverBurstGen++
+                // Decode off-screen shelf thumbnails in small idle-only chunks so cold-start
+                // Tab 0 -> Tab 3 / Tab 1 switches never contend with a 100-cover decode storm.
+                var decodedAny = false
+                for (chunk in missingThumbs.chunked(16)) {
+                    if (isTabPagerTransitioningState?.value == true) {
+                        snapshotFlow { !isTabPagerTransitioningState.value }.first { it }
+                        delay(180L)
+                    }
+                    CoverAssetCache.preloadBooks(
+                        chunk,
+                        includeExtendedAssets = false,
+                        coalesceBatchUpdates = true,
+                        isHomeRelevant = false,
+                    )
+                    decodedAny = true
+                    delay(140L)
+                }
+                if (decodedAny) {
+                    if (isTabPagerTransitioningState?.value == true) {
+                        snapshotFlow { !isTabPagerTransitioningState.value }.first { it }
+                        delay(160L)
+                    }
+                    shelfCoverBurstGen++
+                }
             }
         }
     }

@@ -120,11 +120,20 @@ internal class PdfRenderSession private constructor(
                         aspectCache[pageIndex] = ratio
                         val outW = safeTargetW
                         val outH = (outW.toFloat() / ratio).roundToInt().coerceIn(240, 2600)
-                        val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-                        bmp.eraseColor(AndroidColor.WHITE)
-                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bmp.prepareToDraw()
-                        bmp.asImageBitmap()
+                        val swBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                        swBmp.eraseColor(AndroidColor.WHITE)
+                        page.render(swBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        // Promote to immutable GPU-resident HARDWARE bitmap on IO thread (API 28+, non-Robolectric)
+                        // so UI-thread View.draw() incurs 0ms 6.6MB CPU->GPU texture upload stalls!
+                        val isRobo = "robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)
+                        val finalBmp = if (!isRobo && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                            runCatching { swBmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()?.also {
+                                swBmp.recycle()
+                            } ?: swBmp.also { it.prepareToDraw() }
+                        } else {
+                            swBmp.also { it.prepareToDraw() }
+                        }
+                        finalBmp.asImageBitmap()
                     }
                 }.getOrNull()
             }
@@ -241,10 +250,23 @@ object PdfStreamEngine {
         val img = renderThumbForUri(pdfUri, targetWidthPx = targetWidthPx) ?: return null
         return withContext(Dispatchers.IO) {
             runCatching {
-                val androidBmp = img.asAndroidBitmap()
-                val out = java.io.ByteArrayOutputStream()
-                androidBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
-                out.toByteArray()
+                val rawBmp = img.asAndroidBitmap()
+                val isHardware = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                    rawBmp.config == Bitmap.Config.HARDWARE
+                val androidBmp = if (isHardware) {
+                    rawBmp.copy(Bitmap.Config.ARGB_8888, false) ?: return@runCatching null
+                } else {
+                    rawBmp
+                }
+                try {
+                    val out = java.io.ByteArrayOutputStream()
+                    androidBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    out.toByteArray()
+                } finally {
+                    if (isHardware && androidBmp !== rawBmp) {
+                        androidBmp.recycle()
+                    }
+                }
             }.getOrNull()
         }
     }

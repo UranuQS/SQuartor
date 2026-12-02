@@ -1911,7 +1911,7 @@ internal fun ShelfListRowItem(
                 ?: "共 ${leadBook.chapters.size} 章"
         }
     }
-    val statusLabel = remember(volumeCount, startedVolumeCount, progressPct, block.lastReadAtMillis, leadBook.lastReadAtMillis) {
+    val statusLabel = remember(volumeCount, startedVolumeCount, progressPct, leadBook.isFinished, block.lastReadAtMillis, leadBook.lastReadAtMillis) {
         if (volumeCount > 1) {
             if (startedVolumeCount > 0) {
                 "已读 $startedVolumeCount/$volumeCount 卷 · ${relativeTimeAgoLabel(block.lastReadAtMillis)}"
@@ -1920,7 +1920,7 @@ internal fun ShelfListRowItem(
             }
         } else {
             when {
-                progressPct >= 100 -> "已读完"
+                leadBook.isFinished || progressPct >= 100 -> "已读完"
                 progressPct > 0 -> relativeTimeAgoLabel(leadBook.lastReadAtMillis)
                 leadBook.lastReadAtMillis != null -> "${relativeTimeAgoLabel(leadBook.lastReadAtMillis)} · 未开始"
                 else -> "尚未翻阅"

@@ -1040,7 +1040,7 @@ internal fun AppViewModel.reclaimRedundantManagedCopiesImpl() {
     }
 }
 
-private fun resolveCohesiveFolderSeriesOverride(
+internal fun resolveCohesiveFolderSeriesOverride(
     books: List<BookEntry>,
     sourceFolderName: String?,
 ): String? {
@@ -1092,9 +1092,9 @@ private fun resolveCohesiveFolderSeriesOverride(
     val topTitleCount = topTitleEntry?.value ?: 0
     val topAuthorCount = authorCounts.maxOfOrNull { it.value } ?: 0
 
-    val isCohesive = (topTitleCount * 2 >= books.size) ||
-        (topAuthorCount * 5 >= books.size * 3) ||
-        (folderPrefixMatches * 2 >= books.size)
+    val isCohesive = (topTitleCount >= 2 && topTitleCount * 2 >= books.size) ||
+        (topAuthorCount >= 2 && topAuthorCount * 5 >= books.size * 3) ||
+        (folderPrefixMatches >= 2 && folderPrefixMatches * 2 >= books.size)
     if (!isCohesive) return null
 
     val candidateLabel = topTitleEntry?.key?.let { titleLabels[it] }
@@ -1120,22 +1120,32 @@ private fun AppViewModel.storeImportedBooksBatchImpl(
     val reassignedExistingIds = mutableSetOf<String>()
     synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
-        val existingByKey = HashMap<String, BookEntry>(currentBooks.size * 2)
+        val existingByContentKey = HashMap<String, MutableList<BookEntry>>(currentBooks.size * 2)
+        val existingBySourceKey = HashMap<String, BookEntry>(currentBooks.size * 2)
         for (existing in currentBooks) {
-            existingByKey.putIfAbsent(BookRepository.duplicateKey(existing), existing)
+            existingByContentKey.getOrPut(BookRepository.duplicateKey(existing)) { mutableListOf() }.add(existing)
+            for (srcKey in BookRepository.externalSourceLocationKeys(existing)) {
+                existingBySourceKey.putIfAbsent(srcKey, existing)
+            }
         }
-        val seenNewKeys = HashSet<String>()
+        val acceptedByContentKey = HashMap<String, MutableList<BookEntry>>()
+        val acceptedSourceKeys = HashSet<String>()
         for (book in books) {
-            val key = BookRepository.duplicateKey(book)
-            val existing = existingByKey[key]
-            if (existing == null && seenNewKeys.add(key)) {
-                acceptedRaw.add(
-                    if (normalizedTargetShelf != null) book.copy(shelfName = normalizedTargetShelf) else book,
-                )
+            val contentKey = BookRepository.duplicateKey(book)
+            val srcKeys = BookRepository.externalSourceLocationKeys(book)
+            val existingMatch = srcKeys.firstNotNullOfOrNull { existingBySourceKey[it] }
+                ?: existingByContentKey[contentKey]?.firstOrNull { BookRepository.areDuplicateBooks(it, book) }
+            val duplicateInBatch = srcKeys.any { it in acceptedSourceKeys } ||
+                acceptedByContentKey[contentKey]?.any { BookRepository.areDuplicateBooks(it, book) } == true
+            if (existingMatch == null && !duplicateInBatch) {
+                val staged = if (normalizedTargetShelf != null) book.copy(shelfName = normalizedTargetShelf) else book
+                acceptedRaw.add(staged)
+                acceptedByContentKey.getOrPut(contentKey) { mutableListOf() }.add(staged)
+                acceptedSourceKeys.addAll(srcKeys)
             } else {
                 skippedDups.add(book)
-                if (existing != null && normalizedTargetShelf != null && existing.shelfName == null) {
-                    reassignedExistingIds.add(existing.id)
+                if (existingMatch != null && normalizedTargetShelf != null && existingMatch.shelfName == null) {
+                    reassignedExistingIds.add(existingMatch.id)
                 }
             }
         }
@@ -1198,10 +1208,42 @@ internal fun AppViewModel.deduplicateBooksWithStatsImpl(
     readingStats: Map<String, Map<String, Int>>,
 ): Pair<List<BookEntry>, Map<String, Map<String, Int>>> {
     if (books.size <= 1) return books to readingStats
-    val groupedIndices = LinkedHashMap<String, MutableList<Int>>()
+    val parent = IntArray(books.size) { it }
+    fun find(x: Int): Int {
+        var cur = x
+        while (parent[cur] != cur) {
+            parent[cur] = parent[parent[cur]]
+            cur = parent[cur]
+        }
+        return cur
+    }
+    fun union(a: Int, b: Int) {
+        val ra = find(a)
+        val rb = find(b)
+        if (ra != rb) {
+            if (ra < rb) parent[rb] = ra else parent[ra] = rb
+        }
+    }
+    val bySourceKey = HashMap<String, Int>(books.size * 2)
+    val byContentKey = HashMap<String, MutableList<Int>>(books.size * 2)
     for (i in books.indices) {
-        val key = BookRepository.duplicateKey(books[i])
-        groupedIndices.getOrPut(key) { mutableListOf() }.add(i)
+        val book = books[i]
+        for (srcKey in BookRepository.externalSourceLocationKeys(book)) {
+            val prev = bySourceKey.putIfAbsent(srcKey, i)
+            if (prev != null) union(prev, i)
+        }
+        val contentKey = BookRepository.duplicateKey(book)
+        val bucket = byContentKey.getOrPut(contentKey) { mutableListOf() }
+        for (prevIdx in bucket) {
+            if (BookRepository.areDuplicateBooks(books[prevIdx], book)) {
+                union(prevIdx, i)
+            }
+        }
+        bucket.add(i)
+    }
+    val groupedIndices = LinkedHashMap<Int, MutableList<Int>>()
+    for (i in books.indices) {
+        groupedIndices.getOrPut(find(i)) { mutableListOf() }.add(i)
     }
     if (groupedIndices.size == books.size) {
         return books to readingStats
@@ -1255,7 +1297,16 @@ internal fun AppViewModel.deduplicateBooksWithStatsImpl(
             b.coverPath?.takeIf { File(it).exists() }
         }
         val resolvedShelf = winner.shelfName ?: group.firstNotNullOfOrNull { it.shelfName }
-        val resolvedSeries = winner.seriesOverride ?: group.firstNotNullOfOrNull { it.seriesOverride }
+        val winnerNaturalKey = normalizeSeriesKey(normalizeSeriesBaseTitle(winner.title))
+        val resolvedSeries = winner.seriesOverride?.takeIf {
+            it.isNotBlank() && it != com.squartor.reader.model.SERIES_OVERRIDE_UNGROUPED
+        } ?: group.firstNotNullOfOrNull { candidate ->
+            candidate.seriesOverride?.trim()?.takeIf { s ->
+                s.isNotEmpty() &&
+                    s != com.squartor.reader.model.SERIES_OVERRIDE_UNGROUPED &&
+                    (winnerNaturalKey.isEmpty() || normalizeSeriesKey(normalizeSeriesBaseTitle(s)) == winnerNaturalKey)
+            }
+        } ?: winner.seriesOverride
         val resolvedSeriesOrder = winner.seriesOrder ?: group.firstNotNullOfOrNull { it.seriesOrder }
         val resolvedLastRead = group.mapNotNull { it.lastReadAtMillis }.maxOrNull()
 

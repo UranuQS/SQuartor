@@ -56,6 +56,7 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.ThemeColorSource
 import com.squartor.reader.model.readerPalettes
 import com.squartor.reader.model.resolveThemeReaderPalette
+import com.squartor.reader.ui.glass.AnnotationHeroCardSpec
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
@@ -96,6 +97,7 @@ private class HeroReaderSessionCallbacks(
     val loadColorSemantics: () -> Map<Int, String>,
     val onUpdateColorSemantic: (Int, String) -> Unit,
     val onExportAnnotationsMarkdown: () -> String,
+    val onRestartReading: () -> Unit,
 )
 
 @Composable
@@ -104,6 +106,7 @@ private fun rememberHeroReaderSessionCallbacks(
     viewModel: AppViewModel,
     activeReaderBookIdState: MutableState<String?>,
     readerFirstContentReadyState: MutableState<Boolean>,
+    launchAnnotationJumpTargetState: MutableState<AnnotationJumpTarget?>? = null,
 ): HeroReaderSessionCallbacks {
     val bookId = readerBook.id
     val latestReaderBook by rememberUpdatedState(readerBook)
@@ -133,18 +136,21 @@ private fun rememberHeroReaderSessionCallbacks(
             }
         }
     }
-    return remember(bookId, viewModel, activeReaderBookIdState, readerFirstContentReadyState) {
+    return remember(bookId, viewModel, activeReaderBookIdState, readerFirstContentReadyState, launchAnnotationJumpTargetState) {
         HeroReaderSessionCallbacks(
             loadChapterBlocks = loadChapterBlocks,
             loadImageBytes = loadImageBytes,
             onProgressChanged = { chIdx, page, pageCount, prog ->
-                viewModel.updateBookProgress(
-                    bookId = bookId,
-                    chapterIndex = chIdx,
-                    page = page,
-                    pageCount = pageCount,
-                    progress = prog,
-                )
+                val isPreview = launchAnnotationJumpTargetState?.value?.bookId == bookId
+                if (!isPreview) {
+                    viewModel.updateBookProgress(
+                        bookId = bookId,
+                        chapterIndex = chIdx,
+                        page = page,
+                        pageCount = pageCount,
+                        progress = prog,
+                    )
+                }
             },
             onToggleBookmark = { bm ->
                 val cur = latestReaderBook
@@ -193,6 +199,12 @@ private fun rememberHeroReaderSessionCallbacks(
             loadColorSemantics = { viewModel.loadColorSemantics() },
             onUpdateColorSemantic = { colorArgb, label -> viewModel.updateColorSemantic(colorArgb, label) },
             onExportAnnotationsMarkdown = { viewModel.exportBookAnnotationsMarkdown(bookId) },
+            onRestartReading = {
+                if (launchAnnotationJumpTargetState?.value?.bookId == bookId) {
+                    launchAnnotationJumpTargetState.value = null
+                }
+                viewModel.restartReadingBook(bookId)
+            },
         )
     }
 }
@@ -211,6 +223,8 @@ internal fun MainReaderHeroOverlay(
     retainedReaderBookIdState: State<String?>,
     launchSourceRectState: State<Rect?>,
     launchSlotKindState: State<HeroLandingSlotKind>,
+    launchAnnotationSpecState: State<AnnotationHeroCardSpec?>? = null,
+    launchAnnotationJumpTargetState: MutableState<AnnotationJumpTarget?>? = null,
     launchOriginTabState: IntState,
     tabCoord: TabTransitionCoordinator,
     launchedFromSeriesSheetState: State<Boolean>,
@@ -251,6 +265,8 @@ internal fun MainReaderHeroOverlay(
         displayedReaderBookState.value?.language,
         displayedReaderBookState.value?.tags,
         displayedReaderBookState.value?.pureTextCharCount,
+        displayedReaderBookState.value?.finishedAtMillis,
+        launchAnnotationJumpTargetState?.value,
     ) {
         displayedReaderBookState.value
     } ?: return
@@ -292,6 +308,7 @@ internal fun MainReaderHeroOverlay(
         viewModel = viewModel,
         activeReaderBookIdState = activeReaderBookIdState,
         readerFirstContentReadyState = readerFirstContentReadyState,
+        launchAnnotationJumpTargetState = launchAnnotationJumpTargetState,
     )
     val (screenW, screenH) = resolveRootSizePx()
     BackHandler(enabled = retainedReaderBookIdState.value != null) {
@@ -539,6 +556,7 @@ internal fun MainReaderHeroOverlay(
                 readerFirstContentReadyState = readerFirstContentReadyState,
             )
             val isAnnotationCardLaunch = launchSlotKindState.value == HeroLandingSlotKind.AnnotationCard
+            val annotationHeroSpec = if (isAnnotationCardLaunch) launchAnnotationSpecState?.value else null
             val resolveIsSeamlessActive: () -> Boolean = {
                 !isAnnotationCardLaunch &&
                     !showMissingSourceInsideHero &&
@@ -585,6 +603,11 @@ internal fun MainReaderHeroOverlay(
                     val tAvgNow = ((heroExpandX.value + heroExpandY.value) * 0.5f).coerceIn(0f, 1f)
                     if (resolveIsSeamlessActive()) {
                         (resolveLiveCoverBitmap() != null || readerContentReveal.value <= 0.02f) && tAvgNow < 0.55f
+                    } else if (isAnnotationCardLaunch && annotationHeroSpec != null) {
+                        // 方案A：正文已在 0.90->0.54 完整溶出，0.50 后安全卸载阅读器，交由冻结标注卡继续缩回落槽
+                        tAvgNow <= 0.50f
+                    } else if (isAnnotationCardLaunch) {
+                        tAvgNow <= 0.03f
                     } else {
                         tAvgNow <= NON_SEAMLESS_CLOSE_TEXT_FADE_END - 0.02f
                     }
@@ -842,8 +865,9 @@ internal fun MainReaderHeroOverlay(
                         val fullyExpanded = tx >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD &&
                             ty >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
                         val stackFade = resolveCloseSeriesStackFade()
-                        val annotationFade = if (isAnnotationCardLaunch) {
-                            heroFlightSmoothstep01((tAvg / 0.24f).coerceIn(0f, 1f))
+                        val annotationFade = if (isAnnotationCardLaunch && annotationHeroSpec == null) {
+                            val fadeSpan = if (activeReaderBookIdState.value == null) 0.09f else 0.08f
+                            heroFlightSmoothstep01((tAvg / fadeSpan).coerceIn(0f, 1f))
                         } else {
                             1f
                         }
@@ -858,9 +882,11 @@ internal fun MainReaderHeroOverlay(
                         }
                     },
             ) {
-                // [0.95] 独立纸底叶节点
+                // [0.95] 独立纸底叶节点（标注卡共享容器变形时在卡片底色与阅读纸底之间平滑插值）
                 HeroBackdropPaperFillLeaf(
                     activeReaderBookIdState = activeReaderBookIdState,
+                    isAnnotationCardLaunch = isAnnotationCardLaunch,
+                    annotationCardBgColor = annotationHeroSpec?.cardBgColor,
                     heroExpandX = heroExpandX,
                     heroExpandY = heroExpandY,
                     readerContentReveal = readerContentReveal,
@@ -888,7 +914,10 @@ internal fun MainReaderHeroOverlay(
                         readerBookId = readerBook.id,
                         isClosingNow = isClosingNow,
                         hasHeroCoverOverlay = hasHeroCoverOverlay,
+                        isBitmapOnlyReader = readerBook.format == com.squartor.reader.model.BookFormat.pdf ||
+                            com.squartor.reader.data.BookMangaDetector.isMangaBook(readerBook),
                         isAnnotationCardLaunch = isAnnotationCardLaunch,
+                        hasAnnotationHeroSpec = annotationHeroSpec != null,
                         screenW = screenW,
                         screenH = screenH,
                         closeEntryReveal = closeEntryReveal,
@@ -950,6 +979,11 @@ internal fun MainReaderHeroOverlay(
                                 loadColorSemantics = callbacks.loadColorSemantics,
                                 onUpdateColorSemantic = callbacks.onUpdateColorSemantic,
                                 onExportAnnotationsMarkdown = callbacks.onExportAnnotationsMarkdown,
+                                onRestartReading = callbacks.onRestartReading,
+                                initialAnchorCharOffset = launchAnnotationJumpTargetState?.value
+                                    ?.takeIf { it.bookId == readerBook.id }
+                                    ?.charOffset
+                                    ?: -1,
                             )
                             if (showMissingSourceInsideHero) {
                                 MissingBookSourceOverlay(
@@ -970,30 +1004,42 @@ internal fun MainReaderHeroOverlay(
                     }
                 }
 
-                // [2] Hero 封面展示层
-                HeroCoverFlightDisplayLayer(
-                    readerBook = readerBook,
-                    doubleBackLeadBook = doubleBackLeadBook,
-                    coverThumb = coverThumb,
-                    liveCoverBitmap = resolveLiveCoverBitmap(),
-                    liveCoverTargetRect = seamlessState.liveCoverTargetRect,
-                    coverAspect = coverAspect,
-                    screenW = screenW,
-                    fitW = fitW,
-                    fitH = fitH,
-                    fitWidthDp = fitWidthDp,
-                    fitHeightDp = fitHeightDp,
-                    startRect = startRect,
-                    startCornerDp = startCornerDp,
-                    rootDensity = rootDensity,
-                    targetReaderThemePalette = targetReaderThemePalette,
-                    activeReaderBookIdState = activeReaderBookIdState,
-                    heroExpandX = heroExpandX,
-                    heroExpandY = heroExpandY,
-                    doubleBackRetargetAnim = doubleBackRetargetAnim,
-                    resolveHeroCoverAlpha = resolveHeroCoverAlpha,
-                    resolveCoverBoxState = resolveCoverBoxState,
-                )
+                // [2] Hero 封面展示层 / 标注卡片共享容器变形层（二选一，零重影）
+                if (annotationHeroSpec != null) {
+                    HeroAnnotationCardMorphLayer(
+                        spec = annotationHeroSpec,
+                        startRect = startRect,
+                        rootDensity = rootDensity,
+                        activeReaderBookIdState = activeReaderBookIdState,
+                        heroExpandX = heroExpandX,
+                        heroExpandY = heroExpandY,
+                        resolveCoverBoxState = resolveCoverBoxState,
+                    )
+                } else {
+                    HeroCoverFlightDisplayLayer(
+                        readerBook = readerBook,
+                        doubleBackLeadBook = doubleBackLeadBook,
+                        coverThumb = coverThumb,
+                        liveCoverBitmap = resolveLiveCoverBitmap(),
+                        liveCoverTargetRect = seamlessState.liveCoverTargetRect,
+                        coverAspect = coverAspect,
+                        screenW = screenW,
+                        fitW = fitW,
+                        fitH = fitH,
+                        fitWidthDp = fitWidthDp,
+                        fitHeightDp = fitHeightDp,
+                        startRect = startRect,
+                        startCornerDp = startCornerDp,
+                        rootDensity = rootDensity,
+                        targetReaderThemePalette = targetReaderThemePalette,
+                        activeReaderBookIdState = activeReaderBookIdState,
+                        heroExpandX = heroExpandX,
+                        heroExpandY = heroExpandY,
+                        doubleBackRetargetAnim = doubleBackRetargetAnim,
+                        resolveHeroCoverAlpha = resolveHeroCoverAlpha,
+                        resolveCoverBoxState = resolveCoverBoxState,
+                    )
+                }
             }
 
             // [2.5] 落地边框、系列进度条与系列浮球装饰层（置于裁剪卡片之上，仅起落点附近淡出/淡入）

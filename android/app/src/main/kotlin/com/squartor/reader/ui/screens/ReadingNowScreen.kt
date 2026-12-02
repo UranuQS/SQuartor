@@ -293,7 +293,7 @@ fun ReadingNowScreen(
             }
             picked
         }
-        val nextFinished = books.count { it.progress >= 1.0 }
+        val nextFinished = books.count { it.isFinished }
         val nextWaterfallIds = selectWaterfallBookIds(books, maxCount = 24)
         homeDataCache.lastBooks = books
         homeDataCache.recentBooks = sortedRecent

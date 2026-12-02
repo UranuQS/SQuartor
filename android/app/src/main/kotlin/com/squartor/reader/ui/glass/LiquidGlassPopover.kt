@@ -82,6 +82,9 @@ class VitroPopoverHostState internal constructor() {
         tintOverride: Color = Color.Unspecified,
         saturationOverride: Float = Float.NaN,
         textShadow: Shadow? = null,
+        placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
+        anchorGapDp: Dp = 8.dp,
+        bottomClearanceDp: Dp = 0.dp,
         onPresentingChanged: ((Boolean) -> Unit)?,
         onOrbVisibilityChanged: ((Float) -> Unit)?,
     ) {
@@ -104,6 +107,9 @@ class VitroPopoverHostState internal constructor() {
             existing.tintOverride = tintOverride
             existing.saturationOverride = saturationOverride
             existing.textShadow = textShadow
+            existing.placement = placement
+            existing.anchorGapDp = anchorGapDp
+            existing.bottomClearanceDp = bottomClearanceDp
             existing.onPresentingChanged = onPresentingChanged
             existing.onOrbVisibilityChanged = onOrbVisibilityChanged
             if (visible && items.isNotEmpty()) {
@@ -131,6 +137,9 @@ class VitroPopoverHostState internal constructor() {
                     tintOverride = tintOverride,
                     saturationOverride = saturationOverride,
                     textShadow = textShadow,
+                    placement = placement,
+                    anchorGapDp = anchorGapDp,
+                    bottomClearanceDp = bottomClearanceDp,
                     onPresentingChanged = onPresentingChanged,
                     onOrbVisibilityChanged = onOrbVisibilityChanged,
                 ),
@@ -288,6 +297,9 @@ fun VitroPopoverOverlayHost(
                     tintOverride = entry.tintOverride,
                     saturationOverride = entry.saturationOverride,
                     textShadow = entry.textShadow,
+                    placement = entry.placement,
+                    anchorGapDp = entry.anchorGapDp,
+                    bottomClearanceDp = entry.bottomClearanceDp,
                     animateOnEnter = true,
                     onPresentingChanged = entry.onPresentingChanged,
                     onOrbVisibilityChanged = entry.onOrbVisibilityChanged,
@@ -347,6 +359,9 @@ fun VitroGlassPopoverMenu(
     tintOverride: Color = Color.Unspecified,
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
+    placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
+    anchorGapDp: Dp = 8.dp,
+    bottomClearanceDp: Dp = 0.dp,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
 ) {
@@ -374,6 +389,9 @@ fun VitroGlassPopoverMenu(
                 tintOverride = tintOverride,
                 saturationOverride = saturationOverride,
                 textShadow = textShadow,
+                placement = placement,
+                anchorGapDp = anchorGapDp,
+                bottomClearanceDp = bottomClearanceDp,
                 onPresentingChanged = onPresentingChanged,
                 onOrbVisibilityChanged = onOrbVisibilityChanged,
             )
@@ -402,6 +420,9 @@ fun VitroGlassPopoverMenu(
         tintOverride = tintOverride,
         saturationOverride = saturationOverride,
         textShadow = textShadow,
+        placement = placement,
+        anchorGapDp = anchorGapDp,
+        bottomClearanceDp = bottomClearanceDp,
         animateOnEnter = false,
         onPresentingChanged = onPresentingChanged,
         onOrbVisibilityChanged = onOrbVisibilityChanged,
@@ -426,6 +447,9 @@ private fun VitroGlassPopoverMenuCore(
     tintOverride: Color = Color.Unspecified,
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
+    placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
+    anchorGapDp: Dp = 8.dp,
+    bottomClearanceDp: Dp = 0.dp,
     animateOnEnter: Boolean,
     onPresentingChanged: ((Boolean) -> Unit)?,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
@@ -994,6 +1018,9 @@ private fun VitroGlassPopoverMenuCore(
                 parentInsetPx = parentInsetPx,
                 parentRisePx = parentRisePx,
                 pParentLayout = pParentLayout,
+                placement = placement,
+                anchorGapPx = with(density) { anchorGapDp.toPx() },
+                bottomClearancePx = with(density) { bottomClearanceDp.toPx() },
             )
 
             panelGeometry.startW = parentFrame.startW

@@ -503,6 +503,37 @@ internal fun MainReaderPrewarmEffects(
             if (usesCoverTheme && !candidate.coverPath.isNullOrBlank() && CoverAssetCache.getExtractedCoverColor(candidate) == null) {
                 CoverAssetCache.ensureLoaded(candidate)
             }
+            if (candidate.format == com.squartor.reader.model.BookFormat.pdf) {
+                // Pre-render the active PDF page off the main thread for the top hero book (0ms decode on Hero Open!)
+                if (candidate.id == ambientHeroBook?.id) {
+                    val renderWidthPx = screenW.roundToInt().coerceIn(720, 1080)
+                    if (com.squartor.reader.data.PdfPageBitmapCache.getPage(candidate.id, renderWidthPx, chIdx) == null) {
+                        withContext(Dispatchers.IO) {
+                            val transient = com.squartor.reader.data.PdfRenderSession.open(
+                                sourcePath = candidate.sourcePath,
+                                bookDir = candidate.bookDir,
+                                sourceUri = candidate.sourceUri,
+                                bookId = null,
+                            ) ?: return@withContext
+                            try {
+                                val safeIdx = chIdx.coerceIn(0, (transient.pageCount - 1).coerceAtLeast(0))
+                                val rendered = transient.renderPageBitmap(safeIdx, renderWidthPx)
+                                if (rendered != null) {
+                                    com.squartor.reader.data.PdfPageBitmapCache.putPage(
+                                        candidate.id,
+                                        renderWidthPx,
+                                        safeIdx,
+                                        rendered,
+                                    )
+                                }
+                            } finally {
+                                transient.close()
+                            }
+                        }
+                    }
+                }
+                continue
+            }
             val effectiveCandidateStyle = style.applyOverride(candidate.readingOverride)
             val effectiveReaderPalette = if (usesCoverTheme) {
                 val bookSeed = CoverAssetCache.getExtractedCoverColor(candidate)
@@ -558,7 +589,13 @@ internal fun MainReaderPrewarmEffects(
             if (!singleImgSrc.isNullOrBlank() && ReaderImageCache.getBitmap(singleImgSrc) == null) {
                 withContext(Dispatchers.IO) {
                     decodeReaderImageBitmap(singleImgSrc) { src ->
-                        EpubStreamEngine.readEpubImageBytes(src)
+                        when {
+                            src.startsWith("sq-cbz://", ignoreCase = true) ->
+                                com.squartor.reader.data.CbzStreamEngine.readCbzImageBytes(src)
+                            src.startsWith("sq-mobi://", ignoreCase = true) ->
+                                com.squartor.reader.data.MobiStreamEngine.readMobiImageBytes(src)
+                            else -> EpubStreamEngine.readEpubImageBytes(src)
+                        }
                     }
                 }
             }
@@ -795,6 +832,8 @@ internal fun HeroBackdropShelfGlowAndStackLayer(
 @Composable
 internal fun HeroBackdropPaperFillLeaf(
     activeReaderBookIdState: State<String?>,
+    isAnnotationCardLaunch: Boolean = false,
+    annotationCardBgColor: Color? = null,
     heroExpandX: Animatable<Float, AnimationVector1D>,
     heroExpandY: Animatable<Float, AnimationVector1D>,
     readerContentReveal: Animatable<Float, AnimationVector1D>,
@@ -808,12 +847,22 @@ internal fun HeroBackdropPaperFillLeaf(
             .drawBehind {
                 val tx = heroExpandX.value.coerceIn(0f, 1f)
                 val ty = heroExpandY.value.coerceIn(0f, 1f)
+                val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
                 val revealT = readerContentReveal.value.coerceIn(0f, 1f)
                 val isClosingNowLocal = activeReaderBookIdState.value == null
                 val fullyExpanded = tx >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD &&
                     ty >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
                 if (!isClosingNowLocal && fullyExpanded && revealT >= 0.995f) return@drawBehind
-                val paperAlpha = if (!isClosingNowLocal && fullyExpanded) {
+                if (isAnnotationCardLaunch && annotationCardBgColor != null) {
+                    val bgT = if (!isClosingNowLocal) {
+                        heroFlightSmoothstep01(((tAvg - 0.05f) / 0.32f).coerceIn(0f, 1f))
+                    } else {
+                        heroFlightSmoothstep01(((tAvg - 0.18f) / 0.44f).coerceIn(0f, 1f))
+                    }
+                    drawRect(color = lerpColor(annotationCardBgColor, readerPaperBgState.value, bgT))
+                    return@drawBehind
+                }
+                val paperAlpha = if (isAnnotationCardLaunch || (!isClosingNowLocal && fullyExpanded)) {
                     1f
                 } else {
                     resolveCoverBoxState(scratch)
@@ -1165,6 +1214,7 @@ internal fun readBookChapterBlocksSync(targetBook: BookEntry, chIdx: Int): List<
                     inlineSpans = it.inlineSpans,
                     align = it.align,
                     noIndent = it.noIndent,
+                    imageSizeHint = it.imageSizeHint,
                 )
             }
         }
@@ -1187,6 +1237,7 @@ internal fun readBookChapterBlocksSync(targetBook: BookEntry, chIdx: Int): List<
                     inlineSpans = it.inlineSpans,
                     align = it.align,
                     noIndent = it.noIndent,
+                    imageSizeHint = it.imageSizeHint,
                 )
             }
         }
@@ -1209,6 +1260,7 @@ internal fun readBookChapterBlocksSync(targetBook: BookEntry, chIdx: Int): List<
                     inlineSpans = it.inlineSpans,
                     align = it.align,
                     noIndent = it.noIndent,
+                    imageSizeHint = it.imageSizeHint,
                 )
             }
         }

@@ -1,6 +1,7 @@
 package com.squartor.reader.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -489,7 +490,7 @@ internal fun ShelfSeriesGridAndDragCanvas(
             enableBottom = canModalScrollForward,
             topFadeEndOverride = floatingTopClearanceDp,
             bottomFadeSpanOverride = 28.dp,
-            enabled = true,
+            enabled = morphState.settledOpenState.value && (isModalContentScrolled || canModalScrollForward),
         )
         seriesLiveState.topEdgeBlurEnabled = isModalContentScrolled
         seriesLiveState.topEdgeFadeStartPx = with(modalDensity) { ScrollEdgeTokens.SheetTop.topFadeStart.toPx() }
@@ -583,9 +584,7 @@ private fun SeriesModalClosingChromeBranch(
         return
     }
     Layout(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(topHeaderFadeModifier),
+        modifier = Modifier.fillMaxSize(),
         content = {
             closingEntries.forEachIndexed { index, entry ->
                 val volume = entry.book
@@ -891,6 +890,10 @@ private fun SeriesModalGridBranch(
                                 Modifier.graphicsLayer { alpha = 0f }
                             } else {
                                 Modifier.animateItem(
+                                    fadeOutSpec = tween(
+                                        durationMillis = 220,
+                                        easing = FastOutSlowInEasing,
+                                    ),
                                     placementSpec = spring(
                                         dampingRatio = 0.84f,
                                         stiffness = 460f,
@@ -1088,6 +1091,10 @@ private fun SeriesModalListBranch(
                                 Modifier.graphicsLayer { alpha = 0f }
                             } else {
                                 Modifier.animateItem(
+                                    fadeOutSpec = tween(
+                                        durationMillis = 220,
+                                        easing = FastOutSlowInEasing,
+                                    ),
                                     placementSpec = spring(
                                         dampingRatio = 0.84f,
                                         stiffness = 460f,

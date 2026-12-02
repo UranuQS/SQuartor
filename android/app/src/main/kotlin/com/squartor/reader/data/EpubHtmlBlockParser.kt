@@ -541,6 +541,7 @@ internal object EpubHtmlBlockParser {
                                         text = node.attr("alt").trim(),
                                         imageSrc = resolved,
                                         align = detectElementAlign(node, combinedCssRules) ?: acc.align,
+                                        imageSizeHint = resolveImageSizeHint(node, elCss, combinedCssRules),
                                     )
                                 )
                             }
@@ -617,6 +618,7 @@ internal object EpubHtmlBlockParser {
                                 text = "",
                                 imageSrc = resolvedBg,
                                 align = detectElementAlign(node, combinedCssRules),
+                                imageSizeHint = resolveImageSizeHint(node, nodeCss, combinedCssRules),
                             ),
                         )
                     }
@@ -654,6 +656,7 @@ internal object EpubHtmlBlockParser {
                                     text = node.attr("alt").trim(),
                                     imageSrc = resolved,
                                     align = detectElementAlign(node, combinedCssRules),
+                                    imageSizeHint = resolveImageSizeHint(node, nodeCss, combinedCssRules),
                                 )
                             )
                         }
@@ -947,7 +950,8 @@ internal object EpubHtmlBlockParser {
     private fun CssDeclarations.hasAnyStyle(): Boolean =
         colorArgb != null || align != null || bold != null || italic != null ||
             underline != null || strikethrough != null || fontScale != null ||
-            noIndent != null || displayNone != null || backgroundImageHref != null
+            noIndent != null || displayNone != null || backgroundImageHref != null ||
+            width != null || height != null || maxWidth != null || maxHeight != null
 
     private fun computeSelectorSpecificity(simpleSelector: String): Int {
         var score = 0
@@ -1053,9 +1057,163 @@ internal object EpubHtmlBlockParser {
                 "background-image", "background" -> {
                     parseCssBackgroundImageUrl(value, cssBaseDir)?.let { out.backgroundImageHref = it }
                 }
+                "width" -> parseCssLength(value)?.let { out.width = it }
+                "height" -> parseCssLength(value)?.let { out.height = it }
+                "max-width" -> parseCssLength(value)?.let { out.maxWidth = it }
+                "max-height" -> parseCssLength(value)?.let { out.maxHeight = it }
             }
         }
         return out
+    }
+
+    internal fun parseCssLength(rawValue: String): CssLength? {
+        val v = rawValue.trim().lowercase()
+        if (v.isEmpty() || v == "inherit" || v == "initial" || v == "unset") return null
+        if (v == "auto") return CssLength.AUTO
+        if (v == "none") return CssLength.NONE
+        return when {
+            v.endsWith("%") -> v.removeSuffix("%").trim().toFloatOrNull()
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { CssLength(it, CssLengthUnit.PERCENT) }
+            v.endsWith("vw") -> v.removeSuffix("vw").trim().toFloatOrNull()
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { CssLength(it, CssLengthUnit.VW) }
+            v.endsWith("vh") -> v.removeSuffix("vh").trim().toFloatOrNull()
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { CssLength(it, CssLengthUnit.VH) }
+            v.endsWith("rem") -> v.removeSuffix("rem").trim().toFloatOrNull()
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { CssLength(it, CssLengthUnit.EM) }
+            v.endsWith("em") -> v.removeSuffix("em").trim().toFloatOrNull()
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { CssLength(it, CssLengthUnit.EM) }
+            v.endsWith("ch") -> v.removeSuffix("ch").trim().toFloatOrNull()
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { CssLength(it * 0.55f, CssLengthUnit.EM) }
+            v.endsWith("px") -> v.removeSuffix("px").trim().toFloatOrNull()
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { CssLength(it, CssLengthUnit.PX) }
+            v.endsWith("pt") -> v.removeSuffix("pt").trim().toFloatOrNull()
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { CssLength(it * (4f / 3f), CssLengthUnit.PX) }
+            v.endsWith("mm") -> v.removeSuffix("mm").trim().toFloatOrNull()
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { CssLength(it * 3.7795f, CssLengthUnit.PX) }
+            v.endsWith("cm") -> v.removeSuffix("cm").trim().toFloatOrNull()
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { CssLength(it * 37.795f, CssLengthUnit.PX) }
+            v.endsWith("in") -> v.removeSuffix("in").trim().toFloatOrNull()
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?.let { CssLength(it * 96f, CssLengthUnit.PX) }
+            else -> null
+        }
+    }
+
+    private fun parseHtmlDimensionAttr(rawValue: String): CssLength? {
+        val v = rawValue.trim()
+        if (v.isEmpty()) return null
+        parseCssLength(v)?.let { return it }
+        return v.toFloatOrNull()
+            ?.takeIf { it.isFinite() && it > 0f }
+            ?.let { CssLength(it, CssLengthUnit.PX) }
+    }
+
+    private fun isConcreteLength(len: CssLength?): Boolean =
+        len != null && len.unit != CssLengthUnit.AUTO && len.unit != CssLengthUnit.NONE && len.value > 0f
+
+    private fun isFullPercent(len: CssLength?): Boolean =
+        len != null &&
+            (len.unit == CssLengthUnit.PERCENT || len.unit == CssLengthUnit.VW || len.unit == CssLengthUnit.VH) &&
+            len.value >= 99f
+
+    private fun isConstrainingLength(len: CssLength?): Boolean =
+        isConcreteLength(len) && !isFullPercent(len)
+
+    private fun resolveImageSizeHint(
+        element: Element,
+        elCss: CssDeclarations,
+        cssRules: List<CssRule>,
+    ): ImageSizeHint? {
+        var width = elCss.width
+        var height = elCss.height
+        var maxWidth = elCss.maxWidth
+        var maxHeight = elCss.maxHeight
+
+        // HTML presentational width/height attributes serve as fallback when CSS doesn't specify them.
+        if (width == null) {
+            parseHtmlDimensionAttr(element.attr("width"))?.let { width = it }
+        }
+        if (height == null) {
+            parseHtmlDimensionAttr(element.attr("height"))?.let { height = it }
+        }
+
+        // For <svg><image .../></svg>, inherit inner <image> dimensions only when <svg> itself has none.
+        if (element.tagName().equals("svg", ignoreCase = true) &&
+            !isConcreteLength(width) && !isConcreteLength(height) &&
+            !isConcreteLength(maxWidth) && !isConcreteLength(maxHeight)
+        ) {
+            val innerImg = element.selectFirst("image")
+            if (innerImg != null) {
+                val innerCss = resolveElementCssDeclarations(innerImg, cssRules)
+                if (width == null) width = innerCss.width ?: parseHtmlDimensionAttr(innerImg.attr("width"))
+                if (height == null) height = innerCss.height ?: parseHtmlDimensionAttr(innerImg.attr("height"))
+                if (maxWidth == null) maxWidth = innerCss.maxWidth
+                if (maxHeight == null) maxHeight = innerCss.maxHeight
+            }
+        }
+
+        // Propagate constraining width/max-width/height from an immediate dedicated image wrapper
+        // (e.g. `<div style="width: 15%"><img style="width: 100%" /></div>`).
+        val parent = element.parent()
+        if (parent != null && parent.tagName().lowercase() in setOf("p", "div", "span", "figure", "a")) {
+            val parentHasText = parent.ownText().trim().isNotEmpty()
+            if (!parentHasText) {
+                val parentCss = resolveElementCssDeclarations(parent, cssRules)
+                val pWidth = parentCss.width
+                val pMaxWidth = parentCss.maxWidth
+                val pHeight = parentCss.height
+                val pMaxHeight = parentCss.maxHeight
+
+                if (isConstrainingLength(pWidth)) {
+                    if (width != null && width.unit == CssLengthUnit.PERCENT && pWidth!!.unit == CssLengthUnit.PERCENT) {
+                        width = CssLength(width.value * pWidth.value / 100f, CssLengthUnit.PERCENT)
+                    } else if (isFullPercent(width)) {
+                        width = pWidth
+                    } else if (!isConcreteLength(width) && !isConcreteLength(maxWidth)) {
+                        maxWidth = pWidth
+                    }
+                }
+                if (isConstrainingLength(pMaxWidth) && !isConcreteLength(maxWidth)) {
+                    maxWidth = pMaxWidth
+                }
+                if (isConstrainingLength(pHeight)) {
+                    if (height != null && height.unit == CssLengthUnit.PERCENT && pHeight!!.unit == CssLengthUnit.PERCENT) {
+                        height = CssLength(height.value * pHeight.value / 100f, CssLengthUnit.PERCENT)
+                    } else if (isFullPercent(height)) {
+                        height = pHeight
+                    } else if (!isConcreteLength(height) && !isConcreteLength(maxHeight)) {
+                        maxHeight = pHeight
+                    }
+                }
+                if (isConstrainingLength(pMaxHeight) && !isConcreteLength(maxHeight)) {
+                    maxHeight = pMaxHeight
+                }
+            }
+        }
+
+        val cleanW = width?.takeIf { isConcreteLength(it) }
+        val cleanH = height?.takeIf { isConcreteLength(it) }
+        val cleanMaxW = maxWidth?.takeIf { isConcreteLength(it) }
+        val cleanMaxH = maxHeight?.takeIf { isConcreteLength(it) }
+        if (cleanW == null && cleanH == null && cleanMaxW == null && cleanMaxH == null) {
+            return null
+        }
+        return ImageSizeHint(
+            width = cleanW,
+            height = cleanH,
+            maxWidth = cleanMaxW,
+            maxHeight = cleanMaxH,
+        )
     }
 
     internal fun parseCssColor(rawValue: String): Int? {
@@ -1190,6 +1348,10 @@ internal object EpubHtmlBlockParser {
         src.noIndent?.let { target.noIndent = it }
         src.displayNone?.let { target.displayNone = it }
         src.backgroundImageHref?.let { target.backgroundImageHref = it }
+        src.width?.let { target.width = it }
+        src.height?.let { target.height = it }
+        src.maxWidth?.let { target.maxWidth = it }
+        src.maxHeight?.let { target.maxHeight = it }
     }
 
     private fun resolveElementCssDeclarations(el: Element, cssRules: List<CssRule>): CssDeclarations {

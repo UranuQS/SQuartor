@@ -386,7 +386,7 @@ class ShelfScreenComposeTest {
             val popoverHost = rememberVitroPopoverHostState()
             Box(modifier = Modifier.size(412.dp, 880.dp)) {
                 CompositionLocalProvider(
-                    LocalReadingStyle provides ReadingStyle(appTheme = AppThemeId.blue),
+                    LocalReadingStyle provides ReadingStyle(appTheme = AppThemeId.blue, shelfViewMode = "ListView"),
                     LocalVitroBackdrop provides backdrop,
                     LocalVitroPopoverHost provides popoverHost,
                 ) {
@@ -1149,7 +1149,7 @@ class ShelfScreenComposeTest {
             Box(modifier = Modifier.size(412.dp, 900.dp)) {
                 CompositionLocalProvider(
                     LocalPowerSaveMode provides true,
-                    LocalReadingStyle provides ReadingStyle(),
+                    LocalReadingStyle provides ReadingStyle(shelfViewMode = "ListView"),
                     LocalVitroBackdrop provides backdrop,
                     LocalVitroPopoverHost provides popoverHost,
                     LocalReadingNowRecentCoverBoundsPxState provides sharedRecentBounds,
@@ -1419,7 +1419,7 @@ class ShelfScreenComposeTest {
             Box(modifier = Modifier.size(412.dp, 900.dp)) {
                 CompositionLocalProvider(
                     LocalPowerSaveMode provides true,
-                    LocalReadingStyle provides ReadingStyle(),
+                    LocalReadingStyle provides ReadingStyle(shelfViewMode = "ListView"),
                     LocalVitroBackdrop provides backdrop,
                     LocalVitroPopoverHost provides popoverHost,
                 ) {

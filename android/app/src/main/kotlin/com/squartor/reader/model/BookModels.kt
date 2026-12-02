@@ -322,6 +322,13 @@ data class BookEntry(
             BookFormat.mobi -> "MOBI"
         }
 
+    /**
+     * 持久化「已读完」状态：只要曾经读到全书末尾（写入 `finishedAtMillis`）或当前进度已达 100%，
+     * 即视为已读完；后续回看插图、重翻章节或从标注点进预览不会退回未读完，直到用户主动点击「重新阅读」。
+     */
+    val isFinished: Boolean
+        get() = finishedAtMillis != null || progress >= 0.999
+
     val safeCurrentChapter: ReaderChapter
         get() = if (chapters.isEmpty()) {
             ReaderChapter(title = "正文", href = "", filePath = "")

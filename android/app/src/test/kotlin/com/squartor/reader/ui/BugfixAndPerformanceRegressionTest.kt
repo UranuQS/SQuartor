@@ -1489,6 +1489,10 @@ class BugfixAndPerformanceRegressionTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.mainClock.advanceTimeBy(50L)
+            reportedChapters.any { it == 0 }
+        }
         composeRule.mainClock.advanceTimeBy(300L)
         composeRule.waitForIdle()
 
@@ -1501,6 +1505,10 @@ class BugfixAndPerformanceRegressionTest {
             }
         }
         composeRule.mainClock.advanceTimeBy(700L)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.mainClock.advanceTimeBy(50L)
+            reportedChapters.any { it == 1 }
+        }
         composeRule.waitForIdle()
 
         // Open HUD via center tap: Chrome must immediately display fresh "第二章 重逢" instead of stale "第一章 初见"

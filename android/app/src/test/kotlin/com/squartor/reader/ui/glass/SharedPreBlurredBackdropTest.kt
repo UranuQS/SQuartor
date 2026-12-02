@@ -76,8 +76,11 @@ class SharedPreBlurredBackdropTest {
     }
 
     @Test
-    fun waterfallMinBakeInterval_isAlignedTo60HzFrameBudget() {
-        assertEquals(16L, WATERFALL_MIN_BAKE_INTERVAL_MS)
+    fun waterfallMinBakeInterval_isPacedToAvoidIdleGaussianThrashing() {
+        assertTrue(
+            "WATERFALL_MIN_BAKE_INTERVAL_MS should stay paced in [64, 120]ms to avoid 48Hz idle Gaussian jank, was $WATERFALL_MIN_BAKE_INTERVAL_MS",
+            WATERFALL_MIN_BAKE_INTERVAL_MS in 64L..120L,
+        )
     }
 
     @Test

@@ -206,6 +206,7 @@ internal fun BoxScope.ReaderViewportStageLayer(
     effectiveGlassPalette: AppPalette,
     isPaperDark: Boolean,
     activeReaderBackdrop: GlassBackdrop?,
+    paperWipeState: ReaderPaperWipeState? = null,
     immersiveReady: Boolean,
     isClosing: Boolean,
     showRecapCard: Boolean,
@@ -388,9 +389,12 @@ internal fun BoxScope.ReaderViewportStageLayer(
                             onPostBackdropDraw?.invoke(this)
                         }
                         .glassBackdrop(activeReaderBackdrop)
+                        .readerPaperWipeStage(paperWipeState)
                         .background(readerPaper.background)
                 } else {
-                    Modifier.background(readerPaper.background)
+                    Modifier
+                        .readerPaperWipeStage(paperWipeState)
+                        .background(readerPaper.background)
                 },
             )
             .then(

@@ -184,6 +184,9 @@ fun FusedGlassCapsule(
     }
 
     val useLiveVitroSingleLayer = !disableVitro && surfaceMaterial.usesOpticalRefraction && !powerSave
+    val capsuleGlassState = rememberSafeGlassEffectState(
+        active = useLiveVitroSingleLayer && !wholeHidden && !suspended,
+    )
     CompositionLocalProvider(LocalGlassDarkTheme provides isDark) {
         Box(
             contentAlignment = Alignment.Center,
@@ -234,6 +237,7 @@ fun FusedGlassCapsule(
                             backdrop = isolatedBackdrop,
                             tintOverride = tintOverride,
                             isInteractive = !wholeHidden && !suspended,
+                            state = capsuleGlassState,
                             showContrastBorder = false,
                             darkPaperOverride = darkPaperOverride,
                             shadowScale = if (showFloatingCapsuleShadow || prebakedLightShadowAlphaProvider != null) 1f else 0f,
@@ -435,6 +439,10 @@ fun GlassOrb44(
 
     val useLiveVitroSingleLayer = isolatedBackdrop != null && surfaceMaterial.usesOpticalRefraction && !powerSave
     val orbInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val orbGlassState = rememberSafeGlassEffectState(
+        interactionSource = orbInteraction,
+        active = useLiveVitroSingleLayer && enabled && !hidden && !suspended,
+    )
     val orbHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     CompositionLocalProvider(LocalGlassDarkTheme provides isDark) {
         Box(
@@ -487,6 +495,7 @@ fun GlassOrb44(
                     variant = variant,
                     backdrop = isolatedBackdrop,
                     isInteractive = useLiveVitroSingleLayer && enabled && !hidden,
+                    state = if (useLiveVitroSingleLayer) orbGlassState else null,
                     interactionSource = if (useLiveVitroSingleLayer) orbInteraction else null,
                     showContrastBorder = false,
                     darkPaperOverride = darkPaperOverride,

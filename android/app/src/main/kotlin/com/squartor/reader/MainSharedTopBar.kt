@@ -804,6 +804,13 @@ internal fun BoxScope.SharedTopChromeBar(
         h
     }
 
+    val isTopBarFadeFrozenState = remember(isRobolectricTopBar, powerSave) {
+        derivedStateOf {
+            val a = barAlphaState.value
+            !isRobolectricTopBar && !powerSave && a > 0.005f && a < 0.995f
+        }
+    }
+
     Column(
         modifier = Modifier
             .align(Alignment.TopCenter)
@@ -828,6 +835,11 @@ internal fun BoxScope.SharedTopChromeBar(
                 scaleX = s
                 scaleY = s
                 translationY = -22.dp.toPx() * barPureShowcaseLiftState.value
+                compositingStrategy = if (isTopBarFadeFrozenState.value) {
+                    androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                } else {
+                    androidx.compose.ui.graphics.CompositingStrategy.Auto
+                }
             }
             .drawWithContent {
                 if (!isChromeDrawnState.value) {
@@ -838,12 +850,7 @@ internal fun BoxScope.SharedTopChromeBar(
                     }
                     return@drawWithContent
                 }
-                val a = barAlphaState.value
-                val shouldFreezeFade = !isRobolectricTopBar &&
-                    !powerSave &&
-                    a > 0.005f &&
-                    a < 0.995f
-                if (shouldFreezeFade) {
+                if (isTopBarFadeFrozenState.value) {
                     val wPx = size.width.roundToInt()
                     val hPx = size.height.roundToInt()
                     val padPx = 16.dp.roundToPx()

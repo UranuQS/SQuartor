@@ -107,10 +107,10 @@ internal class HomeShelfMorphState(
     var tab1ArchPlateauYPx by mutableFloatStateOf(0f)
     var tab0FootprintHeightPx by mutableFloatStateOf(0f)
 
-    // 可见书封锚点（非响应式读取以免普通布局变更触发不必要重组）
+    // 可见书封锚点（纯 HashMap 非响应式存储，彻底避免书架每帧滚动触发 15 次 Compose Snapshot 写入）
     var tab0HeroCover: MorphCoverAnchor? = null
-    val tab0RecentCovers = mutableStateMapOf<String, MorphCoverAnchor>()
-    val tab1VisibleCovers = mutableStateMapOf<String, ShelfMorphCoverAnchor>()
+    val tab0RecentCovers = HashMap<String, MorphCoverAnchor>()
+    val tab1VisibleCovers = HashMap<String, ShelfMorphCoverAnchor>()
 
     // 切页启动时冻结的飞行快照（整个 0↔1 过程稳定不变，支持中途无缝反向打断）
     var morphEpoch: Int = 0

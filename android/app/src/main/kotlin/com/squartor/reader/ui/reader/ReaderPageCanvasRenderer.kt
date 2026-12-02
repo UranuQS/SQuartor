@@ -213,16 +213,31 @@ internal fun ReaderFixedPageTypographyPreviewCanvas(
                             ?.asAndroidBitmap()
                             ?.takeIf { !it.isRecycled }
                             ?: continue
-                        val aspect = NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
-                            ?: if (bmp.height > 0) {
-                                (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.25f, 4.0f)
-                            } else {
-                                (previewContentWidthPx.toFloat() / el.height.coerceAtLeast(64f)).coerceIn(0.25f, 4.0f)
-                            }
+                        val intrinsicDims = NativeStaticLayoutPager.getCachedImageDimensions(el.imageSrc)
+                        val aspect = if (el.isSmallOrnament && intrinsicDims != null && intrinsicDims.first > 0 && intrinsicDims.second > 0) {
+                            (intrinsicDims.first.toFloat() / intrinsicDims.second.toFloat()).coerceIn(0.05f, 40f)
+                        } else {
+                            NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
+                                ?: if (bmp.height > 0) {
+                                    (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.25f, 4.0f)
+                                } else {
+                                    (previewContentWidthPx.toFloat() / el.height.coerceAtLeast(64f)).coerceIn(0.25f, 4.0f)
+                                }
+                        }
+                        val sliceBoxWidthPx = if (el.maxWidthPx > 0f) {
+                            el.maxWidthPx.coerceAtMost(previewContentWidthPx.toFloat())
+                        } else {
+                            previewContentWidthPx.toFloat()
+                        }
+                        val sliceBoxLeft = when {
+                            el.maxWidthPx > 0f && el.align == "left" -> hMarginPx
+                            el.maxWidthPx > 0f && el.align == "right" -> hMarginPx + (previewContentWidthPx.toFloat() - sliceBoxWidthPx)
+                            else -> hMarginPx + (previewContentWidthPx.toFloat() - sliceBoxWidthPx) * 0.5f
+                        }
                         val fitted = com.squartor.reader.computeFittedCoverRectInBox(
-                            boxLeft = hMarginPx,
+                            boxLeft = sliceBoxLeft,
                             boxTop = drawTop,
-                            boxWidth = previewContentWidthPx.toFloat(),
+                            boxWidth = sliceBoxWidthPx,
                             boxHeight = el.height,
                             imageAspect = aspect,
                         )

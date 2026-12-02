@@ -430,4 +430,82 @@ class StatsAnnotationsWallTest {
         assertTrue(emptyMd.contains("# Squartor 阅读标注与书签（本周）"))
         assertTrue(emptyMd.contains("当前筛选条件下暂无书签或标注。"))
     }
+
+    @Test
+    fun resolveLibrarySeriesBuckets_reunitesOrphanStraySeriesOverrideIntoNaturalSeries() {
+        val vol1Orphan = novelBook("m1", "魔女之旅 第一卷").copy(seriesOverride = "Downloads")
+        val vol2 = novelBook("m2", "魔女之旅 第二卷").copy(seriesOverride = "魔女之旅")
+        val vol3 = novelBook("m3", "魔女之旅 第三卷").copy(seriesOverride = "魔女之旅")
+        val vol4NormalizedOverride = novelBook("m4", "魔女之旅 第四卷").copy(seriesOverride = "魔女之旅 第一卷")
+        val ungroupedVol = novelBook("m5", "魔女之旅 第五卷").copy(seriesOverride = com.squartor.reader.model.SERIES_OVERRIDE_UNGROUPED)
+
+        val resolved = resolveLibrarySeriesBuckets(
+            listOf(vol1Orphan, vol2, vol3, vol4NormalizedOverride, ungroupedVol),
+        )
+
+        val mainKey = resolved.seriesKeyByBookId["m2"]!!
+        assertEquals(mainKey, resolved.seriesKeyByBookId["m1"])
+        assertEquals(mainKey, resolved.seriesKeyByBookId["m3"])
+        assertEquals(mainKey, resolved.seriesKeyByBookId["m4"])
+        assertEquals("book:m5", resolved.seriesKeyByBookId["m5"])
+        assertEquals("魔女之旅", resolved.seriesTitleByKey[mainKey])
+        assertEquals(
+            setOf("m1", "m2", "m3", "m4"),
+            resolved.seriesBooksByKey[mainKey]?.mapTo(HashSet()) { it.id },
+        )
+    }
+
+    @Test
+    fun adjacentVerticalPopoverPlacement_neverCoversAnnotationCard() {
+        val leftCard = androidx.compose.ui.geometry.Rect(45f, 770f, 520f, 1150f)
+        val belowLayout = com.squartor.reader.ui.glass.computePopoverParentFrameLayout(
+            overlayWf = 1080f,
+            overlayHf = 2400f,
+            marginPx = 32f,
+            fallbackAnchorPx = 120f,
+            effectiveWidthPx = 540,
+            contentHeightPx = 420,
+            directStartRect = null,
+            rawAnchor = leftCard,
+            overlayOriginInRoot = androidx.compose.ui.geometry.Offset.Zero,
+            widthMorphT = 1f,
+            heightMorphT = 1f,
+            centerT = 1f,
+            parentInsetPx = 0f,
+            parentRisePx = 0f,
+            pParentLayout = 0f,
+            placement = com.squartor.reader.ui.glass.VitroPopoverPlacement.AdjacentVertical,
+            anchorGapPx = 28f,
+            bottomClearancePx = 400f,
+        )
+        assertTrue("Expected menu below card without overlap: curTop=${belowLayout.curTop}", belowLayout.curTop >= leftCard.bottom + 27f)
+        assertEquals(leftCard.left, belowLayout.curLeft, 1f)
+
+        val bottomRightCard = androidx.compose.ui.geometry.Rect(560f, 1520f, 1035f, 1900f)
+        val aboveLayout = com.squartor.reader.ui.glass.computePopoverParentFrameLayout(
+            overlayWf = 1080f,
+            overlayHf = 2400f,
+            marginPx = 32f,
+            fallbackAnchorPx = 120f,
+            effectiveWidthPx = 540,
+            contentHeightPx = 420,
+            directStartRect = null,
+            rawAnchor = bottomRightCard,
+            overlayOriginInRoot = androidx.compose.ui.geometry.Offset.Zero,
+            widthMorphT = 1f,
+            heightMorphT = 1f,
+            centerT = 1f,
+            parentInsetPx = 0f,
+            parentRisePx = 0f,
+            pParentLayout = 0f,
+            placement = com.squartor.reader.ui.glass.VitroPopoverPlacement.AdjacentVertical,
+            anchorGapPx = 28f,
+            bottomClearancePx = 400f,
+        )
+        assertTrue(
+            "Expected menu above bottom card without overlap: curBottom=${aboveLayout.curTop + aboveLayout.curH}",
+            aboveLayout.curTop + aboveLayout.curH <= bottomRightCard.top - 27f,
+        )
+        assertEquals(bottomRightCard.right - 540f, aboveLayout.curLeft, 1f)
+    }
 }

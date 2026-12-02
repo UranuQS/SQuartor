@@ -49,6 +49,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -215,6 +216,8 @@ fun LiquidNavigationDock(
     adaptiveLuminanceState: State<Float>? = null,
     compactMode: Boolean = false,
     onExpandFromCompact: (() -> Unit)? = null,
+    settingsAccentPalette: AppPalette? = null,
+    hideContextualActionOnSettingsTab: Boolean = false,
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
@@ -264,7 +267,7 @@ fun LiquidNavigationDock(
                         launch {
                             darkSurfaceFracAnim.animateTo(
                                 targetValue = targetDark,
-                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
                             )
                         }
                     } else {
@@ -274,7 +277,7 @@ fun LiquidNavigationDock(
                         launch {
                             photoOverlayFracAnim.animateTo(
                                 targetValue = targetPhoto,
-                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
                             )
                         }
                     } else {
@@ -286,6 +289,40 @@ fun LiquidNavigationDock(
     }
     val darkSurfaceFracState = darkSurfaceFracAnim.asState()
     val photoOverlayFracState = photoOverlayFracAnim.asState()
+    // Retain last valid Tab-2 PosterWall luminance and smoothly animate its presence weight [0f..1f]
+    // so leaving Tab 2 (2 -> 3 / 2 -> 1 / 2 -> 0) NEVER snaps luminance to -1f on Frame 0 or pops the veil!
+    val lastValidLuminanceRef = remember {
+        floatArrayOf(
+            Snapshot.withoutReadObservation { adaptiveLuminanceState?.value ?: -1f },
+        )
+    }
+    val adaptiveLumWeightAnim = remember {
+        val initHasLum = Snapshot.withoutReadObservation { (adaptiveLuminanceState?.value ?: -1f) >= 0f }
+        Animatable(if (initHasLum) 1f else 0f)
+    }
+    LaunchedEffect(adaptiveLuminanceState, powerSave, allowAdaptiveSurfaceOverride) {
+        if (adaptiveLuminanceState == null || !allowAdaptiveSurfaceOverride) {
+            adaptiveLumWeightAnim.snapTo(0f)
+            return@LaunchedEffect
+        }
+        snapshotFlow { adaptiveLuminanceState.value }.collectLatest { lum ->
+            if (lum >= 0f) {
+                lastValidLuminanceRef[0] = lum
+            }
+            val target = if (lum >= 0f) 1f else 0f
+            if (powerSave) {
+                adaptiveLumWeightAnim.snapTo(target)
+            } else if (abs(adaptiveLumWeightAnim.value - target) > 0.001f) {
+                adaptiveLumWeightAnim.animateTo(
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                )
+            } else {
+                adaptiveLumWeightAnim.snapTo(target)
+            }
+        }
+    }
+    val adaptiveLumWeightState = adaptiveLumWeightAnim.asState()
     val vitroBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop) null else (backdrop ?: LocalVitroBackdrop.current)
     val readingStyle = LocalReadingStyle.current
     val lastIndex = max(0, destinations.size - 1)
@@ -299,14 +336,46 @@ fun LiquidNavigationDock(
     val currentOnSelected by rememberUpdatedState(onSelected)
     val currentOnOffscreenSettledChanged by rememberUpdatedState(onOffscreenSettledChanged)
     val currentBatchModeState = rememberUpdatedState(batchMode)
-    val isSettingsDarkHarmonyState = remember(appIsLight, safeSelectedState) {
-        derivedStateOf { !appIsLight && !currentBatchModeState.value && safeSelectedState.value == 3 }
+    val isSettingsTabState = remember(safeSelectedState) {
+        derivedStateOf { !currentBatchModeState.value && safeSelectedState.value == 3 }
     }
-    val settingsDarkVeilFracState = animateFloatAsState(
-        targetValue = if (isSettingsDarkHarmonyState.value) 1f else 0f,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "dockSettingsDarkVeilFrac",
-    )
+    val settingsAccentFracAnim = remember {
+        Animatable(if (Snapshot.withoutReadObservation { isSettingsTabState.value }) 1f else 0f)
+    }
+    LaunchedEffect(powerSave, isSettingsTabState) {
+        snapshotFlow { isSettingsTabState.value }.distinctUntilChanged().collectLatest { active ->
+            val target = if (active) 1f else 0f
+            if (powerSave) {
+                settingsAccentFracAnim.snapTo(target)
+            } else {
+                settingsAccentFracAnim.animateTo(
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                )
+            }
+        }
+    }
+    val settingsAccentFracState = settingsAccentFracAnim.asState()
+    val isSettingsDarkHarmonyState = remember(appIsLight, isSettingsTabState) {
+        derivedStateOf { !appIsLight && isSettingsTabState.value }
+    }
+    val settingsDarkVeilFracAnim = remember {
+        Animatable(if (Snapshot.withoutReadObservation { isSettingsDarkHarmonyState.value }) 1f else 0f)
+    }
+    LaunchedEffect(appIsLight, powerSave, isSettingsDarkHarmonyState) {
+        snapshotFlow { isSettingsDarkHarmonyState.value }.distinctUntilChanged().collectLatest { active ->
+            val target = if (active) 1f else 0f
+            if (powerSave) {
+                settingsDarkVeilFracAnim.snapTo(target)
+            } else {
+                settingsDarkVeilFracAnim.animateTo(
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                )
+            }
+        }
+    }
+    val settingsDarkVeilFracState = settingsDarkVeilFracAnim.asState()
     val currentBatchMode by currentBatchModeState
     val currentBatchSelectAll by rememberUpdatedState(onBatchSelectAll)
     val currentBatchMoveToShelf by rememberUpdatedState(onBatchMoveToShelf)
@@ -397,7 +466,7 @@ fun LiquidNavigationDock(
     val jelly = remember { DockSpring(0f) }
     val glow = remember { DockSpring(0f) }
     val glowSpread = remember { DockSpring(0f) }
-    val buoyancyReboundSpring = remember { SpringSpec(mass = 1.0, stiffness = 400.0, dampingRatio = 0.45) }
+    val buoyancyReboundSpring = remember { SpringSpec(mass = 1.0, stiffness = 420.0, dampingRatio = 0.50) }
 
     val touchState = remember {
         object {
@@ -748,14 +817,21 @@ fun LiquidNavigationDock(
         )
     }
 
+    val resolvedSettingsPalette = settingsAccentPalette ?: palette
     val lightRestCapsuleFill = remember(palette.primary, palette.primarySoft, blurLevel) {
         ios27DockRestingPillColorFor(palette = palette, blurLevel = blurLevel, isDark = false, isPhotoWall = false)
+    }
+    val settingsLightRestCapsuleFill = remember(resolvedSettingsPalette.primary, resolvedSettingsPalette.primarySoft, blurLevel) {
+        ios27DockRestingPillColorFor(palette = resolvedSettingsPalette, blurLevel = blurLevel, isDark = false, isPhotoWall = false)
     }
     val darkPhotoRestCapsuleFill = remember(palette.primary, palette.primarySoft, blurLevel) {
         ios27DockRestingPillColorFor(palette = palette, blurLevel = blurLevel, isDark = true, isPhotoWall = true)
     }
     val darkBaseRestCapsuleFill = remember(palette.primary, palette.primarySoft, blurLevel) {
         ios27DockRestingPillColorFor(palette = palette, blurLevel = blurLevel, isDark = true, isPhotoWall = false)
+    }
+    val settingsDarkBaseRestCapsuleFill = remember(resolvedSettingsPalette.primary, resolvedSettingsPalette.primarySoft, blurLevel) {
+        ios27DockRestingPillColorFor(palette = resolvedSettingsPalette, blurLevel = blurLevel, isDark = true, isPhotoWall = false)
     }
     val lightRestCapsuleStroke = remember(palette.primary) {
         ios27DockRestingPillStrokeColorFor(palette = palette, isDark = false, isPhotoWall = false)
@@ -873,18 +949,36 @@ fun LiquidNavigationDock(
     if (contextualAction != null) {
         lastAction = contextualAction
     }
-    val orbVisible = batchMode || contextualAction != null
-    val orbRevealState = animateFloatAsState(
-        targetValue = if (orbVisible) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
-        label = "dockOrbReveal",
-    )
-    val hasOrbReveal by remember {
-        derivedStateOf { orbRevealState.value > 0.02f }
+    val latestContextualActionState = rememberUpdatedState(contextualAction)
+    val latestHideOrbOnSettingsState = rememberUpdatedState(hideContextualActionOnSettingsTab)
+    val orbVisibleState = remember(isSettingsTabState) {
+        derivedStateOf {
+            currentBatchModeState.value ||
+                (latestContextualActionState.value != null &&
+                    !(latestHideOrbOnSettingsState.value && isSettingsTabState.value))
+        }
     }
-    if (!orbVisible && !hasOrbReveal && lastAction != null) {
-        lastAction = null
+    val orbRevealAnim = remember {
+        Animatable(if (Snapshot.withoutReadObservation { orbVisibleState.value }) 1f else 0f)
     }
+    LaunchedEffect(orbVisibleState, powerSave) {
+        snapshotFlow { orbVisibleState.value }.distinctUntilChanged().collectLatest { visibleNow ->
+            val target = if (visibleNow) 1f else 0f
+            if (powerSave) {
+                orbRevealAnim.snapTo(target)
+            } else {
+                orbRevealAnim.animateTo(
+                    targetValue = target,
+                    animationSpec = spring(
+                        dampingRatio = 0.94f,
+                        stiffness = 680f,
+                        visibilityThreshold = 0.008f,
+                    ),
+                )
+            }
+        }
+    }
+    val orbRevealState = orbRevealAnim.asState()
     val lastReportedOrbBoundsState = remember(contextualAction?.contentDescription) {
         mutableStateOf<Rect?>(null)
     }
@@ -927,10 +1021,9 @@ fun LiquidNavigationDock(
             dockSlideFreezeLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
         }
     }
-    val dockSlideFreezeKey = remember(
+    val dockSlideFreezeBaseKey = remember(
         appIsLight,
         batchMode,
-        safeSelectedState.value,
         palette.primary.toArgb(),
         surfaceMaterial.ordinal,
         readingStyle.glassBlurLevel,
@@ -938,12 +1031,25 @@ fun LiquidNavigationDock(
     ) {
         var h = if (appIsLight) 1 else 0
         h = 31 * h + if (batchMode) 1 else 0
-        h = 31 * h + safeSelectedState.value
         h = 31 * h + palette.primary.toArgb()
         h = 31 * h + surfaceMaterial.ordinal
         h = 31 * h + (readingStyle.glassBlurLevel * 100f).roundToInt()
         h = 31 * h + if (hasContextual) 1 else 0
         h
+    }
+
+    // Lift boolean freeze predicate OUT of drawWithContent so intermediate slideProgressState
+    // frames NEVER re-record this Box's DisplayList or force HWUI to re-flush dockSlideFreezeLayer!
+    val isDockSlideFrozenState = remember(isRobolectricDock, powerSave, effectiveHidden, useSinglePassAgslDock, useNativeFrostedDock) {
+        derivedStateOf {
+            shouldFreezeDockDuringSlide(
+                isRobolectric = isRobolectricDock,
+                powerSave = powerSave,
+                effectiveHidden = effectiveHidden,
+                clampedSlide = slideProgressState.value.coerceIn(0f, 1f),
+                usesFastSinglePassGlass = useSinglePassAgslDock || useNativeFrostedDock,
+            )
+        }
     }
 
     Box(
@@ -967,6 +1073,11 @@ fun LiquidNavigationDock(
                     // Keep alpha >= 0.01f until settled offscreen so Vitro GlassNode.draw() never freezes a stale pane.
                     alpha = smoothFade.coerceAtLeast(0.01f)
                 }
+                compositingStrategy = if (isDockSlideFrozenState.value) {
+                    androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                } else {
+                    androidx.compose.ui.graphics.CompositingStrategy.Auto
+                }
             }
             .drawWithContent {
                 if (suppressOffscreenDraw) {
@@ -977,22 +1088,15 @@ fun LiquidNavigationDock(
                     }
                     return@drawWithContent
                 }
-                val clampedSlide = slideProgressState.value.coerceIn(0f, 1f)
-                val shouldFreezeSlide = shouldFreezeDockDuringSlide(
-                    isRobolectric = isRobolectricDock,
-                    powerSave = powerSave,
-                    effectiveHidden = effectiveHidden,
-                    clampedSlide = clampedSlide,
-                    usesFastSinglePassGlass = useSinglePassAgslDock || useNativeFrostedDock,
-                )
-                if (shouldFreezeSlide) {
+                if (isDockSlideFrozenState.value) {
                     val wPx = size.width.roundToInt()
                     val hPx = size.height.roundToInt()
                     val padPx = 24.dp.roundToPx()
                     val paddedSize = IntSize(wPx + padPx * 2, hPx + padPx * 2)
                     if (wPx > 0 && hPx > 0) {
+                        val curFreezeKey = dockSlideFreezeBaseKey * 31 + safeSelectedState.value
                         if (!dockSlideFreezeState.recorded ||
-                            dockSlideFreezeState.recordedKey != dockSlideFreezeKey ||
+                            dockSlideFreezeState.recordedKey != curFreezeKey ||
                             dockSlideFreezeState.recordedSize != paddedSize
                         ) {
                             dockSlideFreezeLayer.compositingStrategy =
@@ -1004,7 +1108,7 @@ fun LiquidNavigationDock(
                                 }
                             }
                             dockSlideFreezeState.recorded = true
-                            dockSlideFreezeState.recordedKey = dockSlideFreezeKey
+                            dockSlideFreezeState.recordedKey = curFreezeKey
                             dockSlideFreezeState.recordedSize = paddedSize
                         }
                         val padF = padPx.toFloat()
@@ -1134,6 +1238,57 @@ fun LiquidNavigationDock(
             !powerSave &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
+        val orbDragX = remember { Animatable(0f) }
+        val orbDragY = remember { Animatable(0f) }
+        // 连续平滑接触融合进度（0f = 独立，1f = 完全融合）：仅局部缺口消隐接触弧段，绝不闪烁整圈描边与投影
+        val computeFusionContactProgress: Density.() -> Float = {
+            val reveal = orbRevealState.value.coerceIn(0f, 1f)
+            if (reveal <= 0.005f || compactProgressState.value > 0.01f) {
+                0f
+            } else {
+                val baseGapPx = actionGapDpState.value.toPx() * reveal
+                val pullClosePx = stretch.value.coerceAtLeast(0f) +
+                    swell.value.coerceAtLeast(0f) * 1.5f.dp.toPx() +
+                    (-buoyancy.value).coerceAtLeast(0f) * 3.dp.toPx()
+                val currentGapPx = baseGapPx + orbDragX.value - pullClosePx
+                val startPx = 10.5.dp.toPx()
+                val fullPx = 2.0.dp.toPx()
+                val raw = ((startPx - currentGapPx) / (startPx - fullPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                val smooth = raw * raw * (3f - 2f * raw)
+                val orbPresence = (reveal / 0.22f).coerceIn(0f, 1f)
+                (smooth * orbPresence).coerceIn(0f, 1f)
+            }
+        }
+
+        val dockFusionGeo = remember { DockBatchedGlassGeometry() }
+        val fusedDockHolder = if (vitroBackdrop != null && useSinglePassAgslDock && !powerSave) dockPreBlurredHolder else null
+        val useFusedAgslDock = fusedDockHolder != null
+        val useZeroLayoutOrbMorph = useFusedAgslDock && !batchMode
+        if (useZeroLayoutOrbMorph) {
+            SideEffect {
+                dockFusionGeo.zeroLayoutPillWidthPxProvider = {
+                    with(density) { animatedPillWidthState.value.toPx() }
+                }
+                dockFusionGeo.zeroLayoutStretchPxProvider = { stretch.value }
+                dockFusionGeo.zeroLayoutOrbRevealProvider = { orbRevealState.value }
+                dockFusionGeo.zeroLayoutOrbGapPxProvider = {
+                    with(density) { actionGapDpState.value.toPx() }
+                }
+                dockFusionGeo.zeroLayoutOrbDragProvider = {
+                    Offset(orbDragX.value, orbDragY.value)
+                }
+            }
+        } else {
+            SideEffect {
+                dockFusionGeo.zeroLayoutPillWidthPxProvider = null
+                dockFusionGeo.zeroLayoutStretchPxProvider = null
+                dockFusionGeo.zeroLayoutOrbRevealProvider = null
+                dockFusionGeo.zeroLayoutOrbGapPxProvider = null
+                dockFusionGeo.zeroLayoutOrbDragProvider = null
+            }
+        }
+        val activeAction = contextualAction ?: lastAction
+
         Box(contentAlignment = Alignment.CenterStart) {
             Box(
                 modifier = if (useVitroDroplet && dockSceneBackdrop != null) {
@@ -1194,31 +1349,6 @@ fun LiquidNavigationDock(
                     }
                 }
 
-        val orbDragX = remember { Animatable(0f) }
-        val orbDragY = remember { Animatable(0f) }
-        // 连续平滑接触融合进度（0f = 独立，1f = 完全融合）：仅局部缺口消隐接触弧段，绝不闪烁整圈描边与投影
-        val computeFusionContactProgress: Density.() -> Float = {
-            val reveal = orbRevealState.value.coerceIn(0f, 1f)
-            if (reveal <= 0.005f || compactProgressState.value > 0.01f) {
-                0f
-            } else {
-                val baseGapPx = actionGapDpState.value.toPx() * reveal
-                val pullClosePx = stretch.value.coerceAtLeast(0f) +
-                    swell.value.coerceAtLeast(0f) * 1.5f.dp.toPx() +
-                    (-buoyancy.value).coerceAtLeast(0f) * 3.dp.toPx()
-                val currentGapPx = baseGapPx + orbDragX.value - pullClosePx
-                val startPx = 10.5.dp.toPx()
-                val fullPx = 2.0.dp.toPx()
-                val raw = ((startPx - currentGapPx) / (startPx - fullPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                val smooth = raw * raw * (3f - 2f * raw)
-                val orbPresence = (reveal / 0.22f).coerceIn(0f, 1f)
-                (smooth * orbPresence).coerceIn(0f, 1f)
-            }
-        }
-
-        val dockFusionGeo = remember { DockBatchedGlassGeometry() }
-        val fusedDockHolder = if (vitroBackdrop != null && useSinglePassAgslDock && !powerSave) dockPreBlurredHolder else null
-        val useFusedAgslDock = fusedDockHolder != null
         Row(
             modifier = Modifier
                 .then(
@@ -1239,16 +1369,27 @@ fun LiquidNavigationDock(
                             adaptiveVeilProvider = {
                                 val df = darkSurfaceFracState.value.coerceIn(0f, 1f)
                                 val pf = photoOverlayFracState.value.coerceIn(0f, 1f)
-                                val lum = adaptiveLuminanceState?.value ?: -1f
+                                val liveLum = adaptiveLuminanceState?.value ?: -1f
+                                if (liveLum >= 0f) {
+                                    lastValidLuminanceRef[0] = liveLum
+                                }
+                                val lumWeight = adaptiveLumWeightState.value.coerceIn(0f, 1f)
                                 val settingsVeil = settingsDarkVeilFracState.value.coerceIn(0f, 1f)
-                                if (pf > 0.005f || lum >= 0f) {
-                                    resolveAdaptiveDockVeilColor(
+                                val photoVeilWeight = maxOf(lumWeight, pf)
+                                val photoVeil = if (photoVeilWeight > 0.004f) {
+                                    val retainedLum = lastValidLuminanceRef[0]
+                                    val effectiveLum = if (lumWeight > 0.004f && retainedLum >= 0f) retainedLum else -1f
+                                    val raw = resolveAdaptiveDockVeilColor(
                                         appIsLight = appIsLight,
                                         blurLevel = blurLevel,
                                         darkFrac = df,
-                                        luminance = lum,
+                                        luminance = effectiveLum,
                                     )
-                                } else if (settingsVeil > 0.005f) {
+                                    raw.copy(alpha = (raw.alpha * photoVeilWeight).coerceIn(0f, 0.92f))
+                                } else {
+                                    Color.Transparent
+                                }
+                                val settingsHarmonyVeil = if (settingsVeil > 0.004f) {
                                     // 与设置页卡片同源（SettingsHeroTheme.primary），消除深色设置页底栏发冷海蓝
                                     lerpColor(
                                         Color(0xFF1B1719),
@@ -1258,6 +1399,7 @@ fun LiquidNavigationDock(
                                 } else {
                                     Color.Transparent
                                 }
+                                blendDockAdaptiveVeils(photoVeil, settingsHarmonyVeil)
                             },
                             fallbackColorProvider = { resolveAdaptiveDockFallbackBg(darkSurfaceFracState.value) },
                             fallbackBorderColor = fallbackBorderColor,
@@ -1275,6 +1417,7 @@ fun LiquidNavigationDock(
             // =====================================================================
             LiquidDockPillBase(
                 animatedPillWidthState = animatedPillWidthState,
+                fixedFullWidthState = if (useZeroLayoutOrbMorph) maxWidthState else null,
                 stretch = stretch,
                 swell = swell,
                 buoyancy = buoyancy,
@@ -1306,6 +1449,9 @@ fun LiquidNavigationDock(
                 lightRestCapsuleFill = lightRestCapsuleFill,
                 darkBaseRestCapsuleFill = darkBaseRestCapsuleFill,
                 darkPhotoRestCapsuleFill = darkPhotoRestCapsuleFill,
+                settingsLightRestCapsuleFill = settingsLightRestCapsuleFill,
+                settingsDarkBaseRestCapsuleFill = settingsDarkBaseRestCapsuleFill,
+                settingsAccentFracState = settingsAccentFracState,
                 lightRestCapsuleStroke = lightRestCapsuleStroke,
                 darkBaseRestCapsuleStroke = darkBaseRestCapsuleStroke,
                 darkPhotoRestCapsuleStroke = darkPhotoRestCapsuleStroke,
@@ -1332,7 +1478,12 @@ fun LiquidNavigationDock(
                     val spacerPx = if (t <= 0.0005f) {
                         0
                     } else {
-                        ((expandedPillWidthState.value - compactOrbWidthDp).coerceAtLeast(0.dp).toPx() * t)
+                        val extraOrbPx = if (useZeroLayoutOrbMorph) {
+                            ((ORB_SIZE_DP + 10f) * orbRevealState.value.coerceIn(0f, 1f)).dp.toPx()
+                        } else {
+                            0f
+                        }
+                        (((expandedPillWidthState.value - compactOrbWidthDp).coerceAtLeast(0.dp).toPx() * t) + extraOrbPx)
                             .roundToInt()
                             .coerceAtLeast(0)
                     }
@@ -1344,15 +1495,15 @@ fun LiquidNavigationDock(
             )
 
             // =====================================================================
-            // 2. 右侧上下文独立动作圆球（与主胶囊同组，支持常态 contextualAction 与批量选择 `×` 无缝变身）
+            // 2. 右侧上下文独立动作圆球（非零布局模式随 Row 排列；零布局 AGSL 模式挂载于外层 Box 右端，
+            //    彻底根除 0/1/2 <-> 3 切页期间每帧 measureAndLayout / activeIconsLayer 重录风暴！）
             // =====================================================================
-            val activeAction = contextualAction ?: if (hasOrbReveal) lastAction else null
-            if (batchMode || activeAction != null || hasOrbReveal) {
+            if (!useZeroLayoutOrbMorph && (batchMode || activeAction != null)) {
                 LiquidDockActionOrb(
                     palette = palette,
                     hidden = effectiveHidden,
                     isSlideVisible = isSlideVisible,
-                    orbVisible = orbVisible,
+                    orbVisibleState = orbVisibleState,
                     batchMode = batchMode,
                     batchDeleteArmed = batchDeleteArmed,
                     activeAction = activeAction,
@@ -1410,12 +1561,17 @@ fun LiquidNavigationDock(
         }
             } // close dockSceneBackdrop Box
 
-            // C. 图标与手势跟手 Scrub 层 / 书架批量选择操作切换层（与主胶囊等宽对齐不遮挡右侧动作球；
-            //    抬升时活跃图标层仅录制进 dockActiveIconsBackdrop，由其上方 Kyant0 7 波段凸透镜水滴统一折射+色散）
+            // C. 图标与手势跟手 Scrub 层 / 书架批量选择操作切换层（零布局模式下保持恒定 maxWidth，
+            //    4 个槽位通过纯 GPU graphicsLayer.translationX 同步平滑扩缩，0 measureAndLayout / 0 activeIconsLayer 重录！）
             Box(
                 modifier = Modifier
                     .layout { measurable, _ ->
-                        val w = animatedPillWidthState.value.roundToPx().coerceAtLeast(1)
+                        val compactT = compactProgressState.value.coerceIn(0f, 1f)
+                        val w = if (useZeroLayoutOrbMorph && compactT <= 0.0005f) {
+                            maxWidthState.value.roundToPx().coerceAtLeast(1)
+                        } else {
+                            animatedPillWidthState.value.roundToPx().coerceAtLeast(1)
+                        }
                         val h = TOTAL_CONTAINER_HEIGHT_DP.dp.roundToPx().coerceAtLeast(1)
                         val placeable = measurable.measure(Constraints.fixed(w, h))
                         layout(w, h) {
@@ -1428,6 +1584,10 @@ fun LiquidNavigationDock(
                 val darkActiveTint = remember(palette.primary, palette.primarySoft) {
                     lerpColor(palette.primary, palette.primarySoft, 0.30f)
                 }
+                val settingsLightActiveTint = resolvedSettingsPalette.accentText
+                val settingsDarkActiveTint = remember(resolvedSettingsPalette.primary, resolvedSettingsPalette.primarySoft) {
+                    lerpColor(resolvedSettingsPalette.primary, resolvedSettingsPalette.primarySoft, 0.30f)
+                }
                 val lightInactiveColor = Color(0xFF4A4D57)
                 val darkInactiveColor = Color(0xFFC2C6D0)
                 val batchActiveTint = if (appIsLight) lightActiveTint else darkActiveTint
@@ -1437,8 +1597,32 @@ fun LiquidNavigationDock(
                 val inactiveTintResolver: () -> Color = remember(lightInactiveColor, darkInactiveColor, darkSurfaceFracState) {
                     { lerpColor(lightInactiveColor, darkInactiveColor, darkSurfaceFracState.value.coerceIn(0f, 1f)) }
                 }
-                val activeTintResolver: () -> Color = remember(lightActiveTint, darkActiveTint, darkSurfaceFracState) {
-                    { lerpColor(lightActiveTint, darkActiveTint, darkSurfaceFracState.value.coerceIn(0f, 1f)) }
+                val activeTintResolver: () -> Color = remember(
+                    lightActiveTint,
+                    darkActiveTint,
+                    settingsLightActiveTint,
+                    settingsDarkActiveTint,
+                    darkSurfaceFracState,
+                    settingsAccentFracState,
+                ) {
+                    {
+                        val sFrac = settingsAccentFracState.value.coerceIn(0f, 1f)
+                        val lTint = if (sFrac <= 0.001f) {
+                            lightActiveTint
+                        } else if (sFrac >= 0.999f) {
+                            settingsLightActiveTint
+                        } else {
+                            lerpColor(lightActiveTint, settingsLightActiveTint, sFrac)
+                        }
+                        val dTint = if (sFrac <= 0.001f) {
+                            darkActiveTint
+                        } else if (sFrac >= 0.999f) {
+                            settingsDarkActiveTint
+                        } else {
+                            lerpColor(darkActiveTint, settingsDarkActiveTint, sFrac)
+                        }
+                        lerpColor(lTint, dTint, darkSurfaceFracState.value.coerceIn(0f, 1f))
+                    }
                 }
                 val inactiveLabelColorProducer = remember(inactiveTintResolver) {
                     ColorProducer { inactiveTintResolver() }
@@ -1557,7 +1741,7 @@ fun LiquidNavigationDock(
                                                     return@awaitEachGesture
                                                 }
 
-                                        val liveBarWidthPx = max(1f, size.width.toFloat())
+                                        val liveBarWidthPx = max(1f, animatedPillWidthState.value.toPx())
                                         val liveInnerSpan = max(1f, liveBarWidthPx - padPx * 4f)
                                         val livePitchPx = liveInnerSpan / max(1, destinations.size)
                                         val liveTrackStartX = padPx * 2f
@@ -1762,7 +1946,7 @@ fun LiquidNavigationDock(
                                         if (isLensSettledAtRestNow()) {
                                             this@drawWithContent.drawContent()
                                         } else {
-                                            val lensRectPx = computeLensRectPx(size.width)
+                                            val lensRectPx = computeLensRectPx(animatedPillWidthState.value.toPx())
                                             val r = lensRectPx.height / 2f
                                             cachedInactiveClipPath.reset()
                                             cachedInactiveClipPath.addRoundRect(RoundRect(lensRectPx, CornerRadius(r, r)))
@@ -1785,12 +1969,19 @@ fun LiquidNavigationDock(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxHeight()
+                                                .graphicsLayer {
+                                                    if (useZeroLayoutOrbMorph) {
+                                                        val deltaW = animatedPillWidthState.value.toPx() - maxWidthState.value.toPx()
+                                                        translationX = ((idx + 0.5f) / destinations.size.coerceAtLeast(1)) * deltaW
+                                                    } else {
+                                                        translationX = 0f
+                                                    }
+                                                }
                                                 .drawWithContent {
                                                     if (!(isLensSettledAtRestNow() && idx == safeSelectedState.value)) {
                                                         this@drawWithContent.drawContent()
                                                     }
-                                                }
-                                                .graphicsLayer(),
+                                                },
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center,
                                         ) {
@@ -1837,7 +2028,8 @@ fun LiquidNavigationDock(
                                             if (sz.width > 0 && sz.height > 0) {
                                                 val sel = safeSelectedState.value
                                                 val darkB = (darkSurfaceFracState.value.coerceIn(0f, 1f) * 20f).roundToInt()
-                                                val tintA = activeTintResolver().value.hashCode()
+                                                val accentB = (settingsAccentFracState.value.coerceIn(0f, 1f) * 16f).roundToInt()
+                                                val tintA = (palette.accentText.toArgb() * 31) + accentB
                                                 if (!activeIconsRecordCache.recorded ||
                                                     activeIconsRecordCache.size != sz ||
                                                     activeIconsRecordCache.selectedIdx != sel ||
@@ -1861,7 +2053,7 @@ fun LiquidNavigationDock(
                                                 // and skips completely during full drag (t >= 0.985) for 0ms cost.
                                                 if (t < 0.985f) {
                                                     val bridgeAlpha = ((1f - t) / 0.28f).coerceIn(0f, 1f)
-                                                    val lensRectPx = computeLensRectPx(size.width)
+                                                    val lensRectPx = computeLensRectPx(animatedPillWidthState.value.toPx())
                                                     if (lensRectPx.width > 1f && lensRectPx.height > 1f && bridgeAlpha > 0.005f) {
                                                         val r = lensRectPx.height * 0.5f
                                                         cachedActiveClipPath.reset()
@@ -1884,7 +2076,7 @@ fun LiquidNavigationDock(
                                             if (isLensSettledAtRestNow()) {
                                                 this@drawWithContent.drawContent()
                                             } else {
-                                                val lensRectPx = computeLensRectPx(size.width)
+                                                val lensRectPx = computeLensRectPx(animatedPillWidthState.value.toPx())
                                                 val r = lensRectPx.height / 2f
                                                 cachedActiveClipPath.reset()
                                                 cachedActiveClipPath.addRoundRect(RoundRect(lensRectPx, CornerRadius(r, r)))
@@ -1960,6 +2152,12 @@ fun LiquidNavigationDock(
                                                         }
                                                         scaleX = magnifyScale
                                                         scaleY = magnifyScale
+                                                        if (useZeroLayoutOrbMorph) {
+                                                            val deltaW = animatedPillWidthState.value.toPx() - maxWidthState.value.toPx()
+                                                            translationX = ((idx + 0.5f) / destinations.size.coerceAtLeast(1)) * deltaW
+                                                        } else {
+                                                            translationX = 0f
+                                                        }
                                                     },
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.Center,
@@ -1974,7 +2172,9 @@ fun LiquidNavigationDock(
                                                         .then(
                                                             if (isCenterAnchorDest && onCenterDestinationCenterXChanged != null) {
                                                                 Modifier.onGloballyPositioned { coords ->
-                                                                    if (abs(stretch.value) <= 0.5f &&
+                                                                    val orbSettled = orbRevealState.value <= 0.01f || orbRevealState.value >= 0.99f
+                                                                    if (orbSettled &&
+                                                                        abs(stretch.value) <= 0.5f &&
                                                                         slideProgressState.value <= 0.01f &&
                                                                         compactProgressState.value <= 0.01f &&
                                                                         !currentBatchMode
@@ -2048,6 +2248,73 @@ fun LiquidNavigationDock(
                             }
                         }
                     }
+                }
+            }
+            // C2. 零布局 AGSL 模式的右侧动作圆球图标与手势层：锚定在恒定 maxWidth 右端，
+            //     与主胶囊玻璃合批共享同一 AGSL 融桥，0 动画期 measureAndLayout 抖动！
+            if (useZeroLayoutOrbMorph && activeAction != null) {
+                Box(
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                ) {
+                    LiquidDockActionOrb(
+                        palette = palette,
+                        hidden = effectiveHidden,
+                        isSlideVisible = isSlideVisible,
+                        orbVisibleState = orbVisibleState,
+                        batchMode = batchMode,
+                        batchDeleteArmed = batchDeleteArmed,
+                        activeAction = activeAction,
+                        unmountWhenOffscreen = unmountWhenOffscreen,
+                        orbRevealState = orbRevealState,
+                        actionGapDpState = actionGapDpState,
+                        slideProgressState = slideProgressState,
+                        orbDragX = orbDragX,
+                        orbDragY = orbDragY,
+                        vitroBackdrop = vitroBackdrop,
+                        nativeFrostedHolder = if (useNativeFrostedDock) dockPreBlurredHolder else null,
+                        dockFusionGeo = dockFusionGeo,
+                        nativeFrostedBaseTint = appDockTint,
+                        appIsLight = appIsLight,
+                        blurLevel = blurLevel,
+                        darkSurfaceFracState = darkSurfaceFracState,
+                        photoOverlayFracState = photoOverlayFracState,
+                        adaptiveLuminanceState = adaptiveLuminanceState,
+                        powerSave = powerSave,
+                        isDockGlassSuspended = isDockGlassSuspended,
+                        isBackgroundGlassSuspended = isBackgroundGlassSuspended,
+                        actionInteractionSource = actionInteractionSource,
+                        actionPressed = actionPressed,
+                        actionGlass = actionGlass,
+                        staticActionGlass = staticActionGlass,
+                        fallbackBorderColor = fallbackBorderColor,
+                        computeFusionContactProgress = computeFusionContactProgress,
+                        cachedRimStroke = cachedRimStroke,
+                        lightOpticalRimBrush = lightOpticalRimBrush,
+                        darkBaseOpticalRimBrush = darkBaseOpticalRimBrush,
+                        darkPhotoOpticalRimBrush = darkPhotoOpticalRimBrush,
+                        rimStrokeWidthPx = rimStrokeWidthPx,
+                        orbRingAlphaAnim = orbRingAlphaAnim,
+                        orbRingProgressAnim = orbRingProgressAnim,
+                        progressRingStrokePx = progressRingStrokePx,
+                        cachedProgressArcStroke = cachedProgressArcStroke,
+                        cachedProgressGlowStroke = cachedProgressGlowStroke,
+                        showImportCompletedCheck = showImportCompletedCheck,
+                        importSpinScale = importSpinScale,
+                        importSpinActive = importSpinActive,
+                        importSpinAngle = importSpinAngle,
+                        lastReportedOrbBoundsState = lastReportedOrbBoundsState,
+                        performConfirmHaptic = ::performConfirmHaptic,
+                        onBatchExit = { currentBatchExit() },
+                        statsDualWallModeState = statsDualWallModeState,
+                        statsAnnotationsFaceState = statsAnnotationsFaceState,
+                        statsWallFlipTickState = statsAdaptiveChrome?.wallFlipTickState,
+                        onStatsToggleWallFace = if (statsAdaptiveChrome != null) {
+                            { statsAdaptiveChrome.toggleWallFace() }
+                        } else {
+                            null
+                        },
+                        zeroLayoutMode = true,
+                    )
                 }
             }
             // D. 抬升/拖拽态 Kyant0 7 波段凸透镜棱镜水滴（置于活跃图标录制层之后，单次 Pass 同步折射胶囊外缘与活跃图标文字！）

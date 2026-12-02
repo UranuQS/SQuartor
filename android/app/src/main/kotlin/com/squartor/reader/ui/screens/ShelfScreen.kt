@@ -201,6 +201,7 @@ fun ShelfScreen(
     onGroupSeries: (Set<String>, String) -> Unit,
     onReorderSeriesBooks: (List<String>) -> Unit = {},
     onRemoveFromSeries: (String) -> Unit,
+    onRestartReading: (String) -> Unit = {},
     onUpdateBookMeta: (String, String, String, java.io.File?) -> Unit,
     onAddShelf: (String) -> Unit,
     onRenameShelf: (String, String) -> Unit = { _, _ -> },
@@ -277,6 +278,16 @@ fun ShelfScreen(
 
     var selectedShelf by rememberSaveable { mutableStateOf(DEFAULT_SHELF_NAME) }
     var selectedTab by rememberSaveable { mutableStateOf("在读") }
+    val observedLoadedBookIdsRef = remember { arrayOfNulls<Set<String>>(1) }
+    LaunchedEffect(books, isBooksLoading) {
+        if (isBooksLoading) return@LaunchedEffect
+        val currentIds = books.mapTo(HashSet(books.size * 2)) { it.id }
+        val prevIds = observedLoadedBookIdsRef[0]
+        observedLoadedBookIdsRef[0] = currentIds
+        if (prevIds != null && selectedTab == "在读" && currentIds.any { it !in prevIds }) {
+            selectedTab = DEFAULT_SHELF_NAME
+        }
+    }
     var viewModeName by rememberSaveable { mutableStateOf(readingStyle.shelfViewMode) }
     LaunchedEffect(readingStyle.shelfViewMode) {
         if (ShelfViewMode.entries.any { it.name == readingStyle.shelfViewMode } &&
@@ -286,7 +297,7 @@ fun ShelfScreen(
         }
     }
     val viewMode = remember(viewModeName) {
-        ShelfViewMode.entries.firstOrNull { it.name == viewModeName } ?: ShelfViewMode.ListView
+        ShelfViewMode.entries.firstOrNull { it.name == viewModeName } ?: ShelfViewMode.Grid3
     }
     LaunchedEffect(viewMode) {
         onGridModeChanged(viewMode == ShelfViewMode.Grid3)
@@ -699,8 +710,8 @@ fun ShelfScreen(
     val tabFilteredBooks = remember(shelfScopedBooks, selectedTab) {
         when (selectedTab) {
             DEFAULT_SHELF_NAME, DEFAULT_SHELF_LABEL -> shelfScopedBooks
-            "在读" -> shelfScopedBooks.filter { (it.progress > 0.0 || it.lastReadAtMillis != null) && it.progress < 0.999 }
-            "未读" -> shelfScopedBooks.filter { it.progress <= 0.0 && it.lastReadAtMillis == null }
+            "在读" -> shelfScopedBooks.filter { (it.progress > 0.0 || it.lastReadAtMillis != null) && !it.isFinished }
+            "未读" -> shelfScopedBooks.filter { it.progress <= 0.0 && it.lastReadAtMillis == null && !it.isFinished }
             else -> shelfScopedBooks
         }
     }
@@ -788,9 +799,9 @@ fun ShelfScreen(
     }
 
     val preparedThumbCache = remember { LruCache<String, ImageBitmap>(128) }
-    val prewarmSeriesBooks = remember(sortedBlocks) {
+    val prewarmSeriesBooks = remember(allBlocksByKey) {
         buildList {
-            for (block in sortedBlocks) {
+            for (block in allBlocksByKey.values) {
                 if (block.books.size > 1) {
                     for (book in block.books.take(24)) {
                         if (!book.coverPath.isNullOrBlank()) {
@@ -808,10 +819,44 @@ fun ShelfScreen(
             .sorted()
     }
 
+    val sortedBlocksByKey = remember(sortedBlocks) { sortedBlocks.associateBy { it.key } }
+    val latestSortedBlocksByKeyState = rememberUpdatedState(sortedBlocksByKey)
     val latestAllBlocksByKeyState = rememberUpdatedState(allBlocksByKey)
     val activeSeriesBlockState = remember {
         derivedStateOf {
-            activeSeriesBlockKeyState.value?.let { key -> latestAllBlocksByKeyState.value[key] }
+            activeSeriesBlockKeyState.value?.let { key -> latestSortedBlocksByKeyState.value[key] }
+        }
+    }
+    LaunchedEffect(activeSeriesBlockKeyState.value, activeSeriesBlockState.value) {
+        if (activeSeriesBlockKeyState.value != null && activeSeriesBlockState.value == null) {
+            activeSeriesBlockKeyState.value = null
+        }
+    }
+    val mergedReorderSeriesBooks: (List<String>) -> Unit = remember(onReorderSeriesBooks) {
+        { reorderedVisibleIds ->
+            val activeKey = activeSeriesBlockKeyState.value ?: retainedSeriesBlockState.value?.key
+            val fullBlock = activeKey?.let { latestAllBlocksByKeyState.value[it] }
+            if (fullBlock == null || reorderedVisibleIds.size >= fullBlock.books.size) {
+                onReorderSeriesBooks(reorderedVisibleIds)
+            } else {
+                val visibleSet = reorderedVisibleIds.toHashSet()
+                var cursor = 0
+                val merged = fullBlock.books.map { book ->
+                    if (book.id in visibleSet && cursor < reorderedVisibleIds.size) {
+                        reorderedVisibleIds[cursor++]
+                    } else {
+                        book.id
+                    }
+                }
+                onReorderSeriesBooks(merged)
+            }
+        }
+    }
+    val mergedGroupSeries: (Set<String>, String) -> Unit = remember(onGroupSeries) {
+        { ids, name ->
+            val activeKey = activeSeriesBlockKeyState.value ?: retainedSeriesBlockState.value?.key
+            val fullIds = activeKey?.let { latestAllBlocksByKeyState.value[it]?.books?.map { b -> b.id }?.toSet() }
+            onGroupSeries(if (fullIds != null && ids.all { it in fullIds }) fullIds else ids, name)
         }
     }
     val reportedSeriesOpen = remember { arrayOfNulls<Boolean>(1) }
@@ -1237,6 +1282,11 @@ fun ShelfScreen(
                 material = surfaceMaterial,
                 enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
             )
+            val parentPreBlurredHolders = com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops.current
+            val parentPreBlurredLayers = com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers.current
+            // 注意：ShelfScreen 位于 MainAppShell rootBackdrop 子树内部，严禁把祖先 rootPreBlur 传给书架内层
+            // 控件（会触发 RenderNode 循环引用导致 libhwui prepareTreeImpl 栈溢出）。保持书架局部 shelfTopPreBlur，
+            // 并收紧烘焙高度到 0.22f（覆盖顶栏与筛选条）与 28ms 节流（~36Hz），零循环且显著降低滚动 GPU 开销。
             val useShelfTopPreBlur = useRealtimeBackdrop &&
                 !shelfIsRobolectric &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -1253,8 +1303,6 @@ fun ShelfScreen(
             } else {
                 shelfStageVitroBackdrop
             }
-            val parentPreBlurredHolders = com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops.current
-            val parentPreBlurredLayers = com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers.current
             val shelfPreBlurredHolders = remember(useShelfTopPreBlur, shelfTopPreBlur, parentPreBlurredHolders) {
                 if (useShelfTopPreBlur && shelfTopPreBlur.backdrop != null) {
                     parentPreBlurredHolders + shelfTopPreBlur
@@ -1269,6 +1317,7 @@ fun ShelfScreen(
                     parentPreBlurredLayers
                 }
             }
+            val shelfFilterSlidingRef = remember { booleanArrayOf(false) }
             Box(
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -1297,9 +1346,13 @@ fun ShelfScreen(
                                 sourceBackdrop = shelfStageVitroBackdrop,
                                 fullResBlurPx = shelfPreBlurDp.dp.toPx(),
                                 downsampleScale = shelfPreBlurScale,
-                                heightFraction = 0.28f,
+                                heightFraction = 0.22f,
                                 sourceCoords = shelfStageCoordsRef[0],
-                                minBakeIntervalMs = if (forceImmediate) 0L else 16L,
+                                minBakeIntervalMs = when {
+                                    forceImmediate -> 0L
+                                    shelfFilterSlidingRef[0] -> 48L
+                                    else -> 28L
+                                },
                                 contentSignature = topSig,
                             )
                         }
@@ -1324,6 +1377,7 @@ fun ShelfScreen(
                 targetState = shelfSwitchKey,
                 label = "shelfTabContentSwitch",
             )
+            shelfFilterSlidingRef[0] = shelfSwitchTransition.currentState != shelfSwitchTransition.targetState
             val shelfTransitionInFlight by remember {
                 derivedStateOf {
                     shelfSwitchTransition.currentState != shelfSwitchTransition.targetState ||
@@ -1372,7 +1426,9 @@ fun ShelfScreen(
                     shelfVisualEffectInitialized = true
                     return@LaunchedEffect
                 }
-                onVisualStateChanged()
+                if (!shelfTransitionInFlight) {
+                    onVisualStateChanged()
+                }
             }
             val isLightTheme = palette.isLight
             val shelfTabOvershootState = LocalTabOvershootFractionState.current
@@ -1843,9 +1899,10 @@ fun ShelfScreen(
                             topInset = topInset,
                             bottomInset = bottomInset,
                             powerSave = powerSave,
-                            onReorderSeriesBooks = onReorderSeriesBooks,
+                            onReorderSeriesBooks = mergedReorderSeriesBooks,
                             onRemoveFromSeries = onRemoveFromSeries,
-                            onGroupSeries = onGroupSeries,
+                            onRestartReading = onRestartReading,
+                            onGroupSeries = mergedGroupSeries,
                             onLaunchBook = { b, r, k -> launchBook(b, r, k) },
                             onEditBook = { editingBook = it },
                             onPersistSeriesDrawerGridMode = onPersistSeriesDrawerGridMode,
@@ -2219,9 +2276,10 @@ fun ShelfScreen(
                 topInset = topInset,
                 bottomInset = bottomInset,
                 powerSave = powerSave,
-                onReorderSeriesBooks = onReorderSeriesBooks,
+                onReorderSeriesBooks = mergedReorderSeriesBooks,
                 onRemoveFromSeries = onRemoveFromSeries,
-                onGroupSeries = onGroupSeries,
+                onRestartReading = onRestartReading,
+                onGroupSeries = mergedGroupSeries,
                 onLaunchBook = { b, r, k -> launchBook(b, r, k) },
                 onEditBook = { editingBook = it },
                 onPersistSeriesDrawerGridMode = onPersistSeriesDrawerGridMode,

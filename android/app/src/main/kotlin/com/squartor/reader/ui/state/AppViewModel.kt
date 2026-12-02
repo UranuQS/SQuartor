@@ -118,6 +118,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal val _style = MutableStateFlow(ReadingStyle())
     val style: StateFlow<ReadingStyle> = _style.asStateFlow()
 
+    // Decoupled lightweight view-mode preference flows so toggling Series Modal grid/list
+    // or Stats按系列/按单本 persists to disk WITHOUT emitting _style -> LocalReadingStyle
+    // and recomposing the entire 4-Tab app root & every glass surface!
+    internal val _seriesDrawerGridMode = MutableStateFlow(true)
+    val seriesDrawerGridModeFlow: StateFlow<Boolean> = _seriesDrawerGridMode.asStateFlow()
+
+    internal val _statsGroupBySeries = MutableStateFlow(false)
+    val statsGroupBySeriesFlow: StateFlow<Boolean> = _statsGroupBySeries.asStateFlow()
+
     internal val _temporaryAppearanceOverride = MutableStateFlow(AppearanceOverride.none)
     val temporaryAppearanceOverride: StateFlow<AppearanceOverride> = _temporaryAppearanceOverride.asStateFlow()
 
@@ -255,6 +264,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     internal var activeBookLastReadEarned: Boolean = false
     @Volatile
+    internal var activeBookPreviewOnly: Boolean = false
+    @Volatile
+    internal var lastClosedBookWasPreviewOnly: Boolean = false
+    @Volatile
     internal var deferredReorderBusy: Boolean = false
     @Volatile
     internal var lastUiInteractionElapsedMs: Long = 0L
@@ -315,6 +328,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     initialBooks = dedupedBooks
                     loadSucceeded = true
 
+                    _seriesDrawerGridMode.value = loadedStyle.seriesDrawerGridMode
+                    _statsGroupBySeries.value = loadedStyle.statsGroupBySeries
                     _style.value = loadedStyle
                     _fonts.value = loadedFonts
                     _shelves.value = loadedShelves
@@ -497,9 +512,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateSeriesDrawerGridMode(isGridMode: Boolean) {
-        val current = _style.value
-        if (current.seriesDrawerGridMode != isGridMode) {
-            updateStyle(current.copy(seriesDrawerGridMode = isGridMode))
+        if (_seriesDrawerGridMode.value == isGridMode) return
+        _seriesDrawerGridMode.value = isGridMode
+        persistDecoupledStylePreferences()
+    }
+
+    fun updateStatsGroupBySeries(groupBySeries: Boolean) {
+        if (_statsGroupBySeries.value == groupBySeries) return
+        _statsGroupBySeries.value = groupBySeries
+        persistDecoupledStylePreferences()
+    }
+
+    internal fun buildPersistableStyle(base: ReadingStyle = _style.value): ReadingStyle =
+        base.copy(
+            seriesDrawerGridMode = _seriesDrawerGridMode.value,
+            statsGroupBySeries = _statsGroupBySeries.value,
+        )
+
+    private fun persistDecoupledStylePreferences() {
+        val snapshot = buildPersistableStyle()
+        pendingStyleToSave = snapshot
+        styleSaveJob?.cancel()
+        styleSaveJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(150L)
+            val toSave = pendingStyleToSave ?: return@launch
+            pendingStyleToSave = null
+            repository.saveStyle(toSave)
         }
     }
 
@@ -579,11 +617,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return _readingStats.value[bookId]?.values?.sumOf { it.toLong() } ?: 0L
     }
 
-    fun openBook(book: BookEntry) {
-        openBook(book.id)
+    fun openBook(book: BookEntry, previewOnly: Boolean = false) {
+        openBook(book.id, previewOnly = previewOnly)
     }
 
-    fun openBook(bookId: String) = openBookImpl(bookId)
+    fun openBook(bookId: String, previewOnly: Boolean = false) = openBookImpl(bookId, previewOnly = previewOnly)
+
+    /**
+     * 用户主动触发「重新阅读」：清空已读完标记并将阅读位置与进度重置到第 1 章第 1 页。
+     */
+    fun restartReadingBook(bookId: String) = restartReadingBookImpl(bookId)
 
     fun checkBookSourceOnOpen(bookId: String) = checkBookSourceOnOpenImpl(bookId)
 
@@ -967,13 +1010,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val nextLastReadAt = patch.lastReadAtMillis ?: book.lastReadAtMillis
         val nextStartedAt = book.startedAtMillis ?: patch.lastReadAtMillis
-        val nextFinishedAt = book.finishedAtMillis ?: if (patch.progress >= 0.98) nextLastReadAt else null
+        val alreadyFinished = book.isFinished
+        val nextFinishedAt = book.finishedAtMillis ?: if (alreadyFinished || patch.progress >= 0.999) {
+            nextLastReadAt ?: book.lastReadAtMillis ?: System.currentTimeMillis()
+        } else {
+            null
+        }
+        val effectiveProgress = if (alreadyFinished || nextFinishedAt != null) 1.0 else patch.progress
         return book.copy(
             chapters = updatedChapters,
             currentChapterIndex = patch.chapterIndex,
             currentPage = patch.page,
             pageCount = patch.pageCount,
-            progress = patch.progress,
+            progress = effectiveProgress,
             lastReadAtMillis = nextLastReadAt,
             startedAtMillis = nextStartedAt,
             finishedAtMillis = nextFinishedAt,

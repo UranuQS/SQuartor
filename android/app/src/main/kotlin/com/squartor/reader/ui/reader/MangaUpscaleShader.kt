@@ -4,6 +4,7 @@ import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -248,20 +249,29 @@ private class MangaUpscaleRenderEffectCache {
 }
 
 /**
+ * Suspends the real-time AGSL Anime4K manga sharpen shader during Hero open/close flight
+ * (`!immersiveReady || isClosing`) so full-screen multi-tap convolution never stalls 144Hz
+ * Hero transition frames; restores immediately once the reader settles for stationary reading.
+ */
+internal val LocalSuspendMangaEnhanceShader = compositionLocalOf { false }
+
+/**
  * Applies real-time AGSL Anime4K-inspired manga line sharpening & edge-directed anti-aliasing on
  * Android 13+ (API 33+). Gracefully degrades to a zero-overhead no-op below API 33, in power-save
- * mode, in Robolectric tests, or when [enabled] is false.
+ * mode, in Robolectric tests, during Hero transitions, or when [enabled] is false.
  */
 fun Modifier.mangaRealtimeEnhance(
     enabled: Boolean,
     strength: Float = MangaEnhancePreset.Standard.strength,
 ): Modifier = composed {
     val powerSave = LocalPowerSaveMode.current
+    val suspendForTransition = LocalSuspendMangaEnhanceShader.current
     val density = LocalDensity.current.density
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
-    val params = remember(enabled, strength, density, powerSave, isRobolectric) {
+    val effectiveEnabled = enabled && !suspendForTransition
+    val params = remember(effectiveEnabled, strength, density, powerSave, isRobolectric) {
         resolveMangaUpscaleParams(
-            enabled = enabled,
+            enabled = effectiveEnabled,
             strength = strength,
             density = density,
             isPowerSave = powerSave,

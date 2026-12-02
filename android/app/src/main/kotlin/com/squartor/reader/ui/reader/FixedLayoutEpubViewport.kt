@@ -2,6 +2,7 @@ package com.squartor.reader.ui.reader
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -112,6 +113,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -494,8 +497,16 @@ internal fun rememberFixedLayoutReaderState(
                 }
             }
         } else {
-            snapshotFlow { scrollListState.firstVisibleItemIndex }.distinctUntilChanged().collect { idx ->
-                val clamped = idx.coerceIn(0, state.totalPages - 1)
+            snapshotFlow {
+                val lastPageIdx = (state.totalPages - 1).coerceAtLeast(0)
+                val visItems = scrollListState.layoutInfo.visibleItemsInfo
+                val lastVisibleIdx = visItems.lastOrNull()?.index ?: -1
+                if (!scrollListState.canScrollForward && visItems.isNotEmpty() && lastVisibleIdx >= lastPageIdx) {
+                    lastPageIdx
+                } else {
+                    scrollListState.firstVisibleItemIndex.coerceIn(0, lastPageIdx)
+                }
+            }.distinctUntilChanged().collect { clamped ->
                 if (state.currentSpineIndex != clamped) {
                     state.currentSpineIndex = clamped
                 }
@@ -504,7 +515,19 @@ internal fun rememberFixedLayoutReaderState(
     }
 
     val latestOnProgressChanged by rememberUpdatedState(onProgressChanged)
+    var lastReportedFxlKey by remember(book.id) {
+        mutableStateOf(
+            if (initialSpine == mapper.resolveInitialSpineIndex(book)) {
+                initialSpine to state.totalPages
+            } else {
+                null
+            },
+        )
+    }
     LaunchedEffect(state.currentSpineIndex, state.totalPages) {
+        val key = state.currentSpineIndex to state.totalPages
+        if (lastReportedFxlKey == key) return@LaunchedEffect
+        lastReportedFxlKey = key
         val (chIdx, pageInCh, pagesInCh) = state.mappedChapterTuple
         latestOnProgressChanged(chIdx, pageInCh, pagesInCh, state.overallProgress)
     }
@@ -517,6 +540,46 @@ private class OffscreenRasterizerWebView(context: Context) : WebView(context) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent?): Boolean = false
+}
+
+/**
+ * 进程级离屏光栅化 WebView 复用池（容量 2）：
+ * 避免每次关书销毁再开书重新冷初始化 Chromium（首次冷启 ~290ms UI 阻塞），
+ * 仅持有应用级 `MutableContextWrapper`，绝不泄漏 Activity。
+ */
+private object FixedLayoutWebViewPool {
+    private val pool = ArrayDeque<OffscreenRasterizerWebView>(2)
+
+    fun acquire(context: Context): OffscreenRasterizerWebView {
+        val pooled = synchronized(pool) {
+            if (pool.isNotEmpty()) pool.removeFirst() else null
+        }
+        if (pooled != null) {
+            (pooled.context as? MutableContextWrapper)?.baseContext = context.applicationContext
+            (pooled.parent as? android.view.ViewGroup)?.removeView(pooled)
+            return pooled
+        }
+        return OffscreenRasterizerWebView(MutableContextWrapper(context.applicationContext))
+    }
+
+    fun release(wv: OffscreenRasterizerWebView) {
+        wv.stopLoading()
+        runCatching { wv.removeJavascriptInterface("__sqFxlBridge") }
+        wv.webViewClient = WebViewClient()
+        wv.loadUrl("about:blank")
+        (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+        val keep = synchronized(pool) {
+            if (pool.size < 2) {
+                pool.addLast(wv)
+                true
+            } else {
+                false
+            }
+        }
+        if (!keep) {
+            wv.destroy()
+        }
+    }
 }
 
 private val fxlScriptOrStyleRegex =
@@ -648,6 +711,7 @@ private class FixedLayoutOffscreenRasterizer {
         url: String,
         targetWidthPx: Int,
         targetHeightPx: Int,
+        drawMutex: Mutex? = null,
         awaitIdleBeforeDraw: (suspend () -> Unit)? = null,
     ): ImageBitmap? {
         val wv = webView ?: return null
@@ -687,29 +751,57 @@ private class FixedLayoutOffscreenRasterizer {
             }
         }
         // 在后台线程分配并清白位图，避免内存分配占用主线程帧预算
-        val bmp = withContext(Dispatchers.Default) {
+        val swBmp = withContext(Dispatchers.Default) {
             runCatching {
                 Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888).apply {
                     eraseColor(AndroidColor.WHITE)
                 }
             }.getOrNull()
         } ?: return null
-        // 仅对离屏预热页在滚动期短暂让路，屏内可见页就绪即立刻提交画面
-        awaitIdleBeforeDraw?.invoke()
-        val drawn = withContext(Dispatchers.Main) {
-            runCatching {
-                if (webView !== wv) return@runCatching false
-                val canvas = Canvas(bmp)
-                wv.draw(canvas)
-                bmp.prepareToDraw()
-                true
-            }.getOrDefault(false)
+        // 串行化主线程 wv.draw 并让出 1 帧间隔，严禁 2 路 Worker 在相邻 7ms VSync 叠加卡顿
+        val drawn = if (drawMutex != null) {
+            drawMutex.withLock {
+                awaitIdleBeforeDraw?.invoke()
+                val ok = withContext(Dispatchers.Main) {
+                    runCatching {
+                        if (webView !== wv) return@runCatching false
+                        val canvas = Canvas(swBmp)
+                        wv.draw(canvas)
+                        true
+                    }.getOrDefault(false)
+                }
+                if (ok) {
+                    withFrameNanos { }
+                }
+                ok
+            }
+        } else {
+            awaitIdleBeforeDraw?.invoke()
+            withContext(Dispatchers.Main) {
+                runCatching {
+                    if (webView !== wv) return@runCatching false
+                    val canvas = Canvas(swBmp)
+                    wv.draw(canvas)
+                    true
+                }.getOrDefault(false)
+            }
         }
         if (!drawn) {
-            bmp.recycle()
+            swBmp.recycle()
             return null
         }
-        return bmp.asImageBitmap()
+        // 在 IO 线程提升为不可变 GPU 常驻 HARDWARE 位图，彻底消除首帧 6.6MB CPU->GPU 纹理同步上传毛刺
+        val finalBmp = withContext(Dispatchers.IO) {
+            val isRobo = "robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)
+            if (!isRobo && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                runCatching { swBmp.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()?.also {
+                    swBmp.recycle()
+                } ?: swBmp.also { it.prepareToDraw() }
+            } else {
+                swBmp.also { it.prepareToDraw() }
+            }
+        }
+        return finalBmp.asImageBitmap()
     }
 }
 
@@ -722,6 +814,7 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
     effectiveGlassPalette: AppPalette,
     isPaperDark: Boolean,
     activeReaderBackdrop: GlassBackdrop?,
+    paperWipeState: ReaderPaperWipeState? = null,
     immersiveReady: Boolean,
     isClosing: Boolean,
     heroHiddenCoverSrc: String?,
@@ -804,6 +897,7 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
     val rasterizers = remember(book.id, fxlState.epubArchiveSource) {
         List(workerCount) { FixedLayoutOffscreenRasterizer() }
     }
+    val fxlDrawMutex = remember(book.id) { Mutex() }
     val workerAttached = remember(book.id) { mutableStateListOf(false, false) }
     val inFlightPages = remember(book.id) { mutableSetOf<Int>() }
     val workerSignals = remember(book.id) { List(workerCount) { Channel<Unit>(Channel.CONFLATED) } }
@@ -836,23 +930,23 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
         }
     }
 
-    // 无论是否命中缓存，都等 300ms Hero 弹射动画落位后再挂载离屏光栅化 WebView，
+    // 无论是否命中缓存，都等 Hero 弹射动画落位后再挂载离屏光栅化 WebView，
     // 确保开书飞行全程 144Hz 满帧，绝不被 Chromium 初始化卡住主线程！
     var heroFlightSettled by remember(book.id) { mutableStateOf(immersiveReady) }
     LaunchedEffect(book.id, immersiveReady) {
         if (immersiveReady) {
             heroFlightSettled = true
         } else if (!heroFlightSettled) {
-            delay(330L)
+            delay(if (initialPageCachedOrCover) 420L else 340L)
             heroFlightSettled = true
         }
     }
     val shouldMountRasterizer = !isClosing && (immersiveReady || heroFlightSettled)
-    // 第二个 WebView 在首个挂载完成 1 帧后再挂载，避免双实例在同一帧同时初始化
+    // 第二个 WebView 错峰 180ms 挂载，避免双实例在同一帧或相邻帧同时初始化
     var shouldMountSecondWorker by remember(book.id) { mutableStateOf(false) }
     LaunchedEffect(shouldMountRasterizer, workerAttached[0]) {
         if (shouldMountRasterizer && workerAttached[0] && !shouldMountSecondWorker) {
-            withFrameNanos { }
+            delay(180L)
             shouldMountSecondWorker = true
         }
     }
@@ -901,10 +995,10 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                 val center = fxlState.currentSpineIndex
                 val forward = scrollDirRef[0] >= 0
                 val offsets = when {
-                    forward && isPaged -> intArrayOf(0, 1, -1, 2, 3, 4, 5, 6, 7, 8, -2, -3)
-                    forward && !isPaged -> intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, -1, -2, -3)
-                    !forward && isPaged -> intArrayOf(0, -1, 1, -2, -3, -4, -5, -6, 2, 3)
-                    else -> intArrayOf(0, 1, -1, -2, -3, -4, -5, -6, 2, 3)
+                    forward && isPaged -> intArrayOf(0, 1, -1, 2, 3, -2)
+                    forward && !isPaged -> intArrayOf(0, 1, 2, -1, 3, -2)
+                    !forward && isPaged -> intArrayOf(0, -1, 1, -2, -3, 2)
+                    else -> intArrayOf(0, -1, 1, -2, -3, 2)
                 }
                 for (offset in offsets) {
                     val idx = center + offset
@@ -917,8 +1011,10 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                         }
                         continue
                     }
-                    val visibleNow = offset == 0 || (!isPaged && (offset == 1 || offset == -1))
-                    return idx to visibleNow
+                    // 仅当前页 (offset == 0) 在滚动中允许立即提交；其余预热页一律等滚动停稳后再提交，
+                    // 彻底杜绝滚动中后台预热触发 40~60ms UI 线程卡顿！
+                    val isCurrentPage = offset == 0
+                    return idx to isCurrentPage
                 }
                 return null
             }
@@ -930,9 +1026,13 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                     workerSignals[workerIdx].receive()
                     continue
                 }
-                val (idx, isVisibleNow) = next
+                val (idx, isCurrentPage) = next
                 inFlightPages.add(idx)
                 try {
+                    if (!isCurrentPage) {
+                        delay(90L)
+                        ensureActive()
+                    }
                     val entryHref = fxlState.meta.spineEntryHrefs.getOrNull(idx) ?: continue
                     val clean = EpubMediaAndResourceReader.normalizeEpubHref(entryHref.substringBefore('#'))
                     val url = "https://$FIXED_LAYOUT_VIRTUAL_HOST/$clean"
@@ -950,7 +1050,8 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                                 url = url,
                                 targetWidthPx = renderWidthPx,
                                 targetHeightPx = renderHeightPx,
-                                awaitIdleBeforeDraw = if (isVisibleNow) null else {
+                                drawMutex = fxlDrawMutex,
+                                awaitIdleBeforeDraw = if (isCurrentPage) null else {
                                     { awaitScrollIdleZeroSettle() }
                                 },
                             )
@@ -1089,8 +1190,10 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                 val worker = rasterizers[workerIdx]
                 AndroidView(
                     factory = { ctx ->
-                        OffscreenRasterizerWebView(ctx).apply {
-                            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                        FixedLayoutWebViewPool.acquire(ctx).apply {
+                            // 使用硬件默认图层 (LAYER_TYPE_NONE)：彻底消除 Chromium 每次后台 invalidate 触发
+                            // ViewRootImpl 在 UI 线程做 40~60ms 全屏软件光栅化 + 6.6MB 纹理上传的双重开销！
+                            setLayerType(View.LAYER_TYPE_NONE, null)
                             setBackgroundColor(AndroidColor.WHITE)
                             isVerticalScrollBarEnabled = false
                             isHorizontalScrollBarEnabled = false
@@ -1186,11 +1289,7 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                         }
                         worker.pendingFinished?.complete(Unit)
                         worker.pendingPainted?.complete(Unit)
-                        wv.stopLoading()
-                        runCatching { wv.removeJavascriptInterface("__sqFxlBridge") }
-                        wv.webViewClient = WebViewClient()
-                        wv.loadUrl("about:blank")
-                        wv.destroy()
+                        FixedLayoutWebViewPool.release(wv)
                     },
                     modifier = Modifier.size(width = renderWDp, height = renderHDp),
                 )
@@ -1210,9 +1309,12 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                                 onPostBackdropDraw?.invoke(this)
                             }
                             .glassBackdrop(activeReaderBackdrop)
+                            .readerPaperWipeStage(paperWipeState)
                             .background(readerPaper.background)
                     } else {
-                        Modifier.background(readerPaper.background)
+                        Modifier
+                            .readerPaperWipeStage(paperWipeState)
+                            .background(readerPaper.background)
                     },
                 )
                 .then(
@@ -1337,10 +1439,25 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
         // 前台 144Hz 纯 GPU Compose 渲染层（完全不含 WebView！）
         if (style.readingFlow.isPaged) {
             val isZoomed by remember { derivedStateOf { zoomScaleAnim.value > 1.02f } }
+            val densityLocal = LocalDensity.current
+            val availWPx = (screenWidthPx - horizPadPx * 2f).coerceAtLeast(1f)
+            val availHPx = (screenHeightPx - topPadPx - bottomPadPx).coerceAtLeast(1f)
+            val availAspect = availWPx / availHPx
+            val fittedWPx: Float
+            val fittedHPx: Float
+            if (availAspect > pageAspect) {
+                fittedHPx = availHPx
+                fittedWPx = availHPx * pageAspect
+            } else {
+                fittedWPx = availWPx
+                fittedHPx = availWPx / pageAspect
+            }
+            val fittedW = with(densityLocal) { fittedWPx.toDp() }
+            val fittedH = with(densityLocal) { fittedHPx.toDp() }
             HorizontalPager(
                 state = fxlState.pagerState,
                 reverseLayout = isRtl,
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = if (immersiveReady || isClosing) 1 else 0,
                 userScrollEnabled = allowsViewportScroll && !isZoomed,
                 modifier = Modifier
                     .fillMaxSize()
@@ -1358,7 +1475,7 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                 val displayBmp = pageBmp ?: if (pageIndex == 0) coverFallbackThumb else null
                 val hideForHeroFlight = pageIndex == 0 &&
                     (heroHiddenCoverSrc == fxlHeroSrcId || heroHiddenCoverSrc == PREDICTED_COVER_TARGET_SENTINEL)
-                BoxWithConstraints(
+                Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxSize()
@@ -1369,17 +1486,6 @@ internal fun BoxScope.FixedLayoutEpubStageLayer(
                             end = horizPadDp,
                         ),
                 ) {
-                    val availW = maxWidth
-                    val availH = maxHeight
-                    val fittedW: Dp
-                    val fittedH: Dp
-                    if (availW / availH > pageAspect) {
-                        fittedH = availH
-                        fittedW = availH * pageAspect
-                    } else {
-                        fittedW = availW
-                        fittedH = availW / pageAspect
-                    }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier

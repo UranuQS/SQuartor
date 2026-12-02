@@ -471,7 +471,7 @@ object CbzStreamEngine {
         }.getOrNull()
     }
 
-    fun readCbzImageBoundsRatio(imageUri: String): Float? {
+    fun readCbzImageBounds(imageUri: String): Pair<Int, Int>? {
         val (source, entryName) = parseCbzImageUri(imageUri) ?: return null
         return runCatching {
             SafZipReader.withReader(source) { reader ->
@@ -496,13 +496,16 @@ object CbzStreamEngine {
                     }
                 }
                 if (opts.outWidth > 0 && opts.outHeight > 0) {
-                    (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.25f, 4.0f)
+                    opts.outWidth to opts.outHeight
                 } else {
                     null
                 }
             }
         }.getOrNull()
     }
+
+    fun readCbzImageBoundsRatio(imageUri: String): Float? =
+        readCbzImageBounds(imageUri)?.let { (w, h) -> (w.toFloat() / h.toFloat()).coerceIn(0.25f, 4.0f) }
 
     fun listCbzGalleryImages(book: BookEntry): List<BookImageItem> {
         if (book.format != BookFormat.cbz || book.chapters.isEmpty()) return emptyList()
