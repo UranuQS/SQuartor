@@ -961,7 +961,7 @@ internal fun AboutSubPage(
                         alignment = BiasAlignment(horizontalBias = 0.26f, verticalBias = -0.22f),
                         modifier = Modifier
                             .fillMaxSize()
-                            .blur(radius = 10.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
+                            .blur(radius = 10.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
                     )
                     // Subtle atmospheric veil matching SVG feather2 (keeps white text crisp in Dark, airy in Light)
                     Box(
