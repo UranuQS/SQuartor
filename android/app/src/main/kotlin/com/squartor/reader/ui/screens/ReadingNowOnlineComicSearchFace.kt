@@ -105,6 +105,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -202,6 +203,7 @@ import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.tanh
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -281,6 +283,12 @@ class HomeSearchFlipHost {
     /** Full-screen「最近阅读」page visibility (no bottom dock, pushed from Tab 0 `[ • 最近阅读 › ]` pill). */
     val showRecentReadingPageState = mutableStateOf(false)
 
+    /** Full-screen「追更更新」page visibility (pushed from Tab 0 `[ • N 项更新 › ]` / `[ 追更 › ]` pill). */
+    val showComicUpdatesPageState = mutableStateOf(false)
+
+    /** Cached count of collected online comics that currently have new chapters available. */
+    val comicUpdatesCountState = mutableIntStateOf(0)
+
     /** Token + query (+ optional source/namespace for native Venera onClickTag -> categoryComics) from Detail page. */
     val pendingTagSearchQueryState = mutableStateOf<String?>(null)
     val pendingTagSearchSourceKeyState = mutableStateOf<String?>(null)
@@ -328,10 +336,104 @@ class HomeSearchFlipHost {
     /** Dismiss live Reader cleanly when user taps a Tag inside Reader-launched Comic Detail. */
     var onDismissOpenReaderForTagSearch: (() -> Unit)? = null
 
-    /** Full-screen Comic Detail Page mounted inside MainChromeAndSubpagesHost (z=65f, BELOW MainReaderHeroOverlayHost!) for true Detail <-> Reader Hero flight! */
+    /** Full-screen Comic Detail Page mounted above MainHeroUnifiedBlurFreezeContainer and below MainReaderHeroOverlayHost! */
     val detailPageOverlayContentState = mutableStateOf<(@Composable () -> Unit)?>(null)
     /** Close request published by the live Detail content for the root slot's system-back guard. */
     val detailPageDismissRequestState = mutableStateOf<(() -> Unit)?>(null)
+    /** True while the active Detail page is open (false during retiring close flight so edge-back isn't swallowed). */
+    val detailPageBackEnabledState = mutableStateOf(true)
+    /** Live 0..1 Hero backdrop depth driven by OnlineComicDetailPage so underlying screens blur & sink-scale 1:1 with local books. */
+    val detailHeroBackdropDepthState = mutableFloatStateOf(0f)
+
+    /**
+     * Parallel retiring Online Comic Detail flights (1:1 mirror of MainReaderHeroCoordinator.retiringHeroFlights).
+     * When the user taps another comic while the current Detail is still closing, the old comic is handed off
+     * here to continue landing smoothly into its origin slot while the newly tapped comic launches immediately.
+     */
+    internal val retiringDetailFlights = mutableStateListOf<RetiringOnlineComicDetailFlight>()
+    internal var activeDetailFlightSnapshotProvider: (() -> LiveOnlineComicDetailFlightSnapshot?)? = null
+    private var retiringDetailFlightIdSeq = 0L
+
+    internal fun spawnRetiringDetailFlight(
+        snapshot: LiveOnlineComicDetailFlightSnapshot,
+        scope: kotlinx.coroutines.CoroutineScope,
+    ): Boolean {
+        val validRect = snapshot.originRect.takeIf { it.width >= 8f && it.height >= 8f } ?: return false
+        if (snapshot.progress <= com.squartor.reader.HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD) {
+            return false
+        }
+        // Deduplicate: cancel any pre-existing retiring flight for the same comic so a card never flies twice.
+        val iter = retiringDetailFlights.iterator()
+        while (iter.hasNext()) {
+            val existing = iter.next()
+            if (existing.summaryKey == snapshot.summaryKey) {
+                existing.animJob?.cancel()
+                iter.remove()
+            }
+        }
+        val flightId = ++retiringDetailFlightIdSeq
+        val flight = RetiringOnlineComicDetailFlight(
+            flightId = flightId,
+            summaryKey = snapshot.summaryKey,
+            sourceBookId = snapshot.sourceBookId,
+            originRect = validRect,
+            startCornerPx = snapshot.startCornerPx,
+            coverBitmap = snapshot.coverBitmap,
+            canvasBgColor = snapshot.canvasBgColor,
+            auraPrimary = snapshot.auraPrimary,
+            isDark = snapshot.isDark,
+            progress = Animatable(snapshot.progress.coerceIn(0f, 1f)),
+            coverAlpha = Animatable(maxOf(snapshot.coverAlpha, 0.85f).coerceIn(0f, 1f)),
+        )
+        val evicted = com.squartor.reader.HeroMotionSpec.addWithMaxCap(
+            list = retiringDetailFlights,
+            item = flight,
+            maxCap = com.squartor.reader.HeroMotionSpec.MAX_RETIRING_HERO_FLIGHTS,
+        )
+        for (old in evicted) {
+            old.animJob?.cancel()
+        }
+        flight.animJob = scope.launch {
+            try {
+                kotlinx.coroutines.coroutineScope {
+                    launch {
+                        val startVel = minOf(
+                            snapshot.velocity,
+                            com.squartor.reader.HeroMotionSpec.CLOSE_X_INITIAL_VELOCITY,
+                        )
+                        flight.progress.animateTo(
+                            targetValue = 0f,
+                            initialVelocity = startVel,
+                            animationSpec = spring(
+                                dampingRatio = com.squartor.reader.HeroMotionSpec.DAMPING_CRITICAL,
+                                stiffness = com.squartor.reader.HeroMotionSpec.CLOSE_X_STIFFNESS,
+                                visibilityThreshold = com.squartor.reader.HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                            ),
+                        )
+                    }
+                    launch {
+                        if (flight.coverAlpha.value < 0.99f) {
+                            flight.coverAlpha.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+                            )
+                        }
+                    }
+                }
+            } finally {
+                retiringDetailFlights.remove(flight)
+            }
+        }
+        return true
+    }
+
+    internal fun reclaimRetiringDetailFlight(summaryKey: String): Pair<Float, Float>? {
+        val idx = retiringDetailFlights.indexOfFirst { it.summaryKey == summaryKey }
+        if (idx < 0) return null
+        val retiring = retiringDetailFlights.removeAt(idx)
+        retiring.animJob?.cancel()
+        return retiring.progress.value.coerceIn(0f, 1f) to retiring.progress.velocity
+    }
 
     /** Standalone Detail launch mounted ABOVE MainReaderHeroOverlayHost (z=88f) when morphing from Reader Book Info! */
     internal val standaloneDetailLaunchState = mutableStateOf<ActiveOnlineComicLaunch?>(null)
@@ -630,6 +732,38 @@ internal fun ReadingNowOnlineComicSearchFace(
     var heroAirborneKey by remember { mutableStateOf<String?>(null) }
     // Continuous resting-glow alpha for the Hero-active card (0f while airborne, fades 0->1 across final landing frames -> ZERO glow pop!)
     val heroSlotGlowAlphaState = remember { mutableFloatStateOf(1f) }
+
+    fun isComicAirborneForHero(comicKey: String): Boolean =
+        heroAirborneKey == comicKey ||
+            (flipHost?.retiringDetailFlights?.any { it.summaryKey == comicKey } == true)
+
+    fun launchOnlineComicDetail(rawLaunch: ActiveOnlineComicLaunch) {
+        val nextKey = "${rawLaunch.summary.sourceKey}::${rawLaunch.summary.id}"
+        val prevLaunch = activeComicLaunch
+        val prevKey = prevLaunch?.let { "${it.summary.sourceKey}::${it.summary.id}" }
+        // Switching to a different comic while the current Detail is open or closing:
+        // hand off the old comic to the parallel retiring flight pool so it keeps landing smoothly.
+        if (prevLaunch != null && prevKey != nextKey) {
+            val snap = flipHost?.activeDetailFlightSnapshotProvider?.invoke()
+            if (snap != null && snap.summaryKey == prevKey) {
+                flipHost.spawnRetiringDetailFlight(snap, scope)
+            }
+        }
+        // If the newly tapped comic is itself mid-flight in the retiring pool, reclaim its live
+        // progress & velocity so it reverses smoothly from mid-air with zero duplicate cover.
+        val reclaimed = flipHost?.reclaimRetiringDetailFlight(nextKey)
+        val effectiveLaunch = if (reclaimed != null && !rawLaunch.skipOpenHeroAnimation) {
+            rawLaunch.copy(
+                initialProgress = reclaimed.first,
+                initialVelocity = maxOf(reclaimed.second, com.squartor.reader.HeroMotionSpec.OPEN_X_INITIAL_VELOCITY),
+            )
+        } else {
+            rawLaunch
+        }
+        heroAirborneKey = nextKey
+        heroSlotGlowAlphaState.floatValue = 0f
+        activeComicLaunch = effectiveLaunch
+    }
 
     // Search execution state (Scheme A: per-source streaming horizontal carousels + live direct-ID resolution!)
     var submittedQuery by remember { mutableStateOf("") }
@@ -1122,16 +1256,17 @@ internal fun ReadingNowOnlineComicSearchFace(
             flipHost?.pendingOpenDetailSourceBookIdState?.value = null
             flipHost?.pendingOpenDetailInitialCoverState?.value = null
             flipHost?.pendingOpenDetailInstantState?.value = false
-            // Hide the resting source cover in the SAME snapshot that mounts Detail, otherwise the
-            // source and the flying cover are both visible for the first Hero frames.
-            flipHost?.detailHeroBookIdState?.value = sourceBookId
+            // Detail arms detailHeroBookIdState via onHeroSlotStateChanged once the flight layer mounts,
+            // preventing a 1-frame blank cover flash before MainOnlineComicDetailSlot composes.
             val cachedCover = sourceCover ?: repo.getCachedCoverBitmap(targetSummary.sourceKey, targetSummary.cover)
-            activeComicLaunch = ActiveOnlineComicLaunch(
-                summary = targetSummary,
-                originRect = originRect,
-                initialCoverBitmap = cachedCover,
-                skipOpenHeroAnimation = instant,
-                sourceBookId = sourceBookId,
+            launchOnlineComicDetail(
+                ActiveOnlineComicLaunch(
+                    summary = targetSummary,
+                    originRect = originRect,
+                    initialCoverBitmap = cachedCover,
+                    skipOpenHeroAnimation = instant,
+                    sourceBookId = sourceBookId,
+                ),
             )
         }
     }
@@ -1562,7 +1697,7 @@ internal fun ReadingNowOnlineComicSearchFace(
                                             key = { "direct_${it.sourceKey}_${it.id}" },
                                         ) { comic ->
                                             val comicKey = "${comic.sourceKey}::${comic.id}"
-                                            val hideForHero = heroAirborneKey == comicKey
+                                            val hideForHero = isComicAirborneForHero(comicKey)
                                             val slotGlowAlpha = if (hideForHero) heroSlotGlowAlphaState.floatValue else 1f
                                             OnlineComicListRow(
                                                 comic = comic,
@@ -1581,12 +1716,12 @@ internal fun ReadingNowOnlineComicSearchFace(
                                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     focusManager.clearFocus()
                                                     keyboardController?.hide()
-                                                    heroAirborneKey = comicKey
-                                                    heroSlotGlowAlphaState.floatValue = 0f
-                                                    activeComicLaunch = ActiveOnlineComicLaunch(
-                                                        summary = comic,
-                                                        originRect = originRect,
-                                                        initialCoverBitmap = coverBmp,
+                                                    launchOnlineComicDetail(
+                                                        ActiveOnlineComicLaunch(
+                                                            summary = comic,
+                                                            originRect = originRect,
+                                                            initialCoverBitmap = coverBmp,
+                                                        ),
                                                     )
                                                 },
                                             )
@@ -1647,113 +1782,120 @@ internal fun ReadingNowOnlineComicSearchFace(
                                         )
                                     }
                                 }
-                            } else if (nonEmptySections.isEmpty() && pendingCount > 0) {
-                                lazyItems(
-                                    items = pendingSections,
-                                    key = { "sec_pending_${it.sourceKey}" },
-                                ) { pendingSec ->
-                                    OnlineComicSearchPendingSourceSkeletonSection(
-                                        sourceName = pendingSec.sourceName,
-                                        palette = palette,
-                                    )
-                                }
                             } else {
+                                // Unified stable key per source (`sec_${sourceKey}`) with smooth
+                                // AnimatedContent crossfade (skeleton -> results) and LazyColumn
+                                // animateItem fadeOut + placement spring when empty sources dismiss!
+                                val orderedVisibleSections = nonEmptySections + pendingSections
                                 lazyItems(
-                                    items = nonEmptySections,
+                                    items = orderedVisibleSections,
                                     key = { "sec_${it.sourceKey}" },
                                 ) { section ->
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        // Open-canvas Source Header (`Komiic 8` + minimal `>` chevron — entire row tappable!)
-                                        val canDrillDown = section.comics.size > 3 || section.hasMore
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .then(
-                                                    if (canDrillDown) {
-                                                        Modifier.clickable(
-                                                            interactionSource = remember { MutableInteractionSource() },
-                                                            indication = null,
-                                                        ) {
-                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            expandedSearchSourceKey = section.sourceKey
-                                                        }
-                                                    } else {
-                                                        Modifier
-                                                    },
-                                                )
-                                                .padding(horizontal = 20.dp, vertical = 2.dp),
-                                        ) {
-                                            Text(
-                                                text = section.sourceName,
-                                                color = palette.text,
-                                                fontSize = 17.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Spacer(modifier = Modifier.width(7.dp))
-                                            Text(
-                                                text = if (section.hasMore) "${section.comics.size}+" else "${section.comics.size}",
-                                                color = palette.muted,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            )
-                                            Spacer(modifier = Modifier.weight(1f))
-                                            if (canDrillDown) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.ChevronRight,
-                                                    contentDescription = "查看全部",
-                                                    tint = palette.muted.copy(alpha = 0.80f),
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            }
-                                        }
-
-                                        Spacer(modifier = Modifier.height(10.dp))
-
-                                        // Horizontal 3.2-column Cover Carousel (peeks 4th card like 图 3!)
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 20.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            lazyItems(
-                                                items = section.comics.take(15),
-                                                key = { "${it.sourceKey}_${it.id}" },
-                                            ) { comic ->
-                                                val comicKey = "${comic.sourceKey}::${comic.id}"
-                                                OnlineComicHorizontalSearchCard(
-                                                    comic = comic,
-                                                    repo = repo,
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .animateItem(
+                                                fadeInSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                                                fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                                                placementSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
+                                            ),
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = section.comics.isNotEmpty(),
+                                            transitionSpec = {
+                                                fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)) togetherWith
+                                                    fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
+                                            },
+                                            label = "searchSourceSkeletonToResult",
+                                        ) { hasResults ->
+                                            if (!hasResults) {
+                                                OnlineComicSearchPendingSourceSkeletonSection(
+                                                    sourceName = section.sourceName,
                                                     palette = palette,
-                                                    hideCoverForHero = heroAirborneKey == comicKey,
-                                                    heroGlowAlpha = if (heroAirborneKey == comicKey) heroSlotGlowAlphaState.floatValue else 1f,
-                                                    onSelect = { originRect, coverBmp ->
-                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        heroAirborneKey = comicKey
-                                                        heroSlotGlowAlphaState.floatValue = 0f
-                                                        activeComicLaunch = ActiveOnlineComicLaunch(
-                                                            summary = comic,
-                                                            originRect = originRect,
-                                                            initialCoverBitmap = coverBmp,
-                                                        )
-                                                    },
                                                 )
+                                            } else {
+                                                Column(modifier = Modifier.fillMaxWidth()) {
+                                                    val canDrillDown = section.comics.size > 3 || section.hasMore
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .then(
+                                                                if (canDrillDown) {
+                                                                    Modifier.clickable(
+                                                                        interactionSource = remember { MutableInteractionSource() },
+                                                                        indication = null,
+                                                                    ) {
+                                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                        expandedSearchSourceKey = section.sourceKey
+                                                                    }
+                                                                } else {
+                                                                    Modifier
+                                                                },
+                                                            )
+                                                            .padding(horizontal = 20.dp, vertical = 2.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = section.sourceName.displayAppZh(),
+                                                            color = palette.text,
+                                                            fontSize = 17.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Spacer(modifier = Modifier.width(7.dp))
+                                                        Text(
+                                                            text = if (section.hasMore) "${section.comics.size}+" else "${section.comics.size}",
+                                                            color = palette.muted,
+                                                            fontSize = 12.5.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                        )
+                                                        Spacer(modifier = Modifier.weight(1f))
+                                                        if (canDrillDown) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.ChevronRight,
+                                                                contentDescription = "查看全部",
+                                                                tint = palette.muted.copy(alpha = 0.80f),
+                                                                modifier = Modifier.size(20.dp),
+                                                            )
+                                                        }
+                                                    }
+
+                                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                                    LazyRow(
+                                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                    ) {
+                                                        lazyItems(
+                                                            items = section.comics.take(15),
+                                                            key = { "${it.sourceKey}_${it.id}" },
+                                                        ) { comic ->
+                                                            val comicKey = "${comic.sourceKey}::${comic.id}"
+                                                            val hideForHero = isComicAirborneForHero(comicKey)
+                                                            OnlineComicHorizontalSearchCard(
+                                                                comic = comic,
+                                                                repo = repo,
+                                                                palette = palette,
+                                                                hideCoverForHero = hideForHero,
+                                                                heroGlowAlpha = if (hideForHero) heroSlotGlowAlphaState.floatValue else 1f,
+                                                                onSelect = { originRect, coverBmp ->
+                                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    launchOnlineComicDetail(
+                                                                        ActiveOnlineComicLaunch(
+                                                                            summary = comic,
+                                                                            originRect = originRect,
+                                                                            initialCoverBitmap = coverBmp,
+                                                                        ),
+                                                                    )
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
-                                    }
-                                }
-
-                                if (pendingSections.isNotEmpty()) {
-                                    lazyItems(
-                                        items = pendingSections,
-                                        key = { "sec_pending_${it.sourceKey}" },
-                                    ) { pendingSec ->
-                                        OnlineComicSearchPendingSourceSkeletonSection(
-                                            sourceName = pendingSec.sourceName,
-                                            palette = palette,
-                                        )
                                     }
                                 }
                             }
@@ -2001,7 +2143,7 @@ internal fun ReadingNowOnlineComicSearchFace(
                                 ) { idx ->
                                     val comic = activeComics[idx]
                                     val comicKey = "${comic.sourceKey}::${comic.id}"
-                                    val hideForHero = heroAirborneKey == comicKey
+                                    val hideForHero = isComicAirborneForHero(comicKey)
                                     val slotGlowAlpha = if (hideForHero) heroSlotGlowAlphaState.floatValue else 1f
                                     if (target.viewMode == OnlineComicViewMode.Grid3) {
                                         OnlineComicGridCard(
@@ -2017,12 +2159,12 @@ internal fun ReadingNowOnlineComicSearchFace(
                                             heroGlowAlpha = slotGlowAlpha,
                                             onSelect = { originRect, coverBmp ->
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                heroAirborneKey = comicKey
-                                                heroSlotGlowAlphaState.floatValue = 0f
-                                                activeComicLaunch = ActiveOnlineComicLaunch(
-                                                    summary = comic,
-                                                    originRect = originRect,
-                                                    initialCoverBitmap = coverBmp,
+                                                launchOnlineComicDetail(
+                                                    ActiveOnlineComicLaunch(
+                                                        summary = comic,
+                                                        originRect = originRect,
+                                                        initialCoverBitmap = coverBmp,
+                                                    ),
                                                 )
                                             },
                                         )
@@ -2042,12 +2184,12 @@ internal fun ReadingNowOnlineComicSearchFace(
                                             heroGlowAlpha = slotGlowAlpha,
                                             onSelect = { originRect, coverBmp ->
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                heroAirborneKey = comicKey
-                                                heroSlotGlowAlphaState.floatValue = 0f
-                                                activeComicLaunch = ActiveOnlineComicLaunch(
-                                                    summary = comic,
-                                                    originRect = originRect,
-                                                    initialCoverBitmap = coverBmp,
+                                                launchOnlineComicDetail(
+                                                    ActiveOnlineComicLaunch(
+                                                        summary = comic,
+                                                        originRect = originRect,
+                                                        initialCoverBitmap = coverBmp,
+                                                    ),
                                                 )
                                             },
                                         )
@@ -2066,7 +2208,7 @@ internal fun ReadingNowOnlineComicSearchFace(
                                     ) { relIdx ->
                                         val comic = activeComics[relIdx + 9]
                                         val comicKey = "${comic.sourceKey}::${comic.id}"
-                                        val hideForHero = heroAirborneKey == comicKey
+                                        val hideForHero = isComicAirborneForHero(comicKey)
                                         val slotGlowAlpha = if (hideForHero) heroSlotGlowAlphaState.floatValue else 1f
                                         OnlineComicGridCard(
                                             comic = comic,
@@ -2081,12 +2223,12 @@ internal fun ReadingNowOnlineComicSearchFace(
                                             heroGlowAlpha = slotGlowAlpha,
                                             onSelect = { originRect, coverBmp ->
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                heroAirborneKey = comicKey
-                                                heroSlotGlowAlphaState.floatValue = 0f
-                                                activeComicLaunch = ActiveOnlineComicLaunch(
-                                                    summary = comic,
-                                                    originRect = originRect,
-                                                    initialCoverBitmap = coverBmp,
+                                                launchOnlineComicDetail(
+                                                    ActiveOnlineComicLaunch(
+                                                        summary = comic,
+                                                        originRect = originRect,
+                                                        initialCoverBitmap = coverBmp,
+                                                    ),
                                                 )
                                             },
                                         )
@@ -3027,6 +3169,7 @@ internal fun ReadingNowOnlineComicSearchFace(
             heroAirborneKey = null
             heroSlotGlowAlphaState.floatValue = 1f
             flipHost?.detailHeroBookIdState?.value = null
+            flipHost?.detailHeroBackdropDepthState?.floatValue = 0f
         },
     )
 }
@@ -3065,8 +3208,11 @@ internal fun ComicPaginationBarInnerContent(
     val pageLabel = if (maxPage != null && maxPage > 1) "第 $currentPage / $maxPage 页" else "第 $currentPage 页"
     val leftTint = if (categoryActive) accentTint else activeText
 
-    // 1:1 text landing rebound inertia when Category morphing panel shrinks back into the left slot!
+    // Authentic iOS directional momentum settle: panel collapses toward top-left anchor -> subtle
+    // upward-left nudge (-2.0dp X, -2.2dp Y) + crisp restrained scale (0.95 -> 1.0, zeta=0.64).
     val leftLandScale = remember { Animatable(1f) }
+    val leftLandOffsetX = remember { Animatable(0f) }
+    val leftLandOffsetY = remember { Animatable(0f) }
     var leftWasHidden by remember { mutableStateOf(false) }
     val leftLanded by remember(leftVisibilityProvider) {
         derivedStateOf { leftVisibilityProvider() >= 0.90f }
@@ -3074,14 +3220,34 @@ internal fun ComicPaginationBarInnerContent(
     LaunchedEffect(leftLanded, powerSave) {
         if (leftLanded) {
             if (leftWasHidden && !powerSave) {
-                leftLandScale.snapTo(0.88f)
-                leftLandScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.50f, stiffness = 400f),
-                    initialVelocity = 0.9f,
-                )
+                kotlinx.coroutines.coroutineScope {
+                    launch {
+                        leftLandScale.snapTo(0.95f)
+                        leftLandScale.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(dampingRatio = 0.64f, stiffness = 460f),
+                            initialVelocity = 0.45f,
+                        )
+                    }
+                    launch {
+                        leftLandOffsetX.snapTo(-2.0f)
+                        leftLandOffsetX.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.66f, stiffness = 460f),
+                        )
+                    }
+                    launch {
+                        leftLandOffsetY.snapTo(-2.2f)
+                        leftLandOffsetY.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.66f, stiffness = 460f),
+                        )
+                    }
+                }
             } else {
                 leftLandScale.snapTo(1f)
+                leftLandOffsetX.snapTo(0f)
+                leftLandOffsetY.snapTo(0f)
             }
             leftWasHidden = false
         } else {
@@ -3089,8 +3255,9 @@ internal fun ComicPaginationBarInnerContent(
         }
     }
 
-    // 1:1 SettingsComponents.kt:1451-1473 text landing rebound inertia when page-jump popover closes!
+    // Authentic iOS directional momentum settle when page-jump popover collapses upward to center anchor.
     val centerLandScale = remember { Animatable(1f) }
+    val centerLandOffsetY = remember { Animatable(0f) }
     var centerWasHidden by remember { mutableStateOf(false) }
     val centerLanded by remember(centerVisibilityProvider) {
         derivedStateOf { centerVisibilityProvider() >= 0.90f }
@@ -3098,14 +3265,26 @@ internal fun ComicPaginationBarInnerContent(
     LaunchedEffect(centerLanded, powerSave) {
         if (centerLanded) {
             if (centerWasHidden && !powerSave) {
-                centerLandScale.snapTo(0.88f)
-                centerLandScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.50f, stiffness = 400f),
-                    initialVelocity = 0.9f,
-                )
+                kotlinx.coroutines.coroutineScope {
+                    launch {
+                        centerLandScale.snapTo(0.95f)
+                        centerLandScale.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(dampingRatio = 0.64f, stiffness = 460f),
+                            initialVelocity = 0.45f,
+                        )
+                    }
+                    launch {
+                        centerLandOffsetY.snapTo(-2.2f)
+                        centerLandOffsetY.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.66f, stiffness = 460f),
+                        )
+                    }
+                }
             } else {
                 centerLandScale.snapTo(1f)
+                centerLandOffsetY.snapTo(0f)
             }
             centerWasHidden = false
         } else {
@@ -3135,6 +3314,8 @@ internal fun ComicPaginationBarInnerContent(
                     val s = leftLandScale.value
                     scaleX = s
                     scaleY = s
+                    translationX = leftLandOffsetX.value * density
+                    translationY = leftLandOffsetY.value * density
                 }
                 .glassPressable(
                     onClick = onCategoryClick,
@@ -3193,6 +3374,7 @@ internal fun ComicPaginationBarInnerContent(
                     val s = centerLandScale.value
                     scaleX = s
                     scaleY = s
+                    translationY = centerLandOffsetY.value * density
                 }
                 .glassPressable(
                     onClick = onCenterClick,
@@ -3201,13 +3383,23 @@ internal fun ComicPaginationBarInnerContent(
                     isDarkSurface = isDarkGlass,
                 ),
         ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    color = accentTint,
-                    strokeWidth = 1.8.dp,
-                    modifier = Modifier.size(13.dp),
-                )
-                Spacer(modifier = Modifier.width(5.dp))
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isLoading,
+                enter = androidx.compose.animation.expandHorizontally(
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                ) + fadeIn(tween(durationMillis = 140)),
+                exit = androidx.compose.animation.shrinkHorizontally(
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                ) + fadeOut(tween(durationMillis = 140)),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        color = accentTint,
+                        strokeWidth = 1.8.dp,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                }
             }
             Text(
                 text = pageLabel,
@@ -3424,88 +3616,89 @@ private fun OnlineComicCategoryMorphPanelContent(
         }
     }
 
+    val catTabBounds = remember(hasRankingEntry, hasThemeParts) { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    val catIndLeft = remember { Animatable(0f) }
+    val catIndWidth = remember { Animatable(0f) }
+    var catIndInit by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedTab, hasRankingEntry, hasThemeParts, powerSave) {
+        if (!hasRankingEntry || !hasThemeParts) return@LaunchedEffect
+        snapshotFlow { catTabBounds[selectedTab] }.collectLatest { bounds ->
+            if (bounds == null || bounds.second <= 0f) return@collectLatest
+            val (tLeft, tW) = bounds
+            val barW = (tW * 0.72f).coerceIn(20f, tW)
+            val barLeft = tLeft + (tW - barW) * 0.5f
+            if (!catIndInit || powerSave) {
+                catIndLeft.snapTo(barLeft)
+                catIndWidth.snapTo(barW)
+                catIndInit = true
+            } else {
+                kotlinx.coroutines.coroutineScope {
+                    launch { catIndLeft.animateTo(barLeft, spring(dampingRatio = 0.76f, stiffness = 440f)) }
+                    launch { catIndWidth.animateTo(barW, spring(dampingRatio = 0.76f, stiffness = 440f)) }
+                }
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 18.dp, vertical = 12.dp),
     ) {
-        // Top Header Row: Spring-gliding Segmented Rail (`排行` | `主题`) + right `✦ 发现` reset pill
+        // Scheme B2: Borderless open-canvas underline Tab bar (1:1 OnlineComicDetailPage style — ZERO box-in-box!)
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    drawLine(
+                        color = dividerColor,
+                        start = androidx.compose.ui.geometry.Offset(0f, size.height - 0.5.dp.toPx()),
+                        end = androidx.compose.ui.geometry.Offset(size.width, size.height - 0.5.dp.toPx()),
+                        strokeWidth = 0.7.dp.toPx(),
+                    )
+                    if (hasRankingEntry && hasThemeParts && catIndInit && catIndWidth.value > 1f) {
+                        val hPx = 2.4.dp.toPx()
+                        drawRoundRect(
+                            color = accentTint,
+                            topLeft = androidx.compose.ui.geometry.Offset(catIndLeft.value, size.height - hPx),
+                            size = androidx.compose.ui.geometry.Size(catIndWidth.value, hPx),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(hPx * 0.5f, hPx * 0.5f),
+                        )
+                    }
+                },
         ) {
             if (hasRankingEntry && hasThemeParts) {
-                val railTrackBg = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.055f)
-                val railThumbBg = if (isDark) Color.White.copy(alpha = 0.16f) else Color.White
-                val tabFraction by animateFloatAsState(
-                    targetValue = selectedTab.toFloat(),
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
-                    label = "catPanelTabSlide",
-                )
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .width(164.dp)
-                        .height(34.dp)
-                        .clip(CircleShape)
-                        .background(railTrackBg)
-                        .padding(3.dp),
-                ) {
-                    val halfW = maxWidth / 2f
-                    Box(
-                        modifier = Modifier
-                            .width(halfW)
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                translationX = halfW.toPx() * tabFraction
-                            }
-                            .clip(CircleShape)
-                            .background(railThumbBg),
+                listOf("排行", "主题").forEachIndexed { tabIdx, tabLabel ->
+                    if (tabIdx > 0) Spacer(modifier = Modifier.width(20.dp))
+                    val isSel = selectedTab == tabIdx
+                    val tabColor by animateColorAsState(
+                        targetValue = if (isSel) palette.text else palette.muted,
+                        animationSpec = tween(durationMillis = 160),
+                        label = "catPanelTabText",
                     )
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        listOf("排行", "主题").forEachIndexed { tabIdx, tabLabel ->
-                            val isSel = selectedTab == tabIdx
-                            val tabColor by animateColorAsState(
-                                targetValue = if (isSel) accentTint else palette.muted,
-                                animationSpec = tween(durationMillis = 160),
-                                label = "catPanelTabText",
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clip(CircleShape)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) {
-                                        if (selectedTab != tabIdx) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            selectedTab = tabIdx
-                                        }
-                                    },
-                            ) {
-                                if (tabIdx == 0) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.LocalFireDepartment,
-                                        contentDescription = null,
-                                        tint = tabColor,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                }
-                                Text(
-                                    text = tabLabel,
-                                    color = tabColor,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.SemiBold,
-                                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                    maxLines = 1,
-                                )
+                    Text(
+                        text = tabLabel,
+                        color = tabColor,
+                        fontSize = 14.5.sp,
+                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        maxLines = 1,
+                        modifier = Modifier
+                            .onPlaced { coords ->
+                                catTabBounds[tabIdx] = coords.positionInParent().x to coords.size.width.toFloat()
                             }
-                        }
-                    }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                if (selectedTab != tabIdx) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedTab = tabIdx
+                                }
+                            }
+                            .padding(top = 4.dp, bottom = 11.dp),
+                    )
                 }
             } else {
                 Text(
@@ -3515,7 +3708,9 @@ private fun OnlineComicCategoryMorphPanelContent(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = 4.dp, bottom = 11.dp),
                 )
             }
 
@@ -3523,55 +3718,36 @@ private fun OnlineComicCategoryMorphPanelContent(
                 Spacer(modifier = Modifier.weight(1f))
             }
 
-            // Compact right-side `✦ 发现` reset capsule
+            // Borderless lightweight text reset action (ZERO nested capsule!)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
                 modifier = Modifier
-                    .height(32.dp)
-                    .clip(CircleShape)
-                    .background(if (isDefaultActive) chipFillActive else chipFillIdle)
-                    .then(
-                        if (isDefaultActive) {
-                            Modifier.border(0.9.dp, chipBorderActive, CircleShape)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .glassPressable(
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
                         onClick = onSelectDefaultExplore,
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        isDarkSurface = isDark,
                     )
-                    .padding(horizontal = 11.dp),
+                    .padding(top = 4.dp, bottom = 11.dp, start = 8.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AutoAwesome,
                     contentDescription = null,
-                    tint = if (isDefaultActive) accentTint else palette.muted,
-                    modifier = Modifier.size(13.5.dp),
+                    tint = if (isDefaultActive) accentTint else accentTint.copy(alpha = 0.85f),
+                    modifier = Modifier.size(13.dp),
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "发现",
-                    color = if (isDefaultActive) accentTint else chipTextIdle.copy(alpha = 0.85f),
-                    fontSize = 12.sp,
-                    fontWeight = if (isDefaultActive) FontWeight.Bold else FontWeight.SemiBold,
+                    text = if (isDefaultActive) "发现中" else "恢复发现",
+                    color = if (isDefaultActive) accentTint else accentTint.copy(alpha = 0.88f),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
                     style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                     maxLines = 1,
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.6.dp)
-                .background(dividerColor),
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         if (isLoadingSchema) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3611,45 +3787,38 @@ private fun OnlineComicCategoryMorphPanelContent(
             ) { tab ->
                 val tabScrollState = rememberScrollState()
                 val tabOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
-                val edgeDensity = LocalDensity.current
-                val topEdgeSpanPx = with(edgeDensity) { 30.dp.toPx() }.coerceAtLeast(1f)
-                val bottomEdgeSpanPx = with(edgeDensity) { 30.dp.toPx() }.coerceAtLeast(1f)
-                // Keep the AGSL veil mounted from the first panel frame. Its edge strengths follow
-                // the actual scroll distance, so rows travel continuously underneath the veil
-                // instead of triggering a late blur-layer mount that visibly "loads in".
-                val topEdgeStrengthState = remember(tabScrollState, topEdgeSpanPx) {
-                    derivedStateOf {
-                        (tabScrollState.value / topEdgeSpanPx).coerceIn(0f, 1f)
-                    }
-                }
-                val bottomEdgeStrengthState = remember(tabScrollState, bottomEdgeSpanPx) {
-                    derivedStateOf {
-                        ((tabScrollState.maxValue - tabScrollState.value) / bottomEdgeSpanPx)
-                            .coerceIn(0f, 1f)
-                    }
-                }
+                // Unified with Shelf Series (`ScrollEdgeTokens.SheetTop`): whenever content can
+                // still scroll past an edge (even by a few dp), that edge stays at full 1.0f
+                // strength so the 6dp inset reaches pure alpha=0 with zero hard clip; keep the
+                // AGSL effect mounted and ease 0f <-> 1f smoothly when reaching the exact ends.
+                val topEdgeStrength by animateFloatAsState(
+                    targetValue = if (tabScrollState.canScrollBackward) 1f else 0f,
+                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                    label = "catPanelTopEdgeStrength",
+                )
+                val bottomEdgeStrength by animateFloatAsState(
+                    targetValue = if (tabScrollState.canScrollForward) 1f else 0f,
+                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                    label = "catPanelBottomEdgeStrength",
+                )
                 Box(modifier = Modifier.fillMaxWidth()) {
                 CompositionLocalProvider(LocalOverscrollFactory provides null) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp)
+                        .heightIn(max = 264.dp)
                         .clipToBounds()
-                        // Same AGSL veil as Shelf Series, but both edges stay mounted and their
-                        // strengths follow scroll distance. This removes the late shader/layer pop
-                        // while preserving a clean, unblurred first row at the exact top and a
-                        // clean final row at the exact bottom.
                         .unifiedScrollEdgeBlurFade(
                             enableTop = true,
                             topFadeStart = ScrollEdgeTokens.SheetTop.topFadeStart,
                             topFadeEnd = 30.dp,
                             enableBottom = true,
-                            bottomFadeSpan = 30.dp,
+                            bottomFadeSpan = ScrollEdgeTokens.SheetTop.bottomFadeSpan,
                             bottomFadeInset = ScrollEdgeTokens.SheetTop.bottomFadeInset,
                             maxBlur = ScrollEdgeTokens.SheetTop.maxBlur,
                             enabled = true,
-                            topStrengthProvider = { topEdgeStrengthState.value },
-                            bottomStrengthProvider = { bottomEdgeStrengthState.value },
+                            topStrengthProvider = { topEdgeStrength },
+                            bottomStrengthProvider = { bottomEdgeStrength },
                             keepEffectMounted = true,
                         )
                         .then(tabOverscrollMod)
@@ -3670,12 +3839,13 @@ private fun OnlineComicCategoryMorphPanelContent(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 rankingOptionGroups.forEachIndexed { groupIdx, group ->
+                                    if (group.options.isEmpty()) return@forEachIndexed
                                     val selectedVal = currentRankingSelectedOpts.getOrNull(groupIdx)
                                     val perRow = when {
                                         group.options.size <= 2 -> group.options.size
                                         group.options.size <= 4 -> group.options.size
                                         else -> 4
-                                    }
+                                    }.coerceAtLeast(1)
                                     Column(
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier.fillMaxWidth(),
@@ -3885,13 +4055,15 @@ private fun OnlineComicCategoryMorphPanelContent(
                                     modifier = Modifier.padding(bottom = 8.dp),
                                 )
                             }
+                            // Scheme B2: Open pure-typography grid (ZERO heavy gray capsules; only active
+                            // selection wears a light accent pill!)
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                part.items.chunked(4).forEach { rowItems ->
+                                part.items.chunked(5).forEach { rowItems ->
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         rowItems.forEach { item ->
@@ -3901,35 +4073,36 @@ private fun OnlineComicCategoryMorphPanelContent(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .height(34.dp)
-                                                    .clip(chipShape)
-                                                    .background(if (selected) chipFillActive else chipFillIdle)
+                                                    .clip(CircleShape)
                                                     .then(
                                                         if (selected) {
-                                                            Modifier.border(0.9.dp, chipBorderActive, chipShape)
+                                                            Modifier
+                                                                .background(chipFillActive, CircleShape)
+                                                                .border(0.9.dp, chipBorderActive, CircleShape)
                                                         } else {
                                                             Modifier
                                                         },
                                                     )
                                                     .glassPressable(
                                                         onClick = { onSelectCategoryItem(item, null) },
-                                                        shape = chipShape,
+                                                        shape = CircleShape,
                                                         tier = GlassPressTier.CapsuleItem,
                                                         isDarkSurface = isDark,
                                                     )
-                                                    .padding(horizontal = 6.dp),
+                                                    .padding(horizontal = 4.dp),
                                             ) {
                                                 Text(
                                                     text = item.displayLabel.displayAppZh(),
-                                                    color = if (selected) accentTint else chipTextIdle,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                                    color = if (selected) accentTint else chipTextIdle.copy(alpha = 0.88f),
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                                     style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
                                         }
-                                        repeat(4 - rowItems.size) {
+                                        repeat(5 - rowItems.size) {
                                             Spacer(modifier = Modifier.weight(1f))
                                         }
                                     }

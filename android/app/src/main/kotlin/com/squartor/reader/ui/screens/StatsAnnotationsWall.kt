@@ -95,6 +95,7 @@ import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.model.cleanBookTitle
+import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.AnnotationHeroCardSpec
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
@@ -1461,7 +1462,7 @@ private fun StatsAnnotationBookFilterRow(
         }
         items(items = availableBooks, key = { "book_filter_${it.id}" }) { book ->
             StatsBookFilterChip(
-                label = cleanBookTitle(book.title),
+                label = cleanBookTitle(book.title).displayAppZh(),
                 selected = selectedBookId == book.id,
                 palette = palette,
                 isDark = isDark,

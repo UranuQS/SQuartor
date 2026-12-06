@@ -2,6 +2,8 @@
 
 本文档记录 SQuartor 的视觉、动效与交互红线。所有新功能与性能优化均须严格对照本规范执行，未经用户确认不得擅自降级视觉效果或偏离统一风格。
 
+> **规范沉淀铁律（必读）**：凡用户在对话中明确要求「统一设计 / 统一成某处样式」的视觉、动效或交互组件，在完成代码改动的同时，**必须同步将该统一规范及标准代码/参数示范补充写入本文档**，确保后续会话自动遵守，无需用户反复提醒。
+
 ---
 
 ## 1. 统一表单与弹窗规范（Apple iOS 26 底部液态玻璃抽屉）
@@ -77,8 +79,8 @@ SQuartor 的视觉语言严格遵循 **Apple iOS 26 悬浮液态玻璃（Liquid 
 
 1. **全应用列表/网格统一 `tanh` 阻尼拉动回弹（严禁使用 Android 原生拉伸）**：
    - 书架页、漫画探索/搜索页等主滚动列表与网格，统一使用与书架页一致的 `tanh` 阻尼位移回弹（`maxPullDp = 36.dp`，松手以 `spring(dampingRatio = 0.62f, stiffness = 420f)` 回弹归位），**禁止**使用系统默认的 `rememberPlatformOverscrollFactory()` 拉伸形变。
-2. **文本触发型下拉菜单统一落位回弹惯性**：
-   - 凡点击文字/胶囊锚点展开 `VitroGlassPopoverMenu`（如设置页下拉选项、漫画页「第 X 页 ⌄」页码选择等），菜单关闭归位时文字必须执行与设置页一致的 `anchorLandScale` 弹性回弹（`0.88f → 1.0f`，`spring(dampingRatio = 0.50f, stiffness = 400f, initialVelocity = 0.9f)`）。
+2. **文本触发型下拉菜单统一落位回弹惯性（iOS 方向微位移 + 克制阻尼）**：
+   - 凡点击文字/胶囊锚点展开 `VitroGlassPopoverMenu` 或 `VitroGlassMorphingPanel`（如设置页下拉选项、漫画页「分类 ⌄ / 第 X 页 ⌄」等），菜单关闭归位时文字须沿收口方向执行带方向性的轻量惯性回吸：轻微缩放（`0.95f → 1.0f`，`spring(dampingRatio = 0.64f, stiffness = 460f, initialVelocity = 0.45f)`）叠加沿收口方向的 `~2.dp` 微位移回弹（如向下展开的面板缩回左上角时 `translationX: -2.dp → 0dp`、`translationY: -2.2.dp → 0dp`，`dampingRatio = 0.66f, stiffness = 460f`），杜绝原地夸张放大缩小。
 3. **顶栏二级胶囊纯净玻璃一致性**：
    - `SharedSecondaryMorphCapsule`（漫画翻页栏 / 书架状态筛选栏）与顶栏左右胶囊统一采用无额外灰底的纯净 `Ios27GlassVariant.Chrome` 液态玻璃，不在深/浅色下叠加浑浊灰底 `tintOverride`。
 4. **横向分段轨与章节区间轨统一滑行指示条与方向切换动效（严禁静态硬切）**：
@@ -91,3 +93,60 @@ SQuartor 的视觉语言严格遵循 **Apple iOS 26 悬浮液态玻璃（Liquid 
    - 设置主目录、所有二级设置子页（含书源设置、书源账号登录、WebView 登录、WebDAV 云同步、下拉选项菜单）及业务页的所有 `InWindowVitroBottomSheet`、`InWindowVitroModal`、`VitroGlassPopoverMenu`、`VitroGlassMorphingPanel`，**严禁**写死 `backdrop = null` 或 `preferOpaqueIosSheet = true`（仅省电/无实时材质模式回退）；
    - 所在页面必须在外层同级内容区挂载 `.glassBackdrop(sheetPageBackdrop)` 并将该 `backdrop` 传给同级外部的弹窗层（保持严格同级隔离、杜绝自引用环），确保弹窗背景呈现真实模糊与边缘折射，绝不允许底层锐利文字无模糊直接透出；
    - 当悬浮形变面板（如在线漫画「分类与排行」）覆盖在彩色高饱和封面网格上方时，必须采用**高磨砂柔光液态玻璃底色**（浅色约 `86%~88%` 乳白微透 + 实体微浮白胶囊、深色约 `86%` 深墨微透 + 柔光玻璃胶囊）与适度压暗幕布，兼顾液态玻璃折射质感与清晰易读性；且严禁在 3×3 漫画网格上方额外插入挤占高度的第 3 行筛选栏破坏底栏对齐。
+
+---
+
+## 7. 浮层与列表滚动边缘模糊渐隐遮罩统一规范（Scroll Edge Veil）
+
+以书架系列展开页（`ShelfSeriesGridAndDragCanvas.kt`）为全应用唯一视觉基准，所有可滚动的浮层面板、底部抽屉、弹出列表与网格，统一使用 **AGSL 渐进径向模糊 + S 曲线透明淡出遮罩**：
+
+- **唯一实现入口与参数基准**：统一复用 `ScrollEdgeTokens.SheetTop`（`topFadeStart = 8.dp`、`bottomFadeInset = 6.dp`、`bottomFadeSpan = 28.dp ~ 30.dp`、`maxBlur = 9.dp`），通过 `Modifier.scrollEdgeVeil(...)` 或 `Modifier.unifiedScrollEdgeBlurFade(...)` 挂载；严禁自绘半透明颜色渐变条或使用 `CompositingStrategy.Offscreen + BlendMode.DstIn`（参见 6.5 条）。
+- **边缘满载归零红线（严禁按剩余滚动距离线性衰弱强度）**：
+  - 只要某侧仍有可滚动内容（`canScrollBackward` / `canScrollForward` 为 `true`，哪怕只剩几 dp），该侧遮罩强度**必须为满载 `1.0f`**，保证最贴边的 `bottomFadeInset`（`6.dp`）彻底透明归零（`alpha = 0`），严禁因剩余距离短而把强度缩放成 `< 1f` 导致半透明内容直接撞上 `clipToBounds()` 产生水平硬截断。
+  - 若为了避免首次滚动挂载 AGSL 渲染层时出现闪烁，应使用 `unifiedScrollEdgeBlurFade(..., keepEffectMounted = true)`，并用 `animateFloatAsState(if (canScroll...) 1f else 0f, tween(160))` 平滑收放边缘强度，保持可滚态恒为 `1f`、滚到底/顶时丝滑归零。
+- **标准调用示范**：
+  ```kotlin
+  // 方式 A：常规浮层 / 列表（与书架系列展开页 ShelfSeriesGridAndDragCanvas.kt 1:1 一致）
+  Modifier.scrollEdgeVeil(
+      spec = ScrollEdgeTokens.SheetTop,
+      enableTop = canScrollBackward,
+      enableBottom = canScrollForward,
+      bottomFadeSpanOverride = 28.dp,
+      enabled = canScrollBackward || canScrollForward,
+  )
+
+  // 方式 B：常驻 AGSL 防挂载闪烁版（如在线漫画分类形变面板）
+  val topEdgeStrength by animateFloatAsState(
+      targetValue = if (scrollState.canScrollBackward) 1f else 0f,
+      animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+      label = "panelTopEdgeStrength",
+  )
+  val bottomEdgeStrength by animateFloatAsState(
+      targetValue = if (scrollState.canScrollForward) 1f else 0f,
+      animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+      label = "panelBottomEdgeStrength",
+  )
+  Modifier.unifiedScrollEdgeBlurFade(
+      enableTop = true,
+      topFadeStart = ScrollEdgeTokens.SheetTop.topFadeStart,
+      topFadeEnd = 30.dp,
+      enableBottom = true,
+      bottomFadeSpan = ScrollEdgeTokens.SheetTop.bottomFadeSpan,
+      bottomFadeInset = ScrollEdgeTokens.SheetTop.bottomFadeInset,
+      maxBlur = ScrollEdgeTokens.SheetTop.maxBlur,
+      enabled = true,
+      topStrengthProvider = { topEdgeStrength },
+      bottomStrengthProvider = { bottomEdgeStrength },
+      keepEffectMounted = true,
+  )
+  ```
+
+---
+
+## 8. 书籍与在线漫画打开过渡统一规范（对齐本地书籍 Hero）
+
+凡由书籍/漫画封面打开的阅读器或在线漫画详情页，**必须与本地书籍（`MainHeroTransitions.kt` + `MainHeroCoverFlightLayer.kt`）保持完全一致的过渡机制与手感**：
+
+- **复用统一几何与投影管线**：直接复用 `HeroFrameGeometry` + `computeHeroCoverBoxFrameState`、零分配 `HeroDynamicCoverRectShape`、预烘焙 9-patch 外投影 `HeroBackdropPrebakedShadowLayer`，以及底层 `MainHeroUnifiedBlurFreezeContainer` 的 1/4 分辨率 3 级预烘焙高斯模糊 + `5.5%` 景深退后缩放 + 物理 R 角。
+- **等比封面展示与独立溶出曲线**：封面按原始宽高比居中放大（禁止非等比拉伸变形），复用 `computeNonSeamlessLoadingAwareCoverAlpha` / `computeNonSeamlessHeroCoverAlpha`；内容层使用 `minOf(cardW / w, cardH / h)` 居中缩放并走独立 `revealAnim`（打开 `24ms` 延迟挂载 + `28ms` 保持 + `180ms` 溶入；关闭复用 `computeNonSeamlessReaderContentAlpha` 在 `0.88 → 0.48` 先溶出内容，再由等比封面在 `0.72 → 0.36` 溶回缩槽）。
+- **动画期性能优化红线**：开合动画期间暂停实时 Vitro 离屏玻璃重录，网络/解析延后到弹簧接近落位后执行，禁止在形变卡片外缘叠加白色线框描边。

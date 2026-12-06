@@ -160,7 +160,15 @@ internal class VeneraQuickJsRuntime(
                     }
                     wrapOk(null)
                 }
-                "log", "setClipboard", "getClipboard" -> wrapOk(null)
+                "log" -> {
+                    val level = payload.optString("level", "info")
+                    val content = payload.optString("content", "")
+                    if (content.isNotBlank() && (level == "warn" || level == "error")) {
+                        android.util.Log.w("VeneraJS", content.take(400))
+                    }
+                    wrapOk(null)
+                }
+                "setClipboard", "getClipboard" -> wrapOk(null)
                 else -> wrapOk(null)
             }
         } catch (t: Throwable) {
@@ -765,9 +773,10 @@ internal class VeneraQuickJsRuntime(
         sourceKey: String,
         sourceName: String,
         comicId: String,
+        timeoutMs: Long = 30_000L,
     ): VeneraComicDetails = mutex.withLock {
         withContext(jsDispatcher) {
-            withTimeout(30_000L) {
+            withTimeout(timeoutMs) {
                 val engine = ensureEngineLocked()
                 val raw = evalAsyncStringLocked(
                     engine,

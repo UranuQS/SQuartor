@@ -789,45 +789,63 @@ internal fun ReaderWebComicChaptersSheet(
         }
 
         // Scheme 2A Smart Group Pills (`单行本 · N` / `连载话 · M`) when mixed
+        val groupHaptics = LocalHapticFeedback.current
         if (groups.size > 1) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 4.dp),
             ) {
                 groups.forEachIndexed { gIdx, group ->
-                    val selected = gIdx == safeGroupIdx
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .height(32.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (selected) accent.copy(alpha = if (glass.dark) 0.22f else 0.14f) else chipBg,
-                            )
-                            .border(
-                                width = 0.8.dp,
-                                color = if (selected) accent.copy(alpha = 0.65f) else rimColor,
-                                shape = CircleShape,
-                            )
-                            .glassPressable(
-                                onClick = { selectedGroupIdx = gIdx },
-                                shape = CircleShape,
-                                tier = GlassPressTier.CapsuleItem,
-                                haptic = HapticFeedbackType.TextHandleMove,
-                                isDarkSurface = glass.dark,
-                            )
-                            .padding(horizontal = 14.dp),
-                    ) {
-                        Text(
-                            text = group.label,
-                            color = if (selected) accent else glass.text.copy(alpha = 0.84f),
-                            fontSize = 12.5.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
+                    androidx.compose.runtime.key(group.id) {
+                        val selected = gIdx == safeGroupIdx
+                        val pillBg by animateColorAsState(
+                            targetValue = if (selected) accent.copy(alpha = if (glass.dark) 0.22f else 0.14f) else chipBg,
+                            animationSpec = tween(180, easing = FastOutSlowInEasing),
+                            label = "readerTocGroupBg",
                         )
+                        val pillBorder by animateColorAsState(
+                            targetValue = if (selected) accent.copy(alpha = 0.65f) else rimColor,
+                            animationSpec = tween(180, easing = FastOutSlowInEasing),
+                            label = "readerTocGroupBorder",
+                        )
+                        val pillText by animateColorAsState(
+                            targetValue = if (selected) accent else glass.text.copy(alpha = 0.84f),
+                            animationSpec = tween(180, easing = FastOutSlowInEasing),
+                            label = "readerTocGroupText",
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(CircleShape)
+                                .background(pillBg)
+                                .border(
+                                    width = 0.8.dp,
+                                    color = pillBorder,
+                                    shape = CircleShape,
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    if (selectedGroupIdx != gIdx) {
+                                        groupHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedGroupIdx = gIdx
+                                        selectedChunkIdx = 0
+                                    }
+                                }
+                                .padding(horizontal = 15.dp),
+                        ) {
+                            Text(
+                                text = group.label,
+                                color = pillText,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

@@ -222,6 +222,7 @@ internal fun premeasurePosterTileLabels(
     density: Density,
     textMeasurer: TextMeasurer,
     memoCache: MutableMap<String, PremeasuredTileLabels>? = null,
+    convertAppTraditionalToSimplified: Boolean = false,
 ): Map<String, PremeasuredTileLabels> {
     val out = HashMap<String, PremeasuredTileLabels>(macroTiles.size)
     val labelZoom = restingZoom.coerceAtLeast(0.12f)
@@ -246,8 +247,12 @@ internal fun premeasurePosterTileLabels(
         }
         val hasSub = tileWDp >= 86f
         val hasBadge = tagText != null && tileWDp >= 82f
+        val resolvedTitle = com.squartor.reader.ui.glass.displayAppZh(
+            unit.displayTitle,
+            convertAppTraditionalToSimplified,
+        )
         val memoKey = if (memoCache != null) {
-            "v2|${mt.sourceId}|${unit.displayTitle}|${unit.seconds}|${unit.volumeCount}|${maxTextW / 4}|$sizeBucket|$hasSub|$hasBadge"
+            "v2|${mt.sourceId}|$resolvedTitle|${unit.seconds}|${unit.volumeCount}|${maxTextW / 4}|$sizeBucket|$hasSub|$hasBadge"
         } else {
             null
         }
@@ -264,7 +269,7 @@ internal fun premeasurePosterTileLabels(
             else -> 9f
         }
         val titleLayout = measurePosterTitleWithoutEllipsis(
-            text = unit.displayTitle,
+            text = resolvedTitle,
             preferredSizeSp = preferredTitleSp,
             minSizeSp = if (tileWDp >= 96f) 7f else 6f,
             maxLinesCandidates = when {

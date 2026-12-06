@@ -782,65 +782,28 @@ internal fun ComicSourcesSubPage(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(0.6.dp)
-                                .background(palette.text.copy(alpha = if (isDark) 0.08f else 0.06f)),
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            val liveStripText = when {
-                                busyMessage != null -> busyMessage.orEmpty()
-                                !statusMessage.isNullOrBlank() -> statusMessage.orEmpty()
-                                !uiMsg.isNullOrBlank() -> uiMsg.orEmpty()
-                                fetchedRepoEntries.isNotEmpty() -> "兼容 Venera JS 协议 · 已同步 ${fetchedRepoEntries.size} 个源库条目"
-                                else -> "兼容 Venera JS 协议 · 点击刷新同步源库"
-                            }
-                            if (busyMessage != null) {
-                                CircularProgressIndicator(
-                                    color = accent,
-                                    strokeWidth = 1.8.dp,
-                                    modifier = Modifier
-                                        .padding(end = 6.dp)
-                                        .size(12.dp),
-                                )
-                            }
-                            Text(
-                                text = liveStripText,
-                                color = if (statusIsError && busyMessage == null && statusMessage != null) Color(0xFFE5484D) else palette.muted,
-                                fontSize = 11.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                        if (busyMessage != null || !statusMessage.isNullOrBlank() || !uiMsg.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(10.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(enabled = busyMessage == null) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        handleFetchOrInstallUrl(defaultRepoUrl)
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
+                                if (busyMessage != null) {
+                                    CircularProgressIndicator(
+                                        color = accent,
+                                        strokeWidth = 1.8.dp,
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .size(12.dp),
+                                    )
+                                }
                                 Text(
-                                    text = "刷新",
-                                    color = accent,
+                                    text = busyMessage ?: statusMessage ?: uiMsg.orEmpty(),
+                                    color = if (statusIsError && busyMessage == null && statusMessage != null) Color(0xFFE5484D) else palette.muted,
                                     fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "刷新源库",
-                                    tint = accent,
-                                    modifier = Modifier.size(13.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
                         }

@@ -255,10 +255,13 @@ internal fun MainReaderHeroOverlay(
     onSaveImageToGallery: (ByteArray, String) -> Unit,
     onImportFontClick: () -> Unit = {},
     isFadeClosingToDetailState: State<Boolean> = remember { mutableStateOf(false) },
+    openSessionNonce: Int = 0,
+    isOnlineComicDetailOpenProvider: () -> Boolean = { false },
 ) {
     // 桌面级分轴弹性 Hero 过渡：开书快起手一镜到底直达物理 R 角全屏（正文就绪后再溶出封面），关书同源 3D 阴影丝滑归槽
     val readerBook = remember(
         displayedReaderBookState.value?.id,
+        displayedReaderBookState.value?.currentChapterIndex,
         displayedReaderBookState.value?.bookmarks,
         displayedReaderBookState.value?.title,
         displayedReaderBookState.value?.chapters?.size,
@@ -415,7 +418,8 @@ internal fun MainReaderHeroOverlay(
                 closingId != null &&
                 selectedTabState.intValue == 1 &&
                 !showStatsDetailState.value &&
-                !showImportPageState.value
+                !showImportPageState.value &&
+                !isOnlineComicDetailOpenProvider()
             ) {
                 val targetRect = shelfBookBoundsResolverState.value?.invoke(closingId)
                     ?.takeIf { it.width >= 8f && it.height >= 8f }
@@ -974,6 +978,7 @@ internal fun MainReaderHeroOverlay(
                         resolveCoverBoxState = resolveCoverBoxState,
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
+                            androidx.compose.runtime.key(readerBook.id, openSessionNonce) {
                             ReaderScreen(
                                 book = readerBook,
                                 style = style,
@@ -1029,6 +1034,7 @@ internal fun MainReaderHeroOverlay(
                                     ?.charOffset
                                     ?: -1,
                             )
+                            }
                             if (showMissingSourceInsideHero) {
                                 MissingBookSourceOverlay(
                                     viewModel = viewModel,
@@ -1119,6 +1125,7 @@ internal fun MainReaderHeroOverlay(
                 readerPaperBgState = readerPaperBgState,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    androidx.compose.runtime.key(readerBook.id, openSessionNonce) {
                     ReaderScreen(
                         book = readerBook,
                         style = style,
@@ -1156,6 +1163,7 @@ internal fun MainReaderHeroOverlay(
                         onUpdateColorSemantic = callbacks.onUpdateColorSemantic,
                         onExportAnnotationsMarkdown = callbacks.onExportAnnotationsMarkdown,
                     )
+                    }
                     if (showMissingSourceInsideHero) {
                         MissingBookSourceOverlay(
                             viewModel = viewModel,

@@ -827,8 +827,12 @@ internal fun MainSharedTopWaterfallAmbientProducer(
             materialReentryTracker.pendingForceBakeOnTab0 = true
         }
     }
-    val sharedWaterfallBookIds = remember(displayTabBooks) {
-        selectWaterfallBookIds(displayTabBooks, maxCount = 48)
+    val sharedWaterfallBookIds = remember(displayTabBooks, style.hideR18InWaterfall) {
+        selectWaterfallBookIds(displayTabBooks, maxCount = 48, hideR18 = style.hideR18InWaterfall)
+    }
+    LaunchedEffect(sharedWaterfallBookIds) {
+        waterfallSlideCache.recorded = false
+        waterfallSlideCache.sharedRecorded = false
     }
     val sharedStatusTopInset = maxOf(
         WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(),

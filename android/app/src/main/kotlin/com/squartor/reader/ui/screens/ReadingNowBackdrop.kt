@@ -212,12 +212,102 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private val PURE_R18_SOURCE_KEYS = setOf(
+    "nhentai", "ehentai", "exhentai", "hitomi", "wnacg", "hentai", "hanime", "18comic_r18",
+    "picacg", "pica", "哔咔", "嗶咔",
+)
+
+private val JM_SAFE_CATEGORY_TAGS = setOf(
+    "青年漫", "少年漫", "少女漫", "全年龄", "全年齡", "一般向", "表番",
+)
+
+private val R18_TITLE_KEYWORDS = listOf(
+    "[r18]", "(r18)", "[18+]", "(18+)", "无修正", "無修正", "雷普", "成年",
+    "做爱", "做愛", "性爱", "性愛", "肉便器", "痴汉", "痴漢", "强暴", "強暴",
+    "强奸", "強姦", "轮奸", "輪姦", "凌辱", "调教", "調教", "催眠", "中出",
+    "口交", "肛交", "群交", "出轨", "出軌", "援交", "发情", "發情", "高潮",
+    "喷水", "噴水", "母狗", "肉棒", "淫", "变态老头", "變態老頭",
+)
+
+private val R18_TAG_KEYWORDS = listOf(
+    "r18", "r-18", "18+", "nsfw", "hentai", "doujinshi", "成人", "成年", "里番", "裡番",
+    "无修正", "無修正", "步兵", "ntr", "出轨", "出軌", "催眠", "调教", "調教",
+    "触手", "觸手", "巨乳", "贫乳", "貧乳", "肛交", "口交", "群交", "轮奸", "輪姦",
+    "强奸", "強姦", "雷普", "本子", "同人誌", "同人志", "全彩同人", "单本", "單本", "短篇同人",
+    "中出", "中出し", "エロ", "性转换", "性轉換", "anal", "ahegao",
+    "blowjob", "nakadashi", "rape", "bondage", "yuri_r18", "yaoi_r18", "sex", "porn",
+    "强暴", "強暴", "凌辱", "痴汉", "痴漢", "禁漫汉化", "禁漫漢化",
+    "做爱", "做愛", "性爱", "性愛", "肉便器", "足交", "乳交", "潮吹", "露出", "援交",
+    "人妻", "熟女", "痴女", "母狗", "发情", "發情", "高潮", "喷水", "噴水", "肉棒",
+)
+
+private val R18_SHELF_KEYWORDS = listOf(
+    "r18", "r-18", "18+", "nsfw", "hentai", "本子", "里番", "裡番", "成人", "色", "涩", "同人",
+)
+
+/**
+ * Smart R18 classifier for background waterfall filtering:
+ * - Pure R18 sources (e.g. nhentai, ehentai, hitomi, wnacg) are always filtered.
+ * - Mixed sources (e.g. JM / CopyManga / Komiic) inspect tags & title keywords so non-R18
+ *   seinen/story manga (such as 青年漫 / 剧情向) remain visible while explicit R18 entries are hidden.
+ */
+internal fun isLikelyR18Book(book: BookEntry): Boolean {
+    val meta = book.remoteComicMeta
+    if (meta != null) {
+        val srcKey = meta.sourceKey.trim().lowercase()
+        val srcName = meta.sourceName.trim().lowercase()
+        if (PURE_R18_SOURCE_KEYS.any { srcKey.contains(it) || srcName.contains(it) }) {
+            return true
+        }
+    }
+    val allTags = buildList {
+        addAll(book.tags)
+        meta?.tags?.let { addAll(it) }
+    }
+    if (allTags.any { raw ->
+            val low = raw.trim().lowercase()
+            low.isNotEmpty() && R18_TAG_KEYWORDS.any { kw -> low == kw || low.contains(kw) }
+        }
+    ) {
+        return true
+    }
+    val shelfNames = buildList {
+        book.shelfName?.let { add(it) }
+        addAll(book.extraShelfNames)
+    }
+    if (shelfNames.any { s ->
+            val low = s.trim().lowercase()
+            low.isNotEmpty() && R18_SHELF_KEYWORDS.any { kw -> low.contains(kw) }
+        }
+    ) {
+        return true
+    }
+    val titleLow = book.title.lowercase()
+    if (R18_TITLE_KEYWORDS.any { kw -> titleLow.contains(kw) }) {
+        return true
+    }
+    if (meta != null) {
+        val srcKey = meta.sourceKey.trim().lowercase()
+        val srcName = meta.sourceName.trim().lowercase()
+        val isJm = srcKey == "jm" || srcKey.contains("jmcomic") || srcName.contains("禁漫")
+        if (isJm) {
+            val hasSafeCategory = allTags.any { raw ->
+                val clean = raw.trim()
+                JM_SAFE_CATEGORY_TAGS.any { safe -> clean.contains(safe) }
+            }
+            if (!hasSafeCategory) return true
+        }
+    }
+    return false
+}
+
 internal fun selectWaterfallBookIds(
     books: List<BookEntry>,
     maxCount: Int = 48,
+    hideR18: Boolean = false,
 ): List<String> {
     if (books.isEmpty() || maxCount <= 0) return emptyList()
-    val covered = books.filter { !it.coverPath.isNullOrBlank() }
+    val covered = books.filter { !it.coverPath.isNullOrBlank() && (!hideR18 || !isLikelyR18Book(it)) }
     if (covered.isEmpty()) return emptyList()
 
     val seriesGroups = linkedMapOf<String, MutableList<BookEntry>>()

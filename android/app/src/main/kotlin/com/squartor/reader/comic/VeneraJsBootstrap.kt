@@ -189,7 +189,7 @@ internal object VeneraJsBootstrap {
             };
         },
         sendRequest: async (method, url, headers, data) => {
-            const res = await _async({
+            const doReq = () => _async({
                 method: "http",
                 http_method: String(method || "GET").toUpperCase(),
                 url: String(url || ""),
@@ -197,6 +197,19 @@ internal object VeneraJsBootstrap {
                 dataB64: _normalizeBodyB64(data),
                 bytes: false,
             });
+            let res = await doReq();
+            // CopyManga & similar sources return HTTP 210 on transient rate-limit bursts: retry once cleanly.
+            if (res && res.status === 210) {
+                await new Promise((resolve) => setTimeout(resolve, 1200));
+                res = await doReq();
+            }
+            if (res && res.status === 200 && /\/(promote|album|search|categories|chapter|latest)\b/i.test(String(url || ""))) {
+                const bodyStr = String(res.body || "");
+                if (bodyStr.length > 0 && bodyStr.indexOf('"data":"') < 0 && bodyStr.indexOf('"data": "') < 0) {
+                    globalThis.__sqLastJmDiag = url + " => " + bodyStr.slice(0, 160);
+                    console.warn("JM_DIAG " + globalThis.__sqLastJmDiag);
+                }
+            }
             return {
                 status: res.status || 0,
                 headers: res.headers || {},
@@ -641,38 +654,148 @@ internal object VeneraJsBootstrap {
         return k === "jm" || k.includes("jmcomic") || n.includes("禁漫");
     };
 
+    const _JM_LIVE_FALLBACK_DOMAINS = [
+        "www.cdnhjk.net",
+        "www.cdngwc.cc",
+        "www.cdngwc.net",
+        "www.cdngwc.club",
+    ];
+    const _JM_DEAD_DOMAINS = new Set([
+        "www.cdntwice.org",
+        "www.cdnsha.org",
+        "www.cdnaspa.cc",
+        "www.cdnntr.cc",
+        "www.cdnutc.me",
+    ]);
+
+    const _jmFailCounts = new Map();
+    let _jmLastGoodDomain = null;
+
+    const _mergeJmLiveDomains = (ctor) => {
+        if (!ctor) return [];
+        const existing = Array.isArray(ctor.apiDomains) ? ctor.apiDomains.slice() : [];
+        const merged = [];
+        const seen = new Set();
+        const pushUnique = (d) => {
+            const s = String(d || "").trim();
+            if (s && !_JM_DEAD_DOMAINS.has(s) && !seen.has(s)) {
+                seen.add(s);
+                merged.push(s);
+            }
+        };
+        if (_jmLastGoodDomain) pushUnique(_jmLastGoodDomain);
+        for (const d of _JM_LIVE_FALLBACK_DOMAINS) pushUnique(d);
+        for (const d of existing) pushUnique(d);
+        merged.sort((a, b) => {
+            if (a === _jmLastGoodDomain) return -1;
+            if (b === _jmLastGoodDomain) return 1;
+            return (_jmFailCounts.get(a) || 0) - (_jmFailCounts.get(b) || 0);
+        });
+        ctor.apiDomains = merged;
+        if (Array.isArray(ctor.fallbackServers)) {
+            ctor.fallbackServers = _JM_LIVE_FALLBACK_DOMAINS.slice();
+        }
+        return merged;
+    };
+
+    const _activeJmDomain = (src, ctor) => {
+        try {
+            const rawIdx = typeof src.loadSetting === "function" ? parseInt(src.loadSetting("apiDomain"), 10) : 1;
+            const idx = Number.isFinite(rawIdx) && rawIdx >= 1 ? rawIdx - 1 : 0;
+            if (ctor && Array.isArray(ctor.apiDomains) && ctor.apiDomains.length > 0) {
+                return ctor.apiDomains[idx % ctor.apiDomains.length];
+            }
+        } catch (_) {}
+        return ctor && Array.isArray(ctor.apiDomains) ? ctor.apiDomains[0] : null;
+    };
+
+    const _compareSemver = (a, b) => {
+        const pa = String(a || "0").split(".").map(n => parseInt(n, 10) || 0);
+        const pb = String(b || "0").split(".").map(n => parseInt(n, 10) || 0);
+        for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+            const da = pa[i] || 0;
+            const db = pb[i] || 0;
+            if (da !== db) return da - db;
+        }
+        return 0;
+    };
+
     const _ensureJmDomains = async (src) => {
         const ctor = src && src.constructor;
         if (!ctor) return;
-        if (!Array.isArray(ctor.apiDomains) || ctor.apiDomains.length === 0) {
+        // Upgrade stale local jm.js client version (older <2.0.16 versions trigger HTTP 200 {"data":[]} -> "Invalid Data")
+        if (!ctor.jmVersion || _compareSemver(ctor.jmVersion, "2.0.16") < 0) {
+            ctor.jmVersion = "2.0.16";
+        }
+        const cur = Array.isArray(ctor.apiDomains) ? ctor.apiDomains : [];
+        const allDeadOrEmpty = cur.length === 0 || cur.every(d => _JM_DEAD_DOMAINS.has(String(d || "").trim()));
+        if (allDeadOrEmpty) {
             if (typeof src.refreshApiDomains === "function") {
                 try { await src.refreshApiDomains(false); } catch (_) {}
             }
-            if ((!Array.isArray(ctor.apiDomains) || ctor.apiDomains.length === 0) &&
-                Array.isArray(ctor.fallbackServers) && ctor.fallbackServers.length > 0) {
-                ctor.apiDomains = ctor.fallbackServers.slice();
-            }
+            _mergeJmLiveDomains(ctor);
+        }
+    };
+
+    const _isCopyMangaSource = (src) => {
+        const k = String((src && src.key) || "").toLowerCase();
+        const n = String((src && src.name) || "").toLowerCase();
+        return k.includes("copy") || n.includes("拷贝") || n.includes("拷貝");
+    };
+
+    const _resetCopyMangaDevice = (src) => {
+        if (!src) return;
+        if (typeof src.clearDeviceInfo === "function") {
+            try { src.clearDeviceInfo(); } catch (_) {}
+        }
+        if (typeof src.deleteData === "function") {
+            try {
+                src.deleteData("_deviceinfo");
+                src.deleteData("_device");
+                src.deleteData("_pseudoid");
+            } catch (_) {}
         }
     };
 
     const _withJmDomainFailover = async (src, runFn, isEmptyResult) => {
-        if (!_isJmSource(src)) return await runFn();
+        if (!_isJmSource(src)) {
+            if (!_isCopyMangaSource(src)) return await runFn();
+            let lastCopyErr = null;
+            for (let attempt = 0; attempt < 3; attempt++) {
+                try {
+                    return await runFn();
+                } catch (err) {
+                    lastCopyErr = err;
+                    const msg = String(err && err.message ? err.message : err || "");
+                    if (msg.includes("210") && attempt < 2) {
+                        _resetCopyMangaDevice(src);
+                        await _async({ method: "delay", time: 700 + attempt * 500 });
+                        continue;
+                    }
+                    throw err;
+                }
+            }
+            throw lastCopyErr;
+        }
         await _ensureJmDomains(src);
         const ctor = src && src.constructor;
-        const domains = (ctor && Array.isArray(ctor.apiDomains) && ctor.apiDomains.length > 0)
-            ? ctor.apiDomains.slice()
-            : null;
-        if (!domains || domains.length <= 1) {
+        const domains = _mergeJmLiveDomains(ctor);
+        if (domains.length === 0) {
             return await runFn();
         }
         let lastErr = null;
         let lastVal = null;
         for (let attempt = 0; attempt < domains.length; attempt++) {
+            const curDom = _activeJmDomain(src, ctor);
             try {
                 const val = await runFn();
                 if (typeof isEmptyResult === "function" && isEmptyResult(val) && attempt < domains.length - 1) {
                     lastVal = val;
                 } else {
+                    if (curDom) {
+                        _jmLastGoodDomain = curDom;
+                        _jmFailCounts.set(curDom, 0);
+                    }
                     if (attempt > 0 && typeof src.refreshImgUrl === "function") {
                         try { await src.refreshImgUrl(false); } catch (_) {}
                     }
@@ -680,11 +803,43 @@ internal object VeneraJsBootstrap {
                 }
             } catch (err) {
                 lastErr = err;
+                if (curDom) {
+                    _jmFailCounts.set(curDom, (_jmFailCounts.get(curDom) || 0) + 1);
+                }
             }
             const head = ctor.apiDomains.shift();
             if (head != null) ctor.apiDomains.push(head);
         }
         if (lastVal != null) return lastVal;
+        // All cached domains failed: silently refresh JM API domains (showConfirmDialog = false so
+        // overwriteApiDomains actually executes!) and retry newly discovered live domains.
+        if (typeof src.refreshApiDomains === "function") {
+            try {
+                await src.refreshApiDomains(false);
+                const refreshed = _mergeJmLiveDomains(ctor);
+                for (let attempt = 0; attempt < refreshed.length; attempt++) {
+                    try {
+                        const val = await runFn();
+                        if (typeof isEmptyResult === "function" && isEmptyResult(val) && attempt < refreshed.length - 1) {
+                            lastVal = val;
+                        } else {
+                            if (typeof src.refreshImgUrl === "function") {
+                                try { await src.refreshImgUrl(false); } catch (_) {}
+                            }
+                            return val;
+                        }
+                    } catch (err) {
+                        lastErr = err;
+                    }
+                    const head = ctor.apiDomains.shift();
+                    if (head != null) ctor.apiDomains.push(head);
+                }
+                if (lastVal != null) return lastVal;
+            } catch (_) {}
+        }
+        if (lastErr && String(lastErr.message || lastErr).includes("Invalid Data") && globalThis.__sqLastJmDiag) {
+            throw new Error("Invalid Data [" + globalThis.__sqLastJmDiag + "]");
+        }
         throw lastErr || new Error("JM API failed across all domains");
     };
 

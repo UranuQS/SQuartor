@@ -578,13 +578,20 @@ internal fun rememberReaderBookContentState(
     initialAnchorCharOffset: Int = -1,
 ): ReaderBookContentState {
     val chapterCount = book.chapters.size.coerceAtLeast(1)
-    val currentChapterIndexState = rememberSaveable(book.id) {
-        mutableIntStateOf(book.currentChapterIndex.coerceIn(0, chapterCount - 1))
+    val currentChapterIndexState = remember(book.id) {
+        val initCh = book.currentChapterIndex.coerceIn(0, chapterCount - 1)
+        if (book.format == com.squartor.reader.model.BookFormat.webComic) {
+            android.util.Log.w(
+                "SQ_CHAPTER",
+                "Reader.init book=${book.id} ch=$initCh raw=${book.currentChapterIndex} total=$chapterCount title=${book.chapters.getOrNull(initCh)?.title}",
+            )
+        }
+        mutableIntStateOf(initCh)
     }
-    val pendingTargetPageState = rememberSaveable(book.id) {
+    val pendingTargetPageState = remember(book.id) {
         mutableIntStateOf(book.currentPage.coerceAtLeast(0))
     }
-    val anchorChapterIndexState = rememberSaveable(book.id) {
+    val anchorChapterIndexState = remember(book.id) {
         mutableIntStateOf(book.currentChapterIndex.coerceIn(0, chapterCount - 1))
     }
     val anchorCharOffsetState = rememberSaveable(book.id) {
@@ -1436,6 +1443,7 @@ internal fun rememberReaderPaginationPipeline(
     // swipes/taps flip through 200+ manga pages continuously without stalling every single page.
     val canUseDirectMangaStream = !bypassForCustomViewport &&
         detectedImageBook &&
+        book.format != com.squartor.reader.model.BookFormat.webComic &&
         chapterCount >= 8 &&
         chapterPagesMap.values.none { it.size > 1 }
     val isVerticalTextActive = !detectedImageBook && style.verticalWriting
@@ -2474,6 +2482,18 @@ internal fun rememberReaderPaginationPipeline(
                 contentState.anchorChapterIndex = anchor.first
                 contentState.anchorCharOffset = anchor.second
             }
+        }
+    }
+
+    // Immediately persist explicit user chapter jumps (TOC / page-wheel / chapter-step) so exiting Reader
+    // right after jumping to a new chapter NEVER loses the newly selected chapter on Detail or Home!
+    LaunchedEffect(book.id, contentState.externalJumpEpoch) {
+        if (contentState.externalJumpEpoch > 1 && !suspendLoading) {
+            val targetCh = contentState.currentChapterIndex.coerceIn(0, (chapterCount - 1).coerceAtLeast(0))
+            val targetPg = contentState.pendingTargetPage.coerceAtLeast(0)
+            val knownPages = chapterPagesMap[targetCh]?.size?.coerceAtLeast(1) ?: 1
+            val safePg = targetPg.coerceIn(0, knownPages - 1)
+            latestOnProgressChanged(targetCh, safePg, knownPages, -1.0)
         }
     }
 

@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -143,7 +144,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -178,6 +184,7 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.cleanBookTitle
+import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
@@ -659,12 +666,20 @@ internal fun DailyActivityTrendOverlay(
         peakSpine = peakSpine,
     )
 
-    // Borderless spatial glass canvas: NO nested card boxes or borders inside the outer liquid glass sheet!
+    // Plan B: Compact floating top data island (~30% height by default) leaving the Poster Wall
+    // cleanly visible in the center/bottom; leaderboard expands smoothly on demand.
+    var leaderboardExpanded by remember { mutableStateOf(false) }
+    val expandChevronRot by animateFloatAsState(
+        targetValue = if (leaderboardExpanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+        label = "statsDashExpandChevron",
+    )
+
     Column(
         modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         // 1. Header Row: Animated Period Headline + Minimal Frameless Period Steppers + Close Orb
         Row(
@@ -909,50 +924,174 @@ internal fun DailyActivityTrendOverlay(
                     off to label
                 }
             }
-            Ios27LiquidSegmentedPill(
-                options = quickPeriodOptions,
-                selected = periodOffset,
-                onSelect = onSelectPeriodOffset,
-                palette = palette,
-                isDarkSurface = !isLight,
-                height = 34.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // Borderless open-canvas underline tabs matching OnlineComicDetailPage & UI_DESIGN_SPEC §6.4:
+            // shared spring-gliding 2.6dp indicator (`dampingRatio = 0.76f, stiffness = 440f`) + animateColorAsState!
+            val periodTabBounds = remember(granularity) { mutableStateMapOf<Int, Pair<Float, Float>>() }
+            val periodIndLeft = remember(granularity) { Animatable(0f) }
+            val periodIndWidth = remember(granularity) { Animatable(0f) }
+            var periodIndInit by remember(granularity) { mutableStateOf(false) }
+            val periodPowerSave = LocalPowerSaveMode.current
+            val periodSelIdx = quickPeriodOptions.indexOfFirst { it.first == periodOffset }.coerceAtLeast(0)
+            LaunchedEffect(periodSelIdx, granularity, periodPowerSave) {
+                snapshotFlow { periodTabBounds[periodSelIdx] }.collectLatest { bounds ->
+                    if (bounds == null || bounds.second <= 0f) return@collectLatest
+                    val (targetLeft, targetW) = bounds
+                    val barW = (targetW * 0.42f).coerceIn(24f, targetW * 0.68f)
+                    val barLeft = targetLeft + (targetW - barW) * 0.5f
+                    if (!periodIndInit || periodPowerSave) {
+                        periodIndLeft.snapTo(barLeft)
+                        periodIndWidth.snapTo(barW)
+                        periodIndInit = true
+                    } else {
+                        coroutineScope {
+                            launch {
+                                periodIndLeft.animateTo(
+                                    targetValue = barLeft,
+                                    animationSpec = spring(dampingRatio = 0.76f, stiffness = 440f),
+                                )
+                            }
+                            launch {
+                                periodIndWidth.animateTo(
+                                    targetValue = barW,
+                                    animationSpec = spring(dampingRatio = 0.76f, stiffness = 440f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        drawLine(
+                            color = dividerColor,
+                            start = Offset(0f, size.height - 0.5.dp.toPx()),
+                            end = Offset(size.width, size.height - 0.5.dp.toPx()),
+                            strokeWidth = 0.8.dp.toPx(),
+                        )
+                        if (periodIndInit && periodIndWidth.value > 1f) {
+                            val hPx = 2.6.dp.toPx()
+                            drawRoundRect(
+                                color = accentColor,
+                                topLeft = Offset(periodIndLeft.value, size.height - hPx),
+                                size = Size(periodIndWidth.value, hPx),
+                                cornerRadius = CornerRadius(hPx * 0.5f, hPx * 0.5f),
+                            )
+                        }
+                    },
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                quickPeriodOptions.forEachIndexed { idx, (off, label) ->
+                    val isSel = off == periodOffset
+                    val tabTextColor by animateColorAsState(
+                        targetValue = if (isSel) titleInk else subInk,
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        label = "statsPeriodTabColor",
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .onPlaced { coords ->
+                                periodTabBounds[idx] = coords.positionInParent().x to coords.size.width.toFloat()
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { onSelectPeriodOffset(off) }
+                            .padding(top = 4.dp, bottom = 9.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            color = tabTextColor,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        )
+                    }
+                }
+            }
         }
 
-        Box(
+        // Borderless inline expand trigger (zero nested pill box inside outer glass!)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(0.5.dp)
-                .background(dividerColor.copy(alpha = dividerColor.alpha * 0.65f)),
-        )
-
-        // 4. Borderless Scrollable Reading Duration Leaderboard (floats directly on unified glass canvas
-        //    with canonical AGSL progressive scroll-edge blur+fade mask per UI_DESIGN_SPEC #15!)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { leaderboardExpanded = !leaderboardExpanded }
+                .padding(vertical = 4.dp),
         ) {
             Text(
-                text = if (groupBySeries) "本期系列时长排行" else "本期阅读时长排行",
-                color = titleInk,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
+                text = if (leaderboardExpanded) {
+                    "收起${if (groupBySeries) "系列" else "阅读"}时长排行"
+                } else {
+                    "展开${if (groupBySeries) "系列" else "阅读"}时长排行 · ${slideState.rankedUnits.size}"
+                },
+                color = if (leaderboardExpanded) accentColor else subInk,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
             )
-            Text(
-                text = "点击定位封面",
-                color = subInk,
-                fontSize = 11.sp,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            Spacer(modifier = Modifier.width(3.dp))
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = if (leaderboardExpanded) accentColor else subInk,
+                modifier = Modifier
+                    .size(16.dp)
+                    .graphicsLayer { rotationZ = expandChevronRot },
             )
         }
+
+        AnimatedVisibility(
+            visible = leaderboardExpanded,
+            enter = androidx.compose.animation.expandVertically(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f),
+            ) + fadeIn(tween(180)),
+            exit = androidx.compose.animation.shrinkVertically(
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 440f),
+            ) + fadeOut(tween(130)),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.5.dp)
+                        .background(dividerColor.copy(alpha = dividerColor.alpha * 0.65f)),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (groupBySeries) "本期系列时长排行" else "本期阅读时长排行",
+                        color = titleInk,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    )
+                    Text(
+                        text = "点击定位封面",
+                        color = subInk,
+                        fontSize = 11.sp,
+                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    )
+                }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .heightIn(max = 260.dp),
         ) {
             AnimatedContent(
                 targetState = slideState,
@@ -965,13 +1104,13 @@ internal fun DailyActivityTrendOverlay(
                             slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -dir * (it / 10) })
                 },
                 label = "statsDashLeaderboardTransition",
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth(),
             ) { st ->
                 val maxUnitSec = st.rankedUnits.firstOrNull()?.seconds?.coerceAtLeast(1) ?: 1
                 val leaderboardScrollState = rememberScrollState()
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
                         .floatingScrollEdgeBlurFade(
                             enableTop = leaderboardScrollState.canScrollBackward,
                             topFadeStart = 2.dp,
@@ -1055,7 +1194,7 @@ internal fun DailyActivityTrendOverlay(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = unit.displayTitle,
+                                            text = unit.displayTitle.displayAppZh(),
                                             color = titleInk,
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -1113,6 +1252,9 @@ internal fun DailyActivityTrendOverlay(
                         }
                     }
                 }
+            }
+        }
+
             }
         }
 

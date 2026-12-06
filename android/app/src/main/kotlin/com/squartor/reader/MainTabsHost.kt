@@ -151,6 +151,8 @@ internal fun MainTabLayerPrewarmEffects(
                         if (pageLayers[t].compositingStrategy != LayerCompositingStrategy.Auto) {
                             pageLayers[t].compositingStrategy = LayerCompositingStrategy.Auto
                         }
+                        tabLayerCaches[t].hasRecorded = false
+                        tabLayerCaches[t].dirtyRevision++
                     }
                     releasedWhileReading = true
                 }

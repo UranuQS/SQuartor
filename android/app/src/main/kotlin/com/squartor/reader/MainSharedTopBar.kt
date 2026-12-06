@@ -69,6 +69,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -927,24 +928,128 @@ internal fun BoxScope.SharedTopChromeBar(
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        // 右侧常驻形变功能胶囊：[☀/🌙/◐] 44dp 圆球 ↔ [🔍 ≡ ⋯] 132dp 合并胶囊 ↔ [按单本/按系列 | 🖼] 统计合并胶囊
-        SharedTopRightActionCapsule(
-            host = host,
-            activeChromeTabState = activeChromeTabState,
-            visibleState = visibleState,
-            suspended = suspended,
-            isTabPagerTransitioningState = isTabPagerTransitioningState,
-            transitionFromTabState = transitionFromTabState,
-            transitionToTabState = transitionToTabState,
-            transitionProgressState = transitionProgressState,
-            isLight = isLight,
-            powerSave = powerSave,
-            palette = palette,
-            readingStyle = readingStyle,
-            chromeBackdrop = chromeBackdrop,
-            topPillHeight = topPillHeight,
-            springDriver = springDriver,
-        )
+        // 右侧区域：SharedTopRightActionCapsule 内部占固定最大宽（~134dp）且日夜圆球贴最右 44dp；
+        // 用 Box(CenterEnd) 把「追更」胶囊直接锚定在距右边缘 `topPillHeight + 8.dp` 处，紧挨右上角昼夜圆钮！
+        val topBarFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+        val topBarHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+        val updatesPillFactor by remember(
+            topBarFlipHost,
+            activeChromeTabState,
+            isTabPagerTransitioningState,
+            transitionFromTabState,
+            transitionToTabState,
+            transitionProgressState,
+        ) {
+            derivedStateOf {
+                if (topBarFlipHost == null) return@derivedStateOf 0f
+                val flipAlpha = (1f - (topBarFlipHost.flipProgressState.floatValue / 0.25f)).coerceIn(0f, 1f)
+                if (flipAlpha <= 0.001f || topBarFlipHost.isSearchFaceState.value) return@derivedStateOf 0f
+                val tabFactor = if (isTabPagerTransitioningState.value) {
+                    val from = transitionFromTabState.value
+                    val to = transitionToTabState.value
+                    val p = (transitionProgressState?.value ?: 0f).coerceIn(0f, 1f)
+                    when {
+                        from == 0 && to == 0 -> 1f
+                        from == 0 && to != 0 -> (1f - p * 1.45f).coerceIn(0f, 1f)
+                        from != 0 && to == 0 -> ((p - 0.30f) / 0.70f).coerceIn(0f, 1f)
+                        else -> 0f
+                    }
+                } else {
+                    if (activeChromeTabState.value == 0) 1f else 0f
+                }
+                (tabFactor * flipAlpha).coerceIn(0f, 1f)
+            }
+        }
+        Box(
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            // 右侧常驻形变功能胶囊：[☀/🌙/◐] 44dp 圆球 ↔ [🔍 ≡ ⋯] 132dp 合并胶囊 ↔ [按单本/按系列 | 🖼] 统计合并胶囊
+            SharedTopRightActionCapsule(
+                host = host,
+                activeChromeTabState = activeChromeTabState,
+                visibleState = visibleState,
+                suspended = suspended,
+                isTabPagerTransitioningState = isTabPagerTransitioningState,
+                transitionFromTabState = transitionFromTabState,
+                transitionToTabState = transitionToTabState,
+                transitionProgressState = transitionProgressState,
+                isLight = isLight,
+                powerSave = powerSave,
+                palette = palette,
+                readingStyle = readingStyle,
+                chromeBackdrop = chromeBackdrop,
+                topPillHeight = topPillHeight,
+                springDriver = springDriver,
+            )
+
+            if (updatesPillFactor > 0.01f && topBarFlipHost != null) {
+                val updatesCount = topBarFlipHost.comicUpdatesCountState.intValue
+                val hasUpdates = updatesCount > 0
+                val updatesTextColor = if (hasUpdates) {
+                    if (isLight) palette.primary else palette.primarySoft
+                } else {
+                    palette.text.copy(alpha = 0.92f)
+                }
+                val isolatedUpdatesBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(chromeBackdrop)
+                val pillClickable = updatesPillFactor > 0.85f && !isTabPagerTransitioningState.value
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = topPillHeight + 8.dp)
+                        .height(topPillHeight)
+                        .widthIn(min = 72.dp)
+                        .graphicsLayer {
+                            val t = updatesPillFactor.coerceIn(0f, 1f)
+                            val s = lerp(0.84f, 1f, t)
+                            alpha = t
+                            scaleX = s
+                            scaleY = s
+                            translationX = (1f - t) * 10.dp.toPx()
+                        }
+                        .drawBehind {
+                            if (chromeBackdrop != null && isolatedUpdatesBackdrop != null) {
+                                com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
+                                    from = chromeBackdrop,
+                                    to = isolatedUpdatesBackdrop,
+                                )
+                            }
+                        }
+                        .vitroInteractiveCard(
+                            shape = CircleShape,
+                            variant = Ios27GlassVariant.Chrome,
+                            palette = palette,
+                            style = readingStyle,
+                            backdrop = if (powerSave || suspended) null else isolatedUpdatesBackdrop,
+                            disableVitroBackdrop = powerSave || suspended || chromeBackdrop == null,
+                            showFloatingCapsuleChrome = false,
+                            showFloatingCapsuleShadow = false,
+                            verticalOnly = false,
+                            maxPullDp = 16.dp,
+                            pressScaleTarget = 1.06f,
+                            showFingerHighlight = true,
+                            onClick = {
+                                if (pillClickable) {
+                                    topBarHaptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                    topBarFlipHost.showComicUpdatesPageState.value = true
+                                }
+                            },
+                        )
+                        .padding(horizontal = 18.dp),
+                ) {
+                    Text(
+                        text = if (hasUpdates) "追更 $updatesCount" else "追更",
+                        color = updatesTextColor,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        style = androidx.compose.ui.text.TextStyle(
+                            platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     // 在读足迹卡 ↔ 书架筛选条一镜到底形变大卡片

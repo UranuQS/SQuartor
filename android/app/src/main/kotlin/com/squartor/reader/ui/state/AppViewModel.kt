@@ -1018,7 +1018,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
         }
         if (existingOnShelf != null) {
-            return@withContext upsertWebComicBook(details, initialChapterIndex = initialChapterIndex)
+            return@withContext upsertWebComicBook(
+                details,
+                initialChapterIndex = initialChapterIndex,
+                forceInitialChapter = true,
+            )
         }
         val sessionRoot = File(getApplication<Application>().cacheDir, "web_comic_sessions").apply { mkdirs() }
         val prevTransient = _transientOnlineBook.value?.takeIf {
@@ -1031,6 +1035,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             repo = repo,
             existingBook = prevTransient,
             initialChapterIndex = initialChapterIndex,
+            forceInitialChapter = true,
         )
         val targetCh = initialChapterIndex.coerceIn(0, (built.chapters.size - 1).coerceAtLeast(0))
         val targetPage = if (savedProg != null && savedProg.first == targetCh) savedProg.second.coerceAtLeast(0) else 0
@@ -1176,7 +1181,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .orEmpty()
     }.getOrDefault(emptySet())
 
-    private fun persistRecentTransientBooks(list: List<BookEntry>) {
+    internal fun persistRecentTransientBooks(list: List<BookEntry>) {
         runCatching {
             val arr = org.json.JSONArray()
             list.forEach { arr.put(it.toJson()) }
@@ -1209,6 +1214,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         initialChapterIndex: Int = 0,
         customShelfNames: Set<String>? = null,
         mergeWithExistingCustomShelves: Boolean = false,
+        forceInitialChapter: Boolean = false,
     ): BookEntry = withContext(Dispatchers.IO) {
         val repo = com.squartor.reader.comic.VeneraSourceRepository.getInstance(getApplication())
         val booksDir = File(getApplication<Application>().filesDir, "books").apply { mkdirs() }
@@ -1227,9 +1233,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             repo = repo,
             existingBook = existing,
             initialChapterIndex = resolvedInitCh,
+            forceInitialChapter = forceInitialChapter,
         ).let { b ->
             if (existing == null && savedTransient != null && b.currentChapterIndex == savedTransient.first) {
                 b.copy(currentPage = savedTransient.second.coerceAtLeast(0))
+            } else if (forceInitialChapter && existing != null && existing.currentChapterIndex != b.currentChapterIndex) {
+                b.copy(currentPage = 0)
             } else {
                 b
             }

@@ -926,10 +926,29 @@ internal fun AppViewModel.updateBookProgressImpl(
             lastReadAtMillis = if (earnedNow) System.currentTimeMillis() else transient.lastReadAtMillis,
         )
         _transientOnlineBook.value = updatedTransient
+        val chapterChanged = safeChIdx != transient.currentChapterIndex
         if (earnedNow) {
             stageOrRecordRecentTransientBook(updatedTransient)
             transient.remoteComicMeta?.let { meta ->
                 saveTransientComicProgress(meta.sourceKey, meta.comicId, safeChIdx, safePg)
+            }
+        } else if (chapterChanged) {
+            // User explicitly jumped to another chapter inside Reader: persist chapter/page immediately
+            // and refresh any existing Recent Reading entry in-place without reordering!
+            transient.remoteComicMeta?.let { meta ->
+                saveTransientComicProgress(meta.sourceKey, meta.comicId, safeChIdx, safePg)
+            }
+            val curRecent = _recentTransientBooks.value
+            if (curRecent.any { it.id == updatedTransient.id }) {
+                val refreshed = curRecent.map { existing ->
+                    if (existing.id == updatedTransient.id) {
+                        updatedTransient.copy(lastReadAtMillis = existing.lastReadAtMillis)
+                    } else {
+                        existing
+                    }
+                }
+                _recentTransientBooks.value = refreshed
+                persistRecentTransientBooks(refreshed)
             }
         }
         return

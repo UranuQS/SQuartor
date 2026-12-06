@@ -657,6 +657,7 @@ data class ReadingStyle(
     val mangaDoublePageLandscape: Boolean = true,
     val chineseScriptMode: String = "original",
     val convertAppTraditionalToSimplified: Boolean = false,
+    val hideR18InWaterfall: Boolean = false,
     val seriesDrawerGridMode: Boolean = true,
     val statsGroupBySeries: Boolean = false,
 ) {
@@ -831,6 +832,7 @@ data class ReadingStyle(
         put("mangaDoublePageLandscape", mangaDoublePageLandscape)
         put("chineseScriptMode", normalizeChineseScriptModeKey(chineseScriptMode))
         put("convertAppTraditionalToSimplified", convertAppTraditionalToSimplified)
+        put("hideR18InWaterfall", hideR18InWaterfall)
         put("seriesDrawerGridMode", seriesDrawerGridMode)
         put("statsGroupBySeries", statsGroupBySeries)
     }
@@ -962,6 +964,7 @@ data class ReadingStyle(
                     obj.optString("chineseScriptMode").takeIf { it.isNotEmpty() && !obj.isNull("chineseScriptMode") },
                 ),
                 convertAppTraditionalToSimplified = obj.optBoolean("convertAppTraditionalToSimplified", false),
+                hideR18InWaterfall = obj.optBoolean("hideR18InWaterfall", false),
                 seriesDrawerGridMode = obj.optBoolean("seriesDrawerGridMode", true),
                 statsGroupBySeries = obj.optBoolean("statsGroupBySeries", false),
             )

@@ -621,30 +621,36 @@ class VeneraSourceRepository internal constructor(
             }.getOrNull()
         }
         if (matchedPairs.isEmpty()) return@coroutineScope emptyList()
+        // Each source gets its own fair post-mutex 9s timeout inside runtime.loadComicDetails so a
+        // slow earlier source (e.g. JM) holding the QuickJS mutex never starves/times out later
+        // sources (e.g. nhentai) before they even acquire the lock!
         val results = matchedPairs.map { (src, resolvedId) ->
             async(Dispatchers.IO) {
                 runCatching {
-                    kotlinx.coroutines.withTimeout(9_000L) {
-                        val details = runtime.loadComicDetails(src.key, src.name, resolvedId)
-                        if (details.title.isBlank() && details.cover.isBlank()) return@withTimeout null
-                        val flatTags = details.tags.values.flatten().distinct().take(12)
-                        VeneraComicSummary(
-                            sourceKey = src.key,
-                            sourceName = src.name,
-                            id = details.id.ifBlank { resolvedId },
-                            title = details.title.ifBlank { "#$resolvedId" },
-                            subtitle = details.subtitle.ifBlank {
-                                details.tags["作者"]?.firstOrNull()
-                                    ?: details.tags["author"]?.firstOrNull()
-                                    ?: details.tags["artist"]?.firstOrNull()
-                                    ?: details.uploader.orEmpty()
-                            },
-                            cover = details.cover,
-                            tags = flatTags,
-                            description = details.description,
-                            stars = details.stars,
-                        )
-                    }
+                    val details = runtime.loadComicDetails(
+                        sourceKey = src.key,
+                        sourceName = src.name,
+                        comicId = resolvedId,
+                        timeoutMs = 9_000L,
+                    )
+                    if (details.title.isBlank() && details.cover.isBlank()) return@runCatching null
+                    val flatTags = details.tags.values.flatten().distinct().take(12)
+                    VeneraComicSummary(
+                        sourceKey = src.key,
+                        sourceName = src.name,
+                        id = details.id.ifBlank { resolvedId },
+                        title = details.title.ifBlank { "#$resolvedId" },
+                        subtitle = details.subtitle.ifBlank {
+                            details.tags["作者"]?.firstOrNull()
+                                ?: details.tags["author"]?.firstOrNull()
+                                ?: details.tags["artist"]?.firstOrNull()
+                                ?: details.uploader.orEmpty()
+                        },
+                        cover = details.cover,
+                        tags = flatTags,
+                        description = details.description,
+                        stars = details.stars,
+                    )
                 }.getOrNull()?.also { summary ->
                     onResolved(summary)
                 }

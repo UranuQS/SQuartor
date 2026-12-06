@@ -235,9 +235,9 @@ internal fun AppearanceAndGlassSubPage(
         title = "外观与材质",
         palette = palette,
         onBack = onBack,
-        sectionSpacing = 12.dp,
-        headerGap = 10.dp,
-        bottomPadding = 16.dp,
+        sectionSpacing = 8.dp,
+        headerGap = 6.dp,
+        bottomPadding = 8.dp,
     ) {
         // 顶部实景预览窗（使用与设置主页同源的日/夜占位图，实时呈现材质与模糊度变化；静置/滚动时自动烘焙为静态位图）
         HonestLiquidGlassLivePreview(
@@ -355,10 +355,20 @@ internal fun AppearanceAndGlassSubPage(
                 title = "应用内繁体转简体",
                 checked = style.convertAppTraditionalToSimplified,
                 palette = palette,
-                rowShape = bottomRowShape,
                 onCheckedChange = { enabled ->
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     onUpdateStyle(currentStyle.copy(convertAppTraditionalToSimplified = enabled))
+                },
+            )
+            SettingsRowDivider(palette)
+            SettingsToggleRow(
+                title = "瀑布流隐藏 R18 封面",
+                checked = style.hideR18InWaterfall,
+                palette = palette,
+                rowShape = bottomRowShape,
+                onCheckedChange = { enabled ->
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onUpdateStyle(currentStyle.copy(hideR18InWaterfall = enabled))
                 },
             )
         }
@@ -620,7 +630,7 @@ internal fun HonestLiquidGlassLivePreview(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(132.dp)
+                .height(104.dp)
                 .clip(cardShape)
                 .border(0.7.dp, previewRimBrush, cardShape),
         ) {

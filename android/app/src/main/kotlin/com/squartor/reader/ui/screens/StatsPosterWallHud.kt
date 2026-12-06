@@ -56,6 +56,7 @@ import androidx.core.graphics.ColorUtils
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.cleanBookTitle
+import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.glassPressable
@@ -211,7 +212,7 @@ internal fun FocusedTileOnCoverHud(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    text = unit.displayTitle,
+                    text = unit.displayTitle.displayAppZh(),
                     color = Color.White,
                     fontSize = 19.sp,
                     lineHeight = 23.sp,
@@ -459,7 +460,7 @@ internal fun EmptyPosterWallState(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        text = "继续阅读《${cleanBookTitle(fallbackResumeBook.title)}》",
+                        text = "继续阅读《${cleanBookTitle(fallbackResumeBook.title).displayAppZh()}》",
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,

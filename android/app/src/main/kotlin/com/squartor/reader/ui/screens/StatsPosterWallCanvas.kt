@@ -120,12 +120,13 @@ internal fun FullUncroppedPinchCanvas(
     // Build ambient library pool for surrounding manga-panel echo tiles so outer monochrome frames
     // showcase diverse covers across the user's library — except when drilled inside a series,
     // where surrounding frames strictly display volumes belonging to the opened series itself!
-    val ambientEchoBooks = remember(ambientLibraryBooks, units, isInsideSeriesDrillDown) {
+    val hideR18Waterfall = com.squartor.reader.ui.glass.LocalReadingStyle.current.hideR18InWaterfall
+    val ambientEchoBooks = remember(ambientLibraryBooks, units, isInsideSeriesDrillDown, hideR18Waterfall) {
         if (isInsideSeriesDrillDown || ambientLibraryBooks.isEmpty()) {
             emptyList()
         } else {
             val coreLeadIds = units.mapTo(HashSet(units.size * 2)) { it.leadBook.id }
-            val pickedIds = selectWaterfallBookIds(ambientLibraryBooks, maxCount = 32)
+            val pickedIds = selectWaterfallBookIds(ambientLibraryBooks, maxCount = 32, hideR18 = hideR18Waterfall)
             val byBookId = ambientLibraryBooks.associateBy { it.id }
             val result = ArrayList<BookEntry>(32)
             for (id in pickedIds) {
@@ -288,8 +289,9 @@ internal fun FullUncroppedPinchCanvas(
             }
         }
 
-        val tileLabelMemoCache = remember(density) { HashMap<String, PremeasuredTileLabels>(96) }
-        val tileLabelsBySourceId = remember(units, canvasLayout.macroTiles, restingCamera.zoom, density) {
+        val convertAppT2S = com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified
+        val tileLabelMemoCache = remember(density, convertAppT2S) { HashMap<String, PremeasuredTileLabels>(96) }
+        val tileLabelsBySourceId = remember(units, canvasLayout.macroTiles, restingCamera.zoom, density, convertAppT2S) {
             premeasurePosterTileLabels(
                 unitById = unitById,
                 macroTiles = canvasLayout.macroTiles,
@@ -297,6 +299,7 @@ internal fun FullUncroppedPinchCanvas(
                 density = density,
                 textMeasurer = textMeasurer,
                 memoCache = tileLabelMemoCache,
+                convertAppTraditionalToSimplified = convertAppT2S,
             )
         }
 

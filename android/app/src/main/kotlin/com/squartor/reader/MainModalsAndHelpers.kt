@@ -289,16 +289,8 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         shelfSeriesSheetRenderedState = shelfSeriesSheetRenderedState,
     )
 
-    // 2.5 在线漫画详情页槽位（位于 TopChrome/Dock 之上、MainReaderHeroOverlayHost 之下，实现详情封面 <-> 阅读器真 Hero 放大/收回一镜到底）
-    com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current?.let { flipHost ->
-        MainOnlineComicDetailSlot(
-            homeSearchFlipHost = flipHost,
-            palette = palette,
-            libraryBooks = displayTabBooks,
-            availableShelves = shelves,
-            selectedTabState = selectedTabState,
-        )
-    }
+    // 2.5 在线漫画详情页槽位已提升至 MainAppShell（位于 MainHeroUnifiedBlurFreezeContainer 之上、MainReaderHeroOverlayHost 之下），
+    // 使打开/关闭在线漫画详情时底层页面与本地书籍一致执行 1/4 分辨率 3 级高斯模糊 + 景深退后缩放。
 
     // Tab 3 存储统计防抖刷新：避开 180ms 连点切页滑入中段触发磁盘 IO 与整页重组
     LaunchedEffect(viewModel) {
@@ -392,6 +384,43 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 recentHiddenBeforeMillis = recentHiddenBeforeMillis,
                 recentHiddenBookIds = recentHiddenBookIds,
             )
+        }
+
+        // 追更更新全屏页（从 Tab 0 `[ • N 项更新 › ]` / `[ 追更 › ]` 胶囊推入）
+        val showComicUpdatesPage = recentFlipHost?.showComicUpdatesPageState?.value == true
+        val updatesContext = androidx.compose.ui.platform.LocalContext.current
+        LaunchedEffect(displayTabBooks, recentFlipHost) {
+            if (recentFlipHost != null) {
+                recentFlipHost.comicUpdatesCountState.intValue =
+                    com.squartor.reader.ui.screens.OnlineComicUpdateStore.countPendingUpdates(
+                        updatesContext,
+                        displayTabBooks,
+                    )
+            }
+        }
+        BackHandler(enabled = showComicUpdatesPage && activeReaderBookIdState.value == null) {
+            recentFlipHost?.showComicUpdatesPageState?.value = false
+        }
+        AnimatedVisibility(
+            visible = showComicUpdatesPage,
+            enter = slideInHorizontally(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                initialOffsetX = { it },
+            ),
+            exit = slideOutHorizontally(
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
+                targetOffsetX = { it },
+            ),
+            modifier = Modifier.zIndex(28f),
+        ) {
+            if (recentFlipHost != null) {
+                com.squartor.reader.ui.screens.OnlineComicUpdatesFullScreenPage(
+                    shelfBooks = displayTabBooks,
+                    palette = palette,
+                    flipHost = recentFlipHost,
+                    onBack = { recentFlipHost.showComicUpdatesPageState.value = false },
+                )
+            }
         }
 
         // 添加书籍二级页（全屏 iOS 27 液态玻璃导入工作台，标准返回手势）
@@ -1438,7 +1467,7 @@ private fun BoxScope.MainBottomNavigationDockSlot(
 }
 
 @Composable
-private fun MainOnlineComicDetailSlot(
+internal fun MainOnlineComicDetailSlot(
     homeSearchFlipHost: com.squartor.reader.ui.screens.HomeSearchFlipHost,
     palette: AppPalette,
     libraryBooks: List<BookEntry>,
@@ -1449,14 +1478,21 @@ private fun MainOnlineComicDetailSlot(
     // Root-level guard for system edge-back. The Detail content publishes its animated close
     // request here; keeping this handler in the always-mounted slot prevents the Activity from
     // finishing when the overlay content is hosted through a stored composable lambda.
-    BackHandler(enabled = content != null) {
+    // Disabled while closing so edge-back is never swallowed during the retiring flight.
+    BackHandler(enabled = content != null && homeSearchFlipHost.detailPageBackEnabledState.value) {
         homeSearchFlipHost.detailPageDismissRequestState.value?.invoke()
     }
+    // Parallel retiring online comic flights render strictly below the active Detail page
+    // (1:1 mirror of RetiringHeroFlightOverlayLayer below MainReaderHeroOverlay).
+    com.squartor.reader.ui.screens.RetiringOnlineComicDetailOverlayLayer(
+        retiringFlights = homeSearchFlipHost.retiringDetailFlights,
+    )
     if (content != null) {
+        // Rendered in tree order directly above MainHeroUnifiedBlurFreezeContainer and strictly
+        // below MainReaderHeroOverlayHost (which uses default zIndex 0f), so opening a local book
+        // Reader Hero always covers a closing online comic detail card cleanly.
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(65f),
+            modifier = Modifier.fillMaxSize(),
         ) {
             content()
         }

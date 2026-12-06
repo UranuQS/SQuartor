@@ -306,8 +306,8 @@ internal fun rememberMainStartupPreload(
     // 冷启动阶段优先一次合并解码瀑布流所需的 24 张封面，待首屏稳定后再延迟解码其余书架缩略图，避免抢占瀑布流首帧
     var homeCoverBurstGen by remember { mutableIntStateOf(0) }
     var shelfCoverBurstGen by remember { mutableIntStateOf(0) }
-    val displayBooksCoverKey = remember(displayTabBooks) {
-        val waterfallIds = selectWaterfallBookIds(displayTabBooks, maxCount = 48).toSet()
+    val displayBooksCoverKey = remember(displayTabBooks, style.hideR18InWaterfall) {
+        val waterfallIds = selectWaterfallBookIds(displayTabBooks, maxCount = 48, hideR18 = style.hideR18InWaterfall).toSet()
         val waterfallKeyEntries = displayTabBooks
             .asSequence()
             .filter { it.id in waterfallIds && !it.coverPath.isNullOrBlank() }
@@ -320,8 +320,8 @@ internal fun rememberMainStartupPreload(
             .map { "${it.id}:${it.coverPath}" }
             .toList()
     }
-    LaunchedEffect(displayBooksCoverKey) {
-        val waterfallIds = selectWaterfallBookIds(displayTabBooks, maxCount = 48).toSet()
+    LaunchedEffect(displayBooksCoverKey, style.hideR18InWaterfall) {
+        val waterfallIds = selectWaterfallBookIds(displayTabBooks, maxCount = 48, hideR18 = style.hideR18InWaterfall).toSet()
         val extendedTargets = ArrayList<BookEntry>(56)
         val thumbOnlyTargets = ArrayList<BookEntry>(140)
         val byRecency = displayTabBooks

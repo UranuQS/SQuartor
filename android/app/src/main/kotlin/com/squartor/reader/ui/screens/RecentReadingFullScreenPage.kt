@@ -2,11 +2,14 @@ package com.squartor.reader.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -386,7 +389,24 @@ fun RecentReadingFullScreenPage(
                 },
                 label = "recentReadingContentSwitch",
                 modifier = Modifier.fillMaxSize(),
-            ) { (listMode, _) ->
+            ) { (listMode, tabFilter) ->
+                // Strictly derive each AnimatedContent page's sections from its own `tabFilter`
+                // so the exiting tab never re-layouts or triggers animateItem ghost covers at top-right!
+                val pageSections = remember(allItems, tabFilter, searchQuery) {
+                    val base = when (tabFilter) {
+                        RecentReadingFilterTab.All -> allItems
+                        RecentReadingFilterTab.Shelf -> allItems.filter { it.isOnShelf }
+                        RecentReadingFilterTab.OnlineComic -> allItems.filter { it.isOnlineComic }
+                    }
+                    val q = searchQuery.trim()
+                    val filtered = if (q.isEmpty()) base else base.filter {
+                        it.book.title.contains(q, ignoreCase = true) || it.book.author.contains(q, ignoreCase = true)
+                    }
+                    RecentReadingBucket.entries.mapNotNull { bucket ->
+                        val items = filtered.filter { it.bucket == bucket }
+                        if (items.isEmpty()) null else bucket to items
+                    }
+                }
                 val gridState = rememberLazyGridState()
                 val overscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
                 val cols = if (listMode) 1 else 3
@@ -407,7 +427,7 @@ fun RecentReadingFullScreenPage(
                             .fillMaxSize()
                             .then(overscrollMod),
                     ) {
-                        if (groupedSections.isEmpty()) {
+                        if (pageSections.isEmpty()) {
                             item(key = "recent_empty_state", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(
                                     contentAlignment = Alignment.Center,
@@ -428,8 +448,8 @@ fun RecentReadingFullScreenPage(
                                         Text(
                                             text = when {
                                                 searchQuery.isNotBlank() -> "没有匹配的阅读记录"
-                                                selectedFilter == RecentReadingFilterTab.All -> "还没有最近阅读记录"
-                                                selectedFilter == RecentReadingFilterTab.Shelf -> "书架上还没有读过的书籍"
+                                                tabFilter == RecentReadingFilterTab.All -> "还没有最近阅读记录"
+                                                tabFilter == RecentReadingFilterTab.Shelf -> "书架上还没有读过的书籍"
                                                 else -> "还没有在线漫画阅读记录"
                                             },
                                             color = palette.muted,
@@ -440,7 +460,7 @@ fun RecentReadingFullScreenPage(
                                 }
                             }
                         } else {
-                            groupedSections.forEachIndexed { secIdx, (bucket, sectionItems) ->
+                            pageSections.forEachIndexed { secIdx, (bucket, sectionItems) ->
                                 item(
                                     key = "bucket_hdr_${bucket.name}",
                                     span = { GridItemSpan(maxLineSpan) },
@@ -684,7 +704,7 @@ fun RecentReadingFullScreenPage(
                     ),
                 )
                 RecentMorphingGlassCapsule(
-                    selectionMode = selectionChromeVisible,
+                    selectionMode = isSelectionMode,
                     palette = palette,
                     height = 44.dp,
                     backdrop = isolatedHeaderBackdrop,
@@ -955,19 +975,27 @@ private fun RecentMorphingGlassCapsule(
         AnimatedContent(
             targetState = selectionMode,
             transitionSpec = {
-                (fadeIn(tween(durationMillis = 170, easing = FastOutSlowInEasing)) +
-                    scaleIn(
-                        initialScale = 0.78f,
-                        animationSpec = spring(dampingRatio = 0.74f, stiffness = 540f),
-                    )) togetherWith
-                    (fadeOut(tween(durationMillis = 130, easing = FastOutSlowInEasing)) +
-                        scaleOut(
-                            targetScale = 0.78f,
-                            animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing),
-                        )) using
-                    SizeTransform(clip = false) { _, _ ->
-                        spring(dampingRatio = 0.82f, stiffness = 420f)
+                // When switching into selection mode while hidden beneath the shrinking clear
+                // popover, snap immediately so the capsule reveals selection icons on Frame 0!
+                if (popoverOrbHidden || wholePillHidden) {
+                    EnterTransition.None togetherWith ExitTransition.None using SizeTransform(clip = false) { _, _ ->
+                        snap()
                     }
+                } else {
+                    (fadeIn(tween(durationMillis = 170, easing = FastOutSlowInEasing)) +
+                        scaleIn(
+                            initialScale = 0.78f,
+                            animationSpec = spring(dampingRatio = 0.74f, stiffness = 540f),
+                        )) togetherWith
+                        (fadeOut(tween(durationMillis = 130, easing = FastOutSlowInEasing)) +
+                            scaleOut(
+                                targetScale = 0.78f,
+                                animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing),
+                            )) using
+                        SizeTransform(clip = false) { _, _ ->
+                            spring(dampingRatio = 0.82f, stiffness = 420f)
+                        }
+                }
             },
             label = "recentTopCapsuleSelectionMorph",
         ) { selecting ->

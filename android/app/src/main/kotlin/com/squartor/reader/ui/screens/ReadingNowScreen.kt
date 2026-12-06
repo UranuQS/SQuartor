@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -255,6 +256,7 @@ fun ReadingNowScreen(
         object {
             var lastBooks: List<BookEntry>? = null
             var lastTransientBooks: List<BookEntry>? = null
+            var lastHideR18InWaterfall: Boolean? = null
             var recentBooks: List<BookEntry> = emptyList()
             var readingBooks: List<BookEntry> = emptyList()
             var heroBook: BookEntry? = null
@@ -272,7 +274,11 @@ fun ReadingNowScreen(
     val resolvedIsActiveState = remember(isActiveState) {
         isActiveState ?: latestIsActiveParam
     }
-    if (homeDataCache.lastBooks !== books || homeDataCache.lastTransientBooks !== transientRecentForHome) {
+    val hideR18Waterfall = LocalReadingStyle.current.hideR18InWaterfall
+    if (homeDataCache.lastBooks !== books ||
+        homeDataCache.lastTransientBooks !== transientRecentForHome ||
+        homeDataCache.lastHideR18InWaterfall != hideR18Waterfall
+    ) {
         val shelfBookIds = books.mapTo(HashSet()) { it.id }
         val nonShelfRecent = transientRecentForHome.filter { it.id !in shelfBookIds }
         val mergedForRecent = if (nonShelfRecent.isEmpty()) books else (books + nonShelfRecent)
@@ -317,9 +323,10 @@ fun ReadingNowScreen(
             picked
         }
         val nextFinished = books.count { it.isFinished }
-        val nextWaterfallIds = selectWaterfallBookIds(books, maxCount = 48)
+        val nextWaterfallIds = selectWaterfallBookIds(books, maxCount = 48, hideR18 = hideR18Waterfall)
         homeDataCache.lastBooks = books
         homeDataCache.lastTransientBooks = transientRecentForHome
+        homeDataCache.lastHideR18InWaterfall = hideR18Waterfall
         homeDataCache.recentBooks = sortedRecent
         homeDataCache.readingBooks = nextReading
         homeDataCache.heroBook = nextHero
@@ -1324,7 +1331,7 @@ fun ReadingNowScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = lowerTopPad + concentricInsetDp, start = concentricInsetDp, end = 20.dp)
+                                    .padding(top = lowerTopPad + concentricInsetDp, start = 20.dp, end = 20.dp)
                                     .then(
                                         if (useSeamlessWaterfallStage && effectiveHomeBackdrop != null && isolatedRecentPillBackdrop != null) {
                                             Modifier.drawBehind {
@@ -1350,10 +1357,24 @@ fun ReadingNowScreen(
                                 val recentPillGlassHidden = false
                                 val recentPillFlipHost = LocalHomeSearchFlipHost.current
                                 val recentPillHaptics = LocalHapticFeedback.current
+                                val pillStageAvailDp = with(density) {
+                                    stageBoxHeightPx.takeIf { it > 0 }?.toDp()
+                                        ?: (gallerySectionHeight - 62.dp)
+                                }.coerceAtLeast(148.dp)
+                                val screenWForPill = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+                                val pillSlotWidthDp = ((screenWForPill - 40.dp - 24.dp) / 3f).coerceIn(96.dp, 134.dp)
+                                val pillCardH = (pillStageAvailDp - 6.dp).coerceIn(146.dp, 212.dp)
+                                val (recentCoverWidthDp, _) = recentVerticalBookCoverDimensions(
+                                    slotWidth = pillSlotWidthDp,
+                                    maxCardHeight = pillCardH,
+                                )
+                                val unifiedDotColor = com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette)
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
                                     modifier = Modifier
                                         .height(capsuleHeightDp)
+                                        .width(recentCoverWidthDp)
                                         .vitroInteractiveCard(
                                             shape = CircleShape,
                                             variant = Ios27GlassVariant.Chrome,
@@ -1385,31 +1406,33 @@ fun ReadingNowScreen(
                                                 Modifier
                                             },
                                         )
-                                        .padding(start = 12.5.dp, end = 9.5.dp),
+                                        .padding(start = 9.5.dp, end = 6.5.dp),
                                 ) {
-                                    val unifiedDotColor = com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette)
                                     Box(
                                         modifier = Modifier
-                                            .size(6.5.dp)
+                                            .size(6.dp)
                                             .clip(CircleShape)
                                             .background(unifiedDotColor),
                                     )
-                                    Spacer(modifier = Modifier.width(6.5.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
                                     Text(
                                         text = "最近阅读",
                                         color = palette.text,
-                                        fontSize = 14.sp,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
                                         style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                         fontWeight = FontWeight.SemiBold,
                                     )
-                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Spacer(modifier = Modifier.width(1.dp))
                                     Icon(
                                         imageVector = Icons.Rounded.ChevronRight,
                                         contentDescription = "查看全部最近阅读",
                                         tint = palette.text.copy(alpha = 0.62f),
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(15.dp),
                                     )
                                 }
+
+                                // 追更胶囊已移至首页右上角顶栏（日夜按钮左侧）
                             }
                         }
 

@@ -1798,7 +1798,6 @@ fun StatsScreen(
                 backdrop = effectiveBackdrop,
                 width = Dp.Unspecified,
                 horizontalMarginDp = 20.dp,
-                bottomClearanceDp = expandedStatsSheetBottomClearance,
                 anchorCornerDp = 22.dp,
                 panelCornerDp = 22.dp,
                 tintOverride = scopedPanelGlassTint,

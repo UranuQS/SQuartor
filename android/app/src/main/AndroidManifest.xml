@@ -16,6 +16,7 @@
         android:hardwareAccelerated="true"
         android:largeHeap="true"
         android:theme="@style/NormalTheme">
+        <profileable android:shell="true" tools:targetApi="q" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

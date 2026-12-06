@@ -1676,23 +1676,53 @@ internal fun <T> SettingsPickerRow(
     var expanded by remember { mutableStateOf(false) }
     var anchorBounds by remember { mutableStateOf<Rect?>(null) }
     var anchorVisibility by remember { mutableFloatStateOf(1f) }
+    // Authentic iOS 2D directional momentum settle: subtle scale (0.95 -> 1.0) paired with a gentle
+    // 2D directional nudge along the popover's real collapse vector (X & Y matched to quadrant).
+    val windowSizePx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     val anchorLandScale = remember { Animatable(1f) }
+    val anchorLandOffsetX = remember { Animatable(0f) }
+    val anchorLandOffsetY = remember { Animatable(0f) }
     var anchorWasHidden by remember { mutableStateOf(false) }
-    // Wait until overlay has completely faded out (>= 0.90f) before firing the single crisp pop settle
-    // so the unscaled overlay never masks the rebound!
     val anchorLanded = anchorVisibility >= 0.90f
 
     LaunchedEffect(anchorLanded, powerSave) {
         if (anchorLanded) {
             if (anchorWasHidden && !powerSave) {
-                anchorLandScale.snapTo(0.88f)
-                anchorLandScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.50f, stiffness = 400f),
-                    initialVelocity = 0.9f,
-                )
+                val rect = anchorBounds
+                val screenW = windowSizePx.width.toFloat().coerceAtLeast(1f)
+                val screenH = windowSizePx.height.toFloat().coerceAtLeast(1f)
+                // Right-side anchor expands left -> collapses rightward (+X); left-side collapses leftward (-X).
+                val nudgeX = if (rect != null && rect.center.x > screenW * 0.5f) 1.6f else -1.6f
+                // Lower-screen anchor expands upward -> collapses downward (+Y); upper-screen collapses upward (-Y).
+                val nudgeY = if (rect != null && rect.center.y > screenH * 0.62f) 1.6f else -1.8f
+                kotlinx.coroutines.coroutineScope {
+                    launch {
+                        anchorLandScale.snapTo(0.95f)
+                        anchorLandScale.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(dampingRatio = 0.64f, stiffness = 460f),
+                            initialVelocity = 0.45f,
+                        )
+                    }
+                    launch {
+                        anchorLandOffsetX.snapTo(nudgeX)
+                        anchorLandOffsetX.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.66f, stiffness = 460f),
+                        )
+                    }
+                    launch {
+                        anchorLandOffsetY.snapTo(nudgeY)
+                        anchorLandOffsetY.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.66f, stiffness = 460f),
+                        )
+                    }
+                }
             } else {
                 anchorLandScale.snapTo(1f)
+                anchorLandOffsetX.snapTo(0f)
+                anchorLandOffsetY.snapTo(0f)
             }
             anchorWasHidden = false
         } else {
@@ -1792,6 +1822,8 @@ internal fun <T> SettingsPickerRow(
                     val s = anchorLandScale.value
                     scaleX = s
                     scaleY = s
+                    translationX = anchorLandOffsetX.value * density
+                    translationY = anchorLandOffsetY.value * density
                 },
         ) {
             anchorPillContent()

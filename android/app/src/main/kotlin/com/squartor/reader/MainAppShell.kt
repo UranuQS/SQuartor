@@ -547,9 +547,8 @@ internal fun SQuartorRootApp(
                 host.pendingOpenDetailSummaryState.value = onlineSummary
                 host.pendingOpenDetailOriginRectState.value = sourceRect
                 host.pendingOpenDetailSourceBookIdState.value = book.id
-                // Hide the library source cover in the click snapshot itself. The off-screen Detail
-                // request consumer runs later, which previously left one visible source-cover frame.
-                host.detailHeroBookIdState.value = book.id
+                // Let OnlineComicDetailFullScreenContent arm detailHeroBookIdState once its
+                // Hero flight layer actually mounts at p=0f, avoiding a 1-2 frame blank cover flash on tap.
                 host.pendingOpenDetailInitialCoverState.value =
                     CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
                         ?: CoverAssetCache.getRawCoverBitmap(book.id)
@@ -1361,6 +1360,16 @@ internal fun SQuartorRootApp(
                                 },
                             )
                         }
+
+                        // 在线漫画详情页槽位：位于统一模糊景深容器之上、阅读器 Hero 之上层之下，
+                        // 使开合在线漫画时底层首页/书架/搜索页同步模糊退后，且详情封面 <-> 阅读器仍保持一镜到底。
+                        MainOnlineComicDetailSlot(
+                            homeSearchFlipHost = chromeState.homeSearchFlipHost,
+                            palette = palette,
+                            libraryBooks = displayTabBooks,
+                            availableShelves = shelves,
+                            selectedTabState = chromeState.selectedTabState,
+                        )
 
                         MainReaderHeroOverlayHost(
                             viewModel = viewModel,

@@ -124,6 +124,8 @@ internal class MainReaderHeroState(
     val launchSlotKindState: MutableState<HeroLandingSlotKind>,
     val launchAnnotationSpecState: MutableState<AnnotationHeroCardSpec?>,
     val launchAnnotationJumpTargetState: MutableState<AnnotationJumpTarget?>,
+    val launchedChapterOverrideState: MutableState<Pair<String, Int>?>,
+    val openSessionNonceState: MutableIntState,
     val launchOriginTabState: MutableIntState,
     val retiringHeroFlights: SnapshotStateList<RetiringHeroFlight>,
     val shelfBookBoundsResolverState: MutableState<((String) -> Rect?)?>,
@@ -173,6 +175,8 @@ internal fun rememberMainReaderHeroCoordinator(
     val launchSlotKindState = remember { mutableStateOf(HeroLandingSlotKind.Other) }
     val launchAnnotationSpecState = remember { mutableStateOf<AnnotationHeroCardSpec?>(null) }
     val launchAnnotationJumpTargetState = remember { mutableStateOf<AnnotationJumpTarget?>(null) }
+    val launchedChapterOverrideState = remember { mutableStateOf<Pair<String, Int>?>(null) }
+    val openSessionNonceState = remember { mutableIntStateOf(0) }
     val pendingAnnotationSpecRef = remember { arrayOfNulls<AnnotationHeroCardSpec>(1) }
     val launchOriginTabState = remember { mutableIntStateOf(chromeState.selectedTabState.intValue) }
     val suppressCloseHeroOnceState = remember { mutableStateOf(false) }
@@ -471,6 +475,7 @@ internal fun rememberMainReaderHeroCoordinator(
                 launchSlotKindState.value = HeroLandingSlotKind.Other
                 launchAnnotationSpecState.value = null
                 launchAnnotationJumpTargetState.value = null
+                launchedChapterOverrideState.value = null
                 pendingAnnotationSpecRef[0] = null
                 launchedFromSeriesSheetState.value = false
                 readerFirstContentReadyState.value = false
@@ -501,11 +506,15 @@ internal fun rememberMainReaderHeroCoordinator(
                     launchAnnotationSpecState.value = null
                 }
             }
+            val isOnlineComicDetailOpen =
+                chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
+                    chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value != null
             val liveClosingRect = if (
                 closingId != null &&
                 selectedTabState.intValue == 1 &&
                 !showStatsDetailState.value &&
-                !showImportPageState.value
+                !showImportPageState.value &&
+                !isOnlineComicDetailOpen
             ) {
                 shelfBookBoundsResolverState.value?.invoke(closingId)?.takeIf { it.width >= 8f && it.height >= 8f }
             } else {
@@ -688,6 +697,7 @@ internal fun rememberMainReaderHeroCoordinator(
             launchSlotKindState.value = HeroLandingSlotKind.Other
             launchAnnotationSpecState.value = null
             launchAnnotationJumpTargetState.value = null
+            launchedChapterOverrideState.value = null
             pendingAnnotationSpecRef[0] = null
             launchedFromSeriesSheetState.value = false
             readerFirstContentReadyState.value = false
@@ -758,6 +768,13 @@ internal fun rememberMainReaderHeroCoordinator(
             null
         }
         launchAnnotationJumpTargetState.value = annotationJumpTarget
+        launchedChapterOverrideState.value = if (book.format == com.squartor.reader.model.BookFormat.webComic) {
+            book.id to book.currentChapterIndex
+        } else {
+            null
+        }
+        openSessionNonceState.intValue += 1
+        android.util.Log.w("SQ_CHAPTER", "Hero.openBookFromTracker book=${book.id} ch=${book.currentChapterIndex} nonce=${openSessionNonceState.intValue}")
         launchOriginTabState.intValue = selectedTabState.intValue
         launchedFromSeriesSheetState.value = selectedTabState.intValue == 1 && shelfSeriesSheetOpenState.value
         lastTrackedBookIdRef[0] = book.id
@@ -781,6 +798,12 @@ internal fun rememberMainReaderHeroCoordinator(
             pendingAnnotationSpecRef[0] = null
         }
         launchAnnotationJumpTargetState.value = annotationJumpTarget
+        launchedChapterOverrideState.value = if (book.format == com.squartor.reader.model.BookFormat.webComic) {
+            book.id to book.currentChapterIndex
+        } else {
+            null
+        }
+        openSessionNonceState.intValue += 1
         retainedReaderBookIdState.value = book.id
         activeReaderBookIdState.value = book.id
         launchOriginTabState.intValue = selectedTabState.intValue
@@ -842,7 +865,8 @@ internal fun rememberMainReaderHeroCoordinator(
                 isCoverHeroFlight
             val hiddenByRetiring = retiringHeroFlights.any { it.book.id == bookId }
             val detailHost = chromeState.homeSearchFlipHost
-            val hiddenByDetailHero = detailHost.detailHeroBookIdState.value == bookId
+            val hiddenByDetailHero = detailHost.detailHeroBookIdState.value == bookId ||
+                detailHost.retiringDetailFlights.any { it.sourceBookId == bookId }
             when {
                 hiddenByPrimary || hiddenByRetiring -> 0f
                 // Never fade the resting cover in during the close landing tail: the flying cover is still
@@ -1017,6 +1041,8 @@ internal fun rememberMainReaderHeroCoordinator(
             launchSlotKindState = launchSlotKindState,
             launchAnnotationSpecState = launchAnnotationSpecState,
             launchAnnotationJumpTargetState = launchAnnotationJumpTargetState,
+            launchedChapterOverrideState = launchedChapterOverrideState,
+            openSessionNonceState = openSessionNonceState,
             launchOriginTabState = launchOriginTabState,
             retiringHeroFlights = retiringHeroFlights,
             shelfBookBoundsResolverState = shelfBookBoundsResolverState,
@@ -1192,6 +1218,24 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     }
                 }
                 val hasActiveRetiringDepth = !isTabSlidingNow && hasRetiringOnCurTab
+                val hasOpenDetail = chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
+                    chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value != null
+                val primaryDetailDepth = if (hasOpenDetail) {
+                    chromeState.homeSearchFlipHost.detailHeroBackdropDepthState.floatValue.coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                var retiringDetailMaxDepth = 0f
+                val retiringDetailList = chromeState.homeSearchFlipHost.retiringDetailFlights
+                for (i in retiringDetailList.indices) {
+                    val d = retiringDetailList[i].progress.value.coerceIn(0f, 1f)
+                    if (d > retiringDetailMaxDepth) retiringDetailMaxDepth = d
+                }
+                val detailBackdropDepth = maxOf(primaryDetailDepth, retiringDetailMaxDepth)
+                val hasActiveDetailDepth = detailBackdropDepth > 0.002f
+                val isDetailObscuredNow = hasOpenDetail &&
+                    primaryDetailDepth >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD &&
+                    !isThemeRevealing
                 val isHeroObscuredNow = heroState.activeReaderBookIdState.value != null &&
                     currentBookId != null &&
                     !isThemeRevealing &&
@@ -1199,14 +1243,13 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     heroState.heroExpandX.value >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD &&
                     heroState.heroExpandY.value >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
                 val isReaderOpaqueNow = readerFullyOpaqueState?.value ?: readerFullyOpaque
-                if (isReaderOpaqueNow || isHeroObscuredNow) {
-                    // Retain the already-baked sharp + 1/4-res 3-level blur pyramid while the Reader is
-                    // open so Frame 0 of Close back to Tab 0 (`在读页` live Waterfall + Hero Glass Card) or
-                    // Series Modal reuses warm GPU textures with 0ms live re-record & 0ms Gaussian blur bake!
-                    // All 4 layers are cleanly released to Auto once Hero Close settles (`currentBookId == null`).
+                if (isReaderOpaqueNow || isHeroObscuredNow || isDetailObscuredNow) {
+                    // Retain the already-baked sharp + 1/4-res 3-level blur pyramid while Reader or
+                    // Online Comic Detail is opaque so Frame 0 of Close reuses warm GPU textures with
+                    // 0ms live re-record & 0ms Gaussian blur bake!
                     return@drawWithContent
                 }
-                if ((currentBookId != null || hasActiveRetiringDepth) && !isThemeRevealing && !isTabSlidingNow) {
+                if ((currentBookId != null || hasActiveRetiringDepth || hasActiveDetailDepth) && !isThemeRevealing && !isTabSlidingNow) {
                     val wPx = size.width.roundToInt()
                     val hPx = size.height.roundToInt()
                     val seriesOpenNow = chromeState.shelfSeriesSheetOpenState.value
@@ -1219,7 +1262,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     } else {
                         0f
                     }
-                    val tAvg = maxOf(primaryDepth, retiringMaxDepth).coerceIn(0f, 1f)
+                    val tAvg = maxOf(primaryDepth, retiringMaxDepth, detailBackdropDepth).coerceIn(0f, 1f)
                     // Fast double-back Series collapse: bypass per-frame full-screen sharp re-record +
                     // dual Gaussian blur re-bakes so the collapsing Series Modal & accelerating Hero run at 144fps!
                     val bypassFreeze = isDoubleBackSeriesCollapsing ||
@@ -1367,7 +1410,9 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                         }
                                         else -> {
                                             val u = smooth01((tAvg - 0.52f) / 0.48f)
-                                            if (heroUnifiedFreezeState.bakedL2) {
+                                            // Above u >= 0.90 (tAvg >= 0.88), L3 is already effectively opaque:
+                                            // skip drawing L2 underneath to save a full 1080x2400 upscaled GPU pass!
+                                            if (heroUnifiedFreezeState.bakedL2 && u < 0.90f) {
                                                 heroUnifiedBlurL2Layer.alpha = 1f
                                                 heroUnifiedBlurL3Layer.alpha = u
                                                 scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
@@ -1568,9 +1613,10 @@ internal fun MainReaderHeroOverlayHost(
 ) {
     val retainedId = heroState.retainedReaderBookIdState.value
     val annotationJumpTarget = heroState.launchAnnotationJumpTargetState.value
+    val chapterOverride = heroState.launchedChapterOverrideState.value
     val transientOnlineBook by viewModel.transientOnlineBook.collectAsState()
     val recentTransientBooks by viewModel.recentTransientBooks.collectAsState()
-    val displayedReaderBook = remember(books, transientOnlineBook, recentTransientBooks, retainedId, annotationJumpTarget) {
+    val displayedReaderBook = remember(books, transientOnlineBook, recentTransientBooks, retainedId, annotationJumpTarget, chapterOverride) {
         val base = retainedId?.let { id ->
             books.firstOrNull { it.id == id }
                 ?: transientOnlineBook?.takeIf { it.id == id }
@@ -1581,6 +1627,12 @@ internal fun MainReaderHeroOverlayHost(
                 currentChapterIndex = annotationJumpTarget.chapterIndex,
                 currentPage = annotationJumpTarget.page,
                 pageCount = annotationJumpTarget.pageCount,
+            )
+        } else if (chapterOverride != null && chapterOverride.first == base.id) {
+            val targetCh = chapterOverride.second.coerceIn(0, (base.chapters.size - 1).coerceAtLeast(0))
+            base.copy(
+                currentChapterIndex = targetCh,
+                currentPage = if (base.currentChapterIndex == targetCh) base.currentPage else 0,
             )
         } else {
             base
@@ -1653,6 +1705,11 @@ internal fun MainReaderHeroOverlayHost(
         onSaveImageToGallery = onSaveImageToGallery,
         onImportFontClick = onPickFontFile,
         isFadeClosingToDetailState = heroState.isFadeClosingToDetailState,
+        openSessionNonce = heroState.openSessionNonceState.intValue,
+        isOnlineComicDetailOpenProvider = {
+            chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
+                chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value != null
+        },
     )
 }
 

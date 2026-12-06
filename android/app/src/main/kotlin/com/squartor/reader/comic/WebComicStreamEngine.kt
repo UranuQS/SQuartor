@@ -218,6 +218,7 @@ object WebComicStreamEngine {
         repo: VeneraSourceRepository,
         existingBook: BookEntry? = null,
         initialChapterIndex: Int = 0,
+        forceInitialChapter: Boolean = false,
     ): BookEntry {
         val safeSrc = details.sourceKey.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(24)
         val safeComic = details.id.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(40)
@@ -299,7 +300,7 @@ object WebComicStreamEngine {
             author = resolvedAuthor,
             chapters = chapters,
             coverPath = resolvedCoverPath ?: existingBook?.coverPath,
-            currentChapterIndex = if (existingBook != null && initialChapterIndex == 0) {
+            currentChapterIndex = if (!forceInitialChapter && existingBook != null && initialChapterIndex == 0) {
                 existingBook.currentChapterIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
             } else {
                 safeIdx
