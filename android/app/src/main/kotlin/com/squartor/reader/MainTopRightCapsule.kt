@@ -64,9 +64,12 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -263,6 +266,8 @@ internal fun SharedTopRightActionCapsule(
             }
         }
     }
+    val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    val isHomeSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
     val usesGlassSurface = LocalSurfaceMaterialMode.current.usesRealtimeBackdrop && !powerSave
     val useTab0WashInk = isLight && usesGlassSurface &&
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
@@ -323,6 +328,10 @@ internal fun SharedTopRightActionCapsule(
         (5.dp + 10.dp + 15.dp + 5.dp + labelDp + 10.dp + 5.dp + 4.dp)
             .coerceAtLeast(98.dp)
     }
+    val tab0SearchRightWidthDp = remember(topPillHeight) {
+        // 1:1 mirror of Shelf's 3-icon Liquid Glass action capsule [ 🔍  📖  ··· ]
+        (3 * 40 + 2 * 2 + 8).dp.coerceAtLeast(topPillHeight)
+    }
     val shelfExpandedWidthDp = remember(shelfItems.size, topPillHeight) {
         val count = shelfItems.size.coerceAtLeast(1)
         if (count <= 1) topPillHeight else (count * 40 + (count - 1) * 2 + 8).dp
@@ -331,9 +340,11 @@ internal fun SharedTopRightActionCapsule(
     // - Shell 1 (Wide Capsule) permanently stays at maxRightWidthDp (~134dp), zero FBO resize ever!
     // - Shell 2 (Native 44dp Orb) permanently stays at topPillHeight (44dp) with true pivot = right - 22dp
     //   and genuine 360° curved Vitro refraction, taking over cleanly over 66dp -> 44dp with zero dip!
-    val maxRightWidthDp = maxOf(shelfExpandedWidthDp, tab2RightWidthDp, tab2AnnotationsRightWidthDp, topPillHeight)
+    val maxRightWidthDp = maxOf(shelfExpandedWidthDp, tab2RightWidthDp, tab2AnnotationsRightWidthDp, tab0SearchRightWidthDp, topPillHeight)
     val minPillPx = with(rightDensity) { topPillHeight.toPx().coerceAtLeast(1f) }
     val shelfExpandedWidthPx = with(rightDensity) { shelfExpandedWidthDp.toPx().coerceAtLeast(minPillPx) }
+    val tab0SearchRightWidthPx = with(rightDensity) { tab0SearchRightWidthDp.toPx().coerceAtLeast(minPillPx) }
+    val tab0RightWidthPx = if (isHomeSearchFace) tab0SearchRightWidthPx else minPillPx
     val tab2PosterRightWidthPx = with(rightDensity) { tab2RightWidthDp.toPx().coerceAtLeast(minPillPx) }
     val tab2AnnotationsRightWidthPx = with(rightDensity) { tab2AnnotationsRightWidthDp.toPx().coerceAtLeast(minPillPx) }
     val tab2RightWidthPx = if (isStatsAnnotationsWall) tab2AnnotationsRightWidthPx else tab2PosterRightWidthPx
@@ -348,11 +359,13 @@ internal fun SharedTopRightActionCapsule(
         )
     }
 
+    val latestTab0WidthPx = rememberUpdatedState(tab0RightWidthPx)
     val latestShelfWidthPx = rememberUpdatedState(shelfExpandedWidthPx)
     val latestTab2WidthPx = rememberUpdatedState(tab2RightWidthPx)
     val rightTargetWidthPxState = remember(activeChromeTabState, minPillPx) {
         derivedStateOf {
             when (activeChromeTabState.value) {
+                0 -> latestTab0WidthPx.value
                 1 -> latestShelfWidthPx.value
                 2 -> latestTab2WidthPx.value
                 else -> minPillPx
@@ -369,16 +382,18 @@ internal fun SharedTopRightActionCapsule(
     var themeClickBounceJob by remember { mutableStateOf<Job?>(null) }
 
     // Popover exit land-bounce & theme click cleanup driven strictly via snapshotFlow (0 root recompositions!)
-    LaunchedEffect(activeChromeTabState, visibleState, host, powerSave) {
+    LaunchedEffect(activeChromeTabState, visibleState, host, homeSearchFlipHost, powerSave) {
         var rightPopoverArmed = false
         var lastBounceTab = activeChromeTabState.value
         snapshotFlow {
             val tab = activeChromeTabState.value
             val vis = visibleState.value
-            val supportsPopover = tab == 1 || tab == 2
-            val orbHidden = when (tab) {
-                1 -> (host.tab1ActionPillVisibilityProvider?.invoke() ?: if (host.tab1ActionPillHidden) 0f else 1f) < 0.15f
-                2 -> (host.tab2ExportVisibilityProvider?.invoke() ?: if (host.tab2ExportMenuHidden) 0f else 1f) < 0.15f
+            val isTab0SearchNow = tab == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true
+            val supportsPopover = tab == 1 || tab == 2 || isTab0SearchNow
+            val orbHidden = when {
+                isTab0SearchNow -> (homeSearchFlipHost.rightActionMenuOrbVisState.floatValue).coerceIn(0f, 1f) < 0.15f
+                tab == 1 -> (host.tab1ActionPillVisibilityProvider?.invoke() ?: if (host.tab1ActionPillHidden) 0f else 1f) < 0.15f
+                tab == 2 -> (host.tab2ExportVisibilityProvider?.invoke() ?: if (host.tab2ExportMenuHidden) 0f else 1f) < 0.15f
                 else -> false
             }
             Triple(tab, vis && supportsPopover, !orbHidden)
@@ -429,6 +444,7 @@ internal fun SharedTopRightActionCapsule(
     val rightOrbBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(chromeBackdrop)
 
     fun rightWidthForTab(tab: Int): Float = when (tab) {
+        0 -> latestTab0WidthPx.value
         1 -> latestShelfWidthPx.value
         2 -> latestTab2WidthPx.value
         else -> minPillPx
@@ -443,14 +459,28 @@ internal fun SharedTopRightActionCapsule(
 
     fun isEnteringChromeFromSettings(): Boolean = false
 
+    val latestTab0SearchWidthPx = rememberUpdatedState(tab0SearchRightWidthPx)
+    val latestTab2PosterWidthPx = rememberUpdatedState(tab2PosterRightWidthPx)
+    val latestTab2AnnotWidthPx = rememberUpdatedState(tab2AnnotationsRightWidthPx)
+
     fun resolveRightWidthPx(): Float {
-        if (!isRightPagerChromeMorph()) return springDriver.rightWidthPx.value
-        val p = (transitionProgressState?.value ?: 1f).coerceIn(0f, 1f)
-        return lerp(
-            rightWidthForTab(transitionFromTabState.value),
-            rightWidthForTab(transitionToTabState.value),
-            p,
-        )
+        if (isRightPagerChromeMorph()) {
+            val p = (transitionProgressState?.value ?: 1f).coerceIn(0f, 1f)
+            return lerp(
+                rightWidthForTab(transitionFromTabState.value),
+                rightWidthForTab(transitionToTabState.value),
+                p,
+            )
+        }
+        val curTab = activeChromeTabState.value
+        if (!powerSave && curTab == 2) {
+            val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
+            if (t in 0.0015f..0.9985f) {
+                val smooth = t * t * (3f - 2f * t)
+                return lerp(latestTab2PosterWidthPx.value, latestTab2AnnotWidthPx.value, smooth)
+            }
+        }
+        return springDriver.rightWidthPx.value
     }
 
     fun resolveRightTabWeight(tab: Int): Float {
@@ -516,6 +546,13 @@ internal fun SharedTopRightActionCapsule(
         val targetW = rightTargetWidthPxState.value
         if (isTabPagerTransitioningState.value || abs(springDriver.rightWidthPx.value - targetW) > 1.5f) return
         val curTab = activeChromeTabState.value
+        if (curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true) {
+            val raw = coords.boundsInRoot()
+            val exactW = targetW.coerceAtMost(raw.width)
+            val exactRect = Rect(raw.right - exactW, raw.top, raw.right, raw.bottom)
+            homeSearchFlipHost.modeAnchorBoundsState.value = exactRect
+            homeSearchFlipHost.moreAnchorBoundsState.value = exactRect
+        }
         if (curTab == 1) {
             host.tab1OnActionPillPlaced?.invoke(coords)
         }
@@ -542,10 +579,11 @@ internal fun SharedTopRightActionCapsule(
     }
 
     val latestRightPowerSave = rememberUpdatedState(powerSave)
-    val stableRightPillClick = remember(host, capsuleScope, activeChromeTabState, visibleState, minPillPx) {
+    val stableRightPillClick = remember(host, capsuleScope, activeChromeTabState, visibleState, minPillPx, homeSearchFlipHost) {
         {
             val curTab = activeChromeTabState.value
-            if ((curTab == 0 || curTab == 3) && visibleState.value) {
+            val isTab0ThemeOrb = curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value != true
+            if ((isTab0ThemeOrb || curTab == 3) && visibleState.value) {
                 if (!latestRightPowerSave.value) {
                     themeClickBounceJob?.cancel()
                     themeClickBounceJob = capsuleScope.launch {
@@ -625,12 +663,16 @@ internal fun SharedTopRightActionCapsule(
             )
             .graphicsLayer {
                 val curTab = activeChromeTabState.value
-                val currentVis = when (curTab) {
-                    1 -> (host.tab1ActionPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
-                    2 -> (host.tab2ExportVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+                val isTab0SearchNow = curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true
+                val currentVis = when {
+                    isTab0SearchNow -> homeSearchFlipHost.rightActionMenuOrbVisState.floatValue.coerceIn(0f, 1f)
+                    curTab == 1 -> (host.tab1ActionPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+                    curTab == 2 -> (host.tab2ExportVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
                     else -> 1f
                 }
-                val isHiddenFlag = (curTab == 1 && host.tab1ActionPillHidden) || (curTab == 2 && host.tab2ExportMenuHidden)
+                val isHiddenFlag = (curTab == 1 && host.tab1ActionPillHidden) ||
+                    (curTab == 2 && host.tab2ExportMenuHidden) ||
+                    (isTab0SearchNow && (homeSearchFlipHost.showModeMenuState.value || homeSearchFlipHost.showMoreMenuState.value || homeSearchFlipHost.rightActionMenuPresentingState.value))
                 alpha = if (isHiddenFlag && currentVis <= 0.01f) 0f else currentVis
 
                 // Keep outer Vitro parent free of per-frame LayerPositionalProperties mutations during 0<->1<->2 slides
@@ -762,10 +804,13 @@ internal fun SharedTopRightActionCapsule(
                     val clipLeft = (size.width - clampedVisibleW).coerceAtLeast(0f)
                     val w0 = resolveRightTabWeight(0)
                     val w2 = resolveRightTabWeight(2)
-                    if (useTab0WashInk && w0 > 0.01f && size.height > 2f) {
+                    val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
+                        ?: if (isHomeSearchFace) 1f else 0f
+                    val homeFrontWashFactor = (1f - homeFlipT * 2f).coerceIn(0f, 1f)
+                    if (useTab0WashInk && w0 > 0.01f && homeFrontWashFactor > 0.005f && size.height > 2f) {
                         val r = size.height * 0.5f
                         val washTint = tab0Wash.glassTintForBlur(statsBlurLevel, readingStyle.activeWaterfallFilter(isLight))
-                        val veilA = (washTint.alpha * w0).coerceIn(0f, 0.72f)
+                        val veilA = (washTint.alpha * w0 * homeFrontWashFactor).coerceIn(0f, 0.72f)
                         if (veilA > 0.004f) {
                             drawRoundRect(
                                 color = washTint.copy(alpha = veilA),
@@ -872,7 +917,7 @@ internal fun SharedTopRightActionCapsule(
                     }
                 },
         ) {
-            // 1. 「在读」(Tab 0) & 「设置」(Tab 3) 共用深浅色切换图标：右锚定居中对齐（与右缘 44dp 圆球中心严格重合）
+            // 1. 「在读」(Tab 0 正面) & 「设置」(Tab 3) 共用深浅色切换图标；Tab 0 背面「搜漫」原位形变为 [🧩 书源管理] 液态玻璃胶囊
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -880,7 +925,12 @@ internal fun SharedTopRightActionCapsule(
                     .align(Alignment.CenterEnd)
                     .graphicsLayer {
                         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                        val wOrb = (resolveRightTabWeight(0) + resolveRightTabWeight(3)).coerceIn(0f, 1f)
+                        val w0 = resolveRightTabWeight(0)
+                        val w3 = resolveRightTabWeight(3)
+                        val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
+                            ?: if (isHomeSearchFace) 1f else 0f
+                        val tab0FrontWeight = w0 * (1f - ((homeFlipT - 0.36f) / 0.16f)).coerceIn(0f, 1f)
+                        val wOrb = (tab0FrontWeight + w3).coerceIn(0f, 1f)
                         val orbProgress = ((wOrb - 0.44f) / 0.56f).coerceIn(0f, 1f)
                         val smoothOrb = orbProgress * orbProgress * (3f - 2f * orbProgress)
                         val reveal = if (activeChromeTabState.value == 3) {
@@ -891,7 +941,12 @@ internal fun SharedTopRightActionCapsule(
                         alpha = smoothOrb * reveal
                     }
                     .drawWithContent {
-                        val wOrb = (resolveRightTabWeight(0) + resolveRightTabWeight(3)).coerceIn(0f, 1f)
+                        val w0 = resolveRightTabWeight(0)
+                        val w3 = resolveRightTabWeight(3)
+                        val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
+                            ?: if (isHomeSearchFace) 1f else 0f
+                        val tab0FrontWeight = w0 * (1f - ((homeFlipT - 0.36f) / 0.16f)).coerceIn(0f, 1f)
+                        val wOrb = (tab0FrontWeight + w3).coerceIn(0f, 1f)
                         if (wOrb <= 0.42f) return@drawWithContent
                         val orbProgress = ((wOrb - 0.44f) / 0.56f).coerceIn(0f, 1f)
                         val smoothOrb = orbProgress * orbProgress * (3f - 2f * orbProgress)
@@ -913,6 +968,124 @@ internal fun SharedTopRightActionCapsule(
                     mode = orbIconMode,
                     tint = if (useTab0WashInk && activeChromeTabState.value == 0) tab0Wash.inkPrimary else palette.text,
                 )
+            }
+
+            // 1b. 「漫画 / 轻小说」(Tab 0 背面) 1:1 复刻书架三合一纯图标液态玻璃胶囊 [ 🔍  📖  ··· ]
+            val homeSearchExpanded = homeSearchFlipHost?.searchExpandedState?.value == true
+            val homeSearchHasQuery = homeSearchFlipHost?.searchQueryState?.value?.isNotBlank() == true
+            val homeModeMenuOpen = homeSearchFlipHost?.showModeMenuState?.value == true
+            val homeMoreMenuOpen = homeSearchFlipHost?.showMoreMenuState?.value == true
+            val homeRightMenuHidden = homeSearchFlipHost != null && (
+                homeSearchFlipHost.showModeMenuState.value ||
+                    homeSearchFlipHost.showMoreMenuState.value ||
+                    homeSearchFlipHost.rightActionMenuPresentingState.value
+                )
+            val homeRightMenuOrbVis = homeSearchFlipHost?.rightActionMenuOrbVisState?.floatValue ?: 1f
+            val homeAccentOnGlass = if (isLight) palette.accentText else palette.primarySoft
+            val homeSearchRightClickable = visibleState.value &&
+                activeChromeTabState.value == 0 &&
+                isHomeSearchFace &&
+                !(homeRightMenuHidden && homeRightMenuOrbVis < 0.5f)
+            // Keep per-button `hidden = false` / `orbVisibility = { 1f }` (1:1 identical to Shelf `ShelfScreen.kt:1817-1845`!)
+            // because the outer `SharedTopRightActionCapsule` already drives whole-capsule alpha once (eliminates double-alpha fade bug!).
+            val homeActionItems = remember(
+                homeSearchExpanded,
+                homeSearchHasQuery,
+                homeModeMenuOpen,
+                homeMoreMenuOpen,
+                palette.text,
+                homeAccentOnGlass,
+                homeSearchFlipHost,
+            ) {
+                listOf(
+                    ShelfActionPillItem(
+                        key = "home_search",
+                        icon = if (homeSearchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = if (homeSearchExpanded) "收起搜索" else "搜索漫画",
+                        tint = if (homeSearchExpanded || homeSearchHasQuery) homeAccentOnGlass else palette.text,
+                        animateIconChange = true,
+                        onClick = {
+                            if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                homeSearchFlipHost?.toggleSearchExpanded()
+                            }
+                        },
+                    ),
+                    ShelfActionPillItem(
+                        key = "home_mode",
+                        icon = Icons.AutoMirrored.Rounded.MenuBook,
+                        contentDescription = "切换漫画或轻小说",
+                        tint = if (homeModeMenuOpen) homeAccentOnGlass else palette.text,
+                        onClick = {
+                            if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                publishRightAnchorsIfReady()
+                                homeSearchFlipHost?.openModeMenu()
+                            }
+                        },
+                    ),
+                    ShelfActionPillItem(
+                        key = "home_more",
+                        icon = Icons.Rounded.MoreHoriz,
+                        contentDescription = "显示方式与更多",
+                        tint = if (homeMoreMenuOpen) homeAccentOnGlass else palette.text,
+                        onClick = {
+                            if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                publishRightAnchorsIfReady()
+                                homeSearchFlipHost?.openMoreMenu()
+                            }
+                        },
+                    ),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .requiredWidth(tab0SearchRightWidthDp)
+                    .fillMaxHeight()
+                    .padding(horizontal = 4.dp)
+                    .then(if (!isHomeSearchFace) Modifier.clearAndSetSemantics {} else Modifier)
+                    .graphicsLayer {
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                        val w0 = resolveRightTabWeight(0)
+                        val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
+                            ?: if (isHomeSearchFace) 1f else 0f
+                        val flipIn = ((homeFlipT - 0.42f) / 0.34f).coerceIn(0f, 1f)
+                        val tabIn = ((w0 - 0.50f) / 0.50f).coerceIn(0f, 1f)
+                        val a = (flipIn * tabIn).coerceIn(0f, 1f)
+                        alpha = a
+                        // Keep scale strictly 1f so the leftmost 🔍 icon NEVER shifts laterally next to the expanding left edge!
+                        scaleX = 1f
+                        scaleY = 1f
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+            ) {
+                homeActionItems.forEach { item ->
+                    key(item.key) {
+                        Box(
+                            modifier = Modifier.onPlaced { coords ->
+                                val targetW = rightTargetWidthPxState.value
+                                if (!isTabPagerTransitioningState.value && abs(springDriver.rightWidthPx.value - targetW) <= 1.5f) {
+                                    item.onPlaced?.invoke(coords)
+                                }
+                            },
+                        ) {
+                            ShelfUnifiedActionPillButton(
+                                icon = item.icon,
+                                contentDescription = item.contentDescription,
+                                tint = item.tint,
+                                isLight = isLight,
+                                hidden = item.hidden,
+                                orbVisibility = item.orbVisibility,
+                                animateIconChange = item.animateIconChange,
+                                clickableEnabled = homeSearchRightClickable,
+                                onClick = item.onClick,
+                            )
+                        }
+                    }
+                }
             }
 
             // 2. 「书架」页三合一图标组 [🔍 ≡ ⋯]：保持原点布局 (0,0) 并按激活态挂载 clickable，杜绝离屏停泊导致 Android 15 HWUI 渲染节点失活与跨页点击拦截
@@ -949,7 +1122,8 @@ internal fun SharedTopRightActionCapsule(
                 ) {
                     shelfItems.forEachIndexed { idx, item ->
                         val reverseIdx = (totalItems - 1 - idx).coerceAtLeast(0)
-                        val startT = (0.14f + reverseIdx * 0.11f).coerceAtMost(0.45f)
+                        val baseStartT = (0.14f + reverseIdx * 0.11f).coerceAtMost(0.45f)
+                        val startT = if (isHomeSearchFace) 0.50f else baseStartT
                         val spanT = (1f - startT).coerceAtLeast(0.25f)
                         key(item.key) {
                             val itemClick = remember(item, host, activeChromeTabState, visibleState, springDriver) {
@@ -980,8 +1154,17 @@ internal fun SharedTopRightActionCapsule(
                                         val rawItemP = ((morphClamped - startT) / spanT).coerceIn(0f, 1f)
                                         val smoothItemP = rawItemP * rawItemP * (3f - 2f * rawItemP)
                                         if (smoothItemP <= 0.005f) return@drawWithContent
-                                        val s = 0.64f + 0.36f * smoothItemP
-                                        val tx = (1f - smoothItemP) * fanSlidePx * (reverseIdx + 0.5f)
+                                        val isSameWidthComicShelfSwap = isHomeSearchFace && totalItems >= 3
+                                        val s = if (isSameWidthComicShelfSwap) {
+                                            if (idx == 1) 0.94f + 0.06f * smoothItemP else 1f
+                                        } else {
+                                            0.64f + 0.36f * smoothItemP
+                                        }
+                                        val tx = if (isSameWidthComicShelfSwap) {
+                                            0f
+                                        } else {
+                                            (1f - smoothItemP) * fanSlidePx * (reverseIdx + 0.5f)
+                                        }
                                         if (abs(tx) > 0.25f || abs(s - 1f) > 0.002f) {
                                             withTransform({
                                                 translate(left = tx)

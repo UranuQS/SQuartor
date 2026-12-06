@@ -38,6 +38,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Search
@@ -446,7 +448,7 @@ internal fun ShelfListVerticalPager(
                 handle = handle,
                 controller = flipController,
                 latestPagePitchPxProvider = { latestPagePitchPx },
-                useTanhOverscroll = false,
+                useTanhOverscroll = true,
             ),
     ) {
         val visiblePageRange by remember(maxPageIndex) {
@@ -524,7 +526,7 @@ internal fun ShelfListContinuousScroll(
         }
     }
     val topVeilSpec = remember(topInset) { shelfTopScrollEdgeSpec(topInset) }
-    val shelfCanvasBg = if (palette.isLight) Color(0xFFF5F5F7) else Color(0xFF0A0B0F)
+    val shelfCanvasBg = palette.unifiedCanvasBackground
     val topFadeOverlayBrush = remember(shelfCanvasBg) {
         Brush.verticalGradient(
             0.00f to shelfCanvasBg,
@@ -547,7 +549,12 @@ internal fun ShelfListContinuousScroll(
         Color.White.copy(alpha = 0.11f)
     }
 
+    val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
+    val listOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
     Box(modifier = Modifier.fillMaxSize()) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.foundation.LocalOverscrollFactory provides null,
+    ) {
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(
@@ -556,7 +563,9 @@ internal fun ShelfListContinuousScroll(
             start = 20.dp,
             end = 20.dp,
         ),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .then(listOverscrollMod),
     ) {
         itemsIndexed(
             items = blocks,
@@ -611,6 +620,7 @@ internal fun ShelfListContinuousScroll(
             }
         }
     }
+    }
     if (isListScrolled) {
         Box(
             modifier = Modifier
@@ -663,7 +673,7 @@ internal fun ShelfGridContinuousScroll(
         }
     }
     val topVeilSpec = remember(topInset) { shelfTopScrollEdgeSpec(topInset) }
-    val shelfCanvasBg = if (palette.isLight) Color(0xFFF5F5F7) else Color(0xFF0A0B0F)
+    val shelfCanvasBg = palette.unifiedCanvasBackground
     val topFadeOverlayBrush = remember(shelfCanvasBg) {
         Brush.verticalGradient(
             0.00f to shelfCanvasBg,
@@ -713,7 +723,12 @@ internal fun ShelfGridContinuousScroll(
         }
     }
 
+    val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
+    val gridOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
     Box(modifier = Modifier.fillMaxSize()) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.foundation.LocalOverscrollFactory provides null,
+    ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         state = gridState,
@@ -725,7 +740,9 @@ internal fun ShelfGridContinuousScroll(
             start = 20.dp,
             end = 20.dp,
         ),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .then(gridOverscrollMod),
     ) {
         items(
             items = blocks,
@@ -789,6 +806,7 @@ internal fun ShelfGridContinuousScroll(
                     .animateItem(),
             )
         }
+    }
     }
     if (isGridScrolled) {
         Box(
@@ -872,6 +890,9 @@ internal fun EmptyShelfPlaceholder(
     onClearSearch: () -> Unit,
     onImportFiles: () -> Unit,
     onImportFolder: () -> Unit,
+    activeFilterTab: String = DEFAULT_SHELF_NAME,
+    shelfHasAnyBooks: Boolean = false,
+    onSwitchToAllTab: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val isLight = palette.isLight
@@ -879,6 +900,7 @@ internal fun EmptyShelfPlaceholder(
     val secondaryPillBg = if (isLight) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.11f)
     val iconSurfaceBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.085f)
     val iconTint = if (isLight) palette.text.copy(alpha = 0.52f) else palette.text.copy(alpha = 0.68f)
+    val isFilterOnlyEmpty = !hasSearchQuery && shelfHasAnyBooks && (activeFilterTab == "未读" || activeFilterTab == "在读")
 
     // True borderless open-canvas empty gallery state (matching Stats empty state & Apple Books):
     // no outer card box, no dull fallback hairline borders on action pills.
@@ -901,7 +923,12 @@ internal fun EmptyShelfPlaceholder(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (hasSearchQuery) Icons.Rounded.Search else Icons.Rounded.LibraryAdd,
+                    imageVector = when {
+                        hasSearchQuery -> Icons.Rounded.Search
+                        isFilterOnlyEmpty && activeFilterTab == "未读" -> Icons.Rounded.DoneAll
+                        isFilterOnlyEmpty && activeFilterTab == "在读" -> Icons.AutoMirrored.Rounded.MenuBook
+                        else -> Icons.Rounded.LibraryAdd
+                    },
                     contentDescription = null,
                     tint = iconTint,
                     modifier = Modifier.size(26.dp),
@@ -911,6 +938,8 @@ internal fun EmptyShelfPlaceholder(
             Text(
                 text = when {
                     hasSearchQuery -> "未找到匹配的书籍"
+                    isFilterOnlyEmpty && activeFilterTab == "未读" -> "暂无未读书籍"
+                    isFilterOnlyEmpty && activeFilterTab == "在读" -> "暂无在读书籍"
                     isAllShelf -> "导入你的第一本书"
                     else -> "当前书架分类暂无书籍"
                 },
@@ -922,6 +951,8 @@ internal fun EmptyShelfPlaceholder(
             Text(
                 text = when {
                     hasSearchQuery -> "试试切换其他书架标签，或调整书名与作者关键词。"
+                    isFilterOnlyEmpty && activeFilterTab == "未读" -> "当前书架里的书籍都已开始阅读或读完。"
+                    isFilterOnlyEmpty && activeFilterTab == "在读" -> "当前书架暂无正在阅读的书籍，可从全部书籍中挑选开读。"
                     isAllShelf -> "支持 EPUB、PDF、CBZ、MOBI 与 TXT 本地直读，自动识别系列分卷并保留插画与原书排版。"
                     else -> "可直接导入书籍到当前书架（同步收录于默认书架），或长按已有书籍移入此分类。"
                 },
@@ -938,6 +969,13 @@ internal fun EmptyShelfPlaceholder(
                     palette = palette,
                     isPrimary = true,
                     onClick = onClearSearch,
+                )
+            } else if (isFilterOnlyEmpty && onSwitchToAllTab != null) {
+                ShelfDialogPillButton(
+                    label = "查看全部",
+                    palette = palette,
+                    isPrimary = true,
+                    onClick = onSwitchToAllTab,
                 )
             } else {
                 Row(

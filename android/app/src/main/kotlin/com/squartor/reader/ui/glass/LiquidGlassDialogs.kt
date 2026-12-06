@@ -1895,6 +1895,7 @@ fun InWindowVitroBottomSheet(
     horizontalPadding: Dp = 20.dp,
     verticalPadding: Dp = 16.dp,
     preferOpaqueIosSheet: Boolean = false,
+    tintOverride: Color = Color.Unspecified,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val visibleState = remember { MutableTransitionState(false) }
@@ -1930,6 +1931,7 @@ fun InWindowVitroBottomSheet(
                         horizontalPadding = horizontalPadding,
                         verticalPadding = verticalPadding,
                         preferOpaqueIosSheet = preferOpaqueIosSheet,
+                        tintOverride = tintOverride,
                         content = content,
                     )
                 }
@@ -1956,6 +1958,7 @@ fun InWindowVitroBottomSheet(
         horizontalPadding = horizontalPadding,
         verticalPadding = verticalPadding,
         preferOpaqueIosSheet = preferOpaqueIosSheet,
+        tintOverride = tintOverride,
         content = content,
     )
 }
@@ -1973,6 +1976,7 @@ private fun InWindowVitroBottomSheetCore(
     horizontalPadding: Dp,
     verticalPadding: Dp,
     preferOpaqueIosSheet: Boolean,
+    tintOverride: Color = Color.Unspecified,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(enabled = visible, onBack = onDismissRequest)
@@ -2006,8 +2010,10 @@ private fun InWindowVitroBottomSheetCore(
     val isCleanMinimal = surfaceMaterial == SurfaceMaterialMode.cleanMinimal
     val useOpaqueIosSurface = isCleanMinimal || preferOpaqueIosSheet
     val isolatedBackdrop = if (useOpaqueIosSurface) null else rememberIsolatedVitroBackdrop(backdrop)
-    val sheetTint = remember(palette.isLight, readingStyle.glassBlurLevel, useOpaqueIosSurface) {
-        if (useOpaqueIosSurface) {
+    val sheetTint = remember(palette.isLight, readingStyle.glassBlurLevel, useOpaqueIosSurface, tintOverride) {
+        if (tintOverride != Color.Unspecified) {
+            tintOverride
+        } else if (useOpaqueIosSurface) {
             if (palette.isLight) Color(0xFFF2F2F7) else Color(0xFF1C1C1E)
         } else {
             val blur = readingStyle.glassBlurLevel.coerceIn(0f, 1f)

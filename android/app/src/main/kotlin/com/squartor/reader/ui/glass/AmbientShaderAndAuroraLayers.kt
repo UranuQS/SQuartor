@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -122,13 +123,16 @@ internal object AmbientWaterfallRenderer {
         cMid: Color,
         cHigh: Color,
         midPos: Float,
+        gamma: Float = 1f,
     ): IntArray {
         val lut = IntArray(256)
         val safeMid = midPos.coerceAtLeast(0.01f)
         val safeUpperSpan = (1f - midPos).coerceAtLeast(0.01f)
+        val useGamma = abs(gamma - 1f) > 0.001f
         for (i in 0..255) {
             val rawLuma = i / 255f
-            val luma = ((rawLuma - 0.5f) * 1.04f + 0.5f).coerceIn(0f, 1f)
+            val shaped = if (useGamma) rawLuma.pow(gamma) else rawLuma
+            val luma = ((shaped - 0.5f) * 1.04f + 0.5f).coerceIn(0f, 1f)
             // Exact sRGB component-wise mix() matching WATERFALL_GRADIENT_MAP_AGSL (not OKLab lerpColor)
             val rf: Float
             val gf: Float
@@ -207,9 +211,15 @@ internal object AmbientWaterfallRenderer {
             cMid = cM as Color,
             cHigh = cH as Color,
             midPos = midPos as Float,
+            gamma = 1f,
         )
-        // Exact match to neutral 0xFF808080 grey passed through WATERFALL_GRADIENT_MAP_AGSL
-        val neutralBgArgb = 0xFF000000.toInt() or lut[128]
+        // Exact match to neutral 0xFF808080 grey in Light Mode; smooth dark-velvet backdrop in Dark Mode
+        // (matches the low-contrast dark watermark tiles so zero black zebra gaps appear behind glass cards).
+        val neutralBgArgb = if (isLight) {
+            0xFF000000.toInt() or lut[128]
+        } else {
+            wash.backdropTop.toArgb()
+        }
         val entry = WaterfallGradientLutEntry(
             paletteKey = key,
             neutralBgArgb = neutralBgArgb,
@@ -384,24 +394,6 @@ internal object AmbientWaterfallRenderer {
                 dimMatrix.preConcat(satMatrix)
                 dimMatrix
             }
-
-            com.squartor.reader.model.LightWaterfallFilter.aurora -> {
-                // Vivid crisp full-color covers on top half (fades softly into drifting Hero aurora below)
-                val satMatrix = ColorMatrix().apply { setSaturation(if (isLight) 1.12f else 1.14f) }
-                val slope = if (isLight) 0.84f else 0.88f
-                val liftWeight = if (isLight) 0.10f else 0.03f
-                val c = wash.cinemaVeil
-                val liftMatrix = ColorMatrix(
-                    floatArrayOf(
-                        slope, 0f, 0f, 0f, c.red * liftWeight * 255f,
-                        0f, slope, 0f, 0f, c.green * liftWeight * 255f,
-                        0f, 0f, slope, 0f, c.blue * liftWeight * 255f,
-                        0f, 0f, 0f, 1f, 0f,
-                    ),
-                )
-                liftMatrix.preConcat(satMatrix)
-                liftMatrix
-            }
         }
         return ColorMatrixColorFilter(matrix).also {
             cachedWashFilterSeedArgb = seedArgb
@@ -493,7 +485,7 @@ internal object AmbientWaterfallRenderer {
             null
         }
         if (useStyledStage) {
-            if (gradientLutEntry != null) {
+            if (gradientLutEntry != null && isLight) {
                 // Pre-baked 3-anchor Duotone/Tritone LUT background (bit-identical to 0xFF808080 through
                 // WATERFALL_GRADIENT_MAP_AGSL, with ZERO offscreen RenderEffect FBOs or 7x/frame shader replays).
                 if (!skipFullClear && waterfallBottomY < h) {
@@ -611,16 +603,8 @@ internal object AmbientWaterfallRenderer {
 
         val slotCount = bookIds.size
         // Feather tall rotated cover tiles smoothly over 0.36h..0.585h using a quintic C2 curve in both Light & Dark
-        val fadeStartScreenY = h * when {
-            useStyledStage && filterMode == com.squartor.reader.model.LightWaterfallFilter.aurora -> 0.22f
-            useStyledStage -> 0.36f
-            else -> 0.34f
-        }
-        val fadeEndScreenY = h * when {
-            useStyledStage && filterMode == com.squartor.reader.model.LightWaterfallFilter.aurora -> 0.44f
-            useStyledStage -> 0.585f
-            else -> 0.55f
-        }
+        val fadeStartScreenY = h * if (useStyledStage) 0.36f else 0.34f
+        val fadeEndScreenY = h * if (useStyledStage) 0.585f else 0.55f
         val fadeSpan = (fadeEndScreenY - fadeStartScreenY).coerceAtLeast(1f)
         val maxTileAlpha = if (useStyledStage) {
             if (isLight) 0.96f else 0.94f
@@ -629,9 +613,40 @@ internal object AmbientWaterfallRenderer {
         } else {
             0.92f
         }
+        // Filter to decoded sharp tiles upfront so missing tiles NEVER collapse a column onto 1 repeated cover!
+        val readyIds = ArrayList<String>(bookIds.size)
+        val readyBmps = ArrayList<Bitmap>(bookIds.size)
+        for (i in bookIds.indices) {
+            val id = bookIds[i]
+            val loaded = CoverAssetCache.getWaterfallSharpTile(id)
+            if (loaded != null && !loaded.isRecycled) {
+                readyIds.add(id)
+                readyBmps.add(loaded)
+            }
+        }
+        if (readyIds.isEmpty()) {
+            bitmapPaint.colorFilter = null
+            canvas.restoreToCount(saveCount)
+            return
+        }
+        // Split decoded covers into 2 strictly disjoint Even/Odd parity pools:
+        // - Adjacent columns ALWAYS have opposite parity -> Even ∩ Odd = ∅ -> mathematically ZERO adjacent-column duplicates!
+        // - Same-parity columns move in exact velocity lockstep -> staggering by poolSize / parityColCount keeps
+        //   every cover 6~8 rows apart vertically and 2 columns apart horizontally -> ZERO visible repeats on screen!
+        val useParityPools = readyIds.size >= 4
+        val evenIdxPool = if (useParityPools) IntArray((readyIds.size + 1) / 2) { it * 2 } else IntArray(0)
+        val oddIdxPool = if (useParityPools) IntArray(readyIds.size / 2) { it * 2 + 1 } else IntArray(0)
+
         // Include 1 extra left/right column for -20° tilt coverage down to 0.705h without empty corner gaps.
         val colStart = if (useStyledStage) -1 else 0
         val colEnd = if (useStyledStage) cols else (cols - 1)
+        var totalEvenCols = 0
+        var totalOddCols = 0
+        for (c in colStart..colEnd) {
+            if ((c and 1) == 0) totalEvenCols++ else totalOddCols++
+        }
+        var seenEvenCols = 0
+        var seenOddCols = 0
 
         for (col in colStart..colEnd) {
             val colX = startX + col * (tileW + gap)
@@ -641,6 +656,8 @@ internal object AmbientWaterfallRenderer {
             val speedMult = if (evenCol) 1.0f else 0.85f
             val colOffsetPx = col * pitchY * 0.37f
             val scrollPx = flowTimeSeconds * baseSpeedPxPerSec * speedMult * dir + colOffsetPx
+            val parityOrder = if (evenCol) seenEvenCols++ else seenOddCols++
+            val parityTotal = (if (evenCol) totalEvenCols else totalOddCols).coerceAtLeast(1)
 
             val minRow = kotlin.math.floor((minVisibleDy - scrollPx) / pitchY).toInt() - 1
             val maxRow = kotlin.math.ceil((maxVisibleDy - scrollPx) / pitchY).toInt() + 1
@@ -664,25 +681,16 @@ internal object AmbientWaterfallRenderer {
                 val tileAlpha = (smoothFade * maxTileAlpha * 255f).roundToInt().coerceIn(0, 255)
                 if (tileAlpha <= 2) continue
 
-                // 瀑布流只绘制真实书封：目标槽位封面尚未就绪/解码失败时，顺延探测后续槽位的已就绪真实封面，
-                // 绝不再回退绘制无封面的渐变占位砖块；若全部未就绪则该砖块留空，待封面加载完成后淡入。
-                if (slotCount <= 0) continue
-                val baseSlot = Math.floorMod(col * 5 + row * 3, slotCount)
-                var bmp: Bitmap? = null
-                var resolvedBookId: String? = null
-                var probe = 0
-                while (probe < slotCount) {
-                    val candidateId = bookIds[(baseSlot + probe) % slotCount]
-                    val loaded = CoverAssetCache.getWaterfallSharpTile(candidateId)
-                    if (loaded != null && !loaded.isRecycled) {
-                        bmp = loaded
-                        resolvedBookId = candidateId
-                        break
-                    }
-                    probe++
+                val readyIndex = if (useParityPools) {
+                    val pool = if (evenCol) evenIdxPool else oddIdxPool
+                    val stagger = (pool.size * parityOrder) / parityTotal
+                    pool[Math.floorMod(row + stagger, pool.size)]
+                } else {
+                    Math.floorMod(col * 2 + row, readyIds.size)
                 }
-                if (bmp == null) continue
-                val drawBmp = if (gradientLutEntry != null && resolvedBookId != null) {
+                val resolvedBookId = readyIds[readyIndex]
+                val bmp = readyBmps[readyIndex]
+                val drawBmp = if (gradientLutEntry != null) {
                     getOrBakeWaterfallGradientTile(resolvedBookId, bmp, gradientLutEntry)
                 } else {
                     bmp

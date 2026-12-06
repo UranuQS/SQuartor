@@ -111,6 +111,7 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
     implementation("org.jsoup:jsoup:1.18.3")
+    implementation("io.github.dokar3:quickjs-kt:1.0.18")
     implementation("io.github.itshedimisawi:vitro:0.1.0")
     implementation("io.github.kyant0:backdrop:2.0.1")
 
@@ -121,6 +122,13 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") || it.name.endsWith("UnitTestCompileClasspath") }.configureEach {
+    resolutionStrategy.dependencySubstitution {
+        substitute(module("io.github.dokar3:quickjs-kt-android"))
+            .using(module("io.github.dokar3:quickjs-kt-jvm:1.0.18"))
+    }
 }
 
 tasks.matching { it.name.contains("AarMetadata") }.configureEach {

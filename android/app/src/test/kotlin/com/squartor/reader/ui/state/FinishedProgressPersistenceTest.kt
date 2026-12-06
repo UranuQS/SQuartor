@@ -180,4 +180,37 @@ class FinishedProgressPersistenceTest {
             vm.shutdownForTest()
         }
     }
+
+    @Test
+    fun longBookNearEnd_capsDisplayAt99AndDoesNotMarkFinishedUntilFinalPage() {
+        val chapters = List(702) { idx ->
+            com.squartor.reader.model.ReaderChapter(
+                title = "第 ${idx + 1} 章",
+                href = "ch_$idx",
+                filePath = "",
+                cachedPageCount = 58,
+            )
+        }
+        // Page 37/58 of Chapter 702/702 (0-based chapter 701, page 36) still has 21 pages left!
+        val nearEndProgress = com.squartor.reader.model.computeWeightedReadingProgress(
+            chapters = chapters,
+            chapterCountFallback = chapters.size,
+            chapterIndex = 701,
+            page = 36,
+            pageCount = 58,
+        )
+        assertTrue("Expected near-end progress < 1.0, was $nearEndProgress", nearEndProgress < com.squartor.reader.model.BOOK_FINISHED_PROGRESS_THRESHOLD)
+        assertEquals(99, com.squartor.reader.model.formatReadingProgressPercent(nearEndProgress, isFinished = false))
+
+        // Final page 58/58 (0-based page 57) reaches exact 1.0 and 100%
+        val finalPageProgress = com.squartor.reader.model.computeWeightedReadingProgress(
+            chapters = chapters,
+            chapterCountFallback = chapters.size,
+            chapterIndex = 701,
+            page = 57,
+            pageCount = 58,
+        )
+        assertEquals(1.0, finalPageProgress, 0.000001)
+        assertEquals(100, com.squartor.reader.model.formatReadingProgressPercent(finalPageProgress, isFinished = false))
+    }
 }

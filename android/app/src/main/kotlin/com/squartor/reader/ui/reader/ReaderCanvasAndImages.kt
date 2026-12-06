@@ -1,16 +1,29 @@
 package com.squartor.reader.ui.reader
 
 import android.text.TextPaint
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,19 +37,27 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -52,18 +73,28 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlinx.coroutines.launch
 import com.squartor.reader.model.CharacterNote
 import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingFlowMode
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.ui.glass.ios27GlassSurface
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -369,6 +400,9 @@ internal fun ReaderPageViewport(
     readerRootCoordsHolder: Array<LayoutCoordinates?>? = null,
     isMangaRtl: Boolean = false,
     mangaSpreadSlots: List<MangaSpreadSlot> = emptyList(),
+    isWebComic: Boolean = false,
+    chapterTitles: List<String> = emptyList(),
+    onRequestStepChapter: ((Int) -> Unit)? = null,
 ) {
             val isPaperDark = readerPaper.background.luminance() < 0.5f
             val resolvedSelectionChapter = if (activeSelectionChapterIndex >= 0) activeSelectionChapterIndex else currentChapterIndex
@@ -894,7 +928,7 @@ internal fun ReaderPageViewport(
                     }
                 }
             } else {
-                // 滚动模式 (Seamless 3-chapter continuous Vertical Scroll stream like iOS Books)
+                // 滚动模式 (Seamless continuous Vertical Scroll stream + Elastic Pull-to-Next/Prev Chapter for Online Comics)
                 val scrollContentPadding = resolveReaderScrollContentPadding(
                     isMangaMode = isMangaMode,
                     pageMarginDp = style.pageMargin.dp,
@@ -903,6 +937,164 @@ internal fun ReaderPageViewport(
                 )
                 val lastStreamChapter = scrollStreamItems.lastOrNull()?.chapterIndex ?: currentChapterIndex
                 val isAtScrollBookEnd = lastStreamChapter >= chapterCount - 1
+                val hasNextChapter = isWebComic && onRequestStepChapter != null && currentChapterIndex < chapterCount - 1
+                val hasPrevChapter = isWebComic && onRequestStepChapter != null && currentChapterIndex > 0
+                val nextChapterTitle = chapterTitles.getOrNull(currentChapterIndex + 1)?.ifBlank { "第 ${currentChapterIndex + 2} 话" }
+                    ?: "第 ${currentChapterIndex + 2} 话"
+                val prevChapterTitle = chapterTitles.getOrNull(currentChapterIndex - 1)?.ifBlank { "第 $currentChapterIndex 话" }
+                    ?: "第 $currentChapterIndex 话"
+
+                val pullScope = rememberCoroutineScope()
+                val pullView = LocalView.current
+                val pullDensity = LocalDensity.current
+                val maxPullPx = with(pullDensity) { 108.dp.toPx() }
+                val triggerPullPx = with(pullDensity) { 64.dp.toPx() }
+                // Signed damped overscroll: >0 means pulling UP at bottom (next chapter), <0 means pulling DOWN at top (prev chapter)
+                val elasticPullAnim = remember(bookId, currentChapterIndex) { Animatable(0f) }
+                var rawPullAccum by remember(bookId, currentChapterIndex) { mutableFloatStateOf(0f) }
+                var thresholdHapticFired by remember(bookId, currentChapterIndex) { mutableStateOf(false) }
+
+                val latestHasNext by rememberUpdatedState(hasNextChapter)
+                val latestHasPrev by rememberUpdatedState(hasPrevChapter)
+                val latestOnStepChapter by rememberUpdatedState(onRequestStepChapter)
+
+                fun dampPull(raw: Float): Float {
+                    val sign = if (raw >= 0f) 1f else -1f
+                    val mag = abs(raw)
+                    return sign * maxPullPx * (1f - exp(-mag / (maxPullPx * 1.45f)))
+                }
+
+                val chapterBoundaryNestedScroll = remember(
+                    bookId,
+                    currentChapterIndex,
+                    isWebComic,
+                    maxPullPx,
+                    triggerPullPx,
+                ) {
+                    object : NestedScrollConnection {
+                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                            if (!isWebComic || source != NestedScrollSource.UserInput) return Offset.Zero
+                            // Unwind active upward bottom pull when user drags back down
+                            if (rawPullAccum > 0f && available.y > 0f) {
+                                val consumeY = minOf(available.y, rawPullAccum)
+                                rawPullAccum = (rawPullAccum - consumeY).coerceAtLeast(0f)
+                                val damped = dampPull(rawPullAccum)
+                                if (abs(damped) < triggerPullPx * 0.85f) thresholdHapticFired = false
+                                pullScope.launch { elasticPullAnim.snapTo(damped) }
+                                return Offset(0f, consumeY)
+                            }
+                            // Unwind active downward top pull when user drags back up
+                            if (rawPullAccum < 0f && available.y < 0f) {
+                                val consumeY = maxOf(available.y, rawPullAccum)
+                                rawPullAccum = (rawPullAccum - consumeY).coerceAtMost(0f)
+                                val damped = dampPull(rawPullAccum)
+                                if (abs(damped) < triggerPullPx * 0.85f) thresholdHapticFired = false
+                                pullScope.launch { elasticPullAnim.snapTo(damped) }
+                                return Offset(0f, consumeY)
+                            }
+                            return Offset.Zero
+                        }
+
+                        override fun onPostScroll(
+                            consumed: Offset,
+                            available: Offset,
+                            source: NestedScrollSource,
+                        ): Offset {
+                            if (!isWebComic || source != NestedScrollSource.UserInput) return Offset.Zero
+                            // Pulling UP past bottom of last page -> Next Chapter
+                            if (available.y < -0.5f && latestHasNext && !scrollListState.canScrollForward) {
+                                rawPullAccum = (rawPullAccum + (-available.y)).coerceAtLeast(0f)
+                                val damped = dampPull(rawPullAccum)
+                                if (damped >= triggerPullPx && !thresholdHapticFired) {
+                                    thresholdHapticFired = true
+                                    pullView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                }
+                                pullScope.launch { elasticPullAnim.snapTo(damped) }
+                                return Offset(0f, available.y)
+                            }
+                            // Pulling DOWN past top of first page -> Prev Chapter
+                            if (available.y > 0.5f && latestHasPrev && !scrollListState.canScrollBackward) {
+                                rawPullAccum = (rawPullAccum - available.y).coerceAtMost(0f)
+                                val damped = dampPull(rawPullAccum)
+                                if (abs(damped) >= triggerPullPx && !thresholdHapticFired) {
+                                    thresholdHapticFired = true
+                                    pullView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                }
+                                pullScope.launch { elasticPullAnim.snapTo(damped) }
+                                return Offset(0f, available.y)
+                            }
+                            return Offset.Zero
+                        }
+
+                        override suspend fun onPreFling(available: Velocity): Velocity {
+                            if (!isWebComic || rawPullAccum == 0f) return Velocity.Zero
+                            val damped = elasticPullAnim.value
+                            val shouldGoNext = damped >= triggerPullPx && latestHasNext
+                            val shouldGoPrev = damped <= -triggerPullPx && latestHasPrev
+                            rawPullAccum = 0f
+                            thresholdHapticFired = false
+                            if (shouldGoNext) {
+                                pullView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                // Smoothly fade/settle current chapter while handing off to next chapter (ZERO harsh snapTo(0) teleport!)
+                                pullScope.launch {
+                                    elasticPullAnim.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+                                    )
+                                }
+                                latestOnStepChapter?.invoke(1)
+                            } else if (shouldGoPrev) {
+                                pullView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                pullScope.launch {
+                                    elasticPullAnim.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+                                    )
+                                }
+                                latestOnStepChapter?.invoke(-1)
+                            } else {
+                                elasticPullAnim.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                                )
+                            }
+                            return Velocity(0f, available.y)
+                        }
+                    }
+                }
+
+                val chapterTransitionAlpha = remember { Animatable(1f) }
+                val chapterTransitionSlideY = remember { Animatable(0f) }
+                var lastAnimatedChapterIdx by remember { mutableIntStateOf(currentChapterIndex) }
+                val chapterSlidePx = with(LocalDensity.current) { 36.dp.toPx() }
+                LaunchedEffect(currentChapterIndex, isWebComic) {
+                    if (isWebComic && currentChapterIndex != lastAnimatedChapterIdx) {
+                        val dir = if (currentChapterIndex > lastAnimatedChapterIdx) 1f else -1f
+                        lastAnimatedChapterIdx = currentChapterIndex
+                        chapterTransitionAlpha.snapTo(0f)
+                        chapterTransitionSlideY.snapTo(dir * chapterSlidePx)
+                        launch {
+                            chapterTransitionAlpha.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                            )
+                        }
+                        launch {
+                            chapterTransitionSlideY.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 380f),
+                            )
+                        }
+                    } else {
+                        lastAnimatedChapterIdx = currentChapterIndex
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (isWebComic && onRequestStepChapter != null) Modifier.nestedScroll(chapterBoundaryNestedScroll) else Modifier),
+                ) {
                 LazyColumn(
                     state = scrollListState,
                     // 信息栏展开时仍允许继续滚动阅读；目录/设置等浮层面板、选择文字、放大镜、脚注、关闭动画期间锁定。
@@ -911,9 +1103,16 @@ internal fun ReaderPageViewport(
                         start = scrollContentPadding.horizontalDp,
                         top = scrollContentPadding.topDp,
                         end = scrollContentPadding.horizontalDp,
-                        bottom = if (isMangaMode && !isAtScrollBookEnd) 0.dp else scrollContentPadding.bottomDp,
+                        bottom = if (isMangaMode && !isAtScrollBookEnd && !hasNextChapter) 0.dp else scrollContentPadding.bottomDp,
                     ),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            if (isWebComic) {
+                                alpha = chapterTransitionAlpha.value
+                                translationY = -elasticPullAnim.value + chapterTransitionSlideY.value
+                            }
+                        },
                 ) {
                     items(
                         items = scrollStreamItems,
@@ -1049,7 +1248,129 @@ internal fun ReaderPageViewport(
                         }
                     }
 
-                    if (isAtScrollBookEnd) {
+                    if (hasNextChapter) {
+                        item(key = "webcomic-next-chapter-footer-$currentChapterIndex") {
+                            val pullVal = elasticPullAnim.value.coerceAtLeast(0f)
+                            val pullFrac = (pullVal / triggerPullPx).coerceIn(0f, 1f)
+                            val ready = pullVal >= triggerPullPx
+                            val targetBg = if (ready) {
+                                lerpColor(
+                                    if (isPaperDark) Color(0xFF161C28) else Color(0xFFF3F6FC),
+                                    bookmarkAccentColor,
+                                    if (isPaperDark) 0.34f else 0.18f,
+                                ).copy(alpha = 0.88f)
+                            } else {
+                                if (isPaperDark) Color(0xFF181C26).copy(alpha = 0.82f) else Color(0xFFF6F7FB).copy(alpha = 0.90f)
+                            }
+                            val targetBorder = if (ready) {
+                                bookmarkAccentColor.copy(alpha = 0.78f)
+                            } else {
+                                if (isPaperDark) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.14f)
+                            }
+                            val targetText = if (ready) {
+                                if (isPaperDark) lerpColor(bookmarkAccentColor, Color.White, 0.32f) else bookmarkAccentColor
+                            } else {
+                                if (isPaperDark) Color(0xFFF1F4FA) else Color(0xFF1B1F2A)
+                            }
+                            val pillBg by animateColorAsState(
+                                targetValue = targetBg,
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                label = "nextChapPillBg",
+                            )
+                            val pillBorder by animateColorAsState(
+                                targetValue = targetBorder,
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                label = "nextChapPillBorder",
+                            )
+                            val pillTextColor by animateColorAsState(
+                                targetValue = targetText,
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                label = "nextChapPillText",
+                            )
+                            val pillScale by animateFloatAsState(
+                                targetValue = if (ready) 1.045f else (1f + pullFrac * 0.02f),
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                                label = "nextChapPillScale",
+                            )
+                            val arrowRotation by animateFloatAsState(
+                                targetValue = if (ready) 180f else 0f,
+                                animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
+                                label = "nextChapArrowRot",
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 24.dp, bottom = 36.dp, start = 24.dp, end = 24.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier
+                                        .graphicsLayer {
+                                            scaleX = pillScale
+                                            scaleY = pillScale
+                                        }
+                                        // NEVER sample LocalVitroBackdrop inside a glassBackdrop-recorded Reader canvas:
+                                        // drawing an ancestor backdrop inside itself creates a RenderNode cycle (SIGSEGV stack overflow)!
+                                        .clip(CircleShape)
+                                        .background(pillBg)
+                                        .drawBehind {
+                                            if (pullFrac > 0.01f && !ready) {
+                                                drawRect(
+                                                    color = bookmarkAccentColor.copy(alpha = if (isPaperDark) 0.24f else 0.14f),
+                                                    size = Size(size.width * pullFrac, size.height),
+                                                )
+                                            }
+                                        }
+                                        .border(0.95.dp, pillBorder, CircleShape)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) {
+                                            pullView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            onRequestStepChapter?.invoke(1)
+                                        }
+                                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowUpward,
+                                        contentDescription = null,
+                                        tint = pillTextColor,
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .graphicsLayer { rotationZ = arrowRotation },
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    AnimatedContent(
+                                        targetState = ready,
+                                        transitionSpec = {
+                                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                                slideInVertically(tween(180, easing = FastOutSlowInEasing)) { if (targetState) it / 3 else -it / 3 })
+                                                .togetherWith(
+                                                    fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                                                        slideOutVertically(tween(130, easing = FastOutSlowInEasing)) { if (targetState) -it / 3 else it / 3 },
+                                                )
+                                        },
+                                        label = "nextChapPillLabel",
+                                    ) { isReady ->
+                                        Text(
+                                            text = if (isReady) {
+                                                "松开进入下一章 · $nextChapterTitle"
+                                            } else {
+                                                "继续上拉进入下一章 · $nextChapterTitle"
+                                            },
+                                            color = pillTextColor,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (isReady) FontWeight.SemiBold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (isAtScrollBookEnd) {
                         item(key = "book-scroll-end-marker") {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -1066,6 +1387,114 @@ internal fun ReaderPageViewport(
                             }
                         }
                     }
+                }
+
+                // Smooth elastic Pull-to-Prev floating indicator revealed as first page stretches downward
+                // (Bottom Next-Chapter uses ONLY the single inline pill above — ZERO duplicate stacked pills!)
+                if (isWebComic && onRequestStepChapter != null && hasPrevChapter) {
+                    val pullVal = elasticPullAnim.value
+                    if (pullVal < -6f) {
+                        val frac = (abs(pullVal) / triggerPullPx).coerceIn(0f, 1f)
+                        val ready = abs(pullVal) >= triggerPullPx
+                        val indicatorTint by animateColorAsState(
+                            targetValue = if (ready) {
+                                if (isPaperDark) lerpColor(bookmarkAccentColor, Color.White, 0.32f) else bookmarkAccentColor
+                            } else {
+                                if (isPaperDark) Color(0xFFF1F4FA) else Color(0xFF1B1F2A)
+                            },
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            label = "prevChapTint",
+                        )
+                        val indicatorBg by animateColorAsState(
+                            targetValue = if (ready) {
+                                lerpColor(
+                                    if (isPaperDark) Color(0xFF161C28) else Color(0xFFF3F6FC),
+                                    bookmarkAccentColor,
+                                    if (isPaperDark) 0.34f else 0.18f,
+                                ).copy(alpha = 0.88f)
+                            } else {
+                                if (isPaperDark) Color(0xFF181C26).copy(alpha = 0.84f) else Color(0xFFF6F7FB).copy(alpha = 0.90f)
+                            },
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            label = "prevChapBg",
+                        )
+                        val indicatorBorder by animateColorAsState(
+                            targetValue = if (ready) {
+                                bookmarkAccentColor.copy(alpha = 0.78f)
+                            } else {
+                                if (isPaperDark) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.14f)
+                            },
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            label = "prevChapBorder",
+                        )
+                        val arrowRot by animateFloatAsState(
+                            targetValue = if (ready) 180f else 0f,
+                            animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
+                            label = "prevChapArrowRot",
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = maxOf(effectiveTopPadding + 14.dp, 28.dp), start = 24.dp, end = 24.dp)
+                                .graphicsLayer {
+                                    alpha = frac
+                                    val s = 0.92f + 0.08f * frac
+                                    scaleX = s
+                                    scaleY = s
+                                },
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    // NEVER sample LocalVitroBackdrop inside a glassBackdrop-recorded Reader canvas
+                                    // (prevents libhwui RenderNode::prepareTreeImpl infinite recursion SIGSEGV).
+                                    .clip(CircleShape)
+                                    .background(indicatorBg)
+                                    .drawBehind {
+                                        if (frac > 0.01f && !ready) {
+                                            drawRect(
+                                                color = bookmarkAccentColor.copy(alpha = if (isPaperDark) 0.24f else 0.14f),
+                                                size = Size(size.width * frac, size.height),
+                                            )
+                                        }
+                                    }
+                                    .border(
+                                        width = 0.95.dp,
+                                        color = indicatorBorder,
+                                        shape = CircleShape,
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowDownward,
+                                    contentDescription = null,
+                                    tint = indicatorTint,
+                                    modifier = Modifier
+                                        .size(15.dp)
+                                        .graphicsLayer { rotationZ = arrowRot },
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                AnimatedContent(
+                                    targetState = ready,
+                                    transitionSpec = {
+                                        fadeIn(tween(180)) togetherWith fadeOut(tween(130))
+                                    },
+                                    label = "prevChapLabel",
+                                ) { isReady ->
+                                    Text(
+                                        text = if (isReady) "松开返回上一章 · $prevChapterTitle" else "继续下拉 · $prevChapterTitle",
+                                        color = indicatorTint,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 }
             }
             }

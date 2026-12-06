@@ -287,6 +287,31 @@ internal fun SharedTopLeftTitlePill(
                 host.tab2ActiveSeriesTitle != null
         }
     }
+    val homeSearchFlipHostForDrill = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    val tab0DrillTitle = homeSearchFlipHostForDrill?.drillDownTitleState?.value
+    val retainedComicDrillRef = remember {
+        object {
+            var title: String = ""
+            var count: Int = 0
+            var subtitle: String? = null
+        }
+    }
+    if (tab0DrillTitle != null) {
+        retainedComicDrillRef.title = tab0DrillTitle
+        retainedComicDrillRef.count = homeSearchFlipHostForDrill.drillDownCountState.intValue
+        retainedComicDrillRef.subtitle = homeSearchFlipHostForDrill.drillDownSubtitleState.value
+    }
+    val displayTab0DrillTitle = tab0DrillTitle ?: retainedComicDrillRef.title
+    val displayTab0DrillCount = if (tab0DrillTitle != null) homeSearchFlipHostForDrill.drillDownCountState.intValue else retainedComicDrillRef.count
+    val displayTab0DrillSubtitle = if (tab0DrillTitle != null) homeSearchFlipHostForDrill.drillDownSubtitleState.value else retainedComicDrillRef.subtitle
+    val tab0DrillCountText = displayTab0DrillSubtitle?.takeIf { it.isNotBlank() } ?: "${displayTab0DrillCount}本"
+    val isComicDrillMode by remember(activeChromeTabState, homeSearchFlipHostForDrill) {
+        derivedStateOf {
+            activeChromeTabState.value == 0 &&
+                homeSearchFlipHostForDrill?.isSearchFaceState?.value == true &&
+                homeSearchFlipHostForDrill.drillDownTitleState.value != null
+        }
+    }
 
     val tab2LightFracAnim = remember {
         val initIsLight = Snapshot.withoutReadObservation {
@@ -348,6 +373,16 @@ internal fun SharedTopLeftTitlePill(
             }
         }
     }
+    val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    val isHomeSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
+    val homeBrowseMode = homeSearchFlipHost?.browseModeState?.value
+        ?: com.squartor.reader.ui.screens.OnlineBrowseMode.Comic
+    val homeSearchTitle = if (homeBrowseMode == com.squartor.reader.ui.screens.OnlineBrowseMode.Comic) {
+        "漫画"
+    } else {
+        "轻小说"
+    }
+    val homeSearchSubtitle = homeSearchFlipHost?.selectedSourceLabelState?.value?.ifBlank { "全部书源" } ?: "全部书源"
     val usesGlassSurface = LocalSurfaceMaterialMode.current.usesRealtimeBackdrop && !powerSave
     val useTab0WashInk = isLight && usesGlassSurface &&
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
@@ -402,10 +437,15 @@ internal fun SharedTopLeftTitlePill(
         ?: lerpColor(palette.primarySoft, defaultIndicatorDot, tab2LightFrac)
     val tab2DotAccent = lerpColor(tab2PosterDotAccent, defaultIndicatorDot, tab2AnnotFrac)
 
-    val tab0Badge = if (!host.tab0Collapsed) {
+    val tab0FrontBadge = if (!host.tab0Collapsed) {
         host.tab0BadgeText?.takeIf { it.isNotBlank() } ?: "背景滤镜"
     } else {
         null
+    }
+    val tab0Badge = if (isHomeSearchFace) {
+        homeSearchSubtitle
+    } else {
+        tab0FrontBadge
     }
     val tab1Badge = host.tab1ShelfLabel.takeIf { it.isNotBlank() } ?: "默认书架"
     val capsuleContext = LocalContext.current
@@ -544,9 +584,14 @@ internal fun SharedTopLeftTitlePill(
         tab2DisplayPrimaryBadge,
         tab2DisplaySecondaryBadge,
         isStatsAnnotationsWall,
+        isHomeSearchFace,
+        homeSearchTitle,
         tab2SeriesTitle,
         displayTab2SeriesTitle,
         tab2SeriesVolText,
+        tab0DrillTitle,
+        displayTab0DrillTitle,
+        tab0DrillCountText,
         minPillPx,
         maxBadgeWidthPx,
         maxTab2LeftWidthPx,
@@ -564,8 +609,10 @@ internal fun SharedTopLeftTitlePill(
         val title2W = textMeasurer.measure("统计", style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
         val title3W = textMeasurer.measure("设置", style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
         val titleSlotW = maxOf(title0W, title1W, title2W, title3W)
+        val titleSearchW = textMeasurer.measure(homeSearchTitle, style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val tab0TitleSlotW = if (isHomeSearchFace) maxOf(titleSlotW, titleSearchW) else titleSlotW
 
-        val badge0W = tab0Badge?.let {
+        val badge0FrontW = tab0FrontBadge?.let {
             textMeasurer.measure(
                 text = it,
                 style = badgeStyle,
@@ -575,6 +622,14 @@ internal fun SharedTopLeftTitlePill(
                 constraints = Constraints(maxWidth = maxBadgeWidthPx),
             ).size.width.toFloat()
         } ?: 0f
+        val badge0SearchW = textMeasurer.measure(
+            text = homeSearchSubtitle,
+            style = badgeStyle,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            constraints = Constraints(maxWidth = maxBadgeWidthPx),
+        ).size.width.toFloat()
         val badge1W = textMeasurer.measure(
             text = tab1Badge,
             style = badgeStyle,
@@ -590,17 +645,21 @@ internal fun SharedTopLeftTitlePill(
             softWrap = false,
         ).size.width.toFloat()
 
-        val periodW = textMeasurer.measure(tab2DisplayPrimaryBadge, style = statsPeriodStyle, maxLines = 1, softWrap = false).size.width.toFloat()
-        val durW = if (tab2DisplaySecondaryBadge.isNotEmpty()) {
-            textMeasurer.measure(tab2DisplaySecondaryBadge, style = statsDurStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val posterPeriodW = textMeasurer.measure(tab2PosterLabelState.primaryBadge, style = statsPeriodStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val posterDurW = if (tab2PosterLabelState.secondaryBadge.isNotEmpty()) {
+            textMeasurer.measure(tab2PosterLabelState.secondaryBadge, style = statsDurStyle, maxLines = 1, softWrap = false).size.width.toFloat()
         } else {
             0f
         }
-        val statsGapPx = if (tab2DisplaySecondaryBadge.isNotEmpty()) with(density) { 3.dp.toPx() } else 0f
-        val tab2TrailPx = if (isStatsAnnotationsWall) endPadPlainPx else (statsChevronClusterPx + endPadChevronPx)
-        val tab2NormalW = (startPadPx + dotClusterPx + titleSlotW + dividerClusterPx +
-            periodW + statsGapPx + durW + tab2TrailPx + 2f)
+        val posterGapPx = if (tab2PosterLabelState.secondaryBadge.isNotEmpty()) with(density) { 3.dp.toPx() } else 0f
+        val tab2PosterW = (startPadPx + dotClusterPx + titleSlotW + dividerClusterPx +
+            posterPeriodW + posterGapPx + posterDurW + statsChevronClusterPx + endPadChevronPx + 2f)
             .coerceIn(minPillPx, maxTab2LeftWidthPx)
+        val annotBadgeW = textMeasurer.measure(tab2AnnotLabelState.primaryBadge, style = statsPeriodStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val tab2AnnotW = (startPadPx + dotClusterPx + titleSlotW + dividerClusterPx +
+            annotBadgeW + endPadPlainPx + 2f)
+            .coerceIn(minPillPx, maxTab2LeftWidthPx)
+        val tab2NormalW = if (isStatsAnnotationsWall) tab2AnnotW else tab2PosterW
 
         val tab2SeriesW = if (displayTab2SeriesTitle.isNotEmpty()) {
             val sTitleW = textMeasurer.measure(displayTab2SeriesTitle, style = seriesTitleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
@@ -610,10 +669,22 @@ internal fun SharedTopLeftTitlePill(
         } else {
             tab2NormalW
         }
+        val tab0DrillW = if (displayTab0DrillTitle.isNotEmpty()) {
+            val dTitleW = textMeasurer.measure(displayTab0DrillTitle, style = seriesTitleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+            val dCountW = textMeasurer.measure(tab0DrillCountText, style = statsPeriodStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+            val drillFixedPx = with(density) { (15.dp + 20.dp + 4.dp + 7.dp + 1.dp + 7.dp + 12.dp).toPx() }
+            (drillFixedPx + dTitleW + dCountW + 2f).coerceIn(minPillPx, maxTab2LeftWidthPx)
+        } else {
+            tab2NormalW
+        }
 
-        val tab0W = (startPadPx + dotClusterPx + titleSlotW +
-            (if (tab0Badge != null) dividerClusterPx + badge0W else 0f) +
-            chevronClusterPx + endPadChevronPx + 2f).coerceAtLeast(minPillPx)
+        val tab0TrailPx = chevronClusterPx + endPadChevronPx
+        val tab0FrontW = (startPadPx + dotClusterPx + titleSlotW +
+            (if (tab0FrontBadge != null) dividerClusterPx + badge0FrontW else 0f) +
+            tab0TrailPx + 2f).coerceAtLeast(minPillPx)
+        val tab0SearchW = (startPadPx + dotClusterPx + maxOf(titleSlotW, titleSearchW) +
+            dividerClusterPx + badge0SearchW + tab0TrailPx + 2f).coerceAtLeast(minPillPx)
+        val tab0W = if (isHomeSearchFace) tab0SearchW else tab0FrontW
         val tab1W = (startPadPx + dotClusterPx + titleSlotW +
             dividerClusterPx + badge1W + chevronClusterPx +
             endPadChevronPx + 2f).coerceAtLeast(minPillPx)
@@ -636,8 +707,14 @@ internal fun SharedTopLeftTitlePill(
             tab2NormalW,
             tab2SeriesW,
             titleSlotW,
-            maxOf(tab0W, tab1W, tab2NormalW, tab3W),
+            maxOf(tab0FrontW, tab0SearchW, tab1W, tab2PosterW, tab2AnnotW, tab3W),
             tab3W,
+            tab0TitleSlotW,
+            tab0FrontW,
+            tab0SearchW,
+            tab2PosterW,
+            tab2AnnotW,
+            tab0DrillW,
         )
     }
     val tab0WidthPx = measuredLayout[0]
@@ -648,21 +725,30 @@ internal fun SharedTopLeftTitlePill(
     val titleSlotDp = with(density) { measuredLayout[5].toDp() }
     val maxBrowseWidthPxInt = measuredLayout[6].roundToInt()
     val tab3WidthPx = measuredLayout[7]
+    val tab0TitleSlotDp = with(density) { measuredLayout[8].toDp() }
+    val tab0FrontWidthPx = measuredLayout[9]
+    val tab0SearchWidthPx = measuredLayout[10]
+    val tab2PosterWidthPx = measuredLayout[11]
+    val tab2AnnotWidthPx = measuredLayout[12]
+    val tab0DrillWidthPx = measuredLayout[13]
 
     val latestTab0WidthPx = rememberUpdatedState(tab0WidthPx)
     val latestTab1WidthPx = rememberUpdatedState(tab1WidthPx)
     val latestSelectionWidthPx = rememberUpdatedState(selectionWidthPx)
     val latestTab2NormalWidthPx = rememberUpdatedState(tab2NormalWidthPx)
     val latestTab2SeriesWidthPx = rememberUpdatedState(tab2SeriesWidthPx)
+    val latestTab0DrillWidthPx = rememberUpdatedState(tab0DrillWidthPx)
     val latestTab3WidthPx = rememberUpdatedState(tab3WidthPx)
     val latestIsSelectionMode = rememberUpdatedState(isSelectionMode)
     val latestIsStatsSeriesMode = rememberUpdatedState(isStatsSeriesMode)
+    val latestIsComicDrillMode = rememberUpdatedState(isComicDrillMode)
 
     val leftTargetWidthPxState = remember(activeChromeTabState) {
         derivedStateOf {
             when {
                 latestIsSelectionMode.value -> latestSelectionWidthPx.value
                 latestIsStatsSeriesMode.value -> latestTab2SeriesWidthPx.value
+                latestIsComicDrillMode.value -> latestTab0DrillWidthPx.value
                 activeChromeTabState.value == 3 -> latestTab3WidthPx.value
                 activeChromeTabState.value == 2 -> latestTab2NormalWidthPx.value
                 activeChromeTabState.value == 1 -> latestTab1WidthPx.value
@@ -679,6 +765,7 @@ internal fun SharedTopLeftTitlePill(
 
     val selectionMorphAnim = remember { Animatable(if (isSelectionMode) 1f else 0f) }
     val statsSeriesMorphAnim = remember { Animatable(if (isStatsSeriesMode) 1f else 0f) }
+    val comicDrillMorphAnim = remember { Animatable(if (isComicDrillMode) 1f else 0f) }
     val morphDirectionState = remember { mutableIntStateOf(1) }
     // Permanently monotonic locked Vitro width initialized to max(tab0, tab1, tab2) so >1.5s real-human
     // dwells NEVER shrink and reallocate Vitro's GlassNode FBO on the next tab tap!
@@ -704,14 +791,36 @@ internal fun SharedTopLeftTitlePill(
 
     fun isLeftEnteringChromeFromSettings(): Boolean = false
 
+    val latestTab0FrontWidthPx = rememberUpdatedState(tab0FrontWidthPx)
+    val latestTab0SearchWidthPx = rememberUpdatedState(tab0SearchWidthPx)
+    val latestTab2PosterWidthPx = rememberUpdatedState(tab2PosterWidthPx)
+    val latestTab2AnnotWidthPx = rememberUpdatedState(tab2AnnotWidthPx)
+
     fun resolveLeftWidthPx(): Float {
-        if (!isLeftPagerChromeMorph()) return springDriver.leftWidthPx.value
-        val p = (transitionProgressState?.value ?: 1f).coerceIn(0f, 1f)
-        return lerp(
-            leftNormalWidthForTab(transitionFromTabState.value),
-            leftNormalWidthForTab(transitionToTabState.value),
-            p,
-        )
+        if (isLeftPagerChromeMorph()) {
+            val p = (transitionProgressState?.value ?: 1f).coerceIn(0f, 1f)
+            return lerp(
+                leftNormalWidthForTab(transitionFromTabState.value),
+                leftNormalWidthForTab(transitionToTabState.value),
+                p,
+            )
+        }
+        val curTab = activeChromeTabState.value
+        if (!powerSave && curTab == 0) {
+            val t = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
+            if (t in 0.0015f..0.9985f) {
+                val smooth = t * t * (3f - 2f * t)
+                return lerp(latestTab0FrontWidthPx.value, latestTab0SearchWidthPx.value, smooth)
+            }
+        }
+        if (!powerSave && curTab == 2 && !latestIsStatsSeriesMode.value) {
+            val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
+            if (t in 0.0015f..0.9985f) {
+                val smooth = t * t * (3f - 2f * t)
+                return lerp(latestTab2PosterWidthPx.value, latestTab2AnnotWidthPx.value, smooth)
+            }
+        }
+        return springDriver.leftWidthPx.value
     }
 
     fun resolveLeftTabWeight(tab: Int): Float {
@@ -758,6 +867,9 @@ internal fun SharedTopLeftTitlePill(
     }
     val showStatsSeriesLayer by remember(isStatsSeriesMode) {
         derivedStateOf { isStatsSeriesMode || statsSeriesMorphAnim.value > 0.005f }
+    }
+    val showComicDrillLayer by remember(isComicDrillMode) {
+        derivedStateOf { isComicDrillMode || comicDrillMorphAnim.value > 0.005f }
     }
 
     // Grow lockedCapsuleWidthPx monotonically (never shrink on idle timer -> 0 recompositions & 0 Vitro FBO resizes!).
@@ -838,9 +950,23 @@ internal fun SharedTopLeftTitlePill(
         }
     }
 
+    LaunchedEffect(isComicDrillMode, powerSave) {
+        val targetDrill = if (isComicDrillMode) 1f else 0f
+        if (powerSave) {
+            comicDrillMorphAnim.snapTo(targetDrill)
+        } else if (abs(comicDrillMorphAnim.value - targetDrill) > 0.005f) {
+            comicDrillMorphAnim.animateTo(
+                targetValue = targetDrill,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+            )
+        } else {
+            comicDrillMorphAnim.snapTo(targetDrill)
+        }
+    }
+
     // 左侧弹窗退出回弹：完全基于 snapshotFlow 驱动，0 根部重组
     val leftLandBounceScale = remember { Animatable(1f) }
-    LaunchedEffect(activeChromeTabState, visibleState, host, powerSave) {
+    LaunchedEffect(activeChromeTabState, visibleState, host, homeSearchFlipHost, powerSave) {
         var leftPopoverArmed = false
         var lastBounceTab = activeChromeTabState.value
         snapshotFlow {
@@ -850,6 +976,8 @@ internal fun SharedTopLeftTitlePill(
             val ser = tab == 2 && host.tab2ActiveSeriesTitle != null
             val supportsPopover = (tab == 0) || (tab == 1 && !sel) || (tab == 2 && !ser)
             val orbHidden = when {
+                tab == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true ->
+                    homeSearchFlipHost.sourceMenuOrbVisState.floatValue < 0.15f
                 tab == 0 -> (host.tab0LeftPillVisibilityProvider?.invoke() ?: if (host.tab0LeftPillHidden) 0f else 1f) < 0.15f
                 tab == 1 && !sel -> (host.tab1LeftPillVisibilityProvider?.invoke() ?: if (host.tab1LeftPillHidden) 0f else 1f) < 0.15f
                 tab == 2 && !ser -> (host.tab2LeftPillVisibilityProvider?.invoke() ?: if (host.tab2LeftPillHidden) 0f else 1f) < 0.15f
@@ -890,12 +1018,18 @@ internal fun SharedTopLeftTitlePill(
         val targetW = leftTargetWidthPxState.value
         if (isTabPagerTransitioningState.value || abs(springDriver.leftWidthPx.value - targetW) > 1.5f) return
         val curTab = activeChromeTabState.value
-        if (curTab == 0 && !host.tab0LeftPillHidden) {
+        if (curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true) {
             val raw = coords.boundsInRoot()
             val exactW = targetW.coerceAtMost(raw.width)
-            host.tab0OnLeftAnchorBounds?.invoke(
-                Rect(raw.left, raw.top, raw.left + exactW, raw.bottom),
-            )
+            val rect = Rect(raw.left, raw.top, raw.left + exactW, raw.bottom)
+            host.tab0OnLeftAnchorBounds?.invoke(rect)
+            homeSearchFlipHost.leftAnchorBoundsState.value = rect
+        } else if (curTab == 0 && !host.tab0LeftPillHidden) {
+            val raw = coords.boundsInRoot()
+            val exactW = targetW.coerceAtMost(raw.width)
+            val rect = Rect(raw.left, raw.top, raw.left + exactW, raw.bottom)
+            host.tab0OnLeftAnchorBounds?.invoke(rect)
+            homeSearchFlipHost?.leftAnchorBoundsState?.value = rect
         }
         if (curTab == 1 && !latestIsSelectionMode.value) {
             val raw = coords.boundsInRoot()
@@ -925,6 +1059,16 @@ internal fun SharedTopLeftTitlePill(
             val idleNow = state[3] == 1
             if (idleNow) {
                 publishLeftAnchorsIfReady()
+            } else if (tab == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true) {
+                // Immediately publish the new exact target width when source label changes mid-close
+                // so the shrinking morph targets the updated pill width rather than the old source width (1:1 Shelf cb324a4!).
+                val coords = leftPillCoordsRef[0]?.takeIf { it.isAttached }
+                if (coords != null) {
+                    val raw = coords.boundsInRoot()
+                    val exactW = leftTargetWidthPxState.value.coerceAtMost(raw.width)
+                    homeSearchFlipHost.leftAnchorBoundsState.value =
+                        Rect(raw.left, raw.top, raw.left + exactW, raw.bottom)
+                }
             } else if (tab == 1 && !latestIsSelectionMode.value) {
                 // Immediately publish the new exact target width when shelf label changes mid-close
                 // so the shrinking morph targets the updated pill width rather than the old shelf width.
@@ -941,20 +1085,43 @@ internal fun SharedTopLeftTitlePill(
     }
 
     val latestPowerSave = rememberUpdatedState(powerSave)
-    val stableLeftPillClick = remember(host, scope, activeChromeTabState, visibleState, statsAdaptiveChrome) {
+    val stableLeftPillClick = remember(host, scope, activeChromeTabState, visibleState, statsAdaptiveChrome, homeSearchFlipHost) {
         {
             val curTab = activeChromeTabState.value
             val isSel = curTab == 1 && host.tab1IsSelectionMode
             val isSer = curTab == 2 && host.tab2ActiveSeriesTitle != null
+            val isSearchFaceNow = homeSearchFlipHost?.isSearchFaceState?.value == true
             val isHiddenNow = when (curTab) {
-                0 -> host.tab0LeftPillHidden && (host.tab0LeftPillVisibilityProvider?.invoke() ?: 0f) < 0.5f
+                0 -> if (isSearchFaceNow) {
+                    homeSearchFlipHost.sourceMenuPresentingState.value &&
+                        homeSearchFlipHost.sourceMenuOrbVisState.floatValue < 0.5f
+                } else {
+                    host.tab0LeftPillHidden && (host.tab0LeftPillVisibilityProvider?.invoke() ?: 0f) < 0.5f
+                }
                 1 -> !isSel && host.tab1LeftPillHidden && (host.tab1LeftPillVisibilityProvider?.invoke() ?: 0f) < 0.5f
                 2 -> !isSer && host.tab2LeftPillHidden && (host.tab2LeftPillVisibilityProvider?.invoke() ?: 0f) < 0.5f
                 else -> false
             }
             if (visibleState.value && !isHiddenNow) {
                 when (curTab) {
-                    0 -> host.tab0OnToggleStyleSheet?.invoke()
+                    0 -> if (isSearchFaceNow && homeSearchFlipHost.drillDownTitleState.value != null) {
+                        if (!latestPowerSave.value) {
+                            scope.launch {
+                                leftLandBounceScale.snapTo(0.91f)
+                                leftLandBounceScale.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
+                                    initialVelocity = 1.1f,
+                                )
+                            }
+                        }
+                        homeSearchFlipHost.onExitDrillDown?.invoke()
+                    } else if (isSearchFaceNow) {
+                        publishLeftAnchorsIfReady()
+                        homeSearchFlipHost.toggleSourceMenu()
+                    } else {
+                        host.tab0OnToggleStyleSheet?.invoke()
+                    }
                     1 -> if (!isSel) {
                         host.tab1OnLeftPillClick?.invoke()
                     }
@@ -997,7 +1164,10 @@ internal fun SharedTopLeftTitlePill(
                 val curTab = activeChromeTabState.value
                 val isSel = curTab == 1 && host.tab1IsSelectionMode
                 val isSer = curTab == 2 && host.tab2ActiveSeriesTitle != null
+                val isSearchFaceNow = homeSearchFlipHost?.isSearchFaceState?.value == true
                 val currentVis = when {
+                    curTab == 0 && isSearchFaceNow ->
+                        homeSearchFlipHost.sourceMenuOrbVisState.floatValue.coerceIn(0f, 1f)
                     curTab == 0 ->
                         (host.tab0LeftPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
                     curTab == 1 && !isSel ->
@@ -1006,7 +1176,7 @@ internal fun SharedTopLeftTitlePill(
                         (host.tab2LeftPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
                     else -> 1f
                 }
-                val isHiddenFlag = (curTab == 0 && host.tab0LeftPillHidden) ||
+                val isHiddenFlag = (curTab == 0 && if (isSearchFaceNow) (homeSearchFlipHost.showSourceMenuState.value || homeSearchFlipHost.sourceMenuPresentingState.value) else host.tab0LeftPillHidden) ||
                     (curTab == 1 && !isSel && host.tab1LeftPillHidden) ||
                     (curTab == 2 && !isSer && host.tab2LeftPillHidden)
                 alpha = if (isHiddenFlag && currentVis <= 0.01f) 0f else currentVis
@@ -1067,11 +1237,14 @@ internal fun SharedTopLeftTitlePill(
                     val isClipped = maxW - clampedVisibleW > 0.75f && size.height > 2f
                     val w0 = resolveLeftTabWeight(0)
                     val w2 = resolveLeftTabWeight(2)
-                    // Tab 0 Light Color-Wash crystal glass tint (0 Vitro GlassNode rebuilds, smoothly fades on Tab 1/2!)
-                    if (useTab0WashInk && w0 > 0.01f && size.height > 2f) {
+                    // Tab 0 Light Color-Wash crystal glass tint (smoothly fades to 0 by 50% of 3D flip -> zero brown bleed on Comic face!)
+                    val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
+                        ?: if (isHomeSearchFace) 1f else 0f
+                    val homeFrontWashFactor = (1f - homeFlipT * 2f).coerceIn(0f, 1f)
+                    if (useTab0WashInk && w0 > 0.01f && homeFrontWashFactor > 0.005f && size.height > 2f) {
                         val r = size.height * 0.5f
                         val washTint = tab0Wash.glassTintForBlur(statsBlurLevel, readingStyle.activeWaterfallFilter(isLight))
-                        val veilA = (washTint.alpha * w0).coerceIn(0f, 0.72f)
+                        val veilA = (washTint.alpha * w0 * homeFrontWashFactor).coerceIn(0f, 0.72f)
                         if (veilA > 0.004f) {
                             drawRoundRect(
                                 color = washTint.copy(alpha = veilA),
@@ -1178,7 +1351,8 @@ internal fun SharedTopLeftTitlePill(
                     .graphicsLayer {
                         val selT = selectionMorphAnim.value.coerceIn(0f, 1f)
                         val serT = statsSeriesMorphAnim.value.coerceIn(0f, 1f)
-                        val hideT = maxOf(selT, serT)
+                        val drillT = comicDrillMorphAnim.value.coerceIn(0f, 1f)
+                        val hideT = maxOf(selT, serT, drillT)
                         alpha = (1f - hideT * 1.45f).coerceIn(0f, 1f)
                         translationX = -slideSpanPx * hideT
                     }
@@ -1206,27 +1380,28 @@ internal fun SharedTopLeftTitlePill(
                 )
                 Spacer(modifier = Modifier.width(7.5.dp))
 
+                val activeTitleSlotDp = if (isHomeSearchFace && activeChromeTabState.value == 0) {
+                    tab0TitleSlotDp
+                } else {
+                    titleSlotDp
+                }
                 Box(
                     contentAlignment = Alignment.CenterStart,
                     modifier = Modifier
-                        .width(titleSlotDp)
+                        .width(activeTitleSlotDp)
                         .fillMaxHeight(),
                 ) {
-                    Text(
-                        text = "在读",
-                        color = tab0PrimaryInk,
-                        style = tab0TitleStyle,
-                        maxLines = 1,
-                        softWrap = false,
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
                         modifier = Modifier
                             .graphicsLayer {
                                 compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                 val w = resolveLeftTabWeight(0)
-                                alpha = ((w - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                                alpha = ((w - 0.50f) / 0.50f).coerceIn(0f, 1f)
                             }
                             .drawWithContent {
                                 val w = resolveLeftTabWeight(0)
-                                val a = ((w - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                                val a = ((w - 0.50f) / 0.50f).coerceIn(0f, 1f)
                                 if (a <= 0.005f) return@drawWithContent
                                 val dir = morphDirectionState.intValue
                                 val dirSign = if (activeChromeTabState.value == 0) dir else -dir
@@ -1243,7 +1418,40 @@ internal fun SharedTopLeftTitlePill(
                                     this@drawWithContent.drawContent()
                                 }
                             },
-                    )
+                    ) {
+                        Text(
+                            text = "在读",
+                            color = tab0PrimaryInk,
+                            style = tab0TitleStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.graphicsLayer {
+                                val t = homeSearchFlipHost?.flipProgressState?.floatValue
+                                    ?: if (isHomeSearchFace) 1f else 0f
+                                val a = (1f - ((t - 0.38f) / 0.16f)).coerceIn(0f, 1f)
+                                alpha = a
+                                val sc = 0.96f + 0.04f * a
+                                scaleX = sc
+                                scaleY = sc
+                            },
+                        )
+                        Text(
+                            text = homeSearchTitle,
+                            color = tab01PrimaryInk,
+                            style = titleStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.graphicsLayer {
+                                val t = homeSearchFlipHost?.flipProgressState?.floatValue
+                                    ?: if (isHomeSearchFace) 1f else 0f
+                                val a = ((t - 0.46f) / 0.16f).coerceIn(0f, 1f)
+                                alpha = a
+                                val sc = 0.96f + 0.04f * a
+                                scaleX = sc
+                                scaleY = sc
+                            },
+                        )
+                    }
                     Text(
                         text = "书架",
                         color = tab01PrimaryInk,
@@ -1254,11 +1462,11 @@ internal fun SharedTopLeftTitlePill(
                             .graphicsLayer {
                                 compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                 val w = resolveLeftTabWeight(1)
-                                alpha = ((w - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                                alpha = ((w - 0.50f) / 0.50f).coerceIn(0f, 1f)
                             }
                             .drawWithContent {
                                 val w = resolveLeftTabWeight(1)
-                                val a = ((w - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                                val a = ((w - 0.50f) / 0.50f).coerceIn(0f, 1f)
                                 if (a <= 0.005f) return@drawWithContent
                                 val dir = morphDirectionState.intValue
                                 val dirSign = if (activeChromeTabState.value == 1) dir else -dir
@@ -1528,11 +1736,11 @@ internal fun SharedTopLeftTitlePill(
                                         .graphicsLayer {
                                             compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                             val w0 = resolveLeftTabWeight(0)
-                                            alpha = ((w0 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                                            alpha = ((w0 - 0.50f) / 0.50f).coerceIn(0f, 1f)
                                         }
                                         .drawWithContent {
                                             val w0 = resolveLeftTabWeight(0)
-                                            val a0 = ((w0 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                                            val a0 = ((w0 - 0.50f) / 0.50f).coerceIn(0f, 1f)
                                             if (a0 <= 0.005f) return@drawWithContent
                                             val dir = morphDirectionState.intValue
                                             val dirSign = if (activeChromeTabState.value == 0) dir else -dir
@@ -1550,22 +1758,73 @@ internal fun SharedTopLeftTitlePill(
                                             }
                                         },
                                 ) {
-                                    Text(
-                                        text = tab0Badge,
-                                        color = tab0SubInk,
-                                        style = tab0BadgeStyle,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 112.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = "背景滤镜设置",
-                                        tint = tab0ChevronInk,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                    // 1:1 StatsScreen dual-slot midpoint crossfade (`背景滤镜 ⌄` <-> `全部书源 ⌄`)
+                                    Box(contentAlignment = Alignment.CenterStart) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .then(if (isHomeSearchFace) Modifier.clearAndSetSemantics {} else Modifier)
+                                                .graphicsLayer {
+                                                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                                                    val t = homeSearchFlipHost?.flipProgressState?.floatValue
+                                                        ?: if (isHomeSearchFace) 1f else 0f
+                                                    val a = (1f - ((t - 0.38f) / 0.16f)).coerceIn(0f, 1f)
+                                                    alpha = a
+                                                    val sc = 0.96f + 0.04f * a
+                                                    scaleX = sc
+                                                    scaleY = sc
+                                                },
+                                        ) {
+                                            Text(
+                                                text = tab0FrontBadge ?: "背景滤镜",
+                                                color = tab0SubInk,
+                                                style = tab0BadgeStyle,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 112.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = "背景滤镜设置",
+                                                tint = tab0ChevronInk,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .then(if (!isHomeSearchFace) Modifier.clearAndSetSemantics {} else Modifier)
+                                                .graphicsLayer {
+                                                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                                                    val t = homeSearchFlipHost?.flipProgressState?.floatValue
+                                                        ?: if (isHomeSearchFace) 1f else 0f
+                                                    val a = ((t - 0.46f) / 0.16f).coerceIn(0f, 1f)
+                                                    alpha = a
+                                                    val sc = 0.96f + 0.04f * a
+                                                    scaleX = sc
+                                                    scaleY = sc
+                                                },
+                                        ) {
+                                            Text(
+                                                text = homeSearchSubtitle,
+                                                color = tab01SubInk,
+                                                style = badgeStyle,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 112.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = "切换书源",
+                                                tint = tab01ChevronInk,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1573,11 +1832,11 @@ internal fun SharedTopLeftTitlePill(
                                         .graphicsLayer {
                                             compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                             val w1 = resolveLeftTabWeight(1)
-                                            alpha = ((w1 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                                            alpha = ((w1 - 0.50f) / 0.50f).coerceIn(0f, 1f)
                                         }
                                         .drawWithContent {
                                             val w1 = resolveLeftTabWeight(1)
-                                            val a1 = ((w1 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                                            val a1 = ((w1 - 0.50f) / 0.50f).coerceIn(0f, 1f)
                                             if (a1 <= 0.005f) return@drawWithContent
                                             val dir = morphDirectionState.intValue
                                             val dirSign = if (activeChromeTabState.value == 1) dir else -dir
@@ -1935,6 +2194,58 @@ internal fun SharedTopLeftTitlePill(
                     Text(
                         text = tab2SeriesVolText,
                         color = tab2SubInk,
+                        style = statsPeriodStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+
+            // Tab 0 Comic drill-down layer (`‹ Komiic | 8本`) — 1:1 visual clone of Stats' Series capsule!
+            if (showComicDrillLayer) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .widthIn(max = with(density) { maxTab2LeftWidthPx.toDp() })
+                        .padding(start = 15.dp, end = 12.dp)
+                        .graphicsLayer {
+                            val drillT = comicDrillMorphAnim.value.coerceIn(0f, 1f)
+                            val a = ((drillT - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                            alpha = a
+                            val s = 0.92f + 0.08f * a
+                            scaleX = s
+                            scaleY = s
+                            translationX = slideSpanPx * (1f - drillT)
+                        },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronLeft,
+                        contentDescription = "返回全部结果",
+                        tint = tab01PrimaryInk,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = displayTab0DrillTitle,
+                        color = tab01PrimaryInk,
+                        style = seriesTitleStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(modifier = Modifier.width(7.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(12.dp)
+                            .background(tab01DividerColor),
+                    )
+                    Spacer(modifier = Modifier.width(7.dp))
+                    Text(
+                        text = tab0DrillCountText,
+                        color = tab01SubInk,
                         style = statsPeriodStyle,
                         maxLines = 1,
                         softWrap = false,

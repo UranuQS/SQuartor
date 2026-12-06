@@ -198,6 +198,10 @@ internal class SharedTopChromeHost {
     var tab0OnToggleStyleSheet by mutableStateOf<(() -> Unit)?>(null)
     var tab0FootprintMorphContent by mutableStateOf<(@Composable () -> Unit)?>(null)
     var tab0FootprintContentSignature: Int = 0
+    var tab0ComicSecondaryBarContent by mutableStateOf<(@Composable (AppPalette) -> Unit)?>(null)
+    var tab0ComicSecondaryBarVisible by mutableStateOf(false)
+    var tab0ComicSecondaryBarOffsetYDpProvider by mutableStateOf<(() -> Float)?>(null)
+    var tab0ComicSecondaryBarAlphaProvider by mutableStateOf<(() -> Float)?>(null)
 
     // Tab 1 (书架)
     var tab1AccentColor by mutableStateOf(Color.Unspecified)
@@ -218,6 +222,9 @@ internal class SharedTopChromeHost {
     var tab1MenuOpen by mutableStateOf(false)
     var tab1FilterTrackMorphContent by mutableStateOf<(@Composable (AppPalette) -> Unit)?>(null)
     var tab1FilterContentSignature by mutableIntStateOf(0)
+    var tab1ShelfSecondaryBarContent by mutableStateOf<(@Composable (AppPalette, GlassBackdrop?, Boolean) -> Unit)?>(null)
+    var tab1ShelfSecondaryBarVisible by mutableStateOf(false)
+    var tab1ShelfSecondaryBarOffsetYDpProvider by mutableStateOf<(() -> Float)?>(null)
     var tab1SeriesModalContent by mutableStateOf<(@Composable () -> Unit)?>(null)
     var tab1DialogsContent by mutableStateOf<(@Composable () -> Unit)?>(null)
     var tab1HasActiveDialog by mutableStateOf(false)
@@ -894,21 +901,11 @@ internal fun BoxScope.SharedTopChromeBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        // 左侧常驻形变标题胶囊（覆盖 在读 / 书架 / 多选 / 统计 / 系列钻取）：
+        // 左侧常驻形变标题胶囊（覆盖 在读 / 书架 / 多选 / 统计 / 系列钻取；多选退出统一由右下角 Dock `[×]` 承接）：
         Row(
             modifier = Modifier.weight(1f, fill = false),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SharedTopSelectionCloseSlot(
-                host = host,
-                isShelfTabState = isShelfTabState,
-                visibleState = visibleState,
-                palette = palette,
-                readingStyle = readingStyle,
-                chromeBackdrop = chromeBackdrop,
-                topPillHeight = topPillHeight,
-            )
-
             SharedTopLeftTitlePill(
                 host = host,
                 activeChromeTabState = activeChromeTabState,
@@ -950,7 +947,7 @@ internal fun BoxScope.SharedTopChromeBar(
         )
     }
 
-    // 在读足迹卡 ↔ 书架筛选条一镜到底形变大卡片（常规切页筛选条已内置于 ShelfScreen 随 pageLayers[1] 零串色/零突变/0ms 滑移）
+    // 在读足迹卡 ↔ 书架筛选条一镜到底形变大卡片
     val homeShelfMorphState = LocalHomeShelfMorphState.current
     val isHomeShelfMorph by remember(homeShelfMorphState) {
         derivedStateOf { homeShelfMorphState?.isActiveState?.value == true }
@@ -970,6 +967,207 @@ internal fun BoxScope.SharedTopChromeBar(
             )
         }
     }
+
+    // 漫画翻页栏 ↔ 书架筛选栏 原地常驻形变 44dp 液态玻璃胶囊（与顶部左右胶囊同架构，跨页永不随页面滑移）
+    SharedSecondaryMorphCapsule(
+        host = host,
+        activeChromeTabState = activeChromeTabState,
+        visibleState = visibleState,
+        suspended = suspended,
+        isHomeShelfMorph = isHomeShelfMorph,
+        isTabPagerTransitioningState = isTabPagerTransitioningState,
+        transitionFromTabState = transitionFromTabState,
+        transitionToTabState = transitionToTabState,
+        transitionProgressState = transitionProgressState,
+        isLight = isLight,
+        powerSave = powerSave,
+        palette = palette,
+        readingStyle = readingStyle,
+        chromeBackdrop = chromeBackdrop,
+    )
+    }
+}
+
+@Composable
+private fun SharedSecondaryMorphCapsule(
+    host: SharedTopChromeHost,
+    activeChromeTabState: State<Int>,
+    visibleState: State<Boolean>,
+    suspended: Boolean,
+    isHomeShelfMorph: Boolean,
+    isTabPagerTransitioningState: State<Boolean>,
+    transitionFromTabState: State<Int>,
+    transitionToTabState: State<Int>,
+    transitionProgressState: State<Float>?,
+    isLight: Boolean,
+    powerSave: Boolean,
+    palette: AppPalette,
+    readingStyle: com.squartor.reader.model.ReadingStyle,
+    chromeBackdrop: GlassBackdrop?,
+) {
+    val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    val isolatedSecondaryBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(chromeBackdrop)
+
+    fun resolveWeights(): Triple<Float, Float, Float> {
+        val activeTab = activeChromeTabState.value
+        val transitioning = isTabPagerTransitioningState.value && transitionProgressState != null
+        val fromTab = transitionFromTabState.value
+        val toTab = transitionToTabState.value
+        val rawP = transitionProgressState?.value?.coerceIn(0f, 1f) ?: 1f
+
+        val tab0Base = if (transitioning) {
+            when {
+                fromTab == 0 && toTab == 0 -> 1f
+                fromTab == 0 -> 1f - rawP
+                toTab == 0 -> rawP
+                else -> 0f
+            }
+        } else {
+            if (activeTab == 0) 1f else 0f
+        }
+        val tab1Base = if (transitioning) {
+            when {
+                fromTab == 1 && toTab == 1 -> 1f
+                fromTab == 1 -> 1f - rawP
+                toTab == 1 -> rawP
+                else -> 0f
+            }
+        } else {
+            if (activeTab == 1) 1f else 0f
+        }
+
+        val flipT = homeSearchFlipHost?.flipProgressState?.floatValue
+            ?: if (homeSearchFlipHost?.isSearchFaceState?.value == true) 1f else 0f
+        val comicFaceReveal = ((flipT - 0.50f) / 0.50f).coerceIn(0f, 1f)
+        val comicBarAlpha = if (host.tab0ComicSecondaryBarVisible) {
+            (host.tab0ComicSecondaryBarAlphaProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val tab0ComicW = tab0Base * comicFaceReveal * comicBarAlpha
+        val tab1ShelfW = tab1Base * (if (host.tab1ShelfSecondaryBarVisible) 1f else 0f)
+        val dir = if (transitioning) {
+            if (toTab >= fromTab) 1f else -1f
+        } else {
+            1f
+        }
+        return Triple(tab0ComicW, tab1ShelfW, dir)
+    }
+
+    val shouldMountCapsule by remember(host, activeChromeTabState, isHomeShelfMorph, homeSearchFlipHost) {
+        derivedStateOf {
+            if (isHomeShelfMorph) {
+                false
+            } else {
+                val (w0, w1, _) = resolveWeights()
+                (w0 + w1) > 0.005f
+            }
+        }
+    }
+    val mountTab0Layer by remember(host, activeChromeTabState, isHomeShelfMorph, homeSearchFlipHost) {
+        derivedStateOf {
+            !isHomeShelfMorph && resolveWeights().first > 0.005f && host.tab0ComicSecondaryBarContent != null
+        }
+    }
+    val mountTab1Layer by remember(host, activeChromeTabState, isHomeShelfMorph, homeSearchFlipHost) {
+        derivedStateOf {
+            !isHomeShelfMorph && resolveWeights().second > 0.005f && host.tab1ShelfSecondaryBarContent != null
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                if (shouldMountCapsule) {
+                    layout(placeable.width, placeable.height) {
+                        placeable.placeRelative(0, 0)
+                    }
+                } else {
+                    layout(0, 0) {}
+                }
+            }
+            .padding(top = 12.dp, start = 20.dp, end = 20.dp)
+            .height(44.dp)
+            .graphicsLayer {
+                val (w0, w1, _) = resolveWeights()
+                val combined = (w0 + w1).coerceIn(0f, 1f)
+                val smoothCombined = combined * combined * (3f - 2f * combined)
+                alpha = if (isHomeShelfMorph) 0f else smoothCombined
+                val s = lerp(0.955f, 1f, smoothCombined)
+                scaleX = s
+                scaleY = s
+                val off0 = host.tab0ComicSecondaryBarOffsetYDpProvider?.invoke() ?: 0f
+                val off1 = host.tab1ShelfSecondaryBarOffsetYDpProvider?.invoke() ?: 0f
+                val effectiveOffsetDp = if (combined > 0.001f) {
+                    (off0 * w0 + off1 * w1) / combined
+                } else {
+                    0f
+                }
+                translationY = effectiveOffsetDp.dp.toPx()
+            },
+    ) {
+        // Persistent single 44dp Vitro Liquid Glass outer capsule — stays stationary during Tab 0 (Comic) <-> Tab 1 (Shelf)!
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .drawBehind {
+                    com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
+                        from = chromeBackdrop,
+                        to = isolatedSecondaryBackdrop,
+                    )
+                }
+                .ios27GlassSurface(
+                    shape = CircleShape,
+                    palette = palette,
+                    style = readingStyle,
+                    variant = Ios27GlassVariant.Chrome,
+                    backdrop = if (powerSave || suspended) null else isolatedSecondaryBackdrop,
+                    isInteractive = false,
+                    showContrastBorder = false,
+                    shadowScale = 0f,
+                    suspendVitroBlur = powerSave || suspended || chromeBackdrop == null,
+                    showFingerHighlight = false,
+                ),
+        )
+
+        // Layer A: Tab 0 Comic Pagination Bar inner content (`‹ 上一页 | 第 1 页 ⌄ | 下一页 ›`)
+        if (mountTab0Layer) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val (w0, w1, dir) = resolveWeights()
+                        // Sequential zero-collision crossfade when morphing between Comic & Shelf
+                        val inMorph = w0 > 0.005f && w1 > 0.005f
+                        val remapped = if (inMorph) ((w0 - 0.52f) / 0.48f).coerceIn(0f, 1f) else w0
+                        val smooth = remapped * remapped * (3f - 2f * remapped)
+                        alpha = smooth
+                        translationX = -14.dp.toPx() * dir * (1f - smooth)
+                    },
+            ) {
+                host.tab0ComicSecondaryBarContent?.invoke(palette)
+            }
+        }
+
+        // Layer B: Tab 1 Shelf Filter Capsule Track inner content (`在读 6 | 未读 62 | 全部 100`)
+        if (mountTab1Layer) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val (w0, w1, dir) = resolveWeights()
+                        val inMorph = w0 > 0.005f && w1 > 0.005f
+                        val remapped = if (inMorph) ((w1 - 0.52f) / 0.48f).coerceIn(0f, 1f) else w1
+                        val smooth = remapped * remapped * (3f - 2f * remapped)
+                        alpha = smooth
+                        translationX = 14.dp.toPx() * dir * (1f - smooth)
+                    },
+            ) {
+                host.tab1ShelfSecondaryBarContent?.invoke(palette, chromeBackdrop, suspended)
+            }
+        }
     }
 }
 

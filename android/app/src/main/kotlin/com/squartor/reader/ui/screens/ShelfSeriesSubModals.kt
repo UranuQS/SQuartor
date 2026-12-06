@@ -180,7 +180,8 @@ internal fun ShelfSeriesModalHeader(
                     text = if (isReorderMode) {
                         "$volumeCount 卷 · 拖拽排序，点 ✓ 保存"
                     } else {
-                        "${drawerBlock.author} · $volumeCount 卷 · 平均 ${(drawerBlock.progress * 100).roundToInt()}%"
+                        val drawerAllFinished = drawerBlock.books.isNotEmpty() && drawerBlock.books.all { it.isFinished }
+                        "${drawerBlock.author} · $volumeCount 卷 · 平均 ${com.squartor.reader.model.formatReadingProgressPercent(drawerBlock.progress, drawerAllFinished)}%"
                     },
                     color = if (isReorderMode) {
                         accentOnGlass

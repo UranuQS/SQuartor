@@ -435,6 +435,19 @@ internal fun ReaderSettingsFlowTab(
             }
         }
 
+        // 2.35 Keep screen on while reading (moved from Settings Bento into Reader Aa)
+        ReaderCompactSwitchPill(
+            title = "阅读时屏幕常亮",
+            subtitle = "保持屏幕常亮，避免阅读中途自动息屏",
+            checked = globalStyle.keepScreenOn,
+            palette = palette,
+            glass = glass,
+            enabled = isInteractive,
+            onCheckedChange = { checked ->
+                updateGlobalOnlyStyle { it.copy(keepScreenOn = checked) }
+            },
+        )
+
         // 2.4 Overlay opacity slider (local live preview during drag -> zero full-app recomposition; commits once on release)
         val liveOpacityState = LocalLiveReaderOverlayOpacityState.current
         val liveOverride = liveOpacityState?.floatValue?.takeIf { !it.isNaN() }

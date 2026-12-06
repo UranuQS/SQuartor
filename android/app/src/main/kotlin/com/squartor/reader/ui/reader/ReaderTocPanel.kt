@@ -238,11 +238,21 @@ internal fun ReaderTocFloatingPanel(
     isMangaMode: Boolean = false,
     bookImages: List<BookImageItem> = emptyList(),
     resolveChapterThumbSrc: (suspend (Int) -> String?)? = null,
+    currentChapterPageImageSrcs: List<String> = emptyList(),
+    currentPageIndex: Int = 0,
+    onSelectPageInCurrentChapter: ((Int) -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     val mangaGridState = rememberLazyGridState()
     val bookmarksListState = rememberLazyListState()
-    val isMangaGridActive = isMangaMode && !showBookmarks && book.chapters.isNotEmpty()
+    val isWebComicPageGrid = book.format == com.squartor.reader.model.BookFormat.webComic &&
+        isMangaMode &&
+        !showBookmarks &&
+        currentChapterPageImageSrcs.isNotEmpty() &&
+        onSelectPageInCurrentChapter != null
+    val isMangaGridActive = isMangaMode &&
+        !showBookmarks &&
+        (isWebComicPageGrid || (book.format != com.squartor.reader.model.BookFormat.webComic && book.chapters.isNotEmpty()))
     val bookImageByChapter = remember(bookImages) {
         val map = HashMap<Int, String>(bookImages.size)
         for (item in bookImages) {
@@ -331,13 +341,15 @@ internal fun ReaderTocFloatingPanel(
         }
     }
 
-    LaunchedEffect(currentChapterIndex, showBookmarks, tree, isMangaGridActive) {
+    LaunchedEffect(currentChapterIndex, currentPageIndex, showBookmarks, tree, isMangaGridActive, isWebComicPageGrid) {
         if (lastAutoExpandedChapter != currentChapterIndex) {
             lastAutoExpandedChapter = currentChapterIndex
             expandedParents.clear()
             activeAncestorsFor(currentChapterIndex).forEach { expandedParents[it] = true }
         }
-        if (isMangaGridActive && currentChapterIndex in book.chapters.indices) {
+        if (isWebComicPageGrid && currentPageIndex in currentChapterPageImageSrcs.indices) {
+            mangaGridState.scrollToItem((currentPageIndex - 2).coerceAtLeast(0))
+        } else if (isMangaGridActive && currentChapterIndex in book.chapters.indices) {
             mangaGridState.scrollToItem((currentChapterIndex - 2).coerceAtLeast(0))
         } else if (!showBookmarks && currentChapterIndex in book.chapters.indices) {
             val visiblePos = visibleChapterIndices.indexOf(currentChapterIndex)
@@ -716,6 +728,7 @@ internal fun ReaderTocFloatingPanel(
                     .fillMaxSize()
                     .then(scrollFadeMaskModifier),
             ) {
+                val gridItemCount = if (isWebComicPageGrid) currentChapterPageImageSrcs.size else book.chapters.size
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     state = mangaGridState,
@@ -725,13 +738,17 @@ internal fun ReaderTocFloatingPanel(
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 66.dp, bottom = 24.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(count = book.chapters.size, key = { it }) { idx ->
-                        val selected = idx == currentChapterIndex
-                        val knownSrc = bookImageByChapter[idx]
-                        val resolvedSrc by produceState<String?>(initialValue = knownSrc, idx, knownSrc) {
+                    items(count = gridItemCount, key = { it }) { idx ->
+                        val selected = if (isWebComicPageGrid) idx == currentPageIndex else idx == currentChapterIndex
+                        val knownSrc = if (isWebComicPageGrid) {
+                            currentChapterPageImageSrcs.getOrNull(idx)
+                        } else {
+                            bookImageByChapter[idx]
+                        }
+                        val resolvedSrc by produceState<String?>(initialValue = knownSrc, idx, knownSrc, isWebComicPageGrid) {
                             if (knownSrc != null) {
                                 value = knownSrc
-                            } else if (resolveChapterThumbSrc != null) {
+                            } else if (!isWebComicPageGrid && resolveChapterThumbSrc != null) {
                                 value = resolveChapterThumbSrc.invoke(idx)
                             }
                         }
@@ -760,7 +777,13 @@ internal fun ReaderTocFloatingPanel(
                                     shape = tileShape,
                                 )
                                 .glassPressable(
-                                    onClick = { onSelectChapter(idx) },
+                                    onClick = {
+                                        if (isWebComicPageGrid) {
+                                            onSelectPageInCurrentChapter?.invoke(idx)
+                                        } else {
+                                            onSelectChapter(idx)
+                                        }
+                                    },
                                     shape = tileShape,
                                     tier = GlassPressTier.Row,
                                     enabled = isInteractive,
@@ -1730,7 +1753,7 @@ private fun SwipeableBookmarkRow(
 
     val displayTitle = bookmark.customTitle?.takeIf { it.isNotBlank() } ?: chapterTitle
     val cleanSnippet = remember(bookmark.snippet) { stripBookmarkEllipsis(bookmark.snippet) }
-    val progressPct = (bookmark.progress * 100.0).roundToInt().coerceIn(0, 100)
+    val progressPct = com.squartor.reader.model.formatReadingProgressPercent(bookmark.progress)
     val relativeTime = remember(bookmark.createdAtMillis) { formatRelativeBookmarkTime(bookmark.createdAtMillis) }
     val cardBg = when {
         glass.dark -> glass.innerCard.copy(alpha = 0.055f)

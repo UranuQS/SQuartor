@@ -13,6 +13,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,6 +84,7 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -99,9 +102,11 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.DockContextualAction
 import com.squartor.reader.ui.glass.LiquidNavigationDock
 import com.squartor.reader.ui.glass.GeminiCornerToneState
+import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalAmbientGlowColors
 import com.squartor.reader.ui.glass.LocalAmbientGlowColorsState
+import com.squartor.reader.ui.glass.LocalBookLaunchTracker
 import com.squartor.reader.ui.glass.LocalPagerTransitioning
 import com.squartor.reader.ui.glass.LocalPagerTransitioningState
 import com.squartor.reader.ui.glass.LocalReadingStyle
@@ -284,6 +289,17 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         shelfSeriesSheetRenderedState = shelfSeriesSheetRenderedState,
     )
 
+    // 2.5 在线漫画详情页槽位（位于 TopChrome/Dock 之上、MainReaderHeroOverlayHost 之下，实现详情封面 <-> 阅读器真 Hero 放大/收回一镜到底）
+    com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current?.let { flipHost ->
+        MainOnlineComicDetailSlot(
+            homeSearchFlipHost = flipHost,
+            palette = palette,
+            libraryBooks = displayTabBooks,
+            availableShelves = shelves,
+            selectedTabState = selectedTabState,
+        )
+    }
+
     // Tab 3 存储统计防抖刷新：避开 180ms 连点切页滑入中段触发磁盘 IO 与整页重组
     LaunchedEffect(viewModel) {
         snapshotFlow {
@@ -328,6 +344,54 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     onOpenBook = stableOpenBook,
                 )
             }
+        }
+
+        // 最近阅读全屏页（无底部 Dock 栏，从 Tab 0 `[ • 最近阅读 › ]` 胶囊推入，支持 Hero 一镜到底开书）
+        val recentFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+        val recentHiddenBeforeMillis by viewModel.recentHiddenBeforeMillis.collectAsState()
+        val recentHiddenBookIds by viewModel.recentHiddenBookIds.collectAsState()
+        val showRecentReadingPage = recentFlipHost?.showRecentReadingPageState?.value == true
+        BackHandler(enabled = showRecentReadingPage && activeReaderBookIdState.value == null) {
+            recentFlipHost?.showRecentReadingPageState?.value = false
+        }
+        AnimatedVisibility(
+            visible = showRecentReadingPage,
+            enter = slideInHorizontally(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                initialOffsetX = { it },
+            ),
+            exit = slideOutHorizontally(
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
+                targetOffsetX = { it },
+            ),
+            modifier = Modifier.zIndex(28f),
+        ) {
+            val recentLaunchTracker = LocalBookLaunchTracker.current
+            com.squartor.reader.ui.screens.RecentReadingFullScreenPage(
+                shelfBooks = displayTabBooks,
+                recentTransientBooks = recentFlipHost?.recentTransientBooksState?.value.orEmpty(),
+                bookStats = displayTabStats,
+                palette = palette,
+                onBack = { recentFlipHost?.showRecentReadingPageState?.value = false },
+                onOpenBook = { book, coverBounds ->
+                    if (recentLaunchTracker != null) {
+                        recentLaunchTracker(book, coverBounds, HeroLandingSlotKind.Other)
+                    } else {
+                        stableOpenBook(book)
+                    }
+                },
+                onRemoveTransientRecent = { bookId ->
+                    viewModel.removeRecentTransientBook(bookId)
+                },
+                onClearTransientRecent = {
+                    viewModel.clearRecentTransientBooks()
+                },
+                onRemoveRecentBooks = { bookIds ->
+                    viewModel.removeRecentReadingBooks(bookIds)
+                },
+                recentHiddenBeforeMillis = recentHiddenBeforeMillis,
+                recentHiddenBookIds = recentHiddenBookIds,
+            )
         }
 
         // 添加书籍二级页（全屏 iOS 27 液态玻璃导入工作台，标准返回手势）
@@ -383,16 +447,16 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             icon = Icons.Rounded.Add,
             contentDescription = "添加书籍",
             onClick = {
-                // On Tab 2 (统计), LiquidDockActionOrb morphs smoothly into `⇄` and dispatches
-                // StatsAdaptiveChromeHost.toggleWallFace() directly instead of opening the Add menu.
-                if (selectedTabState.intValue != 2) {
+                // On Tab 0 (在读), LiquidDockActionOrb morphs into Search magnifying glass and flips to Online Comic Search;
+                // On Tab 2 (统计), LiquidDockActionOrb morphs into `⇄` and flips to Annotations Wall.
+                if (selectedTabState.intValue != 0 && selectedTabState.intValue != 2) {
                     showAddBookMenuState.value = !showAddBookMenuState.value
                 }
             },
             onAnchorBoundsChanged = { rect -> addDockOrbBoundsState.value = rect },
             hideOrb = false,
             hideOrbProvider = {
-                if (selectedTabState.intValue == 2) {
+                if (selectedTabState.intValue == 0 || selectedTabState.intValue == 2) {
                     false
                 } else {
                     (addPopoverPresentingState.value && addOrbVisibilityState.floatValue < 0.99f) ||
@@ -400,7 +464,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 }
             },
             orbVisibilityProvider = {
-                if (selectedTabState.intValue == 2) {
+                if (selectedTabState.intValue == 0 || selectedTabState.intValue == 2) {
                     1f
                 } else {
                     // Keep underlying Dock `+` orb strictly hidden (0f) while the `+` popover glass pane
@@ -564,6 +628,8 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            // 最近阅读全屏页使用 zIndex(28f)；悬浮宿主必须高于它，否则其原位形变菜单会被整页内容盖住。
+            .zIndex(29f)
             .onGloballyPositioned { coords ->
                 hostOriginInRootRef[0] = coords.positionInRoot()
             }
@@ -1267,6 +1333,36 @@ private fun BoxScope.MainBottomNavigationDockSlot(
         )
     }
     val hideContextualActionOnSettingsTab = !importInProgress && !importJustCompleted
+    val statsPureShowcaseActiveState = remember(statsAdaptiveChrome, selectedTabState, isShelfBatchDockActive) {
+        derivedStateOf {
+            !isShelfBatchDockActive &&
+                selectedTabState.intValue == 2 &&
+                statsAdaptiveChrome?.pureAllShowcaseModeState?.value == true
+        }
+    }
+    // Invisible touch shield spanning the Dock band + bottom system-gesture inset (below LiquidNavigationDock
+    // in Z-order) so upward home-gesture swipes or stray touches around Dock gaps/corners never pass through
+    // to tap underlying books/posters on Home, Shelf, Stats, or Settings.
+    // Stats `全部` lowers the Mini-Dock into this exact band, so the shield must be absent there or it would
+    // consume every period tap while the visual Mini-Dock remains on screen.
+    if (!hideDockState.value && !statsPureShowcaseActiveState.value) {
+        Spacer(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(dockBottom + 62.dp)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        do {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                        } while (event.changes.any { it.pressed })
+                    }
+                },
+        )
+    }
     LiquidNavigationDock(
         selectedIndex = 0,
         selectedIndexState = selectedTabState,
@@ -1339,6 +1435,82 @@ private fun BoxScope.MainBottomNavigationDockSlot(
             }
             .graphicsLayer(),
     )
+}
+
+@Composable
+private fun MainOnlineComicDetailSlot(
+    homeSearchFlipHost: com.squartor.reader.ui.screens.HomeSearchFlipHost,
+    palette: AppPalette,
+    libraryBooks: List<BookEntry>,
+    availableShelves: List<String>,
+    selectedTabState: MutableIntState,
+) {
+    val content = homeSearchFlipHost.detailPageOverlayContentState.value
+    // Root-level guard for system edge-back. The Detail content publishes its animated close
+    // request here; keeping this handler in the always-mounted slot prevents the Activity from
+    // finishing when the overlay content is hosted through a stored composable lambda.
+    BackHandler(enabled = content != null) {
+        homeSearchFlipHost.detailPageDismissRequestState.value?.invoke()
+    }
+    if (content != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(65f),
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun MainReaderComicDetailOverlaySlot(
+    homeSearchFlipHost: com.squartor.reader.ui.screens.HomeSearchFlipHost,
+    palette: AppPalette,
+    libraryBooks: List<BookEntry>,
+    availableShelves: List<String>,
+    selectedTabState: MutableIntState,
+    onDismissReaderForTagSearch: () -> Unit,
+) {
+    val standaloneLaunch = homeSearchFlipHost.standaloneDetailLaunchState.value ?: return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val repo = remember(context) {
+        com.squartor.reader.comic.VeneraSourceRepository.getInstance(context)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(88f),
+    ) {
+        com.squartor.reader.ui.screens.OnlineComicDetailFullScreenHost(
+            launch = standaloneLaunch,
+            isReaderOpen = false, // Detail sits ABOVE Reader, so its BackHandler intercepts Back -> shrinks back into Reader!
+            flipHost = null,
+            repo = repo,
+            palette = palette,
+            libraryBooks = libraryBooks,
+            availableShelves = availableShelves,
+            onHeroSlotStateChanged = { _, _ -> },
+            onOpenChapterInReader = { _, chIdx, _ ->
+                homeSearchFlipHost.onJumpOpenReaderToChapter?.invoke(chIdx)
+            },
+            onSaveShelves = { details, includeDefaultShelf, customShelfNames ->
+                homeSearchFlipHost.onSaveComicShelves?.invoke(details, includeDefaultShelf, customShelfNames)
+            },
+            onCreateShelf = { name ->
+                homeSearchFlipHost.onCreateShelf?.invoke(name)
+            },
+            onSearchByTag = { sourceKey, namespace, tag ->
+                onDismissReaderForTagSearch()
+                selectedTabState.intValue = 0
+                homeSearchFlipHost.triggerTagSearch(tag = tag, sourceKey = sourceKey, namespace = namespace)
+            },
+            renderInline = true,
+            onDismissFinished = {
+                homeSearchFlipHost.standaloneDetailLaunchState.value = null
+            },
+        )
+    }
 }
 
 @Composable

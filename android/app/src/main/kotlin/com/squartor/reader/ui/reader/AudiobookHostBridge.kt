@@ -146,15 +146,20 @@ data class AudiobookHostBridge(
     val onOpenPlayerWithoutAutoPlay: (book: BookEntry, chapterIndex: Int, startCharOffset: Int, preloadedLogicalText: String?, anchorBoundsInRoot: Rect?) -> Unit = { b, ch, off, txt, _ ->
         onStartAndOpenPlayer(b, ch, off, txt)
     },
+    val onPrepareSessionInPlace: (book: BookEntry, chapterIndex: Int, startCharOffset: Int, preloadedLogicalText: String?, autoPlay: Boolean) -> Unit = { b, ch, off, txt, auto ->
+        if (auto) onStartAndOpenPlayer(b, ch, off, txt) else onOpenPlayerWithoutAutoPlay(b, ch, off, txt, null)
+    },
     val onOpenPlayer: () -> Unit,
     val onOpenPlayerFromAnchor: (anchorBoundsInRoot: Rect?) -> Unit = { onOpenPlayer() },
     val onTogglePlayPause: () -> Unit,
+    val onSkipSentence: (delta: Int) -> Unit = {},
     val onCycleSpeed: () -> Unit,
     val onSetSpeechRate: (Float) -> Unit,
     val onSetSleepTimer: (Int?, Boolean) -> Unit,
     val onSelectVoice: (String?) -> Unit,
     val onSetFollowHighlight: (Boolean) -> Unit,
     val onStop: () -> Unit,
+    val onIdleSheetClosed: () -> Unit = {},
     val sourceCapsuleAlphaState: State<Float>? = null,
     val activeReaderBackdropState: MutableState<GlassBackdrop?>? = null,
     val activeReaderPaperDarkState: MutableState<Boolean>? = null,

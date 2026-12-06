@@ -140,6 +140,8 @@ internal class MainReaderHeroState(
     val readerExpandSettledState: MutableState<Boolean>,
     val readerFirstContentReadyState: MutableState<Boolean>,
     val heroMountReaderState: MutableState<Boolean>,
+    val suppressCloseHeroOnceState: MutableState<Boolean>,
+    val isFadeClosingToDetailState: MutableState<Boolean>,
     val readerActiveState: State<Boolean>,
     val heroSlotAlphaProvider: (String) -> Float,
     val heroAnnotationSlotAlphaProvider: (String) -> Float,
@@ -173,6 +175,8 @@ internal fun rememberMainReaderHeroCoordinator(
     val launchAnnotationJumpTargetState = remember { mutableStateOf<AnnotationJumpTarget?>(null) }
     val pendingAnnotationSpecRef = remember { arrayOfNulls<AnnotationHeroCardSpec>(1) }
     val launchOriginTabState = remember { mutableIntStateOf(chromeState.selectedTabState.intValue) }
+    val suppressCloseHeroOnceState = remember { mutableStateOf(false) }
+    val isFadeClosingToDetailState = remember { mutableStateOf(false) }
     val retiringHeroFlights = remember { mutableStateListOf<RetiringHeroFlight>() }
     val retiringFlightIdSeq = remember { longArrayOf(0L) }
     val coordinatorScope = rememberCoroutineScope()
@@ -224,7 +228,10 @@ internal fun rememberMainReaderHeroCoordinator(
         ) {
             return false
         }
-        val book = latestBooks.firstOrNull { it.id == closingBookId } ?: return false
+        val book = latestBooks.firstOrNull { it.id == closingBookId }
+            ?: viewModel.transientOnlineBook.value?.takeIf { it.id == closingBookId }
+            ?: viewModel.recentTransientBooks.value.firstOrNull { it.id == closingBookId }
+            ?: return false
         // Cancel any pre-existing retiring flight for the same book so a book never flies twice.
         val dupIter = retiringHeroFlights.iterator()
         while (dupIter.hasNext()) {
@@ -450,7 +457,50 @@ internal fun rememberMainReaderHeroCoordinator(
             }
         } else {
             readerExpandSettledState.value = false
+            if (suppressCloseHeroOnceState.value) {
+                // Tag Search launched from z=88f Reader Detail overlay: Detail overlay itself performs the single
+                // smooth fade-out on top, so snap Reader cleanly off underneath with ZERO double-fade bleed-through!
+                suppressCloseHeroOnceState.value = false
+                isFadeClosingToDetailState.value = false
+                readerContentReveal.snapTo(0f)
+                heroExpandX.snapTo(0f)
+                heroExpandY.snapTo(0f)
+                heroBackdropDepth.snapTo(0f)
+                retainedReaderBookIdState.value = null
+                launchSourceRectState.value = null
+                launchSlotKindState.value = HeroLandingSlotKind.Other
+                launchAnnotationSpecState.value = null
+                launchAnnotationJumpTargetState.value = null
+                pendingAnnotationSpecRef[0] = null
+                launchedFromSeriesSheetState.value = false
+                readerFirstContentReadyState.value = false
+                heroMountReaderState.value = false
+                doubleBackRetargetAnim.snapTo(0f)
+                return@collectLatest
+            }
             val closingId = retainedReaderBookIdState.value
+            val isComicChapterTileLaunch = launchSlotKindState.value == HeroLandingSlotKind.AnnotationCard &&
+                launchAnnotationSpecState.value?.key?.startsWith("comic_chapter_") == true
+            if (isComicChapterTileLaunch && closingId != null) {
+                // Plan 1: Dynamically retarget comic chapter-tile close animation to the user's current
+                // chapter tile (e.g. entered ch 96, exited ch 106). If the tile is off-screen, cleanly
+                // fall back to centered shrink-and-fade instead of morphing back to stale ch 96!
+                val closingBook = latestBooks.firstOrNull { it.id == closingId }
+                    ?: viewModel.transientOnlineBook.value?.takeIf { it.id == closingId }
+                    ?: chromeState.homeSearchFlipHost.recentTransientBooksState.value.firstOrNull { it.id == closingId }
+                val closingChIdx = closingBook?.currentChapterIndex ?: -1
+                val retarget = chromeState.homeSearchFlipHost.resolveLiveDetailChapterCloseTarget
+                    ?.invoke(closingId, closingChIdx)
+                if (retarget != null) {
+                    launchSourceRectState.value = retarget.first
+                    launchAnnotationSpecState.value = retarget.second
+                } else {
+                    isFadeClosingToDetailState.value = true
+                    launchSourceRectState.value = null
+                    launchSlotKindState.value = HeroLandingSlotKind.Other
+                    launchAnnotationSpecState.value = null
+                }
+            }
             val liveClosingRect = if (
                 closingId != null &&
                 selectedTabState.intValue == 1 &&
@@ -465,7 +515,7 @@ internal fun rememberMainReaderHeroCoordinator(
                 launchSourceRectState.value = liveClosingRect
             }
             val validClosingRect = (liveClosingRect ?: launchSourceRectState.value)?.takeIf { it.width >= 8f && it.height >= 8f }
-            val hasHeroCover = validClosingRect != null && closingId != null
+            val hasHeroCover = !isFadeClosingToDetailState.value && validClosingRect != null && closingId != null
             if (heroExpandX.value > 0.002f || heroExpandY.value > 0.002f || heroBackdropDepth.value > 0.002f) {
                 val acceleratedSeriesClose = launchedFromSeriesSheetState.value &&
                     selectedTabState.intValue == 1 &&
@@ -515,7 +565,29 @@ internal fun rememberMainReaderHeroCoordinator(
                         watcher.cancel()
                     }
                 }
-                if (hasHeroCover) {
+                if (isFadeClosingToDetailState.value) {
+                    coroutineScope {
+                        launch {
+                            if (readerContentReveal.value > 0.01f) {
+                                readerContentReveal.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                                )
+                            } else {
+                                readerContentReveal.snapTo(0f)
+                            }
+                        }
+                        launch {
+                            heroBackdropDepth.animateTo(
+                                targetValue = 0f,
+                                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                            )
+                        }
+                    }
+                    heroExpandX.snapTo(0f)
+                    heroExpandY.snapTo(0f)
+                    isFadeClosingToDetailState.value = false
+                } else if (hasHeroCover) {
                     coroutineScope {
                         var retargetTriggered = false
                         val retargetJob = launch {
@@ -672,9 +744,15 @@ internal fun rememberMainReaderHeroCoordinator(
         retainedReaderBookIdState.value = book.id
         activeReaderBookIdState.value = book.id
         launchSourceRectState.value = sourceRect
-        launchSlotKindState.value = slotKind
-        launchAnnotationSpecState.value = if (slotKind == HeroLandingSlotKind.AnnotationCard) {
-            pendingAnnotationSpecRef[0]
+        val pendingSpec = pendingAnnotationSpecRef[0]
+        val effectiveSlotKind = if (slotKind == HeroLandingSlotKind.AnnotationCard || (pendingSpec != null && sourceRect != null)) {
+            HeroLandingSlotKind.AnnotationCard
+        } else {
+            slotKind
+        }
+        launchSlotKindState.value = effectiveSlotKind
+        launchAnnotationSpecState.value = if (effectiveSlotKind == HeroLandingSlotKind.AnnotationCard) {
+            pendingSpec
         } else {
             pendingAnnotationSpecRef[0] = null
             null
@@ -756,9 +834,23 @@ internal fun rememberMainReaderHeroCoordinator(
         { bookId: String ->
             val currentRetainedId = retainedReaderBookIdState.value
             val hasLaunchRect = launchSourceRectState.value?.let { it.width >= 8f && it.height >= 8f } == true
-            val hiddenByPrimary = currentRetainedId != null && bookId == currentRetainedId && hasLaunchRect
+            val isCoverHeroFlight = launchSlotKindState.value != HeroLandingSlotKind.AnnotationCard &&
+                !isFadeClosingToDetailState.value
+            val hiddenByPrimary = currentRetainedId != null &&
+                bookId == currentRetainedId &&
+                hasLaunchRect &&
+                isCoverHeroFlight
             val hiddenByRetiring = retiringHeroFlights.any { it.book.id == bookId }
-            if (hiddenByPrimary || hiddenByRetiring) 0f else 1f
+            val detailHost = chromeState.homeSearchFlipHost
+            val hiddenByDetailHero = detailHost.detailHeroBookIdState.value == bookId
+            when {
+                hiddenByPrimary || hiddenByRetiring -> 0f
+                // Never fade the resting cover in during the close landing tail: the flying cover is still
+                // approaching its origin there, so any non-zero alpha produces a visible double cover.
+                // `detailHeroBookIdState` is released only after the flight reaches its exact resting rect.
+                hiddenByDetailHero -> 0f
+                else -> 1f
+            }
         }
     }
     val heroAnnotationSlotAlphaProvider = remember {
@@ -880,15 +972,26 @@ internal fun rememberMainReaderHeroCoordinator(
                     anchorBoundsInRoot = anchorRect,
                 )
             },
+            onPrepareSessionInPlace = { book, chIdx, startOff, preloadedText, autoPlay ->
+                viewModel.prepareBookAudiobookInPlace(
+                    book = book,
+                    chapterIndex = chIdx,
+                    startCharOffset = startOff,
+                    preloadedLogicalText = preloadedText,
+                    autoPlay = autoPlay,
+                )
+            },
             onOpenPlayer = { viewModel.openAudiobookPlayer(null) },
             onOpenPlayerFromAnchor = { anchorRect -> viewModel.openAudiobookPlayer(anchorRect) },
             onTogglePlayPause = { viewModel.audiobookManager.togglePlayPause() },
+            onSkipSentence = { delta -> viewModel.audiobookManager.skipSentence(delta) },
             onCycleSpeed = viewModel::cycleAudiobookSpeechRate,
             onSetSpeechRate = viewModel::setAudiobookSpeechRate,
             onSetSleepTimer = { mins, chEnd -> viewModel.audiobookManager.setSleepTimer(mins, chEnd) },
             onSelectVoice = viewModel::selectAudiobookVoice,
             onSetFollowHighlight = viewModel::setAudiobookFollowHighlight,
             onStop = viewModel::stopAudiobook,
+            onIdleSheetClosed = viewModel::onAudiobookCollapseMorphFinished,
             sourceCapsuleAlphaState = audiobookSourceCapsuleAlphaState,
             activeReaderBackdropState = activeReaderBackdropState,
             activeReaderPaperDarkState = activeReaderPaperDarkState,
@@ -930,6 +1033,8 @@ internal fun rememberMainReaderHeroCoordinator(
             readerExpandSettledState = readerExpandSettledState,
             readerFirstContentReadyState = readerFirstContentReadyState,
             heroMountReaderState = heroMountReaderState,
+            suppressCloseHeroOnceState = suppressCloseHeroOnceState,
+            isFadeClosingToDetailState = isFadeClosingToDetailState,
             readerActiveState = readerActiveState,
             heroSlotAlphaProvider = heroSlotAlphaProvider,
             heroAnnotationSlotAlphaProvider = heroAnnotationSlotAlphaProvider,
@@ -1463,8 +1568,14 @@ internal fun MainReaderHeroOverlayHost(
 ) {
     val retainedId = heroState.retainedReaderBookIdState.value
     val annotationJumpTarget = heroState.launchAnnotationJumpTargetState.value
-    val displayedReaderBook = remember(books, retainedId, annotationJumpTarget) {
-        val base = retainedId?.let { id -> books.firstOrNull { it.id == id } } ?: return@remember null
+    val transientOnlineBook by viewModel.transientOnlineBook.collectAsState()
+    val recentTransientBooks by viewModel.recentTransientBooks.collectAsState()
+    val displayedReaderBook = remember(books, transientOnlineBook, recentTransientBooks, retainedId, annotationJumpTarget) {
+        val base = retainedId?.let { id ->
+            books.firstOrNull { it.id == id }
+                ?: transientOnlineBook?.takeIf { it.id == id }
+                ?: recentTransientBooks.firstOrNull { it.id == id }
+        } ?: return@remember null
         if (annotationJumpTarget != null && annotationJumpTarget.bookId == base.id) {
             base.copy(
                 currentChapterIndex = annotationJumpTarget.chapterIndex,
@@ -1541,6 +1652,7 @@ internal fun MainReaderHeroOverlayHost(
         doubleBackRetargetAnim = heroState.doubleBackRetargetAnim,
         onSaveImageToGallery = onSaveImageToGallery,
         onImportFontClick = onPickFontFile,
+        isFadeClosingToDetailState = heroState.isFadeClosingToDetailState,
     )
 }
 

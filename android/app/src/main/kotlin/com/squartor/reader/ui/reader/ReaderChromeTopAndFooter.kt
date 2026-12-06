@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.Bookmark
@@ -274,6 +275,7 @@ internal fun BoxScope.ChromeTopBarHost(
     onToggleCurrentPageBookmark: () -> Unit,
     onOpenTopCapsuleSheet: (ReaderOverlayState) -> Unit,
     onTopFusedCapsuleBoundsChanged: (Rect) -> Unit,
+    isWebComic: Boolean = false,
 ) {
     val latestOnBack by rememberUpdatedState(onBack)
     val latestOnStepSearchHit by rememberUpdatedState(onStepSearchHit)
@@ -299,6 +301,7 @@ internal fun BoxScope.ChromeTopBarHost(
             dockActiveTint,
             glass.text,
             topCapsuleSheetTargetOpen,
+            isWebComic,
         ) {
             listOf(
                 FusedCapsuleAction(
@@ -316,8 +319,8 @@ internal fun BoxScope.ChromeTopBarHost(
                 ),
                 FusedCapsuleAction(
                     key = "reader_gallery",
-                    icon = Icons.Rounded.Collections,
-                    contentDescription = "书内插图",
+                    icon = if (isWebComic) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.Collections,
+                    contentDescription = if (isWebComic) "章节目录" else "书内插图",
                     tint = glass.text,
                     active = false,
                     enabled = !topCapsuleSheetTargetOpen,

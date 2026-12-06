@@ -24,6 +24,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.Density
@@ -524,7 +525,7 @@ internal fun Modifier.statsPosterWallGestures(
     val slop = viewConfiguration.touchSlop
 
     awaitEachGesture {
-        val firstDown = awaitFirstDown(requireUnconsumed = false)
+        val firstDown = awaitFirstDown(requireUnconsumed = true)
         if (physics.frozenTransitionLayer != null) return@awaitEachGesture
         physics.activeFlingJob?.cancel()
         physics.pinchSettleJob?.cancel()
@@ -532,6 +533,7 @@ internal fun Modifier.statsPosterWallGestures(
         var isPanning = false
         var isPinching = false
         var didPinchThisGesture = false
+        var gestureCancelled = false
         var prevCentroid = firstDown.position
         var prevPinchDist = 0f
         var cumulativePinch = 1f
@@ -544,8 +546,17 @@ internal fun Modifier.statsPosterWallGestures(
 
         while (true) {
             val event = awaitPointerEvent()
+            if (event.changes.any { it.isConsumed }) {
+                gestureCancelled = true
+                break
+            }
             val pressed = event.changes.filter { it.pressed }
-            if (pressed.isEmpty()) break
+            if (pressed.isEmpty()) {
+                if (event.changes.none { it.changedToUp() }) {
+                    gestureCancelled = true
+                }
+                break
+            }
 
             if (pressed.size >= 2) {
                 val p0 = pressed[0].position
@@ -806,7 +817,7 @@ internal fun Modifier.statsPosterWallGestures(
             }
         }
 
-        if (!isPanning && !didPinchThisGesture && (SystemClock.uptimeMillis() - downTime) < 420L) {
+        if (!gestureCancelled && !isPanning && !didPinchThisGesture && (SystemClock.uptimeMillis() - downTime) < 420L) {
             val focusedNow = physics.activeFocus
             if (focusedNow != null) {
                 // Tapping outside the zoomed uncropped 80% cover smoothly zooms camera back out!

@@ -126,6 +126,7 @@ fun ReaderScreen(
     onUpdateColorSemantic: (Int, String) -> Unit = { _, _ -> },
     onExportAnnotationsMarkdown: (() -> String)? = null,
     onRestartReading: (() -> Unit)? = null,
+    onMarkBookFinished: (() -> Unit)? = null,
     initialAnchorCharOffset: Int = -1,
 ) {
     val context = LocalContext.current
@@ -546,6 +547,8 @@ fun ReaderScreen(
                 contentHeightPx = contentHeightPx,
                 fallbackCoverAspect = bookThumbFallbackAspect,
                 allowScrollCheck = scrollAtTop && interaction.activeImageViewer == null,
+                isMangaScrollMode = detectedImageBook && !style.readingFlow.isPaged,
+                screenWidthPx = screenWidthPx,
             )
         }
         val lastReportedHeroCoverRef = remember(book.id) { arrayOfNulls<Pair<String?, Rect?>>(1) }
@@ -759,7 +762,7 @@ fun ReaderScreen(
             val pages = pagination.chapterPagesMap[targetChapter].orEmpty()
             val chapterText = if (pages.isNotEmpty()) buildLogicalChapterTextForTts(pages) else null
             if (audiobookHost != null) {
-                audiobookHost.onStartAndOpenPlayer(book, targetChapter, startCharOffset, chapterText)
+                audiobookHost.onPrepareSessionInPlace(book, targetChapter, startCharOffset, chapterText, true)
                 return
             }
             if (!chapterText.isNullOrBlank()) {
@@ -770,18 +773,18 @@ fun ReaderScreen(
             }
         }
 
-        fun openListenPageFromStrip(anchorBoundsInRoot: Rect?) {
+        fun openListenPageFromStrip(@Suppress("UNUSED_PARAMETER") anchorBoundsInRoot: Rect?) {
             if (detectedImageBook) return
             val pages = pagination.chapterPagesMap[pagination.displayChapterIndex].orEmpty()
             val chapterText = if (pages.isNotEmpty()) buildLogicalChapterTextForTts(pages) else null
             val startOff = pagination.currentActivePageObj?.startCharOffset?.coerceAtLeast(0) ?: 0
             if (audiobookHost != null) {
-                audiobookHost.onOpenPlayerWithoutAutoPlay(
+                audiobookHost.onPrepareSessionInPlace(
                     book,
                     pagination.displayChapterIndex,
                     startOff,
                     chapterText,
-                    anchorBoundsInRoot,
+                    false,
                 )
                 return
             }
@@ -1478,6 +1481,16 @@ fun ReaderScreen(
                 onSave = { id, title, author, coverFile ->
                     onUpdateBookMeta?.invoke(id, title, author, coverFile)
                     showEditBookMetaSheet = false
+                },
+                onRestartReading = if (onRestartReading != null) {
+                    { _ -> onRestartReading() }
+                } else {
+                    null
+                },
+                onMarkBookFinished = if (onMarkBookFinished != null) {
+                    { _ -> onMarkBookFinished() }
+                } else {
+                    null
                 },
             )
         }

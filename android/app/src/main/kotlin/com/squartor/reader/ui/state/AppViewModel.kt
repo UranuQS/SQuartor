@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.squartor.reader.data.AudiobookPlaybackState
@@ -111,6 +112,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     internal val _books = MutableStateFlow<List<BookEntry>>(emptyList())
     val books: StateFlow<List<BookEntry>> = _books.asStateFlow()
+
+    /** Ephemeral online comic being read WITHOUT auto-adding it to the user's Shelf (`_books`). */
+    internal val _transientOnlineBook = MutableStateFlow<BookEntry?>(null)
+    val transientOnlineBook: StateFlow<BookEntry?> = _transientOnlineBook.asStateFlow()
+
+    /** Recently-read online comics NOT on the Shelf, persisted lightly for Tab 0 `最近阅读`. */
+    internal val _recentTransientBooks = MutableStateFlow<List<BookEntry>>(loadRecentTransientBooksFromPrefs(application))
+    val recentTransientBooks: StateFlow<List<BookEntry>> = _recentTransientBooks.asStateFlow()
+
+    /**
+     * 「全部清除」水位线（毫秒）：书架书上 `lastReadAtMillis <= 该值` 的记录从「最近阅读」里隐藏。
+     * 只隐藏记录，阅读进度 / 书架 / 统计一律不动；再次阅读会刷新 `lastReadAtMillis` 从而重新出现。
+     */
+    internal val _recentHiddenBeforeMillis = MutableStateFlow(loadRecentHiddenBeforeMillis(application))
+    val recentHiddenBeforeMillis: StateFlow<Long> = _recentHiddenBeforeMillis.asStateFlow()
+
+    /**
+     * 「选择书籍删除」隐藏的书架书籍 ID。
+     * 只影响「最近阅读」列表，不删除书籍、阅读进度、书架或统计；再次有效阅读后自动解除隐藏。
+     */
+    internal val _recentHiddenBookIds = MutableStateFlow(loadRecentHiddenBookIds(application))
+    val recentHiddenBookIds: StateFlow<Set<String>> = _recentHiddenBookIds.asStateFlow()
 
     internal val _shelves = MutableStateFlow<List<String>>(emptyList())
     val shelves: StateFlow<List<String>> = _shelves.asStateFlow()
@@ -273,6 +296,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal var lastUiInteractionElapsedMs: Long = 0L
     internal val patchLock = Any()
     internal val pendingBookPatches = LinkedHashMap<String, PendingBookProgress>()
+    internal val pendingTransientRecentBooks = LinkedHashMap<String, BookEntry>()
     internal val readingStatsLock = Any()
     internal val activeReadingTracker = ActiveReadingSessionTracker()
     internal val pendingDeferredSessionSlices = ArrayList<ReadingSession>()
@@ -358,7 +382,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .toList()
             val visibleRecentTargets = recentCovers.take(6)
             val booksByIdForPrewarm = initialBooks.associateBy { it.id }
-            val waterfallIds = selectWaterfallBookIds(initialBooks, maxCount = 24)
+            val waterfallIds = selectWaterfallBookIds(initialBooks, maxCount = 48)
             val waterfallTargets = buildList {
                 val seen = HashSet<String>(32)
                 if (heroTarget != null && !heroTarget.coverPath.isNullOrBlank() && seen.add(heroTarget.id)) {
@@ -618,6 +642,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openBook(book: BookEntry, previewOnly: Boolean = false) {
+        if (_books.value.none { it.id == book.id } && book.format == com.squartor.reader.model.BookFormat.webComic) {
+            // Do NOT stamp lastReadAtMillis or push into recentTransientBooks on Frame 0!
+            // Honor the exact same 3s dwell / >=1 page-turn misclick guard as local shelf books.
+            _transientOnlineBook.value = book
+        }
         openBook(book.id, previewOnly = previewOnly)
     }
 
@@ -627,6 +656,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * 用户主动触发「重新阅读」：清空已读完标记并将阅读位置与进度重置到第 1 章第 1 页。
      */
     fun restartReadingBook(bookId: String) = restartReadingBookImpl(bookId)
+
+    /**
+     * 用户主动触发「标注为已读完」：写入已读完时间戳并将进度设为 100%。
+     */
+    fun markBookFinished(bookId: String) = markBookFinishedImpl(bookId)
 
     fun checkBookSourceOnOpen(bookId: String) = checkBookSourceOnOpenImpl(bookId)
 
@@ -757,6 +791,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         startCharOffset = startCharOffset,
         preloadedLogicalText = preloadedLogicalText,
         anchorBoundsInRoot = anchorBoundsInRoot,
+    )
+
+    /**
+     * Prepares (or starts) the book's audiobook session in-place WITHOUT expanding the full-screen
+     * overlay, so the in-Reader Liquid Glass morphing TTS sheet handles control seamlessly.
+     */
+    fun prepareBookAudiobookInPlace(
+        book: BookEntry,
+        chapterIndex: Int,
+        startCharOffset: Int = 0,
+        preloadedLogicalText: String? = null,
+        autoPlay: Boolean = false,
+    ) = prepareBookAudiobookInPlaceImpl(
+        book = book,
+        chapterIndex = chapterIndex,
+        startCharOffset = startCharOffset,
+        preloadedLogicalText = preloadedLogicalText,
+        autoPlay = autoPlay,
     )
 
     fun openAudiobookPlayer(anchorBoundsInRoot: Rect? = null) = openAudiobookPlayerImpl(anchorBoundsInRoot)
@@ -933,6 +985,336 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         coverFile: File? = null,
     ) = updateBookMetaImpl(bookId, title, author, coverFile)
 
+    private fun onlineComicHistoryPrefs() =
+        getApplication<Application>().getSharedPreferences("squartor_online_comic_history", android.content.Context.MODE_PRIVATE)
+
+    internal fun loadTransientComicProgress(sourceKey: String, comicId: String): Pair<Int, Int>? {
+        val raw = onlineComicHistoryPrefs().getString("${sourceKey}::${comicId}", null) ?: return null
+        val parts = raw.split(':')
+        if (parts.size < 2) return null
+        val ch = parts[0].toIntOrNull() ?: return null
+        val pg = parts[1].toIntOrNull() ?: 0
+        return ch to pg
+    }
+
+    internal fun saveTransientComicProgress(sourceKey: String, comicId: String, chapterIndex: Int, page: Int) {
+        onlineComicHistoryPrefs().edit()
+            .putString("${sourceKey}::${comicId}", "$chapterIndex:$page")
+            .apply()
+    }
+
+    /**
+     * Prepares a Venera online comic for immediate reading WITHOUT adding it to the user's Shelf (`_books`).
+     * - If the comic is ALREADY on the Shelf, refreshes its chapters/metadata and updates its chapter index.
+     * - If NOT on the Shelf, stores an ephemeral [BookEntry] in [transientOnlineBook] with cached cover art
+     *   so Hero cover flights & reading progress work 100% seamlessly while Shelf stays completely untouched!
+     */
+    suspend fun prepareWebComicForReading(
+        details: com.squartor.reader.comic.VeneraComicDetails,
+        initialChapterIndex: Int = 0,
+    ): BookEntry = withContext(Dispatchers.IO) {
+        val repo = com.squartor.reader.comic.VeneraSourceRepository.getInstance(getApplication())
+        val existingOnShelf = _books.value.firstOrNull {
+            it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+        }
+        if (existingOnShelf != null) {
+            return@withContext upsertWebComicBook(details, initialChapterIndex = initialChapterIndex)
+        }
+        val sessionRoot = File(getApplication<Application>().cacheDir, "web_comic_sessions").apply { mkdirs() }
+        val prevTransient = _transientOnlineBook.value?.takeIf {
+            it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+        }
+        val savedProg = loadTransientComicProgress(details.sourceKey, details.id)
+        val built = com.squartor.reader.comic.WebComicStreamEngine.buildBookEntryFromDetails(
+            details = details,
+            booksRootDir = sessionRoot,
+            repo = repo,
+            existingBook = prevTransient,
+            initialChapterIndex = initialChapterIndex,
+        )
+        val targetCh = initialChapterIndex.coerceIn(0, (built.chapters.size - 1).coerceAtLeast(0))
+        val targetPage = if (savedProg != null && savedProg.first == targetCh) savedProg.second.coerceAtLeast(0) else 0
+        val entry = built.copy(
+            currentChapterIndex = targetCh,
+            currentPage = targetPage,
+            lastReadAtMillis = prevTransient?.lastReadAtMillis,
+        )
+        // Seed CoverBitmapCache immediately so Reader Hero open/close ALWAYS flies the real comic cover
+        // on Frame 0 (never null -> never falls back to Chapter 1 Page 1 manga content!).
+        val cachedCoverBmp = repo.getCachedCoverBitmap(details.sourceKey, details.cover)
+            ?: entry.coverPath?.takeIf { it.isNotBlank() }?.let { path ->
+                runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
+            }
+        if (cachedCoverBmp != null && !cachedCoverBmp.isRecycled) {
+            val coverKey = entry.coverPath?.takeIf { it.isNotBlank() }
+            if (coverKey != null) {
+                com.squartor.reader.ui.screens.CoverBitmapCache.put(coverKey, cachedCoverBmp.asImageBitmap())
+            }
+        }
+        _transientOnlineBook.value = entry
+        entry
+    }
+
+    internal fun stageOrRecordRecentTransientBook(entry: BookEntry) {
+        if (_books.value.any { it.id == entry.id }) {
+            synchronized(patchLock) { pendingTransientRecentBooks.remove(entry.id) }
+            removeRecentTransientBook(entry.id)
+            return
+        }
+        if (deferredReorderBusy) {
+            synchronized(patchLock) {
+                pendingTransientRecentBooks[entry.id] = entry
+            }
+            scheduleDeferredBookPatchCommitImpl(minDelayMs = 0L, debounceDelayMs = 1200L)
+        } else {
+            recordRecentTransientBook(entry)
+        }
+    }
+
+    internal fun recordRecentTransientBook(entry: BookEntry) {
+        if (_books.value.any { it.id == entry.id }) {
+            removeRecentTransientBook(entry.id)
+            return
+        }
+        val next = (listOf(entry) + _recentTransientBooks.value.filterNot { it.id == entry.id }).take(40)
+        _recentTransientBooks.value = next
+        persistRecentTransientBooks(next)
+    }
+
+    internal fun removeRecentTransientBook(bookId: String) {
+        val prev = _recentTransientBooks.value
+        val next = prev.filterNot { it.id == bookId }
+        if (next.size != prev.size) {
+            _recentTransientBooks.value = next
+            persistRecentTransientBooks(next)
+        }
+    }
+
+    internal fun clearRecentTransientBooks() {
+        synchronized(patchLock) { pendingTransientRecentBooks.clear() }
+        if (_recentTransientBooks.value.isNotEmpty()) {
+            _recentTransientBooks.value = emptyList()
+            persistRecentTransientBooks(emptyList())
+        }
+    }
+
+    /**
+     * 从「最近阅读」移除指定记录：
+     * - 书架书：仅按 ID 隐藏，不删除书籍、进度、书架或统计；
+     * - 未收藏在线漫画：仅移除最近阅读记录，不清除在线漫画进度。
+     */
+    internal fun removeRecentReadingBooks(bookIds: Set<String>) {
+        if (bookIds.isEmpty()) return
+
+        val shelfIds = _books.value.mapTo(HashSet()) { it.id }
+        val hiddenShelfIds = bookIds.filterTo(LinkedHashSet()) { it in shelfIds }
+        if (hiddenShelfIds.isNotEmpty()) {
+            val nextHidden = _recentHiddenBookIds.value + hiddenShelfIds
+            if (nextHidden.size != _recentHiddenBookIds.value.size) {
+                _recentHiddenBookIds.value = nextHidden
+                persistRecentHiddenBookIds(nextHidden)
+            }
+        }
+
+        synchronized(patchLock) {
+            bookIds.forEach { pendingTransientRecentBooks.remove(it) }
+        }
+        val previousTransient = _recentTransientBooks.value
+        val nextTransient = previousTransient.filterNot { it.id in bookIds }
+        if (nextTransient.size != previousTransient.size) {
+            _recentTransientBooks.value = nextTransient
+            persistRecentTransientBooks(nextTransient)
+        }
+    }
+
+    /** 有效阅读后解除单本书籍的「最近阅读」隐藏状态。 */
+    internal fun revealRecentReadingBook(bookId: String) {
+        val previous = _recentHiddenBookIds.value
+        if (bookId !in previous) return
+        val next = previous - bookId
+        _recentHiddenBookIds.value = next
+        persistRecentHiddenBookIds(next)
+    }
+
+    /** 「全部清除」：清空未收藏的在线漫画记录，并把书架书在「最近阅读」里隐藏到当前时刻（不重置进度）。 */
+    internal fun clearAllRecentReading() {
+        val now = System.currentTimeMillis()
+        _recentHiddenBeforeMillis.value = now
+        persistRecentHiddenBeforeMillis(now)
+        clearRecentTransientBooks()
+    }
+
+    private fun persistRecentHiddenBeforeMillis(value: Long) {
+        runCatching {
+            getApplication<Application>()
+                .getSharedPreferences("squartor_recent_hidden", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putLong("hidden_before_v1", value)
+                .apply()
+        }
+    }
+
+    private fun loadRecentHiddenBeforeMillis(app: Application): Long = runCatching {
+        app.getSharedPreferences("squartor_recent_hidden", android.content.Context.MODE_PRIVATE)
+            .getLong("hidden_before_v1", 0L)
+    }.getOrDefault(0L)
+
+    private fun persistRecentHiddenBookIds(value: Set<String>) {
+        runCatching {
+            getApplication<Application>()
+                .getSharedPreferences("squartor_recent_hidden", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet("hidden_book_ids_v1", value.toSet())
+                .apply()
+        }
+    }
+
+    private fun loadRecentHiddenBookIds(app: Application): Set<String> = runCatching {
+        app.getSharedPreferences("squartor_recent_hidden", android.content.Context.MODE_PRIVATE)
+            .getStringSet("hidden_book_ids_v1", emptySet())
+            ?.toSet()
+            .orEmpty()
+    }.getOrDefault(emptySet())
+
+    private fun persistRecentTransientBooks(list: List<BookEntry>) {
+        runCatching {
+            val arr = org.json.JSONArray()
+            list.forEach { arr.put(it.toJson()) }
+            getApplication<Application>()
+                .getSharedPreferences("squartor_recent_transient_books", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putString("entries_v1", arr.toString())
+                .apply()
+        }
+    }
+
+    private fun loadRecentTransientBooksFromPrefs(app: Application): List<BookEntry> = runCatching {
+        val raw = app.getSharedPreferences("squartor_recent_transient_books", android.content.Context.MODE_PRIVATE)
+            .getString("entries_v1", null) ?: return@runCatching emptyList()
+        val arr = org.json.JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                BookEntry.fromJson(obj)?.let { add(it) }
+            }
+        }
+    }.getOrElse { emptyList() }
+
+    /**
+     * Inserts or updates a Venera online comic in the user's library (downloading its cover into
+     * `booksDir/<id>/cover.jpg`), returning the persisted [BookEntry] ready for immediate reading.
+     */
+    suspend fun upsertWebComicBook(
+        details: com.squartor.reader.comic.VeneraComicDetails,
+        initialChapterIndex: Int = 0,
+        customShelfNames: Set<String>? = null,
+        mergeWithExistingCustomShelves: Boolean = false,
+    ): BookEntry = withContext(Dispatchers.IO) {
+        val repo = com.squartor.reader.comic.VeneraSourceRepository.getInstance(getApplication())
+        val booksDir = File(getApplication<Application>().filesDir, "books").apply { mkdirs() }
+        val existing = _books.value.firstOrNull {
+            it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+        }
+        val savedTransient = if (existing == null) loadTransientComicProgress(details.sourceKey, details.id) else null
+        val resolvedInitCh = if (existing == null && initialChapterIndex == 0 && savedTransient != null) {
+            savedTransient.first
+        } else {
+            initialChapterIndex
+        }
+        val built = com.squartor.reader.comic.WebComicStreamEngine.buildBookEntryFromDetails(
+            details = details,
+            booksRootDir = booksDir,
+            repo = repo,
+            existingBook = existing,
+            initialChapterIndex = resolvedInitCh,
+        ).let { b ->
+            if (existing == null && savedTransient != null && b.currentChapterIndex == savedTransient.first) {
+                b.copy(currentPage = savedTransient.second.coerceAtLeast(0))
+            } else {
+                b
+            }
+        }
+        val entry = if (customShelfNames != null) {
+            val requested = customShelfNames
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it != com.squartor.reader.model.DEFAULT_SHELF_NAME }
+                .distinct()
+            val cleaned = if (mergeWithExistingCustomShelves && existing != null) {
+                (existing.allCustomShelfNames + requested).distinct()
+            } else {
+                requested
+            }
+            built.copy(
+                shelfName = cleaned.firstOrNull(),
+                extraShelfNames = cleaned.drop(1),
+            )
+        } else {
+            built
+        }
+        val nextBooks = synchronized(patchLock) {
+            val currentBooks = consumePendingPatchesLocked(_books.value)
+            val idx = currentBooks.indexOfFirst { it.id == entry.id }
+            val updated = if (idx >= 0) {
+                currentBooks.toMutableList().apply { this[idx] = entry }
+            } else {
+                listOf(entry) + currentBooks
+            }
+            _books.value = updated
+            updated
+        }
+        persistBooksAsync(nextBooks)
+        removeRecentTransientBook(entry.id)
+        entry
+    }
+
+    fun updateBookCustomShelves(bookId: String, customShelfNames: Set<String>) {
+        val cleaned = customShelfNames
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != com.squartor.reader.model.DEFAULT_SHELF_NAME }
+            .distinct()
+        val nextBooks = synchronized(patchLock) {
+            consumePendingPatchesLocked(_books.value).map { book ->
+                if (book.id == bookId) {
+                    book.copy(
+                        shelfName = cleaned.firstOrNull(),
+                        extraShelfNames = cleaned.drop(1),
+                    )
+                } else {
+                    book
+                }
+            }.also { _books.value = it }
+        }
+        persistBooksAsync(nextBooks)
+    }
+
+    /**
+     * Appends missing custom shelves in the supplied order without renaming, removing, or
+     * reordering any shelf that already exists. Used by importers that preserve source folders.
+     */
+    fun ensureCustomShelves(names: List<String>) {
+        val incoming = names
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != com.squartor.reader.model.DEFAULT_SHELF_NAME }
+        if (incoming.isEmpty()) return
+
+        val next = synchronized(patchLock) {
+            val current = _shelves.value
+            val appended = current.toMutableList()
+            incoming.forEach { name ->
+                if (name !in appended) appended += name
+            }
+            if (appended == current) {
+                null
+            } else {
+                _shelves.value = appended
+                appended
+            }
+        } ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.saveShelves(next)
+        }
+    }
+
     fun importFontFile(file: File) = importFontFileImpl(file)
 
     fun deleteFont(font: ImportedFont) = deleteFontImpl(font)
@@ -1011,7 +1393,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val nextLastReadAt = patch.lastReadAtMillis ?: book.lastReadAtMillis
         val nextStartedAt = book.startedAtMillis ?: patch.lastReadAtMillis
         val alreadyFinished = book.isFinished
-        val nextFinishedAt = book.finishedAtMillis ?: if (alreadyFinished || patch.progress >= 0.999) {
+        val nextFinishedAt = book.finishedAtMillis ?: if (alreadyFinished || patch.progress >= com.squartor.reader.model.BOOK_FINISHED_PROGRESS_THRESHOLD) {
             nextLastReadAt ?: book.lastReadAtMillis ?: System.currentTimeMillis()
         } else {
             null
@@ -1057,6 +1439,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         debounceDelayMs: Long = 450L,
     ) {
         commitDeferredSessionSlicesImpl(synchronousDiskWrite = immediateDiskWrite)
+        val pendingTransients = synchronized(patchLock) {
+            if (pendingTransientRecentBooks.isEmpty()) {
+                emptyList()
+            } else if (bookId != null) {
+                val hit = pendingTransientRecentBooks.remove(bookId)
+                if (hit != null) listOf(hit) else emptyList()
+            } else {
+                val all = pendingTransientRecentBooks.values.toList()
+                pendingTransientRecentBooks.clear()
+                all
+            }
+        }
+        for (entry in pendingTransients) {
+            recordRecentTransientBook(entry)
+        }
         val nextBooks = synchronized(patchLock) {
             val currentBooks = _books.value
             val patched = consumePendingPatchesLocked(currentBooks, targetBookId = bookId)

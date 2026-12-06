@@ -3,6 +3,7 @@ package com.squartor.reader.ui.screens
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.view.RoundedCorner
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Animatable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -62,6 +63,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.FormatPaint
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -103,6 +105,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -112,6 +115,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.luminance
@@ -122,6 +126,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -140,6 +145,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -172,6 +178,7 @@ import com.squartor.reader.ui.glass.LocalAmbientGlowColors
 import com.squartor.reader.ui.glass.LocalAmbientGlowColorsState
 import com.squartor.reader.ui.glass.LocalAppBrightnessMode
 import com.squartor.reader.ui.glass.LocalBookLaunchTracker
+import com.squartor.reader.ui.glass.LocalDirectBookLaunchTracker
 import com.squartor.reader.ui.glass.LocalDockCenterIconCenterXPxState
 import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
 import com.squartor.reader.ui.glass.LocalPagerTransitioning
@@ -247,6 +254,7 @@ fun ReadingNowScreen(
     val homeDataCache = remember {
         object {
             var lastBooks: List<BookEntry>? = null
+            var lastTransientBooks: List<BookEntry>? = null
             var recentBooks: List<BookEntry> = emptyList()
             var readingBooks: List<BookEntry> = emptyList()
             var heroBook: BookEntry? = null
@@ -255,6 +263,7 @@ fun ReadingNowScreen(
             var waterfallBookIds: List<String> = emptyList()
         }
     }
+    val transientRecentForHome = LocalHomeSearchFlipHost.current?.recentTransientBooksState?.value.orEmpty()
     val latestIsVisibleParam = rememberUpdatedState(isVisible)
     val resolvedIsVisibleState = remember(isVisibleState) {
         isVisibleState ?: latestIsVisibleParam
@@ -263,8 +272,11 @@ fun ReadingNowScreen(
     val resolvedIsActiveState = remember(isActiveState) {
         isActiveState ?: latestIsActiveParam
     }
-    if (homeDataCache.lastBooks !== books) {
-        val sortedRecent = books.sortedWith { a, b ->
+    if (homeDataCache.lastBooks !== books || homeDataCache.lastTransientBooks !== transientRecentForHome) {
+        val shelfBookIds = books.mapTo(HashSet()) { it.id }
+        val nonShelfRecent = transientRecentForHome.filter { it.id !in shelfBookIds }
+        val mergedForRecent = if (nonShelfRecent.isEmpty()) books else (books + nonShelfRecent)
+        val sortedShelf = books.sortedWith { a, b ->
             val aHasActivity = a.lastReadAtMillis != null || a.progress > 0.0
             val bHasActivity = b.lastReadAtMillis != null || b.progress > 0.0
             if (aHasActivity != bHasActivity) {
@@ -275,7 +287,18 @@ fun ReadingNowScreen(
             val cmp = bTime.compareTo(aTime)
             if (cmp != 0) cmp else b.progress.compareTo(a.progress)
         }
-        val nextReading = sortedRecent.filter { it.progress > 0.0 || it.lastReadAtMillis != null }
+        val sortedRecent = mergedForRecent.sortedWith { a, b ->
+            val aHasActivity = a.lastReadAtMillis != null || a.progress > 0.0
+            val bHasActivity = b.lastReadAtMillis != null || b.progress > 0.0
+            if (aHasActivity != bHasActivity) {
+                return@sortedWith if (aHasActivity) -1 else 1
+            }
+            val aTime = a.lastReadAtMillis ?: a.importedAtMillis
+            val bTime = b.lastReadAtMillis ?: b.importedAtMillis
+            val cmp = bTime.compareTo(aTime)
+            if (cmp != 0) cmp else b.progress.compareTo(a.progress)
+        }
+        val nextReading = sortedShelf.filter { it.progress > 0.0 || it.lastReadAtMillis != null }
         // 只有真正翻过（有阅读记录或进度大于 0）的书才配当「在读」主卡，
         // 否则留空回到引导页，避免刚导入的书被想当然地当成在读。
         val nextHero = sortedRecent.firstOrNull { it.lastReadAtMillis != null }
@@ -285,7 +308,7 @@ fun ReadingNowScreen(
         } else {
             val candidates = sortedRecent.filter { it.id != nextHero.id }
             val picked = ArrayList<BookEntry>(3)
-            // 只收真正读过/打开过的书；若仅有主卡这一本已读书，最近阅读留空展示引导文案，不重复显示同一本书。
+            // 只收真正读过/打开过的书（含未加入书架的在线漫画）；若仅有主卡这一本已读书，最近阅读留空展示引导文案，不重复显示同一本书。
             for (book in candidates) {
                 if (book.lastReadAtMillis == null && book.progress <= 0.0) continue
                 picked.add(book)
@@ -294,8 +317,9 @@ fun ReadingNowScreen(
             picked
         }
         val nextFinished = books.count { it.isFinished }
-        val nextWaterfallIds = selectWaterfallBookIds(books, maxCount = 24)
+        val nextWaterfallIds = selectWaterfallBookIds(books, maxCount = 48)
         homeDataCache.lastBooks = books
+        homeDataCache.lastTransientBooks = transientRecentForHome
         homeDataCache.recentBooks = sortedRecent
         homeDataCache.readingBooks = nextReading
         homeDataCache.heroBook = nextHero
@@ -379,6 +403,7 @@ fun ReadingNowScreen(
         onScrolledOverDockChanged(hasScrolledOverDock)
     }
     val launchTracker = LocalBookLaunchTracker.current
+    val directLaunchTracker = LocalDirectBookLaunchTracker.current
     val density = LocalDensity.current
 
     fun launchBook(book: BookEntry, coverBounds: Rect?, slotKind: HeroLandingSlotKind) {
@@ -584,12 +609,10 @@ fun ReadingNowScreen(
         }
         val isLightTheme = palette.isLight
         val rootVitroBackdrop = LocalVitroBackdrop.current
-        val upperStageColor = remember(isLightTheme, palette.background) {
-            if (isLightTheme) {
-                Color.White
-            } else {
-                palette.background
-            }
+        val readingDarkCanvas = palette.unifiedDarkCanvas
+        val readingCanvasBg = if (isLightTheme) Color.White else readingDarkCanvas
+        val upperStageColor = remember(isLightTheme, readingCanvasBg) {
+            readingCanvasBg
         }
         // Tab 0 Top-Left Style Morphing Panel state + 1-frame atomic handshake (zero black flash on open/close)
         var showStyleSheet by remember { mutableStateOf(false) }
@@ -619,16 +642,226 @@ fun ReadingNowScreen(
         val maxHeightPx = with(stageGeomDensity) { maxHeight.toPx() }
         val upperStageBackdropHeightDp = upperPlateauBaseDp + stageCornerRadiusDp + 12.dp
 
+        // Full-stage 3D Card Flip controller (Tab 0 Front = 在读, Back = 在线漫画搜索)
+        // Mirrors StatsScreen's exact 3D perspective card flip physics (spring 0.84/360, cameraDistance 15*density).
+        val homeSearchFlipHost = LocalHomeSearchFlipHost.current
+        val isSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
+        BackHandler(enabled = isSearchFace && resolvedIsActiveState.value) {
+            homeSearchFlipHost?.closeSearchFace()
+        }
+        LaunchedEffect(isSearchFace) {
+            if (isSearchFace && showStyleSheet) {
+                showStyleSheet = false
+            }
+        }
+        val snapFlipToSearchFace = homeSearchFlipHost?.snapNextFlipToSearchFaceState?.value == true && isSearchFace
+        val homeFlipProgressState = animateFloatAsState(
+            targetValue = if (isSearchFace) 1f else 0f,
+            animationSpec = when {
+                snapFlipToSearchFace -> androidx.compose.animation.core.snap(0)
+                powerSave -> tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                else -> spring(dampingRatio = 0.84f, stiffness = 360f, visibilityThreshold = 0.0015f)
+            },
+            label = "homeSearch3DCardFlip",
+        )
+        LaunchedEffect(homeSearchFlipHost) {
+            if (homeSearchFlipHost != null) {
+                var lastSettledFace = isSearchFace
+                snapshotFlow { homeFlipProgressState.value }.collect { p ->
+                    if (homeSearchFlipHost.flipProgressState.floatValue != p) {
+                        homeSearchFlipHost.flipProgressState.floatValue = p
+                    }
+                    val settledFront = p <= 0.0015f
+                    val settledBack = p >= 0.9985f
+                    if (settledBack && homeSearchFlipHost.snapNextFlipToSearchFaceState.value) {
+                        homeSearchFlipHost.snapNextFlipToSearchFaceState.value = false
+                    }
+                    if ((settledFront && lastSettledFace) || (settledBack && !lastSettledFace)) {
+                        lastSettledFace = settledBack
+                        onVisualStateChanged()
+                    }
+                }
+            }
+        }
+        var hasEverMountedSearchBackFace by remember { mutableStateOf(isSearchFace) }
+        // Library cards can request Comic Detail without the user ever opening the online-search
+        // back face. Mount that face off-screen just long enough for its Detail request consumer to
+        // run; do NOT flip the visible Home face or navigate away from the current tab.
+        val hasPendingComicDetailRequest =
+            (homeSearchFlipHost?.pendingOpenDetailTokenState?.intValue ?: 0) > 0
+        if (!hasEverMountedSearchBackFace && (isSearchFace || hasPendingComicDetailRequest)) {
+            hasEverMountedSearchBackFace = true
+        }
+        val flipDensityVal = density.density
+        val flipStageShadowBrush = remember(isLightTheme) {
+            Brush.radialGradient(
+                0.00f to Color.Black.copy(alpha = if (!isLightTheme) 0.42f else 0.18f),
+                0.55f to Color.Black.copy(alpha = if (!isLightTheme) 0.18f else 0.07f),
+                1.00f to Color.Transparent,
+                center = Offset.Zero,
+                radius = 1f,
+            )
+        }
+        val stageBackdropBaseColor = palette.unifiedCanvasBackground
+        val flipCardShape = remember(flipDensityVal) {
+            RoundedCornerShape(
+                corner = object : androidx.compose.foundation.shape.CornerSize {
+                    override fun toPx(shapeSize: androidx.compose.ui.geometry.Size, density: androidx.compose.ui.unit.Density): Float {
+                        val t = homeFlipProgressState.value.coerceIn(0f, 1f)
+                        if (t <= 0.0015f || t >= 0.9985f) return 0f
+                        val lift = sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
+                        return with(density) { (32f * lift).dp.toPx() }
+                    }
+                },
+            )
+        }
+        val frontFlipCacheLayer = rememberGraphicsLayer()
+        val backFlipCacheLayer = rememberGraphicsLayer()
+        val flipCacheState = remember {
+            object {
+                var frontRecorded = false
+                var frontSize = IntSize.Zero
+                var backRecorded = false
+                var backSize = IntSize.Zero
+                fun releaseAll() {
+                    if (frontRecorded) {
+                        frontRecorded = false
+                        frontSize = IntSize.Zero
+                        frontFlipCacheLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    }
+                    if (backRecorded) {
+                        backRecorded = false
+                        backSize = IntSize.Zero
+                        backFlipCacheLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    }
+                }
+            }
+        }
+        DisposableEffect(frontFlipCacheLayer, backFlipCacheLayer) {
+            onDispose { flipCacheState.releaseAll() }
+        }
+        val frontFaceInLayoutState = remember { derivedStateOf { homeFlipProgressState.value < 0.5f } }
+        val backFaceInLayoutState = remember { derivedStateOf { homeFlipProgressState.value >= 0.5f } }
+
         CompositionLocalProvider(
             LocalVitroBackdrop provides effectiveHomeBackdrop,
             LocalGlassDarkTheme provides !isLightTheme,
             LocalOverscrollFactory provides null,
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val t = homeFlipProgressState.value.coerceIn(0f, 1f)
+                        if (t > 0.0015f) {
+                            drawRect(stageBackdropBaseColor)
+                        }
+                        if (t in 0.0015f..0.9985f) {
+                            val theta = t * kotlin.math.PI
+                            val lift = sin(theta).toFloat().coerceIn(0f, 1f)
+                            val cosAbs = abs(cos(theta)).toFloat().coerceIn(0.16f, 1f)
+                            val cardScale = 1f - 0.125f * lift
+                            val shW = (size.width * cardScale * (0.20f + 0.44f * cosAbs)).coerceAtLeast(32f)
+                            val shH = (size.height * cardScale * 0.48f).coerceAtLeast(32f)
+                            val shiftX = (if (t < 0.5f) 1f else -1f) * (14f * flipDensityVal) * lift
+                            val shiftY = (20f * flipDensityVal) * lift
+                            withTransform({
+                                translate(left = size.width * 0.5f + shiftX, top = size.height * 0.5f + shiftY)
+                                scale(scaleX = shW, scaleY = shH, pivot = Offset.Zero)
+                            }) {
+                                drawCircle(
+                                    brush = flipStageShadowBrush,
+                                    radius = 1f,
+                                    center = Offset.Zero,
+                                    alpha = lift,
+                                )
+                            }
+                        } else {
+                            flipCacheState.releaseAll()
+                        }
+                    },
+            ) {
+                // Front face (`在读`): 3D Card Flip 0° -> -90°
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layout { measurable, constraints ->
+                            val p = measurable.measure(constraints)
+                            layout(p.width, p.height) {
+                                if (frontFaceInLayoutState.value) {
+                                    p.place(0, 0)
+                                } else {
+                                    p.place(-10000, -10000)
+                                }
+                            }
+                        }
+                        .graphicsLayer {
+                            val t = homeFlipProgressState.value.coerceIn(0f, 1f)
+                            if (t >= 0.5f) {
+                                alpha = 0f
+                                rotationY = -90f
+                                rotationX = 0f
+                                scaleX = 0.875f
+                                scaleY = 0.875f
+                                clip = false
+                                shape = RectangleShape
+                            } else if (t <= 0.0015f) {
+                                alpha = 1f
+                                rotationY = 0f
+                                rotationX = 0f
+                                scaleX = 1f
+                                scaleY = 1f
+                                cameraDistance = 15f * flipDensityVal
+                                clip = false
+                                shape = RectangleShape
+                            } else {
+                                val lift = sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
+                                val s = 1f - 0.125f * lift
+                                alpha = 1f
+                                rotationY = -180f * t
+                                rotationX = 2.5f * lift
+                                scaleX = s
+                                scaleY = s
+                                cameraDistance = 15f * flipDensityVal
+                                clip = true
+                                shape = flipCardShape
+                            }
+                        },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                val t = homeFlipProgressState.value.coerceIn(0f, 1f)
+                                if (t in 0.0015f..0.9985f) {
+                                    val wPx = size.width.roundToInt()
+                                    val hPx = size.height.roundToInt()
+                                    if (wPx > 0 && hPx > 0) {
+                                        val sz = IntSize(wPx, hPx)
+                                        if (!flipCacheState.frontRecorded || flipCacheState.frontSize != sz) {
+                                            frontFlipCacheLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                            frontFlipCacheLayer.record(size = sz) {
+                                                drawRect(readingCanvasBg)
+                                                val wfLayer = homeSearchFlipHost?.sharpWaterfallLayerProvider?.invoke()
+                                                if (wfLayer != null && wfLayer.size.width > 0 && wfLayer.size.height > 0) {
+                                                    drawLayer(wfLayer)
+                                                }
+                                                this@drawWithContent.drawContent()
+                                            }
+                                            flipCacheState.frontRecorded = true
+                                            flipCacheState.frontSize = sz
+                                        }
+                                        drawLayer(frontFlipCacheLayer)
+                                        return@drawWithContent
+                                    }
+                                }
+                                drawContent()
+                            },
+                    ) {
                 // Bottom ambient corner glow when standalone; inside MainActivity, root owns bottom glow + Dock backdrop.
                 IsolatedAmbientGlassContainer(
                     backdrop = homeDockBackdrop,
-                    paletteBackgroundColor = palette.background,
+                    paletteBackgroundColor = readingCanvasBg,
                     renderAmbientBackground = !rootHandlesBottomAmbient,
                     skipCornerGlowAndIsolation = rootHandlesBottomAmbient && effectiveHomeBackdrop != null,
                     ambientBackground = {
@@ -691,15 +924,15 @@ fun ReadingNowScreen(
                         val lightDockFadeBrushCache = remember { arrayOfNulls<Brush>(1) }
                         val lightDockFadeSpanCache = remember { floatArrayOf(-1f, -1f) }
                         val lightDockFadeColorCache = remember { arrayOf<Color?>(null) }
-                        val darkHeaderFrostBrush = remember(isLightTheme, palette.background, darkBackdropTopSpanPx) {
+                        val darkHeaderFrostBrush = remember(isLightTheme, readingCanvasBg, darkBackdropTopSpanPx) {
                             if (isLightTheme) {
                                 null
                             } else {
                                 Brush.verticalGradient(
-                                    0.00f to palette.background,
-                                    0.72f to palette.background,
-                                    0.92f to palette.background.copy(alpha = 0.45f),
-                                    1.00f to palette.background.copy(alpha = 0f),
+                                    0.00f to readingCanvasBg,
+                                    0.72f to readingCanvasBg,
+                                    0.92f to readingCanvasBg.copy(alpha = 0.45f),
+                                    1.00f to readingCanvasBg.copy(alpha = 0f),
                                     startY = 0f,
                                     endY = darkBackdropTopSpanPx,
                                 )
@@ -720,7 +953,7 @@ fun ReadingNowScreen(
                         val recentRowBaseSig = (tick * 31 + System.identityHashCode(activeBooks)) * 31 + activeBooks.size
                         val useSeamlessWaterfallStage = rootHandlesTopWaterfall
                         fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLowerStageArchFill() {
-                            val stageFillColor = palette.background
+                            val stageFillColor = readingCanvasBg
                             val h = size.height
                             val solidEnd = (h - dockGlowClearancePx).coerceAtLeast(h * 0.74f).coerceAtMost(h)
                             val fadeEnd = (h - dockGlowFadeEndPx).coerceAtLeast(solidEnd + 1f).coerceAtMost(h)
@@ -826,6 +1059,15 @@ fun ReadingNowScreen(
                                     }
                                 },
                         ) {
+                            if (!isLightTheme) {
+                                DitheredDockBottomThemeGlow(
+                                    accentColor = palette.primary,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(dockPillTopFromBottom + 84.dp),
+                                )
+                            }
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1106,6 +1348,8 @@ fun ReadingNowScreen(
                                 horizontalArrangement = Arrangement.Start,
                             ) {
                                 val recentPillGlassHidden = false
+                                val recentPillFlipHost = LocalHomeSearchFlipHost.current
+                                val recentPillHaptics = LocalHapticFeedback.current
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
@@ -1125,7 +1369,10 @@ fun ReadingNowScreen(
                                             isHidden = recentPillGlassHidden,
                                             showFloatingCapsuleChrome = false,
                                             showFloatingCapsuleShadow = false,
-                                            onClick = null,
+                                            onClick = {
+                                                recentPillHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                recentPillFlipHost?.showRecentReadingPageState?.value = true
+                                            },
                                         )
                                         .then(
                                             if (powerSave) {
@@ -1138,7 +1385,7 @@ fun ReadingNowScreen(
                                                 Modifier
                                             },
                                         )
-                                        .padding(horizontal = 12.5.dp),
+                                        .padding(start = 12.5.dp, end = 9.5.dp),
                                 ) {
                                     val unifiedDotColor = com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette)
                                     Box(
@@ -1154,6 +1401,13 @@ fun ReadingNowScreen(
                                         fontSize = 14.sp,
                                         style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                         fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = "查看全部最近阅读",
+                                        tint = palette.text.copy(alpha = 0.62f),
+                                        modifier = Modifier.size(16.dp),
                                     )
                                 }
                             }
@@ -1548,7 +1802,7 @@ fun ReadingNowScreen(
                                 VitroGlassPopoverItem(
                                     label = "瀑布流滤镜",
                                     icon = Icons.Rounded.FormatPaint,
-                                    subItems = LightWaterfallFilter.entries.map { mode ->
+                                    subItems = LightWaterfallFilter.entriesFor(isLightTheme).map { mode ->
                                         VitroGlassPopoverItem(
                                             label = mode.label,
                                             selected = activeFilter == mode,
@@ -1613,6 +1867,186 @@ fun ReadingNowScreen(
                             textShadow = styleMenuTextShadow,
                             onPresentingChanged = { leftSheetRawPresentingState.value = it },
                             onOrbVisibilityChanged = { leftSheetRawOrbVisState.floatValue = it },
+                        )
+                    }
+                }
+                    } // close front drawWithContent Box
+                    // Scheme 1A: Rounded thick-card 3D lighting (bevel shading + sweeping specular sheen + 4dp rotating glass edge!)
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBehind {
+                                val t = homeFlipProgressState.value.coerceIn(0f, 1f)
+                                if (t <= 0.0015f || t >= 0.5f) return@drawBehind
+                                val lift = sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
+                                val angleFrac = (t * 2f).coerceIn(0f, 1f)
+                                val bevelDark = (if (!isLightTheme) 0.22f else 0.11f) * angleFrac * angleFrac
+                                if (bevelDark > 0.002f) {
+                                    drawRect(Color.Black.copy(alpha = bevelDark))
+                                }
+                                // Sweeping soft specular light band across card face as it tilts
+                                val sheenCenterX = size.width * (1.15f - angleFrac * 1.30f)
+                                val sheenHalfW = size.width * 0.38f
+                                drawRect(
+                                    brush = Brush.linearGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.White.copy(alpha = (if (!isLightTheme) 0.11f else 0.18f) * lift),
+                                            Color.Transparent,
+                                        ),
+                                        start = Offset(sheenCenterX - sheenHalfW, 0f),
+                                        end = Offset(sheenCenterX + sheenHalfW, size.height * 0.35f),
+                                    ),
+                                )
+                                // Simulated 4dp 3D thick edge along the advancing right edge (gives tangible card thickness!)
+                                val edgeW = (4.5f * flipDensityVal * angleFrac).coerceAtLeast(1f)
+                                drawRect(
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.White.copy(alpha = (if (!isLightTheme) 0.24f else 0.42f) * lift),
+                                        ),
+                                        startX = size.width - edgeW * 2.2f,
+                                        endX = size.width,
+                                    ),
+                                    topLeft = Offset(size.width - edgeW * 2.2f, 0f),
+                                    size = Size(edgeW * 2.2f, size.height),
+                                )
+                            },
+                    )
+                } // close Front face Box
+
+                // Back face (`漫画 / 轻小说`): 1:1 StatsScreen 2A Specular 3D Card Flip +90° -> 0°
+                if (hasEverMountedSearchBackFace) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .layout { measurable, constraints ->
+                                val p = measurable.measure(constraints)
+                                layout(p.width, p.height) {
+                                    if (backFaceInLayoutState.value) {
+                                        p.place(0, 0)
+                                    } else {
+                                        p.place(-10000, -10000)
+                                    }
+                                }
+                            }
+                            .graphicsLayer {
+                                val t = homeFlipProgressState.value.coerceIn(0f, 1f)
+                                if (t < 0.5f) {
+                                    alpha = 0f
+                                    rotationY = 90f
+                                    rotationX = 0f
+                                    scaleX = 0.875f
+                                    scaleY = 0.875f
+                                    clip = false
+                                    shape = RectangleShape
+                                } else if (t >= 0.9985f) {
+                                    alpha = 1f
+                                    rotationY = 0f
+                                    rotationX = 0f
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    cameraDistance = 15f * flipDensityVal
+                                    clip = false
+                                    shape = RectangleShape
+                                } else {
+                                    val lift = sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
+                                    val s = 1f - 0.125f * lift
+                                    alpha = 1f
+                                    rotationY = 180f * (1f - t)
+                                    rotationX = -2.5f * lift
+                                    scaleX = s
+                                    scaleY = s
+                                    cameraDistance = 15f * flipDensityVal
+                                    clip = true
+                                    shape = flipCardShape
+                                }
+                            },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .drawWithContent {
+                                    val t = homeFlipProgressState.value.coerceIn(0f, 1f)
+                                    if (t in 0.0015f..0.9985f) {
+                                        val wPx = size.width.roundToInt()
+                                        val hPx = size.height.roundToInt()
+                                        if (wPx > 0 && hPx > 0) {
+                                            val sz = IntSize(wPx, hPx)
+                                            if (!flipCacheState.backRecorded || flipCacheState.backSize != sz) {
+                                                backFlipCacheLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                                backFlipCacheLayer.record(size = sz) {
+                                                    drawRect(stageBackdropBaseColor)
+                                                    this@drawWithContent.drawContent()
+                                                }
+                                                flipCacheState.backRecorded = true
+                                                flipCacheState.backSize = sz
+                                            }
+                                            drawLayer(backFlipCacheLayer)
+                                            return@drawWithContent
+                                        }
+                                    }
+                                    drawContent()
+                                },
+                        ) {
+                            ReadingNowOnlineComicSearchFace(
+                                palette = palette,
+                                libraryBooks = books,
+                                onOpenBook = { book, originRect ->
+                                    // The user explicitly tapped a chapter inside Detail, so this is the
+                                    // only online-comic path that may bypass Detail and enter Reader.
+                                    val tracker = directLaunchTracker
+                                    if (tracker != null) {
+                                        tracker(book, originRect, HeroLandingSlotKind.Other)
+                                    } else {
+                                        onOpenBook(book)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .drawBehind {
+                                    val t = homeFlipProgressState.value.coerceIn(0f, 1f)
+                                    if (t < 0.5f || t >= 0.9985f) return@drawBehind
+                                    val lift = sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
+                                    val angleFrac = ((1f - t) * 2f).coerceIn(0f, 1f)
+                                    val bevelDark = (if (!isLightTheme) 0.22f else 0.11f) * angleFrac * angleFrac
+                                    if (bevelDark > 0.002f) {
+                                        drawRect(Color.Black.copy(alpha = bevelDark))
+                                    }
+                                    // Sweeping specular sheen as back card turns flat to viewer
+                                    val sheenCenterX = size.width * (angleFrac * 1.30f - 0.15f)
+                                    val sheenHalfW = size.width * 0.38f
+                                    drawRect(
+                                        brush = Brush.linearGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                Color.White.copy(alpha = (if (!isLightTheme) 0.11f else 0.18f) * lift),
+                                                Color.Transparent,
+                                            ),
+                                            start = Offset(sheenCenterX - sheenHalfW, 0f),
+                                            end = Offset(sheenCenterX + sheenHalfW, size.height * 0.35f),
+                                        ),
+                                    )
+                                    // Simulated 4dp 3D thick edge along the incoming left edge
+                                    val edgeW = (4.5f * flipDensityVal * angleFrac).coerceAtLeast(1f)
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Color.White.copy(alpha = (if (!isLightTheme) 0.24f else 0.42f) * lift),
+                                                Color.Transparent,
+                                            ),
+                                            startX = 0f,
+                                            endX = edgeW * 2.2f,
+                                        ),
+                                        topLeft = Offset.Zero,
+                                        size = Size(edgeW * 2.2f, size.height),
+                                    )
+                                },
                         )
                     }
                 }

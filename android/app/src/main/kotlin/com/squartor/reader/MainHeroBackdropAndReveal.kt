@@ -592,6 +592,8 @@ internal fun MainReaderPrewarmEffects(
                         when {
                             src.startsWith("sq-cbz://", ignoreCase = true) ->
                                 com.squartor.reader.data.CbzStreamEngine.readCbzImageBytes(src)
+                            src.startsWith("sq-webcomic://", ignoreCase = true) ->
+                                com.squartor.reader.comic.WebComicStreamEngine.readWebComicImageBytes(src)
                             src.startsWith("sq-mobi://", ignoreCase = true) ->
                                 com.squartor.reader.data.MobiStreamEngine.readMobiImageBytes(src)
                             else -> EpubStreamEngine.readEpubImageBytes(src)
@@ -1226,6 +1228,24 @@ internal fun readBookChapterBlocksSync(targetBook: BookEntry, chIdx: Int): List<
                     fallbackBookDir = targetBook.bookDir,
                     fallbackSourceUri = targetBook.sourceUri,
                 )
+            } else {
+                emptyList()
+            }
+            blocks.map {
+                ReaderBlockItem(
+                    kind = it.kind,
+                    text = it.text,
+                    imageSrc = it.imageSrc,
+                    inlineSpans = it.inlineSpans,
+                    align = it.align,
+                    noIndent = it.noIndent,
+                    imageSizeHint = it.imageSizeHint,
+                )
+            }
+        }
+        BookFormat.webComic -> {
+            val blocks = if (ch != null) {
+                com.squartor.reader.comic.WebComicStreamEngine.readChapterBlocks(targetBook, ch)
             } else {
                 emptyList()
             }

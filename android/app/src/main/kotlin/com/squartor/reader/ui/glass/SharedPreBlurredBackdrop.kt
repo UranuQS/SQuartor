@@ -1527,14 +1527,15 @@ fun rememberWaterfallTransitionShader(
     wash: LightColorWashPalette,
     isLight: Boolean,
     enabled: Boolean,
+    darkFloorColor: Color = Color(0xFF0A0B0F),
 ): OrganicDissolveShaderState? {
     if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
     if (transitionStyle != com.squartor.reader.model.LightWaterfallTransitionStyle.auroraWave) return null
     val cBridge = wash.dissolveBridge
-    val cFloor = if (isLight) Color.White else Color.Black
-    val cWarm = remember(wash.auroraOrb2, isLight) {
+    val cFloor = if (isLight) Color.White else darkFloorColor
+    val cWarm = remember(wash.auroraOrb2, isLight, darkFloorColor) {
         if (isLight) lerpColor(Color.White, wash.auroraOrb2, 0.36f)
-        else lerpColor(Color.Black, wash.auroraOrb2, 0.72f)
+        else lerpColor(darkFloorColor, wash.auroraOrb2, 0.72f)
     }
     val state = remember {
         runCatching {

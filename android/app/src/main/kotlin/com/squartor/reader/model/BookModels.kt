@@ -10,7 +10,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 enum class BookFormat {
-    epub, txt, pdf, cbz, mobi;
+    epub, txt, pdf, cbz, mobi, webComic;
 
     fun managedFileName(): String = when (this) {
         epub -> "book.epub"
@@ -18,6 +18,7 @@ enum class BookFormat {
         pdf -> "book.pdf"
         cbz -> "book.cbz"
         mobi -> "book.mobi"
+        webComic -> "comic.json"
     }
 
     companion object {
@@ -293,6 +294,7 @@ data class BookEntry(
     val progress: Double = 0.0,
     val lastReadAtMillis: Long? = null,
     val shelfName: String? = null,
+    val extraShelfNames: List<String> = emptyList(),
     val wordCount: Int? = null,
     val seriesOverride: String? = null,
     val seriesOrder: Int? = null,
@@ -312,6 +314,7 @@ data class BookEntry(
     val startedAtMillis: Long? = null,
     val finishedAtMillis: Long? = null,
     val sourceSha256: String? = null,
+    val remoteComicMeta: com.squartor.reader.comic.RemoteComicMeta? = null,
 ) {
     val formatLabel: String
         get() = when (format) {
@@ -320,6 +323,7 @@ data class BookEntry(
             BookFormat.pdf -> "PDF"
             BookFormat.cbz -> "CBZ"
             BookFormat.mobi -> "MOBI"
+            BookFormat.webComic -> "在线漫画"
         }
 
     /**
@@ -327,7 +331,20 @@ data class BookEntry(
      * 即视为已读完；后续回看插图、重翻章节或从标注点进预览不会退回未读完，直到用户主动点击「重新阅读」。
      */
     val isFinished: Boolean
-        get() = finishedAtMillis != null || progress >= 0.999
+        get() = finishedAtMillis != null || progress >= BOOK_FINISHED_PROGRESS_THRESHOLD
+
+    val allCustomShelfNames: Set<String>
+        get() = buildSet {
+            shelfName?.trim()?.takeIf { it.isNotEmpty() && it != DEFAULT_SHELF_NAME }?.let { add(it) }
+            extraShelfNames.forEach { raw ->
+                raw.trim().takeIf { it.isNotEmpty() && it != DEFAULT_SHELF_NAME }?.let { add(it) }
+            }
+        }
+
+    fun belongsToCustomShelf(targetShelf: String): Boolean {
+        if (targetShelf.isBlank() || targetShelf == DEFAULT_SHELF_NAME) return true
+        return shelfName == targetShelf || extraShelfNames.contains(targetShelf)
+    }
 
     val safeCurrentChapter: ReaderChapter
         get() = if (chapters.isEmpty()) {
@@ -352,6 +369,9 @@ data class BookEntry(
         put("progress", progress)
         put("lastReadAt", lastReadAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
         put("shelfName", shelfName ?: JSONObject.NULL)
+        if (extraShelfNames.isNotEmpty()) {
+            put("extraShelfNames", JSONArray().apply { extraShelfNames.forEach { put(it) } })
+        }
         put("wordCount", wordCount ?: JSONObject.NULL)
         put("seriesOverride", seriesOverride ?: JSONObject.NULL)
         put("seriesOrder", seriesOrder ?: JSONObject.NULL)
@@ -371,6 +391,7 @@ data class BookEntry(
         put("startedAt", startedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
         put("finishedAt", finishedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
         put("sourceSha256", sourceSha256 ?: JSONObject.NULL)
+        put("remoteComicMeta", remoteComicMeta?.toJson() ?: JSONObject.NULL)
     }
 
     companion object {
@@ -409,6 +430,15 @@ data class BookEntry(
                 progress = obj.optDouble("progress", 0.0).let { if (it.isNaN()) 0.0 else it.coerceIn(0.0, 1.0) },
                 lastReadAtMillis = if (obj.isNull("lastReadAt")) null else parseIso8601(obj.optString("lastReadAt")),
                 shelfName = obj.optString("shelfName").takeIf { it.isNotEmpty() && !obj.isNull("shelfName") },
+                extraShelfNames = buildList {
+                    val arr = obj.optJSONArray("extraShelfNames")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val s = arr.optString(i, "").trim()
+                            if (s.isNotEmpty() && s != DEFAULT_SHELF_NAME && !contains(s)) add(s)
+                        }
+                    }
+                },
                 wordCount = if (obj.isNull("wordCount") || !obj.has("wordCount")) null else obj.optInt("wordCount"),
                 seriesOverride = obj.optString("seriesOverride").takeIf { it.isNotEmpty() && !obj.isNull("seriesOverride") },
                 seriesOrder = if (obj.isNull("seriesOrder") || !obj.has("seriesOrder")) null else obj.optInt("seriesOrder"),
@@ -444,6 +474,7 @@ data class BookEntry(
                 startedAtMillis = if (obj.isNull("startedAt") || !obj.has("startedAt")) null else parseIso8601(obj.optString("startedAt")),
                 finishedAtMillis = if (obj.isNull("finishedAt") || !obj.has("finishedAt")) null else parseIso8601(obj.optString("finishedAt")),
                 sourceSha256 = obj.optString("sourceSha256").takeIf { it.isNotEmpty() && !obj.isNull("sourceSha256") },
+                remoteComicMeta = com.squartor.reader.comic.RemoteComicMeta.fromJson(obj.optJSONObject("remoteComicMeta")),
             )
         }
     }
@@ -607,24 +638,42 @@ fun computeWeightedReadingProgress(
     val isLastChapter = safeChapter >= count - 1
     if (isLastChapter && safePage >= safePageCount - 1) return 1.0
     if (count == 1) {
-        return if (safePageCount <= 1) 1.0 else (safePage.toDouble() / (safePageCount - 1).toDouble()).coerceIn(0.0, 1.0)
+        return if (safePageCount <= 1) 1.0 else (safePage.toDouble() / (safePageCount - 1).toDouble()).coerceIn(0.0, 0.9999)
     }
     val chapterFrac = if (safePageCount <= 1) 0.0 else safePage.toDouble() / (safePageCount - 1).toDouble()
     if (chapters.isEmpty()) {
-        return ((safeChapter.toDouble() + chapterFrac) / count.toDouble()).coerceIn(0.0, 1.0)
+        return ((safeChapter.toDouble() + chapterFrac) / count.toDouble()).coerceIn(0.0, 0.9999)
     }
     val weights = buildChapterProgressWeights(chapters)
     val totalWeight = weights.sum()
     if (totalWeight <= 0.0) {
-        return ((safeChapter.toDouble() + chapterFrac) / count.toDouble()).coerceIn(0.0, 1.0)
+        return ((safeChapter.toDouble() + chapterFrac) / count.toDouble()).coerceIn(0.0, 0.9999)
     }
     var prefixWeight = 0.0
     for (i in 0 until safeChapter) {
         prefixWeight += weights[i]
     }
     val curWeight = weights[safeChapter]
-    return ((prefixWeight + curWeight * chapterFrac) / totalWeight).coerceIn(0.0, 1.0)
+    return ((prefixWeight + curWeight * chapterFrac) / totalWeight).coerceIn(0.0, 0.9999)
 }
+
+const val BOOK_FINISHED_PROGRESS_THRESHOLD = 0.999999
+
+/**
+ * Converts normalized reading progress in [0.0, 1.0] to a display integer percentage in [0, 100]:
+ * - Shows 100% ONLY when truly finished (`isFinished` or `progress >= BOOK_FINISHED_PROGRESS_THRESHOLD`).
+ * - Caps unfinished books at 99% so long novels with dozens of pages left never prematurely show 100%.
+ * - Shows at least 1% once reading has started (`progress > 0.0`).
+ */
+fun formatReadingProgressPercent(progress: Double, isFinished: Boolean = false): Int {
+    val clamped = if (progress.isNaN()) 0.0 else progress.coerceIn(0.0, 1.0)
+    if (isFinished || clamped >= BOOK_FINISHED_PROGRESS_THRESHOLD) return 100
+    if (clamped <= 0.0) return 0
+    return kotlin.math.round(clamped * 100.0).toInt().coerceIn(1, 99)
+}
+
+fun formatReadingProgressPercent(progress: Float, isFinished: Boolean = false): Int =
+    formatReadingProgressPercent(progress.toDouble(), isFinished)
 
 /**
  * Maps a normalized progress scrub fraction in [0f, 1f] back to (chapterIndex, inChapterFraction)

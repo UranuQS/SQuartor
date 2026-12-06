@@ -68,6 +68,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.DarkMode
@@ -700,17 +701,27 @@ internal fun HyperOs3DStorageCylinder(
         activeBuckets.joinToString("|") { "${it.index}:${it.bytes}" }
     }
     val transitionSettled = LocalSettingsSubPageTransitionSettled.current
-    var animTimeSec by remember { mutableFloatStateOf(if (powerSave) 2.0f else 0f) }
+    var animTimeSec by remember { mutableFloatStateOf(if (powerSave) 2.5f else 0f) }
+    var hasStartedIntroForToken by remember(replayToken, bucketSignature) { mutableStateOf(powerSave) }
 
     LaunchedEffect(replayToken, bucketSignature, powerSave, transitionSettled) {
         if (powerSave) {
+            hasStartedIntroForToken = true
             animTimeSec = 2.5f
             return@LaunchedEffect
         }
         if (!transitionSettled) {
-            animTimeSec = 0f
+            // Only hold at 0f BEFORE the open morph settles; when closing (transitionSettled: true -> false),
+            // preserve the filled colored blocks so the exiting cylinder snapshot never flashes hollow.
+            if (!hasStartedIntroForToken) {
+                animTimeSec = 0f
+            }
             return@LaunchedEffect
         }
+        if (hasStartedIntroForToken && animTimeSec >= 2.5f) {
+            return@LaunchedEffect
+        }
+        hasStartedIntroForToken = true
         animTimeSec = 0f
         var startNanos = -1L
         val leadSec = 0.02f
@@ -1528,8 +1539,8 @@ internal fun WebDavConfigBottomSheet(
     val accentPalette = rememberSettingsAccentPalette(palette)
     val canSave = !isSyncing && endpoint.trim().isNotEmpty() && username.trim().isNotEmpty() && password.isNotEmpty()
     val formCardShape = RoundedCornerShape(18.dp)
-    val formCardBg = if (palette.isLight) Color(0xFFFFFFFF) else Color(0xFF182034)
-    val formCardBorder = if (palette.isLight) Color.Black.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.10f)
+    val formCardBg = if (palette.isLight) Color.White.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.08f)
+    val formCardBorder = if (palette.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.10f)
 
     InWindowVitroBottomSheet(
         visible = visible,
@@ -1538,62 +1549,95 @@ internal fun WebDavConfigBottomSheet(
         backdrop = backdrop,
         horizontalPadding = 16.dp,
         verticalPadding = 14.dp,
-        preferOpaqueIosSheet = true,
+        preferOpaqueIosSheet = false,
     ) {
-        // Standard iOS Sheet Navigation Bar: Cancel — Centered Bold Title — Save
+        val isLight = palette.isLight
+        val neutralOrbBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.10f)
+        // Apple iOS 26 3-segment Sheet Navigation Header: [×]   配置 WebDAV   [保存]
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp),
+                .height(36.dp),
         ) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onDismiss)
-                    .padding(horizontal = 6.dp),
+                    .size(34.dp)
+                    .glassPressable(
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                        tier = GlassPressTier.CapsuleItem,
+                        isDarkSurface = !isLight,
+                    )
+                    .clip(CircleShape)
+                    .background(neutralOrbBg),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "取消",
-                    color = palette.muted,
-                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(15.5.sp, FontWeight.Medium),
-                    maxLines = 1,
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "取消",
+                    tint = palette.text.copy(alpha = 0.78f),
+                    modifier = Modifier.size(16.dp),
                 )
             }
             Text(
                 text = "配置 WebDAV",
                 color = palette.text,
-                style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(16.5.sp, FontWeight.Bold),
+                style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(17.sp, FontWeight.Bold),
                 maxLines = 1,
                 modifier = Modifier.align(Alignment.Center),
+            )
+            val saveBtnBg by androidx.compose.animation.animateColorAsState(
+                targetValue = if (canSave) {
+                    palette.primary.copy(alpha = if (isLight) 0.94f else 0.90f)
+                } else {
+                    palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)
+                },
+                animationSpec = tween(durationMillis = 260),
+                label = "webDavSaveBtnBg",
+            )
+            val saveBtnTextColor by androidx.compose.animation.animateColorAsState(
+                targetValue = if (canSave) Color.White else palette.text.copy(alpha = 0.36f),
+                animationSpec = tween(durationMillis = 260),
+                label = "webDavSaveBtnText",
             )
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .height(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(enabled = canSave) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        val ep = endpoint.trim()
-                        val un = username.trim()
-                        onSave(
-                            cloudSync.copy(
-                                enabled = ep.isNotEmpty() && un.isNotEmpty() && password.isNotEmpty(),
-                                endpoint = ep,
-                                username = un,
-                                password = password,
-                            ),
-                        )
-                    }
-                    .padding(horizontal = 6.dp),
+                    .then(
+                        if (canSave) {
+                            Modifier.glassPressable(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val ep = endpoint.trim()
+                                    val un = username.trim()
+                                    onSave(
+                                        cloudSync.copy(
+                                            enabled = ep.isNotEmpty() && un.isNotEmpty() && password.isNotEmpty(),
+                                            endpoint = ep,
+                                            username = un,
+                                            password = password,
+                                        ),
+                                    )
+                                },
+                                shape = CircleShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                isDarkSurface = !isLight,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .clip(CircleShape)
+                    .background(saveBtnBg)
+                    .padding(horizontal = 15.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "保存",
-                    color = if (canSave) accentPalette.accentText else palette.muted.copy(alpha = 0.42f),
-                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(15.5.sp, FontWeight.SemiBold),
+                    color = saveBtnTextColor,
+                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
                     maxLines = 1,
                 )
             }

@@ -1525,6 +1525,7 @@ fun Modifier.vitroInteractiveCard(
     pressScaleTarget: Float? = null,
     showFingerHighlight: Boolean = true,
     fingerHighlightIntensity: Float = 1f,
+    showRim: Boolean = true,
     showFloatingCapsuleChrome: Boolean = false,
     showFloatingCapsuleShadow: Boolean = true,
     disableVitroBackdrop: Boolean = false,
@@ -1613,6 +1614,7 @@ fun Modifier.vitroInteractiveCard(
                 state = null,
                 interactionSource = cardInteractionSource,
                 showContrastBorder = false,
+                showRim = showRim,
                 darkPaperOverride = darkPaperOverride,
                 showFingerHighlight = false,
             )
@@ -1965,6 +1967,7 @@ fun Modifier.vitroInteractiveCard(
             state = null,
             interactionSource = cardInteractionSource,
             showContrastBorder = false,
+            showRim = showRim,
             darkPaperOverride = darkPaperOverride,
             shadowScale = if (!showFloatingCapsuleShadow) 0f else 1f,
             isHidden = isHidden,

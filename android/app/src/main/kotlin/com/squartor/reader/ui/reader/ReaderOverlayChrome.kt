@@ -332,12 +332,26 @@ internal fun BoxScope.ReaderOverlayChromeHost(
         onDispose { latestOnSettingsBackdropSuspendChanged(false) }
     }
 
-    // Interactive pull-down-to-dismiss state for BookInfo sheet
+    // Interactive pull-down-to-dismiss state for BookInfo & TTS Liquid Glass sheets
     val bookInfoPullController = rememberMorphSheetPullDismissController(
         targetOpen = bookInfoTargetOpen,
         view = view,
         onDismiss = { latestOnOverlayStateChange(ReaderOverlayState.Chrome) },
     )
+    val ttsPullController = rememberMorphSheetPullDismissController(
+        targetOpen = ttsTargetOpen,
+        view = view,
+        onDismiss = { latestOnOverlayStateChange(ReaderOverlayState.Chrome) },
+    )
+    var wasTtsTargetOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(ttsTargetOpen) {
+        if (ttsTargetOpen) {
+            wasTtsTargetOpen = true
+        } else if (wasTtsTargetOpen) {
+            wasTtsTargetOpen = false
+            audiobookHostRef?.onIdleSheetClosed?.invoke()
+        }
+    }
 
     // 3. Transparent tap-to-dismiss catcher when any side/modal sheet is open
     // (No dark/blur scrim over paper so live reader page stays 100% sharp during typography & page-wheel edits)
@@ -385,6 +399,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
             latestOnOverlayStateChange(targetOverlay)
         },
         onTopFusedCapsuleBoundsChanged = { topFusedCapsuleBoundsInRoot = it },
+        isWebComic = book.format == com.squartor.reader.model.BookFormat.webComic,
     )
 
     val tocInteraction = remember { MutableInteractionSource() }
@@ -455,7 +470,10 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     val bookInfoDockRevealProvider = rememberMorphSheetDockRevealProvider(bookInfoTargetOpen, bookInfoSheetVisible, bookInfoMorph)
     val bookInfoCollapseMetricProvider = rememberMorphSheetCollapseMetricProvider(bookInfoSheetVisible, bookInfoMorph)
     val bookInfoSiblingAlphaProvider = rememberMorphSheetSiblingAlphaProvider(bookInfoSheetVisible, bookInfoMorph)
-    val dockInteractive = overlayState != ReaderOverlayState.None && !fullHeightModalOpen && !bookInfoTargetOpen
+    val ttsDockRevealProvider = rememberMorphSheetDockRevealProvider(ttsTargetOpen, ttsSheetVisible, ttsMorph)
+    val ttsCollapseMetricProvider = rememberMorphSheetCollapseMetricProvider(ttsSheetVisible, ttsMorph)
+    val ttsSiblingAlphaProvider = rememberMorphSheetSiblingAlphaProvider(ttsSheetVisible, ttsMorph)
+    val dockInteractive = overlayState != ReaderOverlayState.None && !fullHeightModalOpen && !bookInfoTargetOpen && !ttsTargetOpen
 
     // 5. Apple Music-inspired 2-row Liquid Glass Dock (Row 1: [TOC] [Book+Progress -> BookInfo] [Aa]; Row 2: slim chapter strip)
     val dockVisibleTransitionState = remember { androidx.compose.animation.core.MutableTransitionState(false) }
@@ -504,6 +522,10 @@ internal fun BoxScope.ReaderOverlayChromeHost(
             pageWheelDockRevealProvider = bookInfoDockRevealProvider,
             bookInfoCollapseMetricProvider = bookInfoCollapseMetricProvider,
             bookInfoSiblingAlphaProvider = bookInfoSiblingAlphaProvider,
+            ttsTargetOpen = ttsTargetOpen,
+            ttsDockRevealProvider = ttsDockRevealProvider,
+            ttsCollapseMetricProvider = ttsCollapseMetricProvider,
+            ttsSiblingAlphaProvider = ttsSiblingAlphaProvider,
             tocIconColor = tocIconColor,
             aaLabelColor = aaLabelColor,
             aaSubLabelColor = aaSubLabelColor,
@@ -558,14 +580,16 @@ internal fun BoxScope.ReaderOverlayChromeHost(
             audiobookPlayerExpanded = audiobookPlayerExpanded,
             audiobookSourceCapsuleAlphaProvider = audiobookSourceCapsuleAlphaProvider,
             onStartOrToggleTts = onStartOrToggleTts,
-            onOpenListenFromStrip = onOpenListenFromStrip,
+            onOpenListenFromStrip = { stripRect ->
+                if (!dockInteractive || isMangaMode) return@ReaderBottomDockBar
+                onOpenListenFromStrip(stripRect)
+                ttsTapOriginBoundsInRoot = stripRect ?: chapterStripBoundsInRoot
+                onOverlayStateChange(ReaderOverlayState.TtsSettings)
+            },
             onCycleTtsSpeed = onCycleTtsSpeed,
             onOpenTtsSettings = { stripRect ->
                 if (!dockInteractive || isMangaMode) return@ReaderBottomDockBar
-                val host = audiobookHostRef
-                if (host != null) {
-                    host.onOpenPlayerFromAnchor(stripRect ?: chapterStripBoundsInRoot)
-                } else if (overlayState == ReaderOverlayState.TtsSettings) {
+                if (overlayState == ReaderOverlayState.TtsSettings) {
                     onOverlayStateChange(ReaderOverlayState.Chrome)
                 } else {
                     ttsTapOriginBoundsInRoot = stripRect ?: chapterStripBoundsInRoot
@@ -589,12 +613,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
         onTogglePlayPause = onStartOrToggleTts,
         onStopTts = onStopTts,
         onRestoreHud = {
-            val host = audiobookHostRef
-            if (host != null) {
-                host.onOpenPlayerFromAnchor(chapterStripBoundsInRoot)
-            } else {
-                onOverlayStateChange(ReaderOverlayState.Chrome)
-            }
+            onOverlayStateChange(ReaderOverlayState.Chrome)
         },
     )
 
@@ -662,6 +681,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
             effectiveGlassPalette = effectiveGlassPalette,
             sheetBaseTint = sheetBaseTint,
             dockOrbChromeTint = dockOrbChromeTint,
+            isWebComic = book.format == com.squartor.reader.model.BookFormat.webComic,
         )
         val tocZIndex = if (activeFrontOverlay == ReaderOverlayState.Toc) 2f else 0f
         val settingsZIndex = if (activeFrontOverlay == ReaderOverlayState.Settings) 2f else 0f
@@ -723,6 +743,17 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     originIconColor = tocIconColor,
                     originSubLabelColor = tocIconColor,
                 ) {
+                    val currentChapterPageImageSrcs = remember(book.format, displayChapterIndex, chapterPagesMap[displayChapterIndex]) {
+                        if (book.format == com.squartor.reader.model.BookFormat.webComic) {
+                            chapterPagesMap[displayChapterIndex]
+                                ?.mapNotNull { page ->
+                                    page.elements.firstNotNullOfOrNull { (it as? PageElement.ImageSlice)?.imageSrc }
+                                }
+                                .orEmpty()
+                        } else {
+                            emptyList()
+                        }
+                    }
                     ReaderTocFloatingPanel(
                         book = book,
                         currentChapterIndex = displayChapterIndex,
@@ -770,6 +801,19 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                         isMangaMode = isMangaMode,
                         bookImages = bookImages,
                         resolveChapterThumbSrc = resolveChapterThumbSrc,
+                        currentChapterPageImageSrcs = currentChapterPageImageSrcs,
+                        currentPageIndex = currentPageIndex,
+                        onSelectPageInCurrentChapter = if (book.format == com.squartor.reader.model.BookFormat.webComic) {
+                            { pgIdx ->
+                                if (tocTargetOpen) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    onRequestExternalJump(displayChapterIndex, pgIdx)
+                                    onOverlayStateChange(ReaderOverlayState.None)
+                                }
+                            }
+                        } else {
+                            null
+                        },
                         onSelectAnnotation = { ann ->
                             if (tocTargetOpen) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -955,30 +999,53 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     originInactiveIconColor = glass.text,
                     hasActiveSearchSession = hasActiveSearchSession,
                 ) {
-                    ReaderImagesGallerySheet(
-                        images = bookImages,
-                        isLoading = isLoadingBookImages,
-                        palette = effectiveGlassPalette,
-                        readerPalette = readerPaper,
-                        style = style,
-                        backdrop = null,
-                        onOpenImage = { item, idx, bounds ->
-                            if (imagesGalleryTargetOpen) {
-                                onOpenGalleryImage(item, idx, bounds)
-                            }
-                        },
-                        onJumpToImageLocation = { item ->
-                            if (imagesGalleryTargetOpen) {
-                                onLocateImageInText(item)
-                            }
-                        },
-                        onClose = {
-                            if (imagesGalleryTargetOpen) {
-                                onOverlayStateChange(ReaderOverlayState.Chrome)
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    if (book.format == com.squartor.reader.model.BookFormat.webComic) {
+                        ReaderWebComicChaptersSheet(
+                            bookTitle = book.title,
+                            chapters = book.chapters,
+                            currentChapterIndex = displayChapterIndex,
+                            palette = effectiveGlassPalette,
+                            readerPalette = readerPaper,
+                            onSelectChapter = { chIdx ->
+                                if (imagesGalleryTargetOpen) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    onRequestExternalJump(chIdx, 0)
+                                    onOverlayStateChange(ReaderOverlayState.None)
+                                }
+                            },
+                            onClose = {
+                                if (imagesGalleryTargetOpen) {
+                                    onOverlayStateChange(ReaderOverlayState.Chrome)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        ReaderImagesGallerySheet(
+                            images = bookImages,
+                            isLoading = isLoadingBookImages,
+                            palette = effectiveGlassPalette,
+                            readerPalette = readerPaper,
+                            style = style,
+                            backdrop = null,
+                            onOpenImage = { item, idx, bounds ->
+                                if (imagesGalleryTargetOpen) {
+                                    onOpenGalleryImage(item, idx, bounds)
+                                }
+                            },
+                            onJumpToImageLocation = { item ->
+                                if (imagesGalleryTargetOpen) {
+                                    onLocateImageInText(item)
+                                }
+                            },
+                            onClose = {
+                                if (imagesGalleryTargetOpen) {
+                                    onOverlayStateChange(ReaderOverlayState.Chrome)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
 
@@ -1002,6 +1069,48 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     bookInfoPreviewProgress = overallProgress.toFloat().coerceIn(0f, 1f),
                     externalDragOffsetYProvider = bookInfoPullController.offsetYProvider,
                 ) {
+                    val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+                    DisposableEffect(homeSearchFlipHost, onRequestExternalJump, onOverlayStateChange, onBack) {
+                        homeSearchFlipHost?.onJumpOpenReaderToChapter = { targetChapterIdx ->
+                            onRequestExternalJump(targetChapterIdx, 0)
+                            onOverlayStateChange(ReaderOverlayState.None)
+                        }
+                        homeSearchFlipHost?.onDismissOpenReaderForTagSearch = {
+                            onOverlayStateChange(ReaderOverlayState.None)
+                            onBack()
+                        }
+                        onDispose {
+                            homeSearchFlipHost?.onJumpOpenReaderToChapter = null
+                            homeSearchFlipHost?.onDismissOpenReaderForTagSearch = null
+                        }
+                    }
+                    val openWebComicDetailAction: ((androidx.compose.ui.geometry.Rect, androidx.compose.ui.geometry.Rect) -> Unit)? =
+                        remember(book, homeSearchFlipHost) {
+                            val meta = book.remoteComicMeta
+                            if (book.format == com.squartor.reader.model.BookFormat.webComic && meta != null) {
+                                { coverRect, cardRect ->
+                                    val summary = com.squartor.reader.comic.VeneraComicSummary(
+                                        sourceKey = meta.sourceKey,
+                                        sourceName = meta.sourceName,
+                                        id = meta.comicId,
+                                        title = book.title,
+                                        subtitle = book.author,
+                                        cover = meta.coverUrl,
+                                        tags = meta.tags,
+                                        description = meta.description,
+                                    )
+                                    if (homeSearchFlipHost?.standaloneDetailLaunchState?.value == null) {
+                                        homeSearchFlipHost?.onNavigateToComicDetailFromReader?.invoke(
+                                            summary,
+                                            coverRect,
+                                            cardRect,
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            }
+                        }
                     ReaderBookInfoSheet(
                         book = book,
                         extendedMeta = extendedMeta,
@@ -1022,6 +1131,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                         },
                         onOpenSeries = onOpenSeries,
                         onEditBookInfo = onEditBookInfo,
+                        onOpenComicDetail = openWebComicDetailAction,
                         onRestartReading = onRestartReading,
                         onShareExcerpt = onShareExcerpt,
                         pullOffsetYProvider = bookInfoPullController.offsetYProvider,
@@ -1037,16 +1147,20 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                 }
             }
 
-            // Compact upward-morphing TTS Settings Card anchored to bottom chapter strip mini-player
+            // Native upward-morphing Liquid Glass Listen & TTS Sheet blooming directly from bottom strip
             if (ttsSheetVisible) {
-                val ttsSheetHeightDp = if (ttsState.availableVoices.isNotEmpty()) 332.dp else 270.dp
+                val activeChapterTitle = book.chapters.getOrNull(displayChapterIndex)?.title ?: displayChapterTitle
+                val rawTtsHeightDp = if (ttsState.availableVoices.isNotEmpty()) 420.dp else 358.dp
+                val ttsSheetHeightDp = rawTtsHeightDp.coerceAtMost(
+                    (hostMaxHeight - safeTop - dockBottomDp - 44.dp).coerceAtLeast(310.dp),
+                )
                 MorphSheetZLayeredHost(
                     zIndex = ttsZIndex,
                     env = morphSheetEnv,
                     morphOrigin = ReaderMorphOrigin.TtsSettings,
-                    sheetWidthDp = defaultSheetWidthDp,
+                    sheetWidthDp = wheelBarWidthDp,
                     sheetHeightDp = ttsSheetHeightDp,
-                    sheetBottomOffsetDp = dockBottomDp + 124.dp,
+                    sheetBottomOffsetDp = maxOf(dockBottomDp - 4.dp, 16.dp),
                     endCornerDp = 28.dp,
                     targetOpen = ttsTargetOpen,
                     morph = ttsMorph,
@@ -1054,12 +1168,22 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     tapOriginBoundsInRoot = ttsTapOriginBoundsInRoot,
                     originIconColor = dockActiveTint,
                     originSubLabelColor = dockActiveTint,
+                    externalDragOffsetYProvider = ttsPullController.offsetYProvider,
                 ) {
                     ReaderTtsSettingsPanel(
+                        chapterTitle = activeChapterTitle,
                         ttsState = ttsState,
                         palette = effectiveGlassPalette,
                         glass = glass,
                         isInteractive = ttsTargetOpen,
+                        onTogglePlayPause = onStartOrToggleTts,
+                        onSkipSentence = { delta -> audiobookHostRef?.onSkipSentence?.invoke(delta) },
+                        onOpenFullScreenPlayer = audiobookHostRef?.let { host ->
+                            {
+                                onOverlayStateChange(ReaderOverlayState.Chrome)
+                                host.onOpenPlayerFromAnchor(chapterStripBoundsInRoot)
+                            }
+                        },
                         onSetSpeechRate = onSetTtsSpeechRate,
                         onSetSleepTimer = onSetTtsSleepTimer,
                         onSelectVoice = onSelectTtsVoice,
@@ -1068,6 +1192,8 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                             onStopTts()
                             onOverlayStateChange(ReaderOverlayState.Chrome)
                         },
+                        onPullDownDelta = ttsPullController.onPullDownDelta,
+                        onPullDownRelease = ttsPullController.onPullDownRelease,
                         onClose = {
                             if (ttsTargetOpen) {
                                 onOverlayStateChange(ReaderOverlayState.Chrome)

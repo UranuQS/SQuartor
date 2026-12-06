@@ -1572,7 +1572,8 @@ internal fun ShelfGrid3Item(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            val progressPct = (block.progress * 100).roundToInt()
+            val allBooksFinished = block.books.isNotEmpty() && block.books.all { it.isFinished }
+            val progressPct = com.squartor.reader.model.formatReadingProgressPercent(block.progress, allBooksFinished)
             val metaText = if (volumeCount > 1) {
                 "共 $volumeCount 卷 · $progressPct%"
             } else if (progressPct > 0) {
@@ -1853,7 +1854,8 @@ internal fun ShelfListRowItem(
     val startedVolumeCount = remember(block.books, volumeCount) {
         if (volumeCount <= 1) 0 else block.books.count { it.progress > 0.0 }
     }
-    val progressPct = (block.progress * 100.0).roundToInt().coerceIn(0, 100)
+    val allBooksFinished = block.books.isNotEmpty() && block.books.all { it.isFinished }
+    val progressPct = com.squartor.reader.model.formatReadingProgressPercent(block.progress, allBooksFinished)
     val displayProgressPct = if (progressPct > 0) progressPct else if (startedVolumeCount > 0) 1 else 0
     val progressFraction = block.progress.toFloat().coerceIn(0f, 1f)
     val hasReadingProgress = displayProgressPct > 0
@@ -2209,7 +2211,10 @@ internal fun ShelfListRowItem(
                 Spacer(modifier = Modifier.height(7.dp))
 
                 Text(
-                    text = block.title,
+                    text = com.squartor.reader.ui.glass.displayAppZh(
+                        block.title,
+                        com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified,
+                    ),
                     color = palette.text,
                     fontSize = 17.sp,
                     lineHeight = 22.sp,
@@ -2223,7 +2228,10 @@ internal fun ShelfListRowItem(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = subtitleLabel,
+                    text = com.squartor.reader.ui.glass.displayAppZh(
+                        subtitleLabel,
+                        com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified,
+                    ),
                     color = subtitleText,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
@@ -2263,6 +2271,11 @@ internal fun ShelfListRowItem(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
+                    val animatedListProgressFraction by animateFloatAsState(
+                        targetValue = progressFraction.coerceIn(0f, 1f),
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 320f),
+                        label = "shelfListRowProgressFraction",
+                    )
                     val trackColor = palette.text.copy(alpha = if (isLight) 0.10f else 0.13f)
                     val progressStartColor = remember(rowAccent, isLight) {
                         if (isLight) lerpColor(rowAccent, Color.White, 0.14f) else lerpColor(rowAccent, Color.White, 0.22f)
@@ -2275,7 +2288,7 @@ internal fun ShelfListRowItem(
                                 val r = size.height * 0.5f
                                 val radius = CornerRadius(r, r)
                                 drawRoundRect(color = trackColor, cornerRadius = radius)
-                                val fillW = (size.width * progressFraction).coerceAtLeast(size.height)
+                                val fillW = (size.width * animatedListProgressFraction.coerceIn(0f, 1f)).coerceAtLeast(size.height)
                                 drawRoundRect(
                                     brush = Brush.horizontalGradient(
                                         0.0f to progressStartColor,

@@ -182,10 +182,19 @@ data class AnnotationHeroCardSpec(
     val cardBgColor: Color,
     val cardBorderColor: Color,
     val showBorder: Boolean,
+    val cornerDp: Dp = 18.dp,
+    val centerContentVertically: Boolean = false,
     val renderContent: @Composable () -> Unit,
 )
 
 val LocalBookLaunchTracker = compositionLocalOf<((BookEntry, Rect?, HeroLandingSlotKind) -> Unit)?> { null }
+
+/**
+ * Explicit Reader launch path reserved for flows where the user has already chosen to read,
+ * such as tapping a chapter inside Online Comic Detail. Library/card taps must keep using
+ * [LocalBookLaunchTracker], which may route online comics to Detail first.
+ */
+val LocalDirectBookLaunchTracker = compositionLocalOf<((BookEntry, Rect?, HeroLandingSlotKind) -> Unit)?> { null }
 
 val LocalHeroAnnotationSlotAlpha = compositionLocalOf<(String) -> Float> { { 1f } }
 
@@ -629,7 +638,6 @@ data class LightColorWashPalette(
         val ease = 0.24f * b + 0.76f * b * b
         val baseFloor = when (filter) {
             com.squartor.reader.model.LightWaterfallFilter.cinema -> 0.16f
-            com.squartor.reader.model.LightWaterfallFilter.aurora -> 0.14f
             else -> 0.13f
         }
         val alpha = (baseFloor + ease * 0.34f).coerceIn(0.12f, 0.49f)
@@ -803,12 +811,12 @@ fun computeDarkColorWashPalette(seedColor: Color): LightColorWashPalette {
             inkSecondary = ink.copy(alpha = 0.82f),
             accentHighlight = Color(0xFFCBD5E1),
             ctaInk = ink,
-            duotoneShadow = Color(0xFF12161F),
-            duotoneMid = Color(0xFF344157),
-            duotoneHighlight = Color(0xFFC2B7A8),
-            tritoneShadow = Color(0xFF0E131C),
-            tritoneMid = Color(0xFF3E526E),
-            tritoneHighlight = Color(0xFFD4C8B8),
+            duotoneShadow = Color(0xFF141821),
+            duotoneMid = Color(0xFF283040),
+            duotoneHighlight = Color(0xFF546074),
+            tritoneShadow = Color(0xFF121620),
+            tritoneMid = Color(0xFF2B3548),
+            tritoneHighlight = Color(0xFF5A6880),
             cinemaVeil = Color(0xFF0B0E14),
             auroraOrb1 = Color(0xFF3E5573),
             auroraOrb2 = Color(0xFF6B5342),
@@ -823,28 +831,31 @@ fun computeDarkColorWashPalette(seedColor: Color): LightColorWashPalette {
     }
     val warmHighHue = if (refinedHue in 15.0..85.0) 58.0 else 72.0
 
-    val shadow = OklabSpace.oklchToColor(0.18, (c0 * 0.85).coerceIn(0.052, 0.092), refinedHue)
-    val highlight = OklabSpace.oklchToColor(0.66, (c0 * 0.65).coerceIn(0.048, 0.074), refinedHue)
-    val backdropTop = OklabSpace.oklchToColor(0.20, (c0 * 0.85).coerceIn(0.055, 0.092), refinedHue)
-    val backdropMid = OklabSpace.oklchToColor(0.32, (c0 * 0.98).coerceIn(0.080, 0.122), refinedHue)
-    val backdropBottom = OklabSpace.oklchToColor(0.22, (c0 * 0.82).coerceIn(0.056, 0.090), refinedHue)
-    // Deep luminous midnight-jewel mist bridge right before dissolving cleanly to pure OLED #000000
-    val dissolveBridge = OklabSpace.oklchToColor(0.34, (c0 * 1.08).coerceIn(0.095, 0.138), refinedHue)
-    val glassTintBase = OklabSpace.oklchToColor(0.18, 0.024, refinedHue)
-    val accentHighlight = OklabSpace.oklchToColor(0.84, 0.062, refinedHue)
+    val shadow = OklabSpace.oklchToColor(0.12, (c0 * 0.30).coerceIn(0.014, 0.032), refinedHue)
+    val highlight = OklabSpace.oklchToColor(0.62, (c0 * 0.36).coerceIn(0.022, 0.044), refinedHue)
+    val backdropTop = OklabSpace.oklchToColor(0.11, (c0 * 0.34).coerceIn(0.016, 0.036), refinedHue)
+    val backdropMid = OklabSpace.oklchToColor(0.18, (c0 * 0.46).coerceIn(0.024, 0.052), refinedHue)
+    val backdropBottom = OklabSpace.oklchToColor(0.12, (c0 * 0.36).coerceIn(0.018, 0.040), refinedHue)
+    // Restrained theme-colored ambient mist dissolving cleanly into pure OLED #000000
+    val dissolveBridge = OklabSpace.oklchToColor(0.17, (c0 * 0.46).coerceIn(0.022, 0.050), refinedHue)
+    val glassTintBase = OklabSpace.oklchToColor(0.15, 0.014, refinedHue)
+    val accentHighlight = OklabSpace.oklchToColor(0.84, 0.056, refinedHue)
 
-    val duotoneShadow = OklabSpace.oklchToColor(0.14, (c0 * 0.86).coerceIn(0.054, 0.092), (refinedHue + 6.0) % 360.0)
-    val duotoneMid = OklabSpace.oklchToColor(0.36, (c0 * 1.06).coerceIn(0.092, 0.132), refinedHue)
-    val duotoneHighlight = OklabSpace.oklchToColor(0.76, 0.050, warmHighHue)
+    // Method B (Apple Music-style Dark Silk Aurora Veil + Ultra-Low-Contrast Watermark Covers):
+    // compressed low-contrast dark-velvet cover range (no black zebra gaps, no bright patches behind
+    // white UI text), paired with wide smooth radial theme/aurora glow orbs drawn in ReadingNowBackdrop.
+    val duotoneShadow = OklabSpace.oklchToColor(0.12, (c0 * 0.24).coerceIn(0.010, 0.026), refinedHue)
+    val duotoneMid = OklabSpace.oklchToColor(0.26, (c0 * 0.30).coerceIn(0.014, 0.034), refinedHue)
+    val duotoneHighlight = OklabSpace.oklchToColor(0.46, (c0 * 0.28).coerceIn(0.014, 0.032), refinedHue)
 
-    val tritoneShadow = OklabSpace.oklchToColor(0.12, (c0 * 0.88).coerceIn(0.058, 0.096), (refinedHue + 12.0) % 360.0)
-    val tritoneMid = OklabSpace.oklchToColor(0.41, (c0 * 1.12).coerceIn(0.104, 0.146), (refinedHue - 10.0 + 360.0) % 360.0)
-    val tritoneHighlight = OklabSpace.oklchToColor(0.80, 0.044, 76.0)
+    val tritoneShadow = OklabSpace.oklchToColor(0.11, (c0 * 0.26).coerceIn(0.012, 0.028), (refinedHue + 12.0) % 360.0)
+    val tritoneMid = OklabSpace.oklchToColor(0.28, (c0 * 0.32).coerceIn(0.016, 0.036), refinedHue)
+    val tritoneHighlight = OklabSpace.oklchToColor(0.48, (c0 * 0.28).coerceIn(0.014, 0.032), (refinedHue - 14.0 + 360.0) % 360.0)
 
     val cinemaVeil = OklabSpace.oklchToColor(0.10, (c0 * 0.48).coerceIn(0.024, 0.046), refinedHue)
-    val auroraOrb1 = OklabSpace.oklchToColor(0.42, (c0 * 1.10).coerceIn(0.095, 0.138), refinedHue)
-    val auroraOrb2 = OklabSpace.oklchToColor(0.46, 0.122, (refinedHue + 48.0) % 360.0)
-    val auroraOrb3 = OklabSpace.oklchToColor(0.44, 0.114, (refinedHue - 36.0 + 360.0) % 360.0)
+    val auroraOrb1 = OklabSpace.oklchToColor(0.48, (c0 * 1.05).coerceIn(0.095, 0.145), refinedHue)
+    val auroraOrb2 = OklabSpace.oklchToColor(0.46, (c0 * 0.96).coerceIn(0.085, 0.132), (refinedHue + 44.0) % 360.0)
+    val auroraOrb3 = OklabSpace.oklchToColor(0.56, (c0 * 0.72).coerceIn(0.055, 0.095), (refinedHue - 24.0 + 360.0) % 360.0)
 
     return LightColorWashPalette(
         shadow = shadow,
@@ -888,6 +899,7 @@ fun Modifier.ios27GlassSurface(
     state: GlassEffectState? = null,
     interactionSource: InteractionSource? = null,
     showContrastBorder: Boolean = false,
+    showRim: Boolean = true,
     darkPaperOverride: Boolean? = null,
     shadowScale: Float = 1f,
     isHidden: Boolean = false,
@@ -923,7 +935,7 @@ fun Modifier.ios27GlassSurface(
         labFastModalSheetBlit
     val effectiveBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop || forceHeroTintedTranslucent) null else backdrop
     val appearanceOverride = if (isDark) GlassAppearance.Dark else GlassAppearance.Light
-    val glass = glassOverride ?: rememberIos27Glass(
+    val baseGlass = glassOverride ?: rememberIos27Glass(
         style = style,
         palette = palette,
         variant = variant,
@@ -932,6 +944,9 @@ fun Modifier.ios27GlassSurface(
         appearanceOverride = appearanceOverride,
         saturationOverride = saturationOverride,
     )
+    val glass = remember(baseGlass, showRim) {
+        if (showRim) baseGlass else baseGlass.copy(highlightIntensity = 0f)
+    }
     val resolvedIsDarkSurface = darkPaperOverride ?: !palette.isLight
     val spotlightModifier = if (showFingerHighlight && !powerSave) {
         Modifier.vitroFingerSpotlight(
@@ -951,10 +966,12 @@ fun Modifier.ios27GlassSurface(
     val needFallbackVisual = effectiveBackdrop == null || (suspendVitroBlur && !isHidden)
     val isBorderlessPillVariant = variant == Ios27GlassVariant.SubtlePill ||
         variant == Ios27GlassVariant.AccentPill
-    val needFallbackHairline = showContrastBorder ||
-        variant == Ios27GlassVariant.Card ||
-        variant == Ios27GlassVariant.FusibleCard ||
-        variant == Ios27GlassVariant.ReaderSheet
+    val needFallbackHairline = showRim && (
+        showContrastBorder ||
+            variant == Ios27GlassVariant.Card ||
+            variant == Ios27GlassVariant.FusibleCard ||
+            variant == Ios27GlassVariant.ReaderSheet
+        )
     val contrastBorder = ios27ContrastBorderColor(
         palette = palette,
         isSelected = variant == Ios27GlassVariant.AccentPill,
@@ -1029,7 +1046,8 @@ fun Modifier.ios27GlassSurface(
         isDark -> Color(0xFF262832).copy(alpha = fallbackAlpha)
         else -> Color(0xFFFDFDFF).copy(alpha = fallbackAlpha)
     }
-    val effectiveNeedFallbackHairline = needFallbackHairline || (isCleanMinimal && !isBorderlessPillVariant)
+    val effectiveNeedFallbackHairline = showRim &&
+        (needFallbackHairline || (isCleanMinimal && !isBorderlessPillVariant))
     val effectiveRimBrush = if (effectiveNeedFallbackHairline) {
         rimBrush ?: remember(isDark, contrastBorder) {
             if (isDark) {
@@ -1176,7 +1194,7 @@ fun Modifier.ios27GlassSurface(
             isDark -> Color.White.copy(alpha = 0.045f + blur * 0.035f)
             else -> Color.White.copy(alpha = 0.16f + blur * 0.18f)
         }
-        val frostedRimBrush = if (explicitTransparentTint && !showContrastBorder) {
+        val frostedRimBrush = if (!showRim || (explicitTransparentTint && !showContrastBorder)) {
             null
         } else {
             remember(isDark, contrastBorder, variant) {

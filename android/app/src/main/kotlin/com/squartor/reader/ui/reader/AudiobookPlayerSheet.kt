@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -243,6 +244,75 @@ internal fun interpolateAudiobookCoverRect(
     )
 }
 
+@Immutable
+internal data class LiquidAudiobookMorphPhases(
+    val originAlpha: Float,
+    val glassShellAlpha: Float,
+    val ambientBgAlpha: Float,
+    val coverInsideAlpha: Float,
+    val controlsAlpha: Float,
+    val controlsOffsetYDp: Float,
+    val opticalRimAlpha: Float,
+)
+
+/**
+ * Only `HomeMiniBar` has a physical cover thumbnail in the source capsule (`26×36dp`);
+ * `ReaderStrip` inside `ReaderScreen` has no cover thumbnail, so mounting an external flying cover
+ * causes a phantom thumbnail to poke outside the morphing shell and collide with the ReaderDock cover.
+ */
+internal fun shouldShowAudiobookFlyingCover(originStyle: AudiobookMorphOriginStyle): Boolean =
+    originStyle == AudiobookMorphOriginStyle.HomeMiniBar
+
+/**
+ * SQuartor iOS 27 Liquid Glass elastic morph phase curves driven by decoupled spring progress `p in [0, 1]`:
+ * - Opening: launches as a translucent frosted Liquid Glass droplet with luminous specular rim,
+ *   rapidly dissolves origin text (`0.00 -> 0.20`), blooms the rich cover-ambient interior smoothly
+ *   across `0.18 -> 0.64`, and scales in the Hero cover (`0.16 -> 0.66`) + controls (`0.32 -> 0.86`).
+ * - Closing / interactive pull-down: controls fade out early (`0.88 -> 0.44`), dark ambient retreats
+ *   cleanly back to translucent crystal glass (`0.68 -> 0.16`) so the morphing capsule never looks
+ *   like an opaque black brick crushing the ReaderDock, then settles back into the origin strip.
+ */
+internal fun computeLiquidAudiobookMorphPhases(
+    progress: Float,
+    isOpening: Boolean,
+): LiquidAudiobookMorphPhases {
+    val p = progress.coerceIn(0f, 1f)
+    val opticalRimAlpha = 1f - smoothStep01(0.86f, 0.99f, p)
+    return if (isOpening) {
+        val originAlpha = (1f - (p / 0.20f)).coerceIn(0f, 1f)
+        val ambientBgAlpha = smoothStep01(0.18f, 0.64f, p)
+        val glassShellAlpha = (1f - smoothStep01(0.32f, 0.72f, p)).coerceIn(0f, 1f)
+        val coverInsideAlpha = smoothStep01(0.16f, 0.66f, p)
+        val controlsAlpha = smoothStep01(0.32f, 0.86f, p)
+        val controlsOffsetYDp = lerp(24f, 0f, controlsAlpha)
+        LiquidAudiobookMorphPhases(
+            originAlpha = originAlpha,
+            glassShellAlpha = glassShellAlpha,
+            ambientBgAlpha = ambientBgAlpha,
+            coverInsideAlpha = coverInsideAlpha,
+            controlsAlpha = controlsAlpha,
+            controlsOffsetYDp = controlsOffsetYDp,
+            opticalRimAlpha = opticalRimAlpha,
+        )
+    } else {
+        val originAlpha = (1f - (p / 0.22f)).coerceIn(0f, 1f)
+        val ambientBgAlpha = smoothStep01(0.16f, 0.68f, p)
+        val glassShellAlpha = (1f - smoothStep01(0.34f, 0.76f, p)).coerceIn(0f, 1f)
+        val coverInsideAlpha = smoothStep01(0.28f, 0.74f, p)
+        val controlsAlpha = smoothStep01(0.44f, 0.88f, p)
+        val controlsOffsetYDp = lerp(18f, 0f, controlsAlpha)
+        LiquidAudiobookMorphPhases(
+            originAlpha = originAlpha,
+            glassShellAlpha = glassShellAlpha,
+            ambientBgAlpha = ambientBgAlpha,
+            coverInsideAlpha = coverInsideAlpha,
+            controlsAlpha = controlsAlpha,
+            controlsOffsetYDp = controlsOffsetYDp,
+            opticalRimAlpha = opticalRimAlpha,
+        )
+    }
+}
+
 /**
  * Legacy visual phase curve retained for source compatibility with earlier unit tests.
  */
@@ -334,10 +404,13 @@ fun AudiobookPlayerFullScreenOverlay(
     @Suppress("UNUSED_VARIABLE")
     val legacyBackdropRef = backdrop
 
-    // Single unified Apple Music expand/close progress + interruptible live pull-down drag
-    val expandAnim = remember { Animatable(if (visible) 1f else 0f) }
+    // Decoupled elastic Liquid Glass springs (matching ReaderMorphingSheetHost DNA):
+    // width expands slightly ahead of height with authentic underdamped inertial overshoot & rebound!
+    val widthAnim = remember { Animatable(if (visible) 1f else 0f) }
+    val heightAnim = remember { Animatable(if (visible) 1f else 0f) }
     val dragOffsetY = remember { Animatable(0f) }
     val dragSpanPxHolder = remember { floatArrayOf(360f) }
+    val releaseVelocityYHolder = remember { floatArrayOf(0f) }
 
     var mounted by remember { mutableStateOf(visible) }
     var cachedState by remember { mutableStateOf(state) }
@@ -362,7 +435,7 @@ fun AudiobookPlayerFullScreenOverlay(
     }
 
     // Synchronous Frame-0 source-capsule hide so GlobalAudiobookMiniBar / ReaderChapterTitleStrip
-    // vanishes on the exact same frame the Apple Music sheet & flying cover take over.
+    // vanishes on the exact same frame the elastic Liquid Glass shell takes over.
     if (visible && sourceCapsuleAlphaState != null && sourceCapsuleAlphaState.floatValue != 0f) {
         sourceCapsuleAlphaState.floatValue = 0f
     }
@@ -380,23 +453,30 @@ fun AudiobookPlayerFullScreenOverlay(
         return (dragOffsetY.value / span).coerceIn(0f, 1f)
     }
 
+    fun currentRawWidthP(): Float = widthAnim.value - currentDragDismissFraction() * 0.88f
+
+    fun currentRawHeightP(): Float = heightAnim.value - currentDragDismissFraction()
+
     fun currentEffectiveP(): Float =
-        (expandAnim.value - currentDragDismissFraction()).coerceIn(0f, 1f)
+        ((currentRawWidthP().coerceIn(0f, 1f) + currentRawHeightP().coerceIn(0f, 1f)) * 0.5f).coerceIn(0f, 1f)
+
+    fun currentCollapseMetric(): Float =
+        maxOf(currentRawWidthP().coerceIn(0f, 1f), currentRawHeightP().coerceIn(0f, 1f))
 
     val latestVisible by rememberUpdatedState(visible)
     val latestMounted by rememberUpdatedState(mounted)
     LaunchedEffect(sourceCapsuleAlphaState, expandProgressState) {
         if (sourceCapsuleAlphaState == null && expandProgressState == null) return@LaunchedEffect
         snapshotFlow {
-            val p = currentEffectiveP()
+            val coveredP = minOf(currentRawWidthP(), currentRawHeightP()).coerceIn(0f, 1f)
             val handoffAlpha = computeAudiobookSourceCapsuleAlpha(
                 visible = latestVisible,
                 mounted = latestMounted,
-                collapseMetric = p,
+                collapseMetric = currentCollapseMetric(),
             )
-            p to handoffAlpha
-        }.collect { (p, handoffAlpha) ->
-            expandProgressState?.floatValue = if (latestMounted) p else 0f
+            coveredP to handoffAlpha
+        }.collect { (coveredP, handoffAlpha) ->
+            expandProgressState?.floatValue = if (latestMounted) coveredP else 0f
             sourceCapsuleAlphaState?.floatValue = handoffAlpha
         }
     }
@@ -411,35 +491,77 @@ fun AudiobookPlayerFullScreenOverlay(
         if (visible) {
             mounted = true
             sourceCapsuleAlphaState?.floatValue = 0f
-            val resumeP = currentEffectiveP()
+            releaseVelocityYHolder[0] = 0f
             if (dragOffsetY.value > 0.5f) {
-                expandAnim.snapTo(resumeP)
+                val resumeW = currentRawWidthP().coerceIn(0f, 1f)
+                val resumeH = currentRawHeightP().coerceIn(0f, 1f)
+                widthAnim.snapTo(resumeW)
+                heightAnim.snapTo(resumeH)
                 dragOffsetY.snapTo(0f)
             }
-            expandAnim.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.90f,
-                    stiffness = 360f,
-                    visibilityThreshold = 0.0005f,
-                ),
-            )
+            kotlinx.coroutines.coroutineScope {
+                val wJob = launch {
+                    widthAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.72f,
+                            stiffness = 420f,
+                            visibilityThreshold = 0.0005f,
+                        ),
+                    )
+                }
+                val hJob = launch {
+                    heightAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.75f,
+                            stiffness = 290f,
+                            visibilityThreshold = 0.0005f,
+                        ),
+                    )
+                }
+                wJob.join()
+                hJob.join()
+            }
         } else if (mounted) {
-            // Seamlessly fold any active live pull-down offset into expandAnim so close continues
-            // from the exact finger position with zero visual jump!
-            val startCloseP = currentEffectiveP()
+            // Seamlessly fold any active live pull-down offset & downward fling velocity into the
+            // decoupled elastic close springs so exit carries authentic physical momentum & settle rebound!
+            val span = dragSpanPxHolder[0].coerceAtLeast(180f)
+            val initCloseVelH = -(releaseVelocityYHolder[0] / span).coerceIn(0f, 8f)
+            releaseVelocityYHolder[0] = 0f
             if (dragOffsetY.value > 0.5f) {
-                expandAnim.snapTo(startCloseP)
+                val startW = currentRawWidthP().coerceIn(0f, 1f)
+                val startH = currentRawHeightP().coerceIn(0f, 1f)
+                widthAnim.snapTo(startW)
+                heightAnim.snapTo(startH)
                 dragOffsetY.snapTo(0f)
             }
-            expandAnim.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = 0.94f,
-                    stiffness = 420f,
-                    visibilityThreshold = 0.0005f,
-                ),
-            )
+            kotlinx.coroutines.coroutineScope {
+                val wJob = launch {
+                    widthAnim.animateTo(
+                        targetValue = 0f,
+                        initialVelocity = initCloseVelH * 0.65f,
+                        animationSpec = spring(
+                            dampingRatio = 0.78f,
+                            stiffness = 460f,
+                            visibilityThreshold = 0.0005f,
+                        ),
+                    )
+                }
+                val hJob = launch {
+                    heightAnim.animateTo(
+                        targetValue = 0f,
+                        initialVelocity = initCloseVelH,
+                        animationSpec = spring(
+                            dampingRatio = 0.76f,
+                            stiffness = 380f,
+                            visibilityThreshold = 0.0005f,
+                        ),
+                    )
+                }
+                wJob.join()
+                hJob.join()
+            }
             dragOffsetY.snapTo(0f)
             mounted = false
             expandProgressState?.floatValue = 0f
@@ -485,8 +607,11 @@ fun AudiobookPlayerFullScreenOverlay(
 
     val isTransitioning by remember {
         derivedStateOf {
-            val p = currentEffectiveP()
-            p > 0.005f && p < 0.995f
+            val wP = currentRawWidthP()
+            val hP = currentRawHeightP()
+            (wP > 0.005f && wP < 0.995f) ||
+                (hP > 0.005f && hP < 0.995f) ||
+                kotlin.math.abs(hP - 1f) > 0.004f
         }
     }
 
@@ -518,20 +643,45 @@ fun AudiobookPlayerFullScreenOverlay(
         null
     }
 
-    val originSurfaceFallbackBg = if (activeOriginIsLight) {
-        Color(0xFFFAFBFD).copy(alpha = 0.97f)
+    // Translucent Liquid Glass morph shell base tint (matches ReaderDock / HomeMiniBar crystal look
+    // instead of a 97% solid dark brick crushing the underlying ReaderDock!)
+    val liquidGlassShellTint = if (activeOriginIsLight) {
+        Color(0xFFF4F6FB).copy(alpha = 0.64f)
     } else {
-        Color(0xFF1C1E26).copy(alpha = 0.97f)
+        Color(0xFF1A1D28).copy(alpha = 0.68f)
     }
+    val liquidGlassRimBrush = remember(activeOriginIsLight) {
+        if (activeOriginIsLight) {
+            Brush.verticalGradient(
+                0.00f to Color.White.copy(alpha = 0.78f),
+                0.35f to Color.White.copy(alpha = 0.22f),
+                1.00f to Color.Black.copy(alpha = 0.10f),
+            )
+        } else {
+            Brush.verticalGradient(
+                0.00f to Color.White.copy(alpha = 0.46f),
+                0.36f to Color.White.copy(alpha = 0.12f),
+                1.00f to Color.White.copy(alpha = 0.22f),
+            )
+        }
+    }
+    val liquidGlassSheenBrush = remember(activeOriginIsLight) {
+        Brush.verticalGradient(
+            0.00f to Color.White.copy(alpha = if (activeOriginIsLight) 0.26f else 0.13f),
+            0.42f to Color.White.copy(alpha = 0.03f),
+            1.00f to Color.Transparent,
+        )
+    }
+    val hasRealOriginCover = shouldShowAudiobookFlyingCover(activeOriginStyle)
 
     val originDissolveVisible by remember {
         derivedStateOf {
-            currentEffectiveP() < 0.25f
+            currentEffectiveP() < 0.26f
         }
     }
-    val flyingCoverMounted by remember {
+    val flyingCoverMounted by remember(hasRealOriginCover) {
         derivedStateOf {
-            currentEffectiveP() < 0.995f
+            hasRealOriginCover && currentEffectiveP() < 0.995f
         }
     }
 
@@ -543,12 +693,13 @@ fun AudiobookPlayerFullScreenOverlay(
             onDragEnd = {
                 val vy = velocityTracker.calculateVelocity().y
                 if (dragOffsetY.value > dismissThresholdPx || (dragOffsetY.value > dismissThresholdPx * 0.35f && vy > 880f)) {
+                    releaseVelocityYHolder[0] = vy.coerceAtLeast(0f)
                     onMinimize()
                 } else {
                     scope.launch {
                         dragOffsetY.animateTo(
                             targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.90f, stiffness = 400f),
+                            animationSpec = spring(dampingRatio = 0.74f, stiffness = 380f),
                         )
                     }
                 }
@@ -557,7 +708,7 @@ fun AudiobookPlayerFullScreenOverlay(
                 scope.launch {
                     dragOffsetY.animateTo(
                         targetValue = 0f,
-                        animationSpec = spring(dampingRatio = 0.90f, stiffness = 400f),
+                        animationSpec = spring(dampingRatio = 0.74f, stiffness = 380f),
                     )
                 }
             },
@@ -602,7 +753,8 @@ fun AudiobookPlayerFullScreenOverlay(
         )
         val startCornerPx = (minOf(startRect.width, startRect.height) * 0.5f)
             .coerceAtLeast(with(density) { 24.dp.toPx() })
-        val sheetTopCornerPx = with(density) { 28.dp.toPx() }
+        val sheetTopCornerPx = with(density) { 32.dp.toPx() }
+        val opticalRimStroke = remember(density) { Stroke(width = with(density) { 1.15.dp.toPx() }) }
 
         // Deterministic Frame-0 fallback hero cover rect matching AudiobookSharedCoverLyricsStage
         val predictedHeroCoverRect = remember(fullRootW, fullRootH, topInset, bottomInset, activeState.isPlaying, density) {
@@ -641,7 +793,7 @@ fun AudiobookPlayerFullScreenOverlay(
 
         fun currentIsOpeningPhase(): Boolean = latestVisible && dragOffsetY.value <= 1f
 
-        fun currentPhases(): AppleMusicAudiobookPhases = computeAppleMusicAudiobookPhases(
+        fun currentPhases(): LiquidAudiobookMorphPhases = computeLiquidAudiobookMorphPhases(
             progress = currentEffectiveP(),
             isOpening = currentIsOpeningPhase(),
         )
@@ -649,20 +801,39 @@ fun AudiobookPlayerFullScreenOverlay(
         fun currentSourceAlpha(): Float = computeAudiobookSourceCapsuleAlpha(
             visible = latestVisible,
             mounted = latestMounted,
-            collapseMetric = currentEffectiveP(),
+            collapseMetric = currentCollapseMetric(),
         )
+
+        fun computeMorphShellRect(maxW: Float, maxH: Float): Rect {
+            // Decoupled width vs height springs with subtle negative-overshoot settle cushion on close
+            val wP = currentRawWidthP().coerceIn(-0.025f, 1.04f)
+            val hP = currentRawHeightP().coerceIn(-0.025f, 1.04f)
+            val curW = lerp(startRect.width, maxW, wP).coerceIn(24f, maxW)
+            val curH = lerp(startRect.height, maxH, hP).coerceIn(24f, maxH)
+            val curCx = lerp(startRect.center.x, maxW * 0.5f, wP.coerceIn(0f, 1f))
+            val curLeft = (curCx - curW * 0.5f).coerceIn(0f, (maxW - curW).coerceAtLeast(0f))
+            val curBottom = lerp(startRect.bottom, maxH, hP.coerceIn(-0.02f, 1f)).coerceIn(curH, maxH)
+            val curTop = (curBottom - curH).coerceIn(0f, (maxH - curH).coerceAtLeast(0f))
+            return Rect(curLeft, curTop, curLeft + curW, curTop + curH)
+        }
 
         val controlsAlphaProvider = remember { { currentPhases().controlsAlpha } }
         val controlsOffsetYPxProvider = remember(density) {
             { currentPhases().controlsOffsetYDp * density.density }
         }
-        val heroCoverVisibilityProvider = remember {
-            { if (currentEffectiveP() < 0.995f) 0f else 1f }
+        val heroCoverVisibilityProvider = remember(hasRealOriginCover) {
+            {
+                if (hasRealOriginCover) {
+                    if (currentEffectiveP() < 0.995f) 0f else 1f
+                } else {
+                    currentPhases().coverInsideAlpha
+                }
+            }
         }
 
         // =========================================================================
-        // Layer 1 & Layer 3: Zero-Relayout Fixed-Fullscreen Rising Opaque Sheet + 1:1 Controls
-        // Measured ONCE at fullRootW x fullRootH; live bounds & rounded corners clipped in draw phase!
+        // Layer 1 & Layer 3: Zero-Relayout Elastic Liquid Glass Morph Sheet + 1:1 Controls
+        // Decoupled width/height underdamped springs + translucent crystal shell + optical rim!
         // =========================================================================
         val stateNow = activeState
         Box(
@@ -673,23 +844,20 @@ fun AudiobookPlayerFullScreenOverlay(
                     val p = currentEffectiveP()
                     val shellAlpha = (1f - currentSourceAlpha()).coerceIn(0f, 1f)
                     val flightArc = sin(p * PI.toFloat()).coerceIn(0f, 1f)
-                    val shadowWeight = maxOf(flightArc, if (p < 0.98f && p > 0.02f) 0.45f else 0f) * shellAlpha
+                    val shadowWeight = maxOf(flightArc, if (p < 0.98f && p > 0.02f) 0.48f else 0f) * shellAlpha
                     if (shadowWeight > 0.01f) {
-                        val curLeft = lerp(startRect.left, 0f, p).coerceIn(0f, size.width)
-                        val curTop = lerp(startRect.top, 0f, p).coerceIn(0f, size.height)
-                        val curW = lerp(startRect.width, size.width, p).coerceIn(1f, size.width)
-                        val curH = lerp(startRect.height, size.height, p).coerceIn(1f, size.height)
+                        val rect = computeMorphShellRect(size.width, size.height)
                         val corner = computeAppleMusicSheetCornerPx(p, startCornerPx, sheetTopCornerPx)
-                            .coerceIn(0f, minOf(curW, curH) * 0.5f)
+                            .coerceIn(0f, minOf(rect.width, rect.height) * 0.5f)
                         PrebakedOuterShadow.draw(
                             scope = this,
-                            left = curLeft,
-                            top = curTop,
-                            width = curW,
-                            height = curH,
-                            spreadPx = lerp(12.dp.toPx(), 24.dp.toPx(), p),
+                            left = rect.left,
+                            top = rect.top,
+                            width = rect.width,
+                            height = rect.height,
+                            spreadPx = lerp(10.dp.toPx(), 24.dp.toPx(), p),
                             tint = Color.Black,
-                            alpha = 0.36f * shadowWeight,
+                            alpha = 0.34f * shadowWeight,
                             cornerRadiusPx = corner,
                         )
                     }
@@ -699,27 +867,49 @@ fun AudiobookPlayerFullScreenOverlay(
                 }
                 .drawWithContent {
                     val p = currentEffectiveP()
-                    if (p >= 0.998f) {
+                    val hRaw = currentRawHeightP()
+                    val wRaw = currentRawWidthP()
+                    val isFullSettled = p >= 0.996f &&
+                        kotlin.math.abs(hRaw - 1f) < 0.004f &&
+                        kotlin.math.abs(wRaw - 1f) < 0.004f &&
+                        dragOffsetY.value <= 0.5f
+                    if (isFullSettled) {
                         drawContent()
                     } else {
-                        val curLeft = lerp(startRect.left, 0f, p).coerceIn(0f, size.width)
-                        val curTop = lerp(startRect.top, 0f, p).coerceIn(0f, size.height)
-                        val curW = lerp(startRect.width, size.width, p).coerceIn(1f, size.width)
-                        val curH = lerp(startRect.height, size.height, p).coerceIn(1f, size.height)
+                        val rect = computeMorphShellRect(size.width, size.height)
                         val corner = computeAppleMusicSheetCornerPx(p, startCornerPx, sheetTopCornerPx)
-                            .coerceIn(0f, minOf(curW, curH) * 0.5f)
+                            .coerceIn(0f, minOf(rect.width, rect.height) * 0.5f)
                         reusableSheetClipPath.rewind()
                         reusableSheetClipPath.addRoundRect(
                             RoundRect(
-                                left = curLeft,
-                                top = curTop,
-                                right = curLeft + curW,
-                                bottom = curTop + curH,
+                                left = rect.left,
+                                top = rect.top,
+                                right = rect.right,
+                                bottom = rect.bottom,
                                 cornerRadius = CornerRadius(corner, corner),
                             ),
                         )
+                        val phases = currentPhases()
                         clipPath(reusableSheetClipPath) {
                             this@drawWithContent.drawContent()
+                            // Luminous top-inner Liquid Glass optical lens sheen while shell is translucent
+                            if (phases.glassShellAlpha > 0.01f) {
+                                drawRect(
+                                    brush = liquidGlassSheenBrush,
+                                    topLeft = rect.topLeft,
+                                    size = rect.size,
+                                    alpha = phases.glassShellAlpha,
+                                )
+                            }
+                        }
+                        // Crisp iOS 27 Liquid Glass specular rim stroke around the morphing droplet
+                        if (phases.opticalRimAlpha > 0.01f) {
+                            drawPath(
+                                path = reusableSheetClipPath,
+                                brush = liquidGlassRimBrush,
+                                alpha = phases.opticalRimAlpha,
+                                style = opticalRimStroke,
+                            )
                         }
                     }
                 }
@@ -731,20 +921,17 @@ fun AudiobookPlayerFullScreenOverlay(
                     },
                 ),
         ) {
-            // Clean opaque origin surface beneath the rapid 0->12% dark ambient bloom (zero 1-frame transparent dip)
-            if (originDissolveVisible) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = (1f - currentPhases().ambientBgAlpha).coerceIn(0f, 1f)
-                        }
-                        .background(originSurfaceFallbackBg),
-                )
-            }
+            // Translucent frosted Liquid Glass shell base during elastic inflation/deflation
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = currentPhases().glassShellAlpha
+                    }
+                    .background(liquidGlassShellTint),
+            )
 
-            // Layer 1: Opaque full-bleed Apple Music dark cover ambient backdrop (pre-baked blur, 0 GPU blur cost!)
-            // Vitro glassBackdrop attached ONLY while an in-place tray popover is open (0 FBOs during flight/idle).
+            // Layer 1: Full-bleed cover ambient backdrop blooming smoothly INSIDE the Liquid Glass shell
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -769,7 +956,7 @@ fun AudiobookPlayerFullScreenOverlay(
                 )
             }
 
-            // Mini-bar title/play/close quick fade-out (0.00 -> 0.22), pinned at exact startRect without relayout
+            // Mini-bar / ReaderStrip quick dissolve at exact startRect
             if (originDissolveVisible) {
                 val startWidthDp = with(density) { startRect.width.toDp() }
                 val startHeightDp = with(density) { startRect.height.toDp() }
@@ -788,11 +975,23 @@ fun AudiobookPlayerFullScreenOverlay(
                 )
             }
 
-            // Layer 3: Full-screen 1:1 true-size player UI (ZERO fitScale, 1-frame deferred mount for <2ms Frame-0!)
+            // Layer 3: Full-screen player UI with subtle elastic spring scale-in & overshoot rebound!
             if (bodyMounted) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer {
+                            val hRaw = currentRawHeightP()
+                            val p = currentEffectiveP()
+                            // Elastic inflation during open/close + visible spring overshoot (> 1f) at top settle!
+                            val baseScale = lerp(0.90f, 1.0f, smoothStep01(0.14f, 0.92f, p))
+                            val overshoot = (hRaw - 1f).coerceIn(-0.02f, 0.05f)
+                            val elasticScale = (baseScale + overshoot * 0.42f).coerceIn(0.86f, 1.035f)
+                            scaleX = elasticScale
+                            scaleY = elasticScale
+                            translationY = -overshoot * 24.dp.toPx()
+                            transformOrigin = TransformOrigin(0.5f, 0.72f)
+                        }
                         .padding(
                             start = 24.dp,
                             end = 24.dp,

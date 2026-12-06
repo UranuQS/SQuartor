@@ -884,6 +884,9 @@ internal object NativeLayoutPaintAndCache {
                 imageSrc.startsWith("sq-cbz://", ignoreCase = true) -> {
                     com.squartor.reader.data.CbzStreamEngine.readCbzImageBounds(imageSrc)
                 }
+                imageSrc.startsWith("sq-webcomic://", ignoreCase = true) -> {
+                    com.squartor.reader.comic.WebComicStreamEngine.readWebComicImageBounds(imageSrc)
+                }
                 imageSrc.startsWith("sq-mobi://", ignoreCase = true) -> {
                     com.squartor.reader.data.MobiStreamEngine.readMobiImageBounds(imageSrc)
                 }

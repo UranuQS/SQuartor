@@ -88,6 +88,7 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatPaint
 import androidx.compose.material.icons.rounded.Headphones
@@ -208,6 +209,7 @@ import com.squartor.reader.LocalSharedTopChromeHost
 import com.squartor.reader.R
 import com.squartor.reader.SharedLayerKyantBackdrop
 import com.squartor.reader.extractVitroBackdropLayer
+import com.squartor.reader.comic.VeneraComicDetails
 import com.squartor.reader.data.TtsEngineKind
 import com.squartor.reader.data.TtsEngineRegistry
 import com.squartor.reader.data.TtsSettings
@@ -222,6 +224,7 @@ import com.squartor.reader.model.CloudSyncSettings
 import com.squartor.reader.model.ImportedFont
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StorageStats
+import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.model.ThemeColorSource
 import com.squartor.reader.model.buildPaletteFromSeed
 import com.squartor.reader.ui.glass.CoverAssetCache
@@ -298,6 +301,11 @@ internal data class SettingsHostBridge(
     val onReclaimRedundantCopies: () -> Unit = {},
     val onPickBookFiles: () -> Unit = {},
     val onPickBookFolder: () -> Unit = {},
+    val onEnsureCustomShelves: (List<String>) -> Unit = {},
+    val onUpdateBookCustomShelves: (String, Set<String>) -> Unit = { _, _ -> },
+    val onUpsertWebComicBook: suspend (VeneraComicDetails, Set<String>) -> BookEntry = { _, _ ->
+        error("onUpsertWebComicBook is not configured")
+    },
 )
 
 // Use compositionLocalOf (NOT staticCompositionLocalOf!) because SettingsHostBridge holds `books`
@@ -309,6 +317,7 @@ internal enum class SettingsSubPage(val title: String) {
     Appearance("外观与材质"),
     RenderPerfLab("渲染与性能实验室"),
     Audiobook("听书与语音"),
+    ComicSources("书源与账号"),
     Storage("存储空间"),
     CloudSync("同步与备份"),
     About("关于 SQuartor"),
@@ -327,6 +336,7 @@ internal fun SettingsSubPage.originCardSlot(): SettingsCardSlot = when (this) {
     SettingsSubPage.Storage -> SettingsCardSlot.BentoStorage
     SettingsSubPage.CloudSync,
     SettingsSubPage.Audiobook,
+    SettingsSubPage.ComicSources,
     SettingsSubPage.RenderPerfLab -> SettingsCardSlot.UnifiedLowerSheet
 }
 
@@ -564,7 +574,8 @@ internal fun SettingsFastPropertyMorphOverlay(
                 } else {
                     settingsMorphSmooth01(((t - 0.16f) / 0.48f).coerceIn(0f, 1f))
                 }
-                val edgeWeight = 1f - subAlpha
+                val midFlightFactor = settingsMorphSmooth01((t / 0.16f).coerceIn(0f, 1f))
+                val edgeWeight = (1f - subAlpha) * midFlightFactor
                 if (edgeWeight <= 0.005f) return@drawBehind
                 val w = size.width
                 val h = size.height
@@ -812,13 +823,27 @@ fun SettingsScreen(
                         if (needRecaptureCard) {
                             captureContentSlot = targetSlot
                         }
-                        withFrameNanos { }
-                        if ((needRecaptureCard && !originCardContentState.recorded) ||
-                            (needRecaptureShell && !originCardShellState.recorded) ||
-                            (isClosingSubPageCapturing && !subPageLayerState.recorded)
-                        ) {
+                        var capFrames = 0
+                        while (capFrames < 4) {
                             withFrameNanos { }
+                            capFrames++
+                            val subReady = !isClosingSubPageCapturing ||
+                                (subPageLayerState.recorded && subPageLayerState.recordedSubPage == closingTarget)
+                            val cardReady = !needRecaptureCard || (
+                                originCardContentState.recorded &&
+                                    originCardContentState.recordedSlot == targetSlot &&
+                                    originCardContentState.recordedKey == currentKey
+                                )
+                            val shellReady = !needRecaptureShell || (
+                                originCardShellState.recorded &&
+                                    originCardShellState.recordedSlot == targetSlot &&
+                                    originCardShellState.recordedKey == currentKey
+                                )
+                            if (subReady && cardReady && shellReady) break
                         }
+                        // Allow 1 rendered frame with Layer B painting `subPageFrozenLayer` onscreen
+                        // so HWUI rasterizes all 3 Offscreen FBOs before unmounting live subpage children.
+                        withFrameNanos { }
                         captureContentSlot = null
                         isClosingSubPageCapturing = false
                     }
@@ -968,6 +993,26 @@ fun SettingsScreen(
         onSubPageActiveChanged(activeSubPage != null)
     }
 
+    // Support direct shortcut from Tab 0 Online Comic Search ("书源管理") into Settings -> 书源与账号
+    val homeSearchFlipHost = LocalHomeSearchFlipHost.current
+    var consumedComicSourcesToken by remember {
+        mutableIntStateOf(homeSearchFlipHost?.pendingOpenComicSourcesTokenState?.intValue ?: 0)
+    }
+    LaunchedEffect(homeSearchFlipHost) {
+        val host = homeSearchFlipHost ?: return@LaunchedEffect
+        snapshotFlow {
+            host.pendingOpenComicSourcesTokenState.intValue to resolvedIsVisibleState.value
+        }.collect { (token, visibleNow) ->
+            if (visibleNow && token != consumedComicSourcesToken) {
+                consumedComicSourcesToken = token
+                delay(180L)
+                if (resolvedIsVisibleState.value && activeSubPage != SettingsSubPage.ComicSources) {
+                    openSubPage(SettingsSubPage.ComicSources)
+                }
+            }
+        }
+    }
+
     // 离开设置页（切去其它 Tab 或进阅读器）时自动归位到设置主页并通知宿主同步状态，
     // 防止宿主把 settingsSubPageOpenState 复位为 false 后，切回设置页时子页（如 WebDAV 同步）
     // 叠在「• 设置 | vX.Y.Z」顶栏与底栏下方导致卡死错位。
@@ -1025,7 +1070,7 @@ fun SettingsScreen(
     var settingsBoxWidthPx by remember { mutableIntStateOf(settingsWindowWidthPx) }
     var settingsBoxHeightPx by remember { mutableIntStateOf(settingsWindowHeightPx) }
     val catalogGlassEnv = remember { SettingsCatalogGlassEnv() }
-    val morphCardSquareShape = remember { RoundedCornerShape(0.dp) }
+    val morphCardOriginShape = remember { RoundedCornerShape(22.dp) }
     val sinkCornerShapesPool = remember { Array(49) { dp -> RoundedCornerShape(dp.dp) } }
 
     BackHandler(enabled = activeSubPage != null && !showWebDavConfigSheet) {
@@ -1058,28 +1103,29 @@ fun SettingsScreen(
     // skips full-screen FBO allocation, Gaussian blur, and Frame-1 notifyReadyIfBaked recomposition (0ms GPU)!
     val subPagePowerSave = LocalPowerSaveMode.current
     val subPageSurfaceMaterial = LocalSurfaceMaterialMode.current
+    val residentStatusTopInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val residentCutoutTopInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val residentTopInset = maxOf(residentStatusTopInset, residentCutoutTopInset)
+    val residentTopGlowHeightPx = with(density) { (residentTopInset + 166.dp).toPx().roundToInt() }
     val useResidentSubPagePreBlur = !isRobolectric &&
         !subPagePowerSave &&
         subPageSurfaceMaterial.usesRealtimeBackdrop &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val residentSubPageIntensity = if (subPageSurfaceMaterial.usesRealtimeBackdrop) 0.68f else 0.36f
     val residentHeroPrimary = SettingsHeroTheme.primary
-    val residentHeroSecondary = SettingsHeroTheme.secondary
     val residentGlowSig = remember(
         palette.isLight,
         residentHeroPrimary.toArgb(),
-        residentHeroSecondary.toArgb(),
-        (residentSubPageIntensity * 100f).roundToInt(),
+        residentTopGlowHeightPx,
         subPageSurfaceMaterial.ordinal,
         (style.glassBlurLevel * 100f).roundToInt(),
     ) {
-        var h = if (palette.isLight) 1L else 0L
-        h = 31L * h + residentHeroPrimary.toArgb().toLong()
-        h = 31L * h + residentHeroSecondary.toArgb().toLong()
-        h = 31L * h + (residentSubPageIntensity * 100f).roundToInt().toLong()
-        h = 31L * h + subPageSurfaceMaterial.ordinal.toLong()
-        h = 31L * h + (style.glassBlurLevel * 100f).roundToInt().toLong()
-        h
+        settingsAtmosphereGlowSignature(
+            isLight = palette.isLight,
+            accentColor = residentHeroPrimary,
+            topGlowHeightPx = residentTopGlowHeightPx,
+            surfaceMaterial = subPageSurfaceMaterial,
+            glassBlurLevel = style.glassBlurLevel,
+        )
     }
     val residentSubPagePreBlur = com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop(
         enabled = useResidentSubPagePreBlur,
@@ -1173,11 +1219,9 @@ fun SettingsScreen(
                             fullW = wPx,
                             fullH = hPx,
                             baseCanvas = iosSettingsCanvasBackground(palette),
-                            topRightColor = residentHeroPrimary,
-                            topLeftColor = residentHeroSecondary,
-                            topCrownColor = lerpColor(residentHeroSecondary, residentHeroPrimary, 0.50f),
+                            accentColor = residentHeroPrimary,
                             isLight = palette.isLight,
-                            scale = residentSubPageIntensity.coerceIn(0f, 1.2f),
+                            topGlowHeightPx = residentTopGlowHeightPx,
                         )
                         residentSubPagePreBlur.bakeImageBitmap(
                             drawScope = this,
@@ -1200,8 +1244,14 @@ fun SettingsScreen(
         val fullWidthPx = settingsBoxWidthPx.toFloat().coerceAtLeast(1f)
         val shadowWidthDp = 16.dp
         val shadowWidthPx = with(density) { shadowWidthDp.toPx() }
+        val useSettingsSheetBackdrop = !subPagePowerSave && subPageSurfaceMaterial.usesRealtimeBackdrop
+        val settingsModalSheetBackdrop = rememberGlassBackdrop()
 
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (useSettingsSheetBackdrop) Modifier.glassBackdrop(settingsModalSheetBackdrop) else Modifier),
+        ) {
             val isSubPageTransitionRunning by remember {
                 derivedStateOf { pushPopAnim.isRunning }
             }
@@ -1563,14 +1613,15 @@ fun SettingsScreen(
                                             // clipped strictly to morphClipPath with zero per-frame FBO churn!
                                         }
                                         .ios27GlassSurface(
-                                            shape = morphCardSquareShape,
+                                            shape = morphCardOriginShape,
                                             palette = palette,
                                             style = style,
                                             variant = Ios27GlassVariant.Card,
                                             backdrop = catalogGlassEnv.backdrop,
-                                            tintOverride = settingsGlassSurfaceTint(palette, catalogGlassEnv.heroPrimaryColor),
+                                            tintOverride = Color.Transparent,
                                             isInteractive = false,
                                             isHidden = false,
+                                            showRim = false,
                                             showFingerHighlight = false,
                                             backdropSampleRectProvider = { _ -> fixedSampleRect },
                                         ),
@@ -1622,9 +1673,13 @@ fun SettingsScreen(
                                                 subPageLayerState.recordedSize = sizeInt
                                             }
                                             if (useFastPropertyMorph) {
-                                                // Drawn by GPU-property-only sibling Morph Player below so this
-                                                // DisplayList NEVER reads pushPopAnim.value and NEVER re-flushes
-                                                // subPageFrozenLayer's nested Offscreen glass/blur layers!
+                                                // While closing capture is running (Layer C not yet mounted), keep
+                                                // painting `subPageFrozenLayer` fullscreen so Z=0 never flashes
+                                                // through and HWUI rasterizes the FBO while children are alive!
+                                                if (activeSubPage == null && (isClosingSubPageCapturing || captureContentSlot != null)) {
+                                                    subPageFrozenLayer.alpha = 1f
+                                                    drawLayer(subPageFrozenLayer)
+                                                }
                                                 return@drawWithContent
                                             }
                                             if (useCardContainerTransform && morphOrigin != null) {
@@ -1697,16 +1752,13 @@ fun SettingsScreen(
                                                         // - Transparent AboutSubPage foreground UI (icon + SQuartor + 3 cards) composited cleanly ON TOP!
                                                         val smoothT = settingsMorphSmooth01(t)
                                                         val heroGlowBmp = if (smoothT > 0.004f) {
-                                                            val glowScale = if (subPageSurfaceMaterial.usesRealtimeBackdrop && !subPagePowerSave) 0.68f else 0.36f
                                                             SettingsAtmosphereGlowBitmapCache.getOrRender(
                                                                 fullW = w.roundToInt().coerceAtLeast(2),
                                                                 fullH = h.roundToInt().coerceAtLeast(2),
                                                                 baseCanvas = subPageCanvasBg,
-                                                                topRightColor = residentHeroPrimary,
-                                                                topLeftColor = residentHeroSecondary,
-                                                                topCrownColor = lerpColor(residentHeroSecondary, residentHeroPrimary, 0.50f),
+                                                                accentColor = residentHeroPrimary,
                                                                 isLight = palette.isLight,
-                                                                scale = glowScale,
+                                                                topGlowHeightPx = residentTopGlowHeightPx,
                                                             )
                                                         } else {
                                                             null
@@ -1979,6 +2031,13 @@ fun SettingsScreen(
                                 )
                             }
 
+                            SettingsSubPage.ComicSources -> {
+                                ComicSourcesSubPage(
+                                    palette = palette,
+                                    onBack = { popSubPageStandard() },
+                                )
+                            }
+
                             SettingsSubPage.Storage -> {
                                 StorageSubPage(
                                     style = style,
@@ -2027,7 +2086,7 @@ fun SettingsScreen(
                         // Mount ONLY once captureContentSlot == null (strictly complementary to Z=0's
                         // hiddenCardSlotForMorph) so all 3 offscreen layers are guaranteed 100% recorded
                         // on its very first frame -> 0 blank-card frames, 0 re-flushes, 0 saveLayer FBOs!
-                        if (useFastPropertyMorph && captureContentSlot == null) {
+                        if (useFastPropertyMorph && captureContentSlot == null && !isClosingSubPageCapturing) {
                             val activeSlot = activeMorphSlot
                             val forcePreRasterNow = isOpeningSubPagePreparing && subPageLayerState.recorded
                             SettingsFastPropertyMorphOverlay(
@@ -2063,7 +2122,7 @@ fun SettingsScreen(
             visible = showWebDavConfigSheet,
             cloudSync = cloudSync,
             palette = palette,
-            backdrop = if (activeSubPage == null) sharedBackdrop else null,
+            backdrop = if (useSettingsSheetBackdrop) settingsModalSheetBackdrop else null,
             isSyncing = isSyncing,
             onDismiss = { showWebDavConfigSheet = false },
             onSave = { updated ->
@@ -2294,7 +2353,9 @@ internal fun MainSettingsCatalog(
         )
     }
     LaunchedEffect(heroTargetBakeKey, resolvedIsVisibleState.value, isRobolectric, useRealtimeBackdrop) {
-        if (isRobolectric || !useRealtimeBackdrop || !surfaceMaterial.usesOpticalRefraction) {
+        // Light mode keeps the Hero live: the light Vitro plate can rasterize as a near-white
+        // surface during offscreen readback, which used to replace the artwork with a blank card.
+        if (isRobolectric || !useRealtimeBackdrop || !surfaceMaterial.usesOpticalRefraction || palette.isLight) {
             heroBakedBitmap = null
             return@LaunchedEffect
         }
@@ -2325,8 +2386,6 @@ internal fun MainSettingsCatalog(
         SettingsUnifiedGlassBackdropHost(
             palette = palette,
             heroPrimaryColor = extractedHeroColors.first,
-            heroSecondaryColor = extractedHeroColors.second,
-            intensityScale = if (surfaceMaterial.usesRealtimeBackdrop) 1f else 0.42f,
             catalogGlassEnv = catalogGlassEnv,
         ) {
             CompositionLocalProvider(
@@ -2410,7 +2469,7 @@ internal fun MainSettingsCatalog(
                                 ),
                         ) {
                             val bakedHero = heroBakedBitmap
-                            if (bakedHero != null && useHeroCrystalRefraction) {
+                            if (bakedHero != null && useHeroCrystalRefraction && !palette.isLight) {
                                 Image(
                                     bitmap = bakedHero,
                                     contentDescription = "SQuartor 主题封面",
@@ -2423,7 +2482,18 @@ internal fun MainSettingsCatalog(
                                         .fillMaxSize()
                                         .drawWithContent {
                                             val sizeInt = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                                            if (useHeroCrystalRefraction && !isRobolectric && sizeInt.width > 0 && sizeInt.height > 0) {
+                                            // Light mode must stay fully live. Recording the first frames into a
+                                            // GraphicsLayer can capture the asynchronous Hero painter before its
+                                            // bitmap is ready, and replaying that layer would keep the card blank.
+                                            // Dark mode keeps the two-pass recorder because its baked result is
+                                            // deliberately promoted to a static bitmap after the settle delay.
+                                            val shouldRecordHeroLayer =
+                                                useHeroCrystalRefraction &&
+                                                    !palette.isLight &&
+                                                    !isRobolectric &&
+                                                    sizeInt.width > 0 &&
+                                                    sizeInt.height > 0
+                                            if (shouldRecordHeroLayer) {
                                                 if (heroRecordedKeyRef[0] != heroTargetBakeKey) {
                                                     heroRecordedKeyRef[0] = heroTargetBakeKey
                                                     heroRecordedKeyRef[1] = 0
@@ -2471,6 +2541,18 @@ internal fun MainSettingsCatalog(
                                                     shape = heroCardShape,
                                                 ),
                                         )
+                                        if (palette.isLight) {
+                                            // Keep the complete Hero artwork visible above the light
+                                            // crystal plate while retaining its refracted rim/glint.
+                                            Image(
+                                                painter = heroPainter,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                alignment = BiasAlignment(horizontalBias = 0.26f, verticalBias = -0.22f),
+                                                alpha = 0.94f,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
                                     } else if (surfaceMaterial.usesRealtimeBackdrop) {
                                         Box(
                                             modifier = Modifier
@@ -2538,6 +2620,8 @@ internal fun MainSettingsCatalog(
                                         palette = palette,
                                         heroAccentColor = extractedHeroColors.first,
                                         isGlassHidden = false,
+                                        showRim = false,
+                                        useHeroSurfaceTint = false,
                                         contentPadding = PaddingValues(horizontal = 15.dp, vertical = 14.dp),
                                         contentDrawModifier = if (captureCardSlot == SettingsCardSlot.BentoAppearance && onCaptureCardContent != null) {
                                             Modifier.drawWithContent {
@@ -2652,6 +2736,8 @@ internal fun MainSettingsCatalog(
                                         palette = palette,
                                         heroAccentColor = extractedHeroColors.first,
                                         isGlassHidden = false,
+                                        showRim = false,
+                                        useHeroSurfaceTint = false,
                                         contentPadding = PaddingValues(horizontal = 15.dp, vertical = 14.dp),
                                         contentDrawModifier = if (captureCardSlot == SettingsCardSlot.BentoStorage && onCaptureCardContent != null) {
                                             Modifier.drawWithContent {
@@ -2761,6 +2847,8 @@ internal fun MainSettingsCatalog(
                                     palette = palette,
                                     heroAccentColor = extractedHeroColors.first,
                                     isGlassHidden = false,
+                                    showRim = false,
+                                    useHeroSurfaceTint = false,
                                     interactiveDrag = true,
                                     contentDrawModifier = if (captureCardSlot == SettingsCardSlot.UnifiedLowerSheet && onCaptureCardContent != null) {
                                         Modifier.drawWithContent {
@@ -2844,22 +2932,44 @@ internal fun MainSettingsCatalog(
                                     }
                                 }
 
+                                val comicSourcesCtx = LocalContext.current
+                                val comicSourcesRepo = remember(comicSourcesCtx) {
+                                    com.squartor.reader.comic.VeneraSourceRepository.getInstance(comicSourcesCtx)
+                                }
+                                val installedComicSources by comicSourcesRepo.sources.collectAsState()
+                                val comicSourcesSummary = remember(installedComicSources) {
+                                    val enabledCount = installedComicSources.count { it.enabled }
+                                    if (installedComicSources.isEmpty()) "漫画源" else "$enabledCount/${installedComicSources.size} 个源"
+                                }
                                 HyperOsUnifiedSheetRow(
-                                    icon = Icons.Rounded.WbSunny,
-                                    title = "阅读时屏幕常亮",
+                                    icon = Icons.Rounded.Extension,
+                                    title = "书源与账号",
                                     palette = palette,
                                     showTopDivider = true,
                                     heroAccentColor = extractedHeroColors.first,
                                     isGlassHidden = isBentoGlassHidden,
-                                    trailingOwnsTouch = true,
-                                    onClick = { onSetKeepScreenOn(!style.keepScreenOn) },
+                                    onClick = { onOpenSubPage(SettingsSubPage.ComicSources) },
                                     modifier = Modifier.weight(1f),
                                 ) {
-                                    Ios27GlassToggle(
-                                        checked = style.keepScreenOn,
-                                        onCheckedChange = onSetKeepScreenOn,
-                                        palette = settingsTogglePalette,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Text(
+                                            text = comicSourcesSummary,
+                                            color = palette.muted,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Normal,
+                                            style = TabularNumStyle,
+                                            maxLines = 1,
+                                        )
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = subtleChevronTint,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
                                 }
 
                                 HyperOsUnifiedSheetRow(
@@ -2997,7 +3107,6 @@ private object SettingsHeroBakedCache {
 internal fun prewarmSettingsColdStartAssets(
     context: android.content.Context,
     palette: AppPalette,
-    usesRealtimeBackdrop: Boolean,
 ) {
     val isLight = palette.isLight
     val heroRes = R.drawable.settings_hero
@@ -3021,36 +3130,39 @@ internal fun prewarmSettingsColdStartAssets(
         SettingsHeroTheme.update(themed)
     } ?: (SettingsHeroTheme.primary to SettingsHeroTheme.secondary)
 
-    // 3. Pre-render the 1/4-res Settings atmosphere glow bitmaps off the UI thread so Tab 3 first draw is 0.00ms CPU.
+    // 3. Pre-render the 1/4-res Settings skylight bitmap off the UI thread so Tab 3 first draw is 0.00ms CPU.
     val dm = context.resources.displayMetrics
     val fullW = dm.widthPixels.coerceAtLeast(360)
     val fullH = dm.heightPixels.coerceAtLeast(640)
     val baseCanvas = iosSettingsCanvasBackground(palette)
-    val topRight = colors.first
-    val topLeft = colors.second
-    val topCrown = lerpColor(topLeft, topRight, 0.50f)
-    val mainScale = if (usesRealtimeBackdrop) 1f else 0.42f
-    val subScale = if (usesRealtimeBackdrop) 0.68f else 0.36f
+    fun systemDimenPx(name: String): Int = runCatching {
+        val id = context.resources.getIdentifier(name, "dimen", "android")
+        if (id > 0) context.resources.getDimensionPixelSize(id) else 0
+    }.getOrDefault(0)
+    val topGlowHeightPx = systemDimenPx("status_bar_height") + (166f * dm.density).roundToInt()
     SettingsAtmosphereGlowBitmapCache.getOrRender(
         fullW = fullW,
         fullH = fullH,
         baseCanvas = baseCanvas,
-        topRightColor = topRight,
-        topLeftColor = topLeft,
-        topCrownColor = topCrown,
+        accentColor = colors.first,
         isLight = isLight,
-        scale = mainScale,
+        topGlowHeightPx = topGlowHeightPx,
     )
-    SettingsAtmosphereGlowBitmapCache.getOrRender(
-        fullW = fullW,
-        fullH = fullH,
-        baseCanvas = baseCanvas,
-        topRightColor = topRight,
-        topLeftColor = topLeft,
-        topCrownColor = topCrown,
-        isLight = isLight,
-        scale = subScale,
-    )
+}
+
+internal fun settingsAtmosphereGlowSignature(
+    isLight: Boolean,
+    accentColor: Color,
+    topGlowHeightPx: Int,
+    surfaceMaterial: SurfaceMaterialMode,
+    glassBlurLevel: Float,
+): Long {
+    var signature = if (isLight) 1L else 0L
+    signature = 31L * signature + accentColor.toArgb().toLong()
+    signature = 31L * signature + topGlowHeightPx.toLong()
+    signature = 31L * signature + surfaceMaterial.ordinal.toLong()
+    signature = 31L * signature + (glassBlurLevel * 100f).roundToInt().toLong()
+    return signature
 }
 
 internal object SettingsAtmosphereGlowBitmapCache {
@@ -3063,22 +3175,18 @@ internal object SettingsAtmosphereGlowBitmapCache {
         fullW: Int,
         fullH: Int,
         baseCanvas: Color,
-        topRightColor: Color,
-        topLeftColor: Color,
-        topCrownColor: Color,
+        accentColor: Color,
         isLight: Boolean,
-        scale: Float,
+        topGlowHeightPx: Int,
     ): ImageBitmap {
         val dsW = (fullW / 4).coerceIn(64, 360)
         val dsH = (fullH / 4).coerceIn(64, 720)
-        val scaleBucket = (scale * 100f).roundToInt()
         var key = dsW.toLong()
         key = 31L * key + dsH.toLong()
         key = 31L * key + baseCanvas.toArgb().toLong()
-        key = 31L * key + topRightColor.toArgb().toLong()
-        key = 31L * key + topLeftColor.toArgb().toLong()
+        key = 31L * key + accentColor.toArgb().toLong()
         key = 31L * key + if (isLight) 1L else 0L
-        key = 31L * key + scaleBucket.toLong()
+        key = 31L * key + topGlowHeightPx.toLong()
         cache[key]?.let { return it }
 
         val bmp = android.graphics.Bitmap.createBitmap(dsW, dsH, android.graphics.Bitmap.Config.ARGB_8888)
@@ -3088,60 +3196,24 @@ internal object SettingsAtmosphereGlowBitmapCache {
         val w = dsW.toFloat()
         val h = dsH.toFloat()
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.DITHER_FLAG)
-
-        fun drawRadial(cx: Float, cy: Float, radius: Float, color: Color, stops: FloatArray, alphas: FloatArray) {
-            if (radius <= 1f) return
-            val colors = IntArray(alphas.size) { i -> color.copy(alpha = alphas[i]).toArgb() }
-            paint.shader = android.graphics.RadialGradient(
-                cx,
-                cy,
-                radius,
-                colors,
-                stops,
-                android.graphics.Shader.TileMode.CLAMP,
-            )
-            canvas.drawRect(0f, 0f, w, h, paint)
-        }
-
-        val aRight = (if (isLight) 0.40f else 0.34f) * scale
-        val aLeft = (if (isLight) 0.36f else 0.28f) * scale
-        val aCrown = (if (isLight) 0.26f else 0.22f) * scale
-
-        drawRadial(
-            cx = w * 0.84f,
-            cy = h * 0.16f,
-            radius = w * 0.62f,
-            color = topRightColor,
-            stops = floatArrayOf(0.00f, 0.42f, 0.76f, 1.00f),
-            alphas = floatArrayOf(aRight, aRight * 0.52f, aRight * 0.12f, 0f),
+        val verticalScale = dsH.toFloat() / fullH.coerceAtLeast(1).toFloat()
+        val topHeight = (topGlowHeightPx * verticalScale).coerceIn(1f, h)
+        val topPeakAlpha = if (isLight) 0.085f else 0.095f
+        paint.shader = android.graphics.LinearGradient(
+            0f,
+            0f,
+            0f,
+            topHeight,
+            intArrayOf(
+                accentColor.copy(alpha = topPeakAlpha).toArgb(),
+                accentColor.copy(alpha = topPeakAlpha * 0.36f).toArgb(),
+                accentColor.copy(alpha = 0f).toArgb(),
+            ),
+            floatArrayOf(0f, 0.52f, 1f),
+            android.graphics.Shader.TileMode.CLAMP,
         )
-        drawRadial(
-            cx = w * 0.16f,
-            cy = h * 0.19f,
-            radius = w * 0.58f,
-            color = topLeftColor,
-            stops = floatArrayOf(0.00f, 0.42f, 0.76f, 1.00f),
-            alphas = floatArrayOf(aLeft, aLeft * 0.50f, aLeft * 0.12f, 0f),
-        )
-        drawRadial(
-            cx = w * 0.50f,
-            cy = h * 0.21f,
-            radius = w * 0.66f,
-            color = topCrownColor,
-            stops = floatArrayOf(0.00f, 0.46f, 0.80f, 1.00f),
-            alphas = floatArrayOf(aCrown, aCrown * 0.46f, aCrown * 0.10f, 0f),
-        )
-        if (!isLight) {
-            val aBridge = 0.13f * scale
-            drawRadial(
-                cx = w * 0.50f,
-                cy = h * 0.43f,
-                radius = w * 0.78f,
-                color = topCrownColor,
-                stops = floatArrayOf(0.00f, 0.48f, 0.82f, 1.00f),
-                alphas = floatArrayOf(aBridge, aBridge * 0.36f, aBridge * 0.06f, 0f),
-            )
-        }
+        canvas.drawRect(0f, 0f, w, topHeight, paint)
+
         val imageBitmap = bmp.asImageBitmap()
         cache[key] = imageBitmap
         return imageBitmap
@@ -3149,29 +3221,17 @@ internal object SettingsAtmosphereGlowBitmapCache {
 }
 
 /**
- * 设置页顶部与大卡片环绕氛围光背景（直接从 Hero 大卡片取色，不跟随全局主题色；1/4 分辨率抖动烘焙静态贴图）：
- * - 单次烘焙后每帧仅需 1 个 GPU 贴图四边形（彻底替代 4 遍 1080×2400 全屏径向渐变过绘），
- *   开启抖动抗带化，视觉与原版 100% 一致且零过绘。
+ * 设置页氛围光背景：仅保留与书架页完全同参数的顶部线性天光。
+ * 1/4 分辨率抖动烘焙后，可见背景、玻璃预模糊与 Hero 过渡共用同一张位图，避免任何一层残留旧径向染色。
  */
 @Composable
 internal fun SettingsThemeAtmosphereGlow(
     palette: AppPalette,
-    heroPrimaryColor: Color,
-    heroSecondaryColor: Color,
-    intensityScale: Float = 1f,
+    accentColor: Color,
+    topGlowHeightPx: Int,
 ) {
     val isLight = palette.isLight
     val baseCanvas = iosSettingsCanvasBackground(palette)
-    val scale = intensityScale.coerceIn(0f, 1.2f)
-
-    // Upper-Right Halo: Hero extracted dominant color hugging Hero right edge & top-right Theme Orb
-    val topRightColor = heroPrimaryColor
-    // Upper-Left Halo: Hero extracted secondary color hugging Hero left edge & top-left capsule
-    val topLeftColor = heroSecondaryColor
-    // Upper Crown Bridge: smooth blend connecting left & right around Hero large card perimeter
-    val topCrownColor = remember(topLeftColor, topRightColor) {
-        lerpColor(topLeftColor, topRightColor, 0.50f)
-    }
 
     Box(
         modifier = Modifier
@@ -3180,19 +3240,13 @@ internal fun SettingsThemeAtmosphereGlow(
                 val wPx = size.width.roundToInt()
                 val hPx = size.height.roundToInt()
                 if (wPx <= 1 || hPx <= 1) return@drawBehind
-                if (scale <= 0.01f) {
-                    drawRect(color = baseCanvas)
-                    return@drawBehind
-                }
                 val bmp = SettingsAtmosphereGlowBitmapCache.getOrRender(
                     fullW = wPx,
                     fullH = hPx,
                     baseCanvas = baseCanvas,
-                    topRightColor = topRightColor,
-                    topLeftColor = topLeftColor,
-                    topCrownColor = topCrownColor,
+                    accentColor = accentColor,
                     isLight = isLight,
-                    scale = scale,
+                    topGlowHeightPx = topGlowHeightPx,
                 )
                 drawImage(
                     image = bmp,

@@ -29,11 +29,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.luminance
@@ -590,13 +599,23 @@ private fun VitroGlassPopoverMenuCore(
         }
         var parentColumnTopInRootPx by remember { mutableFloatStateOf(0f) }
         var childColumnTopInRootPx by remember { mutableFloatStateOf(0f) }
-        val rowRootBoundsMap = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
+        val rowRootBoundsMap = remember { mutableMapOf<String, Pair<Float, Float>>() }
+        val parentRowLocalBoundsMap = remember { mutableMapOf<String, Pair<Float, Float>>() }
         val panelLeftRef = remember { floatArrayOf(0f) }
         val panelTopRef = remember { floatArrayOf(0f) }
         val parentRectRef = remember { floatArrayOf(0f, 0f, 0f, 0f) } // left, top, w, h
         val childRectRef = remember { floatArrayOf(0f, 0f, 0f, 0f) } // left, top, w, h
+        val childCutoutInParentRef = remember { floatArrayOf(0f, 0f, 0f, 0f) } // relLeft, relTop, w, h
+        val parentCutoutPath = remember { Path() }
+        val childCutCornerPx = with(density) { 24.dp.toPx() }
 
         fun rowLocalBounds(rowKey: String): Pair<Float, Float>? {
+            if (rowKey.startsWith("p_")) {
+                val local = parentRowLocalBoundsMap[rowKey]
+                if (local != null && local.second > 1f) {
+                    return local.first.coerceAtLeast(0f) to local.second
+                }
+            }
             val (rootY, h) = rowRootBoundsMap[rowKey] ?: return null
             val colTop = if (rowKey.startsWith("p_")) parentColumnTopInRootPx else childColumnTopInRootPx
             val localTop = rootY - colTop
@@ -664,7 +683,9 @@ private fun VitroGlassPopoverMenuCore(
                 // so Level 2 vanishes cleanly into Level 1 before Level 1 lands on the Dock `+` orb.
                 spring(dampingRatio = 0.90f, stiffness = 760f, visibilityThreshold = 0.001f)
             } else {
-                spring(dampingRatio = 0.86f, stiffness = 500f, visibilityThreshold = 0.001f)
+                // Critically damped on L2 collapse so cascadeProgress monotonically settles to 0f
+                // without undershoot bouncing across the L1<->L2 header handoff threshold.
+                spring(dampingRatio = 1.0f, stiffness = 560f, visibilityThreshold = 0.001f)
             },
             label = "popoverAppleStackedCascade",
         )
@@ -806,6 +827,57 @@ private fun VitroGlassPopoverMenuCore(
                     }
                 }
                 VitroPopoverGlassPane(
+                    modifier = Modifier
+                        .drawWithContent {
+                            // Read Compose snapshot states so L1's draw node invalidates live on every L2 animation/drag frame!
+                            val cascadeP = cascadeProgressState.value.coerceIn(0f, 1f)
+                            val _dragX = dragPullX.value
+                            val _dragY = dragPullY.value
+                            val cw = childCutoutInParentRef[2]
+                            val ch = childCutoutInParentRef[3]
+                            // Only clip L1 while L2 glass is 100% opaque (cascadeP >= 0.35f).
+                            // Below 0.35f L1 renders 100% intact & full-blur underneath while L2 smoothly
+                            // fades 1 -> 0 on top: ZERO Porter-Duff/Offscreen blur holes and ZERO end-frame seam pop!
+                            if (cascadeP >= 0.35f && cw > 12f && ch > 12f) {
+                                val cl = childCutoutInParentRef[0] - 0.75f
+                                val ct = childCutoutInParentRef[1] - 0.75f
+                                val cr = childCutoutInParentRef[0] + cw + 0.75f
+                                val cb = childCutoutInParentRef[1] + ch + 0.75f
+                                if (cr > cl + 2f && cb > ct + 2f) {
+                                    val r = minOf(childCutCornerPx, (cr - cl) * 0.5f, (cb - ct) * 0.5f)
+                                    parentCutoutPath.reset()
+                                    parentCutoutPath.fillType = PathFillType.NonZero
+                                    parentCutoutPath.addRoundRect(
+                                        RoundRect(
+                                            left = cl,
+                                            top = ct,
+                                            right = cr,
+                                            bottom = cb,
+                                            cornerRadius = CornerRadius(r, r),
+                                        ),
+                                    )
+                                    // If L2 extends to or past L1's bottom edge, sweep out the lower area below L2's shoulder
+                                    // so L1's old rounded bottom corners & outer rim NEVER peek out or fuse with L2's liquid glass!
+                                    if (cb >= size.height - 8f) {
+                                        parentCutoutPath.addRect(
+                                            androidx.compose.ui.geometry.Rect(
+                                                left = minOf(cl, -48f),
+                                                top = ct + r,
+                                                right = maxOf(cr, size.width + 48f),
+                                                bottom = maxOf(cb, size.height + 64f),
+                                            ),
+                                        )
+                                    }
+                                    clipPath(parentCutoutPath, clipOp = ClipOp.Difference) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                } else {
+                                    drawContent()
+                                }
+                            } else {
+                                drawContent()
+                            }
+                        },
                     glassShape = dynamicGlassShape,
                     surfaceAlphaProvider = {
                         springs.resolveSurfaceAlpha(
@@ -873,7 +945,8 @@ private fun VitroGlassPopoverMenuCore(
                     highlightTopProvider = { highlightTopAnim.value },
                     highlightHeightProvider = { highlightHeightAnim.value },
                     onColumnTopPositioned = { parentColumnTopInRootPx = it },
-                    onRowPositioned = { rowKey, rootY, rowH -> rowRootBoundsMap[rowKey] = rootY to rowH },
+                    onRowPositioned = { rowKey, localY, rowH -> parentRowLocalBoundsMap[rowKey] = localY to rowH },
+                    childCutoutInParentRef = childCutoutInParentRef,
                 )
 
                 // [2] Child L2 Elevated Stacked Glass Pane
@@ -1107,6 +1180,21 @@ private fun VitroGlassPopoverMenuCore(
                 val parentPullY = if (submenuShowTarget) 0f else dragPullY.value
                 val x = (parentFrame.curLeft + parentPullX).roundToInt()
                 val y = (parentFrame.curTop + parentPullY).roundToInt()
+                if (mountChildGlassPane &&
+                    visible &&
+                    !isDirectExitingFromChild &&
+                    p >= 0.003f &&
+                    childRectRef[2] > 12f &&
+                    childRectRef[3] > 12f
+                ) {
+                    childCutoutInParentRef[0] = (childPlaceX - x).toFloat()
+                    childCutoutInParentRef[1] = (childPlaceY - y).toFloat()
+                    childCutoutInParentRef[2] = childRectRef[2]
+                    childCutoutInParentRef[3] = childRectRef[3]
+                } else {
+                    childCutoutInParentRef[2] = 0f
+                    childCutoutInParentRef[3] = 0f
+                }
                 glassPlaceable.placeRelative(x, y)
                 contentPlaceable.placeRelative(x, y)
                 childGlassPlaceable?.placeRelative(childPlaceX, childPlaceY)

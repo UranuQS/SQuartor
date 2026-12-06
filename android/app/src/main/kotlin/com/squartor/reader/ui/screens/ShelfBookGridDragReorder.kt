@@ -420,8 +420,8 @@ internal fun ShelfBookGridListPageContent(
                             var lastRowIdx = rowIdx
                             var pendingOffsetY = initPushDy
                             var pendingFadeIn = hasInitPush
-                            var hasPending = hasInitPush
-                            var generation = if (hasInitPush) 1 else 0
+                            var hasPending by mutableStateOf(hasInitPush)
+                            var generation by mutableIntStateOf(if (hasInitPush) 1 else 0)
                         }
                     }
                     val reorderDeltaY = remember { Animatable(slotTracker.pendingOffsetY) }
@@ -567,14 +567,17 @@ internal fun ShelfBookGridListPageContent(
                             .fillMaxWidth()
                             .height(rowSlotHeightDp)
                             .graphicsLayer {
-                                // Always read Compose state fields unconditionally before any branch so snapshot tracking stays active
+                                // Always read Compose snapshot states unconditionally (including generation & hasPending)
+                                // so synchronous composition slot-delta updates invalidate GraphicsLayer on Frame 0 (zero flash!).
+                                val syncGen = slotTracker.generation
+                                val isPending = slotTracker.hasPending
                                 val animDy = reorderDeltaY.value
                                 val eT = enterAnim.value.coerceIn(0f, 1.05f)
                                 val pFade = pushInAlpha.value.coerceIn(0f, 1f)
                                 val pS = pulseScaleAnim.value
                                 val baseS = 0.90f + 0.10f * eT
                                 val s = baseS * pS
-                                val dyReorder = if (slotTracker.hasPending) slotTracker.pendingOffsetY else animDy
+                                val dyReorder = if (isPending && syncGen >= 0) slotTracker.pendingOffsetY else animDy
                                 translationY = dyReorder + (1f - eT) * enterLiftPx
                                 scaleX = s
                                 scaleY = s
@@ -790,8 +793,8 @@ internal fun ShelfBookGridPage(
                         var pendingDx = 0f
                         var pendingDy = initPushDy
                         var pendingFadeIn = hasInitPush
-                        var hasPending = hasInitPush
-                        var generation = if (hasInitPush) 1 else 0
+                        var hasPending by mutableStateOf(hasInitPush)
+                        var generation by mutableIntStateOf(if (hasInitPush) 1 else 0)
                     }
                 }
                 val deltaX = remember { Animatable(gridSlotTracker.pendingDx) }
@@ -961,7 +964,10 @@ internal fun ShelfBookGridPage(
                         .offset(x = targetXDp, y = targetYDp)
                         .size(width = cellW, height = cellH)
                         .graphicsLayer {
-                            // Always read Compose state fields unconditionally before any branch so snapshot tracking stays active
+                            // Always read Compose snapshot states unconditionally (including generation & hasPending)
+                            // so synchronous composition slot-delta updates invalidate GraphicsLayer on Frame 0 (zero flash!).
+                            val syncGen = gridSlotTracker.generation
+                            val isPending = gridSlotTracker.hasPending
                             val animDx = deltaX.value
                             val animDy = deltaY.value
                             val eT = enterAnim.value.coerceIn(0f, 1.05f)
@@ -969,8 +975,8 @@ internal fun ShelfBookGridPage(
                             val pS = pulseScaleAnim.value
                             val baseS = 0.88f + 0.12f * eT
                             val s = baseS * pS
-                            val dxReorder = if (gridSlotTracker.hasPending) gridSlotTracker.pendingDx else animDx
-                            val dyReorder = if (gridSlotTracker.hasPending) gridSlotTracker.pendingDy else animDy
+                            val dxReorder = if (isPending && syncGen >= 0) gridSlotTracker.pendingDx else animDx
+                            val dyReorder = if (isPending && syncGen >= 0) gridSlotTracker.pendingDy else animDy
                             translationX = dxReorder
                             translationY = dyReorder + (1f - eT) * enterLiftPx
                             scaleX = s

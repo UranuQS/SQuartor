@@ -613,7 +613,8 @@ internal fun computePopoverParentFrameLayout(
 
     val maxEndLeft = (overlayWf - marginPx - endW).coerceAtLeast(marginPx)
     val maxEndTop = (overlayHf - marginPx - endH).coerceAtLeast(marginPx)
-    val anchoredRight = anchorRect.center.x >= overlayWf * 0.5f
+    val anchoredCentered = kotlin.math.abs(anchorRect.center.x - overlayWf * 0.5f) <= overlayWf * 0.14f
+    val anchoredRight = !anchoredCentered && anchorRect.center.x >= overlayWf * 0.5f
     val anchoredBottom: Boolean
     val endLeft: Float
     val endTop: Float
@@ -630,10 +631,10 @@ internal fun computePopoverParentFrameLayout(
             fitsAbove || (anchorRect.top - marginPx) > (effectiveBottomLimit - anchorRect.bottom)
             )
         anchoredBottom = openAbove
-        endLeft = if (anchoredRight) {
-            (anchorRect.right - endW).coerceIn(marginPx, maxEndLeft)
-        } else {
-            anchorRect.left.coerceIn(marginPx, maxEndLeft)
+        endLeft = when {
+            anchoredCentered -> (anchorRect.center.x - endW * 0.5f).coerceIn(marginPx, maxEndLeft)
+            anchoredRight -> (anchorRect.right - endW).coerceIn(marginPx, maxEndLeft)
+            else -> anchorRect.left.coerceIn(marginPx, maxEndLeft)
         }
         val maxBelowTop = (effectiveBottomLimit - endH).coerceAtLeast(marginPx)
         endTop = if (openAbove) {
@@ -643,21 +644,20 @@ internal fun computePopoverParentFrameLayout(
         }
         val seedW = minOf(anchorRect.width * 0.72f, endW).coerceAtLeast(48f)
         val seedH = minOf(endH * 0.34f, 44f).coerceAtLeast(24f)
-        val seedLeft = if (anchoredRight) {
-            (endLeft + endW - seedW).coerceIn(marginPx, (overlayWf - marginPx - seedW).coerceAtLeast(marginPx))
-        } else {
-            endLeft
+        val seedLeft = when {
+            anchoredCentered -> (anchorRect.center.x - seedW * 0.5f).coerceIn(marginPx, (overlayWf - marginPx - seedW).coerceAtLeast(marginPx))
+            anchoredRight -> (endLeft + endW - seedW).coerceIn(marginPx, (overlayWf - marginPx - seedW).coerceAtLeast(marginPx))
+            else -> endLeft
         }
         val seedTop = if (openAbove) (endTop + endH - seedH) else endTop
         startRect = Rect(seedLeft, seedTop, seedLeft + seedW, seedTop + seedH)
     } else {
         anchoredBottom = anchorRect.center.y >= overlayHf * 0.55f
-        endLeft = if (directStartRect != null) {
-            directStartRect.left.coerceIn(4f, (overlayWf - endW - 4f).coerceAtLeast(4f))
-        } else if (anchoredRight) {
-            (anchorRect.right - endW).coerceIn(marginPx, maxEndLeft)
-        } else {
-            anchorRect.left.coerceIn(marginPx, maxEndLeft)
+        endLeft = when {
+            directStartRect != null -> directStartRect.left.coerceIn(4f, (overlayWf - endW - 4f).coerceAtLeast(4f))
+            anchoredCentered -> (anchorRect.center.x - endW * 0.5f).coerceIn(marginPx, maxEndLeft)
+            anchoredRight -> (anchorRect.right - endW).coerceIn(marginPx, maxEndLeft)
+            else -> anchorRect.left.coerceIn(marginPx, maxEndLeft)
         }
         endTop = if (directStartRect != null) {
             directStartRect.top.coerceIn(4f, (overlayHf - endH - 4f).coerceAtLeast(4f))
@@ -733,14 +733,16 @@ internal fun computePopoverChildCascadeLayout(
     val rowLocalTop = tappedLocalBounds?.first ?: defaultRowTop
     val rowH = tappedLocalBounds?.second ?: defaultRowH
 
-    val childStartTop = parentFrame.baseTop + rowLocalTop
-    val childStartH = rowH.coerceAtLeast(with(density) { 44.dp.toPx() })
+    // Compensate for the child Column's top `Spacer(5.dp)` so at cascadeProgress == 0
+    // the L2 back-header text sits at the exact 0px vertical coordinate of the L1 parent row!
     val topLipPx = with(density) { 5.dp.toPx() }
+    val childStartTop = (parentFrame.baseTop + rowLocalTop - topLipPx).coerceAtLeast(marginPx)
+    val childStartH = (rowH + topLipPx * 2f).coerceAtLeast(with(density) { 54.dp.toPx() })
     val desiredChildTop = if (!parentFrame.anchoredBottom) {
         if (lastExpandedParentIndex == 0) {
             parentFrame.baseTop + topLipPx
         } else {
-            parentFrame.baseTop + rowLocalTop - with(density) { 2.dp.toPx() }
+            childStartTop + with(density) { 2.dp.toPx() }
         }
     } else {
         (parentFrame.baseTop + rowLocalTop + rowH - childEndH).coerceAtLeast(marginPx)
@@ -1126,19 +1128,36 @@ internal fun VitroGlassMorphingPanelCore(
         return minCloseMetricRef[0]
     }
 
-    fun resolveSmoothOrbVisibility(): Float = when {
-        visible -> 0f
-        arrivedAtStart -> 1f
-        else -> {
-            val dockRampRaw = ((0.12f - monotonicCloseMetric()) / 0.11f).coerceIn(0f, 1f)
-            dockRampRaw * dockRampRaw * (3f - 2f * dockRampRaw)
+    val hasBorderlessAnchor = anchorContent != null
+    fun resolveSmoothOrbVisibility(): Float = if (hasBorderlessAnchor) {
+        springs.resolveOrbVisibilityFraction(
+            hasItems = true,
+            hasBorderlessAnchor = true,
+            isFromLargeOrb = false,
+        )
+    } else {
+        when {
+            visible -> 0f
+            arrivedAtStart -> 1f
+            else -> {
+                val dockRampRaw = ((0.12f - monotonicCloseMetric()) / 0.11f).coerceIn(0f, 1f)
+                dockRampRaw * dockRampRaw * (3f - 2f * dockRampRaw)
+            }
         }
     }
 
-    fun resolveSmoothSurfaceAlpha(): Float = when {
-        visible -> 1f
-        arrivedAtStart -> 0f
-        else -> (1f - resolveSmoothOrbVisibility()).coerceIn(0f, 1f)
+    fun resolveSmoothSurfaceAlpha(): Float = if (hasBorderlessAnchor) {
+        springs.resolveSurfaceAlpha(
+            hasItems = true,
+            hasBorderlessAnchor = true,
+            isFromLargeOrb = false,
+        )
+    } else {
+        when {
+            visible -> 1f
+            arrivedAtStart -> 0f
+            else -> (1f - resolveSmoothOrbVisibility()).coerceIn(0f, 1f)
+        }
     }
 
     if (active) {
@@ -1412,19 +1431,22 @@ internal fun VitroGlassMorphingPanelCore(
                 // (no extra 0.85dp Compose border, matching top-right VitroGlassPopoverMenu 1:1!)
                 Box(modifier = Modifier)
 
-                // [4] Optional anchor pill interior overlay when caller explicitly provides one
-                Box(
-                    modifier = Modifier
-                        .graphicsLayer {
-                            alpha = if (anchorContent != null) {
-                                springs.popoverIconAlpha(hasBorderlessAnchor = true, isFromLargeOrb = false)
-                            } else {
-                                0f
-                            }
+                // [4] Optional borderless anchor text/icon overlay matching VitroGlassPopoverMenu 1:1
+                if (anchorContent != null) {
+                    VitroPopoverAnchorContentOverlay(
+                        panelGeometry = panelGeometry,
+                        boundsTProvider = { springs.boundsT() },
+                        iconAlignTProvider = { springs.iconAlignT() },
+                        popoverIconAlphaProvider = {
+                            springs.popoverIconAlpha(
+                                hasBorderlessAnchor = true,
+                                isFromLargeOrb = false,
+                            )
                         },
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    anchorContent?.invoke()
+                        content = anchorContent,
+                    )
+                } else {
+                    Box(modifier = Modifier)
                 }
             },
         ) { measurables, constraints ->
@@ -1493,12 +1515,11 @@ internal fun VitroGlassMorphingPanelCore(
             )
             val glassPlaceable = measurables[1].measure(glassConstraints)
             val rimPlaceable = measurables[3].measure(glassConstraints)
-            val anchorPlaceable = measurables[4].measure(
-                Constraints.fixed(
-                    frame.startW.roundToInt().coerceAtLeast(1),
-                    frame.startH.roundToInt().coerceAtLeast(1),
-                ),
-            )
+            val anchorPlaceable = if (anchorContent != null) {
+                measurables[4].measure(Constraints())
+            } else {
+                measurables[4].measure(Constraints.fixed(0, 0))
+            }
 
             layout(overlayW, overlayH) {
                 scrimPlaceable.placeRelative(0, 0)
@@ -1524,22 +1545,15 @@ internal fun VitroGlassMorphingPanelCore(
                     }
                 }
                 if (anchorContent != null) {
-                    anchorPlaceable.placeRelativeWithLayer(x, y) {
-                        val clipW = frame.curW.coerceAtLeast(1f)
-                        val clipH = frame.curH.coerceAtLeast(1f)
-                        val rPx = with(density) {
-                            lerpFloat(anchorCornerDp.value, panelCornerDp.value, springs.boundsT())
-                                .coerceAtLeast(4f)
-                                .dp
-                                .toPx()
-                        }
-                        clip = true
-                        shape = MorphRectClipShape(
-                            widthPx = clipW.roundToInt().coerceAtLeast(1),
-                            heightPx = clipH.roundToInt().coerceAtLeast(1),
-                            cornerPx = rPx.roundToInt().coerceAtLeast(1),
-                        )
-                    }
+                    val alignT = springs.iconAlignT()
+                    val curCx = frame.curLeft + frame.curW * 0.5f
+                    val curCy = frame.curTop + frame.curH * 0.5f
+                    val iconCx = lerpFloat(curCx, frame.startRect.center.x, alignT)
+                    val iconCy = lerpFloat(curCy, frame.startRect.center.y, alignT)
+                    anchorPlaceable.placeRelative(
+                        (iconCx + dragPullX.value - anchorPlaceable.width * 0.5f).roundToInt(),
+                        (iconCy + dragPullY.value - anchorPlaceable.height * 0.5f).roundToInt(),
+                    )
                 }
                 rimPlaceable.placeRelative(x, y)
             }

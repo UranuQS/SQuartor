@@ -33,6 +33,11 @@ internal fun AppViewModel.checkBookSourceOnOpenImpl(bookId: String) {
     if (bookId.isBlank()) return
     val book = _books.value.firstOrNull { it.id == bookId }
     if (book != null) {
+        if (book.format == com.squartor.reader.model.BookFormat.webComic || book.remoteComicMeta != null) {
+            if (_missingSourceBookId.value == bookId) _missingSourceBookId.value = null
+            _sourceRecoveryInProgress.value = false
+            return
+        }
         val src = book.sourcePath.trim()
         val isLocalPath = src.isNotEmpty() && !com.squartor.reader.data.AppContentResolverHolder.isContentUri(src)
         val localMissingFast = isLocalPath && !File(src).exists() &&
@@ -50,7 +55,8 @@ internal fun AppViewModel.checkBookSourceOnOpenImpl(bookId: String) {
 /** 同步（IO 线程内）执行：可访问→清除缺失标记；不可访问→尝试自动找回；失败→标记缺失。 */
 internal suspend fun AppViewModel.recoverMovedBookSourceImpl(bookId: String) {
     val book = _books.value.firstOrNull { it.id == bookId }
-    if (book == null) {
+    if (book == null || book.format == com.squartor.reader.model.BookFormat.webComic || book.remoteComicMeta != null) {
+        if (book != null && _missingSourceBookId.value == bookId) _missingSourceBookId.value = null
         _sourceRecoveryInProgress.value = false
         return
     }

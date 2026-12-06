@@ -27,6 +27,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
@@ -49,13 +50,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -97,6 +102,7 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -310,6 +316,10 @@ internal fun ReaderBottomDockBar(
     pageWheelDockRevealProvider: () -> Float = DefaultDockOneProvider,
     bookInfoCollapseMetricProvider: () -> Float = DefaultDockZeroProvider,
     bookInfoSiblingAlphaProvider: () -> Float = DefaultDockOneProvider,
+    ttsTargetOpen: Boolean = false,
+    ttsDockRevealProvider: () -> Float = DefaultDockOneProvider,
+    ttsCollapseMetricProvider: () -> Float = DefaultDockZeroProvider,
+    ttsSiblingAlphaProvider: () -> Float = DefaultDockOneProvider,
     tocIconColor: Color,
     aaLabelColor: Color,
     aaSubLabelColor: Color = aaLabelColor,
@@ -360,8 +370,13 @@ internal fun ReaderBottomDockBar(
         lerpColor(effectiveGlassPalette.primarySoft, Color.White, 0.20f)
     }
     val chapterTitleInk = if (isLight) Color(0xFF1E1D23) else Color(0xFFF2F4FA)
-    val bookTitleText = remember(book.id, book.title) { cleanBookTitle(book.title) }
-    val percent = (progress.coerceIn(0f, 1f) * 100f).roundToInt().coerceIn(0, 100)
+    val bookTitleText = remember(book.id, book.title, style.convertAppTraditionalToSimplified) {
+        com.squartor.reader.ui.glass.displayAppZh(
+            cleanBookTitle(book.title),
+            style.convertAppTraditionalToSimplified,
+        )
+    }
+    val percent = com.squartor.reader.model.formatReadingProgressPercent(progress.coerceIn(0f, 1f), book.isFinished && progress >= 0.9999f)
 
     val dockPowerSave = LocalPowerSaveMode.current
     val lightDockTintOverride = rememberReaderDockGlassTint(isLight = isLight, blurLevel = style.glassBlurLevel)
@@ -374,16 +389,20 @@ internal fun ReaderBottomDockBar(
     val tocLandScale = remember { Animatable(1f) }
     val aaLandScale = remember { Animatable(1f) }
     val centerLandScale = remember { Animatable(1f) }
+    val stripLandScale = remember { Animatable(1f) }
     val latestDockPowerSave = rememberUpdatedState(dockPowerSave)
     val latestTocTargetOpen = rememberUpdatedState(tocTargetOpen)
     val latestAaTargetOpen = rememberUpdatedState(settingsTargetOpen)
     val latestCenterTargetOpen = rememberUpdatedState(pageWheelTargetOpen)
+    val latestTtsTargetOpen = rememberUpdatedState(ttsTargetOpen)
     val latestTocDockRevealProvider = rememberUpdatedState(tocDockRevealProvider)
     val latestTocCollapseMetricProvider = rememberUpdatedState(tocCollapseMetricProvider)
     val latestAaDockRevealProvider = rememberUpdatedState(aaDockRevealProvider)
     val latestAaCollapseMetricProvider = rememberUpdatedState(aaCollapseMetricProvider)
     val latestCenterDockRevealProvider = rememberUpdatedState(pageWheelDockRevealProvider)
     val latestCenterCollapseMetricProvider = rememberUpdatedState(bookInfoCollapseMetricProvider)
+    val latestTtsDockRevealProvider = rememberUpdatedState(ttsDockRevealProvider)
+    val latestTtsCollapseMetricProvider = rememberUpdatedState(ttsCollapseMetricProvider)
 
     // Inertial arrival recoil: fires on the exact handoff frame (collapseMetric <= 0.048f) while the
     // retracting sheet still carries inward velocity, using a single velocity-driven spring (zero post-stop pause).
@@ -456,16 +475,46 @@ internal fun ReaderBottomDockBar(
             }
         }
     }
-
-    val combinedTocRevealProvider = remember(tocDockRevealProvider, bookInfoSiblingAlphaProvider) {
-        { (tocDockRevealProvider() * bookInfoSiblingAlphaProvider()).coerceIn(0f, 1f) }
+    LaunchedEffect(Unit) {
+        var armed = false
+        snapshotFlow {
+            !latestTtsTargetOpen.value &&
+                latestTtsDockRevealProvider.value() >= 0.98f &&
+                latestTtsCollapseMetricProvider.value() <= 0.048f
+        }.distinctUntilChanged().collect { landed ->
+            if (landed && armed && !latestDockPowerSave.value) {
+                armed = false
+                stripLandScale.animateTo(
+                    targetValue = 1f,
+                    initialVelocity = -1.85f,
+                    animationSpec = spring(
+                        dampingRatio = 0.46f,
+                        stiffness = 460f,
+                        visibilityThreshold = 0.001f,
+                    ),
+                )
+            } else if (!landed) {
+                armed = true
+            }
+        }
     }
-    val combinedAaRevealProvider = remember(aaDockRevealProvider, bookInfoSiblingAlphaProvider) {
-        { (aaDockRevealProvider() * bookInfoSiblingAlphaProvider()).coerceIn(0f, 1f) }
+
+    val combinedTocRevealProvider = remember(tocDockRevealProvider, bookInfoSiblingAlphaProvider, ttsSiblingAlphaProvider) {
+        { (tocDockRevealProvider() * bookInfoSiblingAlphaProvider() * ttsSiblingAlphaProvider()).coerceIn(0f, 1f) }
+    }
+    val combinedCenterRevealProvider = remember(pageWheelDockRevealProvider, ttsSiblingAlphaProvider) {
+        { (pageWheelDockRevealProvider() * ttsSiblingAlphaProvider()).coerceIn(0f, 1f) }
+    }
+    val combinedAaRevealProvider = remember(aaDockRevealProvider, bookInfoSiblingAlphaProvider, ttsSiblingAlphaProvider) {
+        { (aaDockRevealProvider() * bookInfoSiblingAlphaProvider() * ttsSiblingAlphaProvider()).coerceIn(0f, 1f) }
+    }
+    val combinedStripSourceAlphaProvider = remember(ttsDockRevealProvider, audiobookSourceCapsuleAlphaProvider) {
+        { (ttsDockRevealProvider() * audiobookSourceCapsuleAlphaProvider()).coerceIn(0f, 1f) }
     }
     val tocLandScaleProvider = remember(tocLandScale) { { tocLandScale.value } }
     val aaLandScaleProvider = remember(aaLandScale) { { aaLandScale.value } }
     val centerLandScaleProvider = remember(centerLandScale) { { centerLandScale.value } }
+    val stripLandScaleProvider = remember(stripLandScale) { { stripLandScale.value } }
 
     BoxWithConstraints(
         contentAlignment = Alignment.BottomCenter,
@@ -494,10 +543,11 @@ internal fun ReaderBottomDockBar(
                 dockPowerSave = dockPowerSave,
                 dockInteractive = dockInteractive,
                 siblingAlphaProvider = bookInfoSiblingAlphaProvider,
+                landScaleProvider = stripLandScaleProvider,
                 ttsState = ttsState,
                 isMangaMode = isMangaMode,
-                audiobookPlayerExpanded = audiobookPlayerExpanded,
-                audiobookSourceCapsuleAlphaProvider = audiobookSourceCapsuleAlphaProvider,
+                audiobookPlayerExpanded = audiobookPlayerExpanded || ttsTargetOpen,
+                audiobookSourceCapsuleAlphaProvider = combinedStripSourceAlphaProvider,
                 onStartOrToggleTts = onStartOrToggleTts,
                 onOpenListenFromStrip = onOpenListenFromStrip,
                 onCycleTtsSpeed = onCycleTtsSpeed,
@@ -578,7 +628,7 @@ internal fun ReaderBottomDockBar(
                     dockInteractive = dockInteractive,
                     wheelTargetOpen = pageWheelTargetOpen,
                     hideCapsuleGlass = hidePageWheelCapsuleGlass,
-                    dockRevealProvider = pageWheelDockRevealProvider,
+                    dockRevealProvider = combinedCenterRevealProvider,
                     landScaleProvider = centerLandScaleProvider,
                     interactionSource = centerInteraction,
                     isPressed = centerPressed,
@@ -1540,6 +1590,7 @@ private fun ReaderChapterTitleStrip(
     dockPowerSave: Boolean,
     dockInteractive: Boolean,
     siblingAlphaProvider: () -> Float = DefaultDockOneProvider,
+    landScaleProvider: () -> Float = DefaultDockOneProvider,
     ttsState: TtsPlaybackState,
     isMangaMode: Boolean = false,
     audiobookPlayerExpanded: Boolean = false,
@@ -1634,8 +1685,9 @@ private fun ReaderChapterTitleStrip(
                     val siblingClamped = siblingAlphaProvider().coerceIn(0f, 1f)
                     val handoffAlpha = audiobookSourceCapsuleAlphaProvider().coerceIn(0f, 1f)
                     val alphaClamped = siblingClamped * handoffAlpha
+                    val landS = landScaleProvider()
                     if (!useLiveVitro && alphaClamped > 0.004f && isLight && !dockPowerSave) {
-                        val s = (0.94f + 0.06f * siblingClamped) * liftScale
+                        val s = (0.94f + 0.06f * siblingClamped) * liftScale * landS
                         val scaledW = size.width * s
                         val scaledH = size.height * s
                         PrebakedOuterShadow.draw(
@@ -1656,7 +1708,7 @@ private fun ReaderChapterTitleStrip(
                     val handoffAlpha = audiobookSourceCapsuleAlphaProvider().coerceIn(0f, 1f)
                     val alphaClamped = siblingClamped * handoffAlpha
                     alpha = alphaClamped
-                    val s = (0.94f + 0.06f * siblingClamped) * liftScale
+                    val s = (0.94f + 0.06f * siblingClamped) * liftScale * landScaleProvider()
                     scaleX = s
                     scaleY = s
                 }
@@ -2066,15 +2118,21 @@ private fun ReaderChapterTitleStrip(
  */
 @Composable
 internal fun ReaderTtsSettingsPanel(
+    chapterTitle: String = "",
     ttsState: TtsPlaybackState,
     palette: AppPalette,
     glass: ReaderGlassColors,
     isInteractive: Boolean,
+    onTogglePlayPause: () -> Unit = {},
+    onSkipSentence: (Int) -> Unit = {},
+    onOpenFullScreenPlayer: (() -> Unit)? = null,
     onSetSpeechRate: (Float) -> Unit,
     onSetSleepTimer: (minutes: Int?, atChapterEnd: Boolean) -> Unit,
     onSelectVoice: (String?) -> Unit,
     onSetFollowHighlight: (Boolean) -> Unit,
     onStopTts: () -> Unit,
+    onPullDownDelta: ((Float) -> Unit)? = null,
+    onPullDownRelease: ((Float) -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     val view = LocalView.current
@@ -2082,53 +2140,247 @@ internal fun ReaderTtsSettingsPanel(
         if (glass.dark) lerpColor(palette.primarySoft, Color.White, 0.22f) else palette.accentText
     }
     var lastDetentKey by remember { mutableStateOf("") }
+    val latestOnPullDownDelta by rememberUpdatedState(onPullDownDelta)
+    val latestOnPullDownRelease by rememberUpdatedState(onPullDownRelease)
+    val totalSentences = ttsState.totalSentences.coerceAtLeast(0)
+    val currentSentenceNumber = if (totalSentences > 0) (ttsState.sentenceIndex + 1).coerceIn(1, totalSentences) else 0
+    val headerSubtitle = remember(chapterTitle, currentSentenceNumber, totalSentences) {
+        buildString {
+            if (chapterTitle.isNotBlank()) append(chapterTitle)
+            if (totalSentences > 0) {
+                if (isNotEmpty()) append(" · ")
+                append("$currentSentenceNumber/$totalSentences 句")
+            }
+        }
+    }
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp),
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-        // Header
+        // Pull-down grabber + Header (pull down anywhere here to elastically dismiss back into bottom strip)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(isInteractive) {
+                    if (!isInteractive) return@pointerInput
+                    var tracker = VelocityTracker()
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            tracker = VelocityTracker()
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            latestOnPullDownDelta?.invoke(dragAmount)
+                        },
+                        onDragEnd = {
+                            val vy = tracker.calculateVelocity().y
+                            latestOnPullDownRelease?.invoke(vy)
+                        },
+                        onDragCancel = {
+                            latestOnPullDownRelease?.invoke(0f)
+                        },
+                    )
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(glass.muted.copy(alpha = if (glass.dark) 0.42f else 0.30f)),
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Headphones,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "听书",
+                        color = glass.text,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                    if (headerSubtitle.isNotEmpty()) {
+                        Text(
+                            text = headerSubtitle,
+                            color = glass.muted,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
+                if (onOpenFullScreenPlayer != null) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(glass.pill)
+                            .glassPressable(
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    onOpenFullScreenPlayer()
+                                },
+                                shape = CircleShape,
+                                tier = GlassPressTier.Orb,
+                                enabled = isInteractive,
+                                haptic = null,
+                                isDarkSurface = glass.dark,
+                                contentDescription = "展开全屏听书",
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInFull,
+                            contentDescription = null,
+                            tint = glass.muted,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(glass.pill)
+                        .glassPressable(
+                            onClick = onClose,
+                            shape = CircleShape,
+                            tier = GlassPressTier.Orb,
+                            enabled = isInteractive,
+                            haptic = HapticFeedbackType.TextHandleMove,
+                            isDarkSurface = glass.dark,
+                            contentDescription = "关闭听书面板",
+                        ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = glass.text,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+
+        // Sleek in-Reader Transport Row: [Prev Sentence] [Play / Pause Primary Pill] [Next Sentence]
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Headphones,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(7.dp))
-            Text(
-                text = "听书设置",
-                color = glass.text,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f),
-            )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(width = 48.dp, height = 40.dp)
                     .clip(CircleShape)
                     .background(glass.pill)
                     .glassPressable(
-                        onClick = onClose,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onSkipSentence(-1)
+                        },
                         shape = CircleShape,
-                        tier = GlassPressTier.Orb,
-                        enabled = isInteractive,
-                        haptic = HapticFeedbackType.TextHandleMove,
+                        tier = GlassPressTier.CapsuleItem,
+                        enabled = isInteractive && totalSentences > 1,
+                        haptic = null,
                         isDarkSurface = glass.dark,
-                        contentDescription = "关闭听书设置",
+                        contentDescription = "上一句",
                     ),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = Icons.Rounded.SkipPrevious,
                     contentDescription = null,
-                    tint = glass.text,
-                    modifier = Modifier.size(15.dp),
+                    tint = if (totalSentences > 1) glass.text else glass.muted.copy(alpha = 0.45f),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        accent.copy(alpha = if (ttsState.isPlaying) (if (glass.dark) 0.28f else 0.16f) else (if (glass.dark) 0.22f else 0.13f)),
+                    )
+                    .glassPressable(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onTogglePlayPause()
+                        },
+                        shape = CircleShape,
+                        tier = GlassPressTier.CapsuleItem,
+                        enabled = isInteractive,
+                        haptic = null,
+                        isDarkSurface = glass.dark,
+                        contentDescription = if (ttsState.isPlaying) "暂停听书" else "开始听书",
+                    ),
+            ) {
+                Icon(
+                    imageVector = if (ttsState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = when {
+                        ttsState.isPlaying -> "暂停朗读"
+                        ttsState.active && totalSentences > 0 -> "开始朗读"
+                        else -> "开始听书"
+                    },
+                    color = accent,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(width = 48.dp, height = 40.dp)
+                    .clip(CircleShape)
+                    .background(glass.pill)
+                    .glassPressable(
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onSkipSentence(1)
+                        },
+                        shape = CircleShape,
+                        tier = GlassPressTier.CapsuleItem,
+                        enabled = isInteractive && totalSentences > 1,
+                        haptic = null,
+                        isDarkSurface = glass.dark,
+                        contentDescription = "下一句",
+                    ),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = null,
+                    tint = if (totalSentences > 1) glass.text else glass.muted.copy(alpha = 0.45f),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }

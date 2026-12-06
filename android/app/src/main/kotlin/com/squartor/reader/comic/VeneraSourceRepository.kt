@@ -1,0 +1,837 @@
+package com.squartor.reader.comic
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.io.File
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Central manager for Venera-compatible JS comic sources:
+ * - Repository `index.json` subscriptions & one-tap install/update
+ * - Local `.js` file / URL / pasted script import
+ * - Per-source settings & account auth (password / cookies / WebView)
+ * - Multi-source search, ComicDetails, episode image lists, and cover/page image fetching with disk cache
+ */
+class VeneraSourceRepository internal constructor(
+    private val sourcesRootDir: File,
+    private val imageCacheRootDir: File,
+    customHttpExecutor: ((method: String, url: String, headers: Map<String, String>, body: ByteArray?) -> VeneraHttpResponse)? = null,
+) {
+    private val scriptsDir = File(sourcesRootDir, "scripts").apply { mkdirs() }
+    private val manifestFile = File(sourcesRootDir, "sources_manifest.json")
+    private val reposFile = File(sourcesRootDir, "repo_urls.json")
+    internal val cookieStore = VeneraCookieStore(File(sourcesRootDir, "cookies.json"))
+    internal val httpClient = VeneraHttpClient(cookieStore, customHttpExecutor)
+    internal val storage = VeneraSourceStorage(sourcesRootDir)
+    private val uiMessageFlow = MutableStateFlow<String?>(null)
+    val uiMessages: StateFlow<String?> = uiMessageFlow.asStateFlow()
+
+    internal val runtime = VeneraQuickJsRuntime(
+        httpClient = httpClient,
+        cookieStore = cookieStore,
+        storage = storage,
+        onUiMessage = { msg -> uiMessageFlow.value = msg },
+    )
+
+    private val _sources = MutableStateFlow<List<VeneraSourceRecord>>(emptyList())
+    val sources: StateFlow<List<VeneraSourceRecord>> = _sources.asStateFlow()
+
+    private val _repoUrls = MutableStateFlow<List<String>>(emptyList())
+    val repoUrls: StateFlow<List<String>> = _repoUrls.asStateFlow()
+
+    private val _cachedRepoEntries = MutableStateFlow<List<VeneraRepoIndexEntry>>(emptyList())
+    val cachedRepoEntries: StateFlow<List<VeneraRepoIndexEntry>> = _cachedRepoEntries.asStateFlow()
+
+    private val loadedIntoRuntime = ConcurrentHashMap.newKeySet<String>()
+    private val coverBitmapCache = ConcurrentHashMap<String, Bitmap>()
+    private val exploreCache = ConcurrentHashMap<String, VeneraSearchResult>()
+
+    init {
+        loadPersistedState()
+    }
+
+    fun clearUiMessage() {
+        uiMessageFlow.value = null
+    }
+
+    private val builtinSeedMarker = File(sourcesRootDir, "builtin_sources_v1.seeded")
+
+    private fun loadPersistedState() {
+        if (reposFile.exists()) {
+            runCatching {
+                val arr = JSONArray(reposFile.readText(Charsets.UTF_8))
+                _repoUrls.value = buildList {
+                    for (i in 0 until arr.length()) {
+                        val u = arr.optString(i, "").trim()
+                        if (u.isNotEmpty()) add(u)
+                    }
+                }
+            }
+        } else {
+            val defaults = listOf(VeneraBuiltinSources.VENERA_OFFICIAL_REPO_URL)
+            _repoUrls.value = defaults
+            persistRepoUrls(defaults)
+        }
+        if (manifestFile.exists()) {
+            runCatching {
+                val arr = JSONArray(manifestFile.readText(Charsets.UTF_8))
+                _sources.value = buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val rec = VeneraSourceRecord.fromJson(o)
+                        if (rec.key.isNotBlank() && File(scriptsDir, rec.scriptFileName).exists()) {
+                            add(
+                                rec.copy(
+                                    isLoggedIn = storage.isLogged(rec.key),
+                                    loggedInUsername = storage.loggedUsername(rec.key),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * One-time idempotent seeding of built-in open-API comic sources (e.g. MangaDex official API).
+     * Writes a marker file once seeded so if the user explicitly removes a built-in source later,
+     * SQuartor respects that choice and does not reinstall it on restart.
+     */
+    suspend fun seedBuiltinSourcesIfNeeded() {
+        val alreadySeeded = withContext(Dispatchers.IO) { builtinSeedMarker.exists() }
+        val existingBuiltin = _sources.value.firstOrNull { it.key == VeneraBuiltinSources.MANGADEX_KEY }
+        if (!alreadySeeded && existingBuiltin == null) {
+            runCatching {
+                installFromScript(
+                    scriptText = VeneraBuiltinSources.MANGADEX_BUILTIN_SCRIPT,
+                    repoUrl = "builtin://squartor",
+                    description = "内置官方公开 API 漫画源（支持发现流、多语言搜索与直读）",
+                )
+            }
+        } else if (existingBuiltin != null &&
+            existingBuiltin.repoUrl == "builtin://squartor" &&
+            existingBuiltin.version != "1.1.0"
+        ) {
+            // Seamlessly upgrade older built-in MangaDex script to include explore feeds
+            runCatching {
+                installFromScript(
+                    scriptText = VeneraBuiltinSources.MANGADEX_BUILTIN_SCRIPT,
+                    repoUrl = "builtin://squartor",
+                    description = "内置官方公开 API 漫画源（支持发现流、多语言搜索与直读）",
+                )
+            }
+        }
+        if (!alreadySeeded) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    sourcesRootDir.mkdirs()
+                    builtinSeedMarker.writeText("v1", Charsets.UTF_8)
+                }
+            }
+        }
+    }
+
+    private fun persistManifest(list: List<VeneraSourceRecord>) {
+        runCatching {
+            sourcesRootDir.mkdirs()
+            val arr = JSONArray()
+            list.forEach { arr.put(it.toJson()) }
+            manifestFile.writeText(arr.toString(), Charsets.UTF_8)
+        }
+    }
+
+    private fun persistRepoUrls(urls: List<String>) {
+        runCatching {
+            sourcesRootDir.mkdirs()
+            reposFile.writeText(JSONArray(urls).toString(), Charsets.UTF_8)
+        }
+    }
+
+    suspend fun ensureSourceLoaded(sourceKey: String): VeneraSourceRecord {
+        val rec = _sources.value.firstOrNull { it.key == sourceKey }
+            ?: throw IllegalStateException("未找到书源: $sourceKey")
+        if (loadedIntoRuntime.contains(sourceKey)) return rec
+        val scriptFile = File(scriptsDir, rec.scriptFileName)
+        if (!scriptFile.exists()) throw IllegalStateException("书源脚本文件缺失: ${rec.name}")
+        val script = withContext(Dispatchers.IO) { scriptFile.readText(Charsets.UTF_8) }
+        val refreshed = runtime.registerSourceScript(
+            scriptText = script,
+            scriptFileName = rec.scriptFileName,
+            repoUrl = rec.repoUrl,
+            description = rec.description,
+            enabled = rec.enabled,
+        ).copy(
+            installedAtMillis = rec.installedAtMillis,
+            updatedAtMillis = rec.updatedAtMillis,
+        )
+        loadedIntoRuntime.add(sourceKey)
+        updateRecordInList(refreshed)
+        return refreshed
+    }
+
+    private fun updateRecordInList(record: VeneraSourceRecord) {
+        val cur = _sources.value.toMutableList()
+        val idx = cur.indexOfFirst { it.key == record.key }
+        if (idx >= 0) cur[idx] = record else cur.add(record)
+        _sources.value = cur
+        persistManifest(cur)
+    }
+
+    fun addRepoUrl(url: String) {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return
+        val next = (_repoUrls.value + trimmed).distinct()
+        _repoUrls.value = next
+        persistRepoUrls(next)
+    }
+
+    fun removeRepoUrl(url: String) {
+        val next = _repoUrls.value.filterNot { it == url }
+        _repoUrls.value = next
+        persistRepoUrls(next)
+    }
+
+    suspend fun fetchRepoIndex(repoUrl: String): List<VeneraRepoIndexEntry> = withContext(Dispatchers.IO) {
+        val trimmed = repoUrl.trim()
+        val resp = httpClient.execute("GET", trimmed, emptyMap(), null)
+        if (resp.status !in 200..299) {
+            throw IllegalStateException("拉取书源索引失败 (HTTP ${resp.status})")
+        }
+        val body = String(resp.bodyBytes, Charsets.UTF_8).trim()
+        val arr = if (body.startsWith("{")) {
+            val root = JSONObject(body)
+            root.optJSONArray("sources") ?: root.optJSONArray("comics") ?: JSONArray()
+        } else {
+            JSONArray(body)
+        }
+        val baseUrl = URL(trimmed)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name", "").trim()
+                val directUrl = o.optString("url", "").trim().takeIf { it.isNotEmpty() && !o.isNull("url") }
+                val filename = (
+                    o.optString("fileName", "").trim().takeIf { it.isNotEmpty() && !o.isNull("fileName") }
+                        ?: o.optString("filename", "").trim().takeIf { it.isNotEmpty() && !o.isNull("filename") }
+                    )
+                val resolved = directUrl ?: filename?.let { URL(baseUrl, it).toString() } ?: continue
+                add(
+                    VeneraRepoIndexEntry(
+                        name = name.ifBlank { filename ?: resolved.substringAfterLast('/') },
+                        url = directUrl,
+                        filename = filename,
+                        version = o.optString("version", "1.0.0"),
+                        description = o.optString("description", ""),
+                        resolvedScriptUrl = resolved,
+                        repoUrl = trimmed,
+                    ),
+                )
+            }
+        }.also { entries ->
+            if (entries.isNotEmpty()) {
+                _cachedRepoEntries.value = entries
+            }
+        }
+    }
+
+    suspend fun installFromUrl(
+        scriptUrl: String,
+        repoUrl: String = "",
+        description: String = "",
+    ): VeneraSourceRecord = withContext(Dispatchers.IO) {
+        val resp = httpClient.execute("GET", scriptUrl.trim(), emptyMap(), null)
+        if (resp.status !in 200..299) {
+            throw IllegalStateException("下载书源脚本失败 (HTTP ${resp.status})")
+        }
+        val script = String(resp.bodyBytes, Charsets.UTF_8)
+        installFromScript(
+            scriptText = script,
+            repoUrl = repoUrl,
+            description = description,
+            fallbackUpdateUrl = scriptUrl.trim(),
+        )
+    }
+
+    suspend fun installFromScript(
+        scriptText: String,
+        repoUrl: String = "",
+        description: String = "",
+        fallbackUpdateUrl: String = "",
+    ): VeneraSourceRecord {
+        val existingList = _sources.value
+        val inspected = runtime.registerSourceScript(
+            scriptText = scriptText,
+            repoUrl = repoUrl,
+            description = description,
+            enabled = true,
+        )
+        val safeFile = "${inspected.key.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.js"
+        withContext(Dispatchers.IO) {
+            scriptsDir.mkdirs()
+            File(scriptsDir, safeFile).writeText(scriptText, Charsets.UTF_8)
+        }
+        val prev = existingList.firstOrNull { it.key == inspected.key }
+        val finalRec = inspected.copy(
+            scriptFileName = safeFile,
+            updateUrl = inspected.updateUrl.ifBlank { fallbackUpdateUrl },
+            repoUrl = repoUrl.ifBlank { prev?.repoUrl.orEmpty() },
+            description = description.ifBlank { prev?.description.orEmpty() },
+            enabled = prev?.enabled ?: true,
+            installedAtMillis = prev?.installedAtMillis ?: System.currentTimeMillis(),
+            updatedAtMillis = System.currentTimeMillis(),
+        )
+        loadedIntoRuntime.add(finalRec.key)
+        updateRecordInList(finalRec)
+        return finalRec
+    }
+
+    fun setSourceEnabled(sourceKey: String, enabled: Boolean) {
+        val rec = _sources.value.firstOrNull { it.key == sourceKey } ?: return
+        updateRecordInList(rec.copy(enabled = enabled))
+    }
+
+    suspend fun removeSource(sourceKey: String) {
+        val rec = _sources.value.firstOrNull { it.key == sourceKey }
+        loadedIntoRuntime.remove(sourceKey)
+        runtime.unregisterSource(sourceKey)
+        storage.deleteAllForSource(sourceKey)
+        if (rec != null) {
+            withContext(Dispatchers.IO) {
+                File(scriptsDir, rec.scriptFileName).delete()
+                File(imageCacheRootDir, safePathSegment(sourceKey)).deleteRecursively()
+            }
+        }
+        val next = _sources.value.filterNot { it.key == sourceKey }
+        _sources.value = next
+        persistManifest(next)
+    }
+
+    fun loadSourceSettings(sourceKey: String): Map<String, Any?> = storage.loadAllSettings(sourceKey)
+
+    fun saveSourceSetting(sourceKey: String, settingKey: String, value: Any?) {
+        storage.saveSetting(sourceKey, settingKey, value)
+    }
+
+    /** Re-reads persisted login flags into the observable source list after a backup import. */
+    fun refreshSourceAuthState(sourceKey: String) {
+        val rec = _sources.value.firstOrNull { it.key == sourceKey } ?: return
+        updateRecordInList(
+            rec.copy(
+                isLoggedIn = storage.isLogged(sourceKey),
+                loggedInUsername = storage.loggedUsername(sourceKey),
+            ),
+        )
+    }
+
+    suspend fun runSettingCallback(sourceKey: String, settingKey: String) {
+        ensureSourceLoaded(sourceKey)
+        runtime.runSettingCallback(sourceKey, settingKey)
+    }
+
+    suspend fun loginWithPassword(sourceKey: String, account: String, password: String) {
+        val rec = ensureSourceLoaded(sourceKey)
+        runtime.loginWithPassword(sourceKey, account, password)
+        updateRecordInList(rec.copy(isLoggedIn = true, loggedInUsername = account))
+    }
+
+    suspend fun loginWithCookies(sourceKey: String, values: List<String>): Boolean {
+        val rec = ensureSourceLoaded(sourceKey)
+        val ok = runtime.loginWithCookies(sourceKey, values)
+        if (ok) {
+            updateRecordInList(rec.copy(isLoggedIn = true, loggedInUsername = "Cookie"))
+        }
+        return ok
+    }
+
+    suspend fun checkWebviewLogin(sourceKey: String, url: String, title: String, cookieHeader: String?): Boolean {
+        val rec = ensureSourceLoaded(sourceKey)
+        if (!cookieHeader.isNullOrBlank()) {
+            cookieStore.setCookieHeaderString(url, cookieHeader)
+        }
+        val ok = runtime.checkWebviewLogin(sourceKey, url, title)
+        if (ok) {
+            updateRecordInList(rec.copy(isLoggedIn = true, loggedInUsername = "WebView"))
+        }
+        return ok
+    }
+
+    suspend fun logout(sourceKey: String) {
+        val rec = ensureSourceLoaded(sourceKey)
+        runtime.logout(sourceKey)
+        updateRecordInList(rec.copy(isLoggedIn = false, loggedInUsername = ""))
+    }
+
+    suspend fun searchSource(
+        sourceKey: String,
+        keyword: String,
+        options: List<String?> = emptyList(),
+        page: Int = 1,
+        nextToken: String? = null,
+    ): VeneraSearchResult {
+        return try {
+            val rec = ensureSourceLoaded(sourceKey)
+            val resolvedOpts = if (options.isNotEmpty()) {
+                options
+            } else {
+                rec.searchOptions.map { grp ->
+                    grp.defaultValue ?: grp.options.firstOrNull()?.value
+                }
+            }
+            val res = runtime.search(
+                sourceKey = rec.key,
+                sourceName = rec.name,
+                keyword = keyword,
+                options = resolvedOpts,
+                page = page,
+                nextToken = nextToken,
+            )
+            // When searching a genre/tag word (e.g. "搞笑" on Komiic whose search.load only matches comic titles),
+            // enrich sparse page-1 results with exact matching declared category comics (deduplicated by id).
+            if (page == 1 && res.error == null && res.comics.size < 6) {
+                val altKw = com.squartor.reader.data.TraditionalSimplifiedConverter.toTraditional(keyword)
+                    .takeIf { it != keyword }
+                val catMatch = runCatching { runtime.matchCategoryByName(rec.key, keyword, altKw) }.getOrNull()
+                if (catMatch != null) {
+                    val catRes = runCatching {
+                        runtime.loadCategoryComics(
+                            sourceKey = rec.key,
+                            sourceName = rec.name,
+                            category = catMatch.keyword,
+                            param = catMatch.param,
+                            page = 1,
+                        )
+                    }.getOrNull()
+                    if (catRes != null && catRes.comics.isNotEmpty()) {
+                        val seen = res.comics.mapTo(HashSet()) { it.id }
+                        val merged = res.comics + catRes.comics.filter { seen.add(it.id) }
+                        return res.copy(
+                            comics = merged,
+                            maxPage = maxOf(res.maxPage ?: 1, catRes.maxPage ?: 1),
+                        )
+                    }
+                }
+            }
+            res
+        } catch (t: Throwable) {
+            VeneraSearchResult(
+                sourceKey = sourceKey,
+                comics = emptyList(),
+                error = t.message ?: t.javaClass.simpleName,
+            )
+        }
+    }
+
+    suspend fun searchAllEnabled(
+        keyword: String,
+        page: Int = 1,
+    ): List<VeneraSearchResult> = coroutineScope {
+        val active = _sources.value.filter { it.enabled && it.hasSearch }
+        active.map { src ->
+            async(Dispatchers.IO) {
+                searchSource(src.key, keyword, page = page)
+            }
+        }.awaitAll()
+    }
+
+    suspend fun loadExplore(
+        sourceKey: String,
+        exploreIndex: Int,
+        page: Int = 1,
+        forceRefresh: Boolean = false,
+    ): VeneraSearchResult {
+        val cacheKey = "$sourceKey::$exploreIndex::$page"
+        if (!forceRefresh) {
+            exploreCache[cacheKey]?.let { return it }
+        }
+        return try {
+            val rec = ensureSourceLoaded(sourceKey)
+            val result = runtime.loadExplore(
+                sourceKey = rec.key,
+                sourceName = rec.name,
+                exploreIndex = exploreIndex,
+                page = page,
+            )
+            val enriched = if (result.comics.isNotEmpty()) {
+                result.copy(comics = enrichCachedTags(result.comics))
+            } else {
+                result
+            }
+            if (enriched.error == null && enriched.comics.isNotEmpty()) {
+                if (exploreCache.size > 48) exploreCache.clear()
+                exploreCache[cacheKey] = enriched
+            }
+            enriched
+        } catch (t: Throwable) {
+            VeneraSearchResult(
+                sourceKey = sourceKey,
+                comics = emptyList(),
+                error = t.message ?: t.javaClass.simpleName,
+            )
+        }
+    }
+
+    private val comicTagsCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
+    private fun enrichCachedTags(comics: List<VeneraComicSummary>): List<VeneraComicSummary> =
+        comics.map { c ->
+            if (c.tags.isNotEmpty()) {
+                c
+            } else {
+                val cached = comicTagsCache["${c.sourceKey}::${c.id}"]
+                if (!cached.isNullOrEmpty()) c.copy(tags = cached) else c
+            }
+        }
+
+    suspend fun loadComicDetails(sourceKey: String, comicId: String): VeneraComicDetails {
+        val rec = ensureSourceLoaded(sourceKey)
+        val details = runtime.loadComicDetails(rec.key, rec.name, comicId)
+        val flatTags = details.tags.entries
+            .filterNot { (k, _) -> k.contains("作者") || k.contains("更新") || k.equals("author", ignoreCase = true) }
+            .flatMap { it.value }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(6)
+        if (flatTags.isNotEmpty()) {
+            if (comicTagsCache.size > 512) comicTagsCache.clear()
+            comicTagsCache["${rec.key}::$comicId"] = flatTags
+        }
+        return details
+    }
+
+    suspend fun resolveTagAction(
+        sourceKey: String,
+        namespace: String,
+        tag: String,
+    ): VeneraTagAction {
+        return try {
+            val rec = ensureSourceLoaded(sourceKey)
+            val altTag = com.squartor.reader.data.TraditionalSimplifiedConverter.toTraditional(tag)
+                .takeIf { it != tag }
+            runtime.resolveTagAction(rec.key, namespace, tag, altTag)
+        } catch (_: Throwable) {
+            VeneraTagAction(action = "search", keyword = tag, param = null)
+        }
+    }
+
+    private val categorySchemaCache = java.util.concurrent.ConcurrentHashMap<String, VeneraCategorySchema>()
+
+    suspend fun getCategorySchema(
+        sourceKey: String,
+        forceRefresh: Boolean = false,
+    ): VeneraCategorySchema {
+        if (!forceRefresh) {
+            categorySchemaCache[sourceKey]?.let { return it }
+        }
+        return try {
+            val rec = ensureSourceLoaded(sourceKey)
+            val schema = runtime.getCategorySchema(rec.key)
+            categorySchemaCache[rec.key] = schema
+            schema
+        } catch (_: Throwable) {
+            VeneraCategorySchema(sourceKey = sourceKey)
+        }
+    }
+
+    suspend fun loadCategoryComics(
+        sourceKey: String,
+        category: String,
+        param: String? = null,
+        options: List<String> = emptyList(),
+        page: Int = 1,
+    ): VeneraSearchResult {
+        return try {
+            val rec = ensureSourceLoaded(sourceKey)
+            val res = runtime.loadCategoryComics(
+                sourceKey = rec.key,
+                sourceName = rec.name,
+                category = category,
+                param = param,
+                options = options,
+                page = page,
+            )
+            res.copy(comics = enrichCachedTags(res.comics))
+        } catch (t: Throwable) {
+            VeneraSearchResult(
+                sourceKey = sourceKey,
+                comics = emptyList(),
+                error = t.message ?: t.javaClass.simpleName,
+            )
+        }
+    }
+
+    suspend fun loadRankingComics(
+        sourceKey: String,
+        optionValue: String,
+        page: Int = 1,
+    ): VeneraSearchResult {
+        return try {
+            val rec = ensureSourceLoaded(sourceKey)
+            val res = runtime.loadRankingComics(
+                sourceKey = rec.key,
+                sourceName = rec.name,
+                optionValue = optionValue,
+                page = page,
+            )
+            res.copy(comics = enrichCachedTags(res.comics))
+        } catch (t: Throwable) {
+            VeneraSearchResult(
+                sourceKey = sourceKey,
+                comics = emptyList(),
+                error = t.message ?: t.javaClass.simpleName,
+            )
+        }
+    }
+
+    /**
+     * Resolves a numeric comic ID (e.g. JM `114514` / `jm114514`, nhentai `177013`) or direct comic URL
+     * across all enabled Venera sources via each source's `comic.idMatch` / `comic.link.linkToId`,
+     * invoking [onResolved] as soon as each matching source returns its comic details.
+     */
+    suspend fun resolveDirectComicCandidates(
+        rawInput: String,
+        onResolved: suspend (VeneraComicSummary) -> Unit,
+    ): List<VeneraComicSummary> = coroutineScope {
+        val trimmed = rawInput.trim()
+        if (trimmed.length < 3) return@coroutineScope emptyList()
+        val looksUrl = trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)
+        val looksDirectCode = looksUrl || Regex("^(?:jm)?\\d{3,10}$", RegexOption.IGNORE_CASE).matches(trimmed)
+        val activeSources = _sources.value.filter { it.enabled }
+        val matchedPairs = activeSources.mapNotNull { src ->
+            val canTry = looksDirectCode || !src.idMatch.isNullOrBlank() || (looksUrl && src.linkDomains.isNotEmpty())
+            if (!canTry) return@mapNotNull null
+            runCatching {
+                ensureSourceLoaded(src.key)
+                val resolvedId = runtime.resolveDirectComicId(src.key, trimmed)
+                if (!resolvedId.isNullOrBlank()) src to resolvedId else null
+            }.getOrNull()
+        }
+        if (matchedPairs.isEmpty()) return@coroutineScope emptyList()
+        val results = matchedPairs.map { (src, resolvedId) ->
+            async(Dispatchers.IO) {
+                runCatching {
+                    kotlinx.coroutines.withTimeout(9_000L) {
+                        val details = runtime.loadComicDetails(src.key, src.name, resolvedId)
+                        if (details.title.isBlank() && details.cover.isBlank()) return@withTimeout null
+                        val flatTags = details.tags.values.flatten().distinct().take(12)
+                        VeneraComicSummary(
+                            sourceKey = src.key,
+                            sourceName = src.name,
+                            id = details.id.ifBlank { resolvedId },
+                            title = details.title.ifBlank { "#$resolvedId" },
+                            subtitle = details.subtitle.ifBlank {
+                                details.tags["作者"]?.firstOrNull()
+                                    ?: details.tags["author"]?.firstOrNull()
+                                    ?: details.tags["artist"]?.firstOrNull()
+                                    ?: details.uploader.orEmpty()
+                            },
+                            cover = details.cover,
+                            tags = flatTags,
+                            description = details.description,
+                            stars = details.stars,
+                        )
+                    }
+                }.getOrNull()?.also { summary ->
+                    onResolved(summary)
+                }
+            }
+        }.awaitAll().filterNotNull()
+        results
+    }
+
+    suspend fun loadComicComments(
+        sourceKey: String,
+        comicId: String,
+        subId: String? = null,
+        page: Int = 1,
+    ): VeneraCommentsResult {
+        return try {
+            ensureSourceLoaded(sourceKey)
+            runtime.loadComments(sourceKey, comicId, subId, page)
+        } catch (t: Throwable) {
+            VeneraCommentsResult(
+                comments = emptyList(),
+                error = t.message ?: t.javaClass.simpleName,
+            )
+        }
+    }
+
+    suspend fun loadEpisodeImages(sourceKey: String, comicId: String, epId: String?): List<String> {
+        ensureSourceLoaded(sourceKey)
+        return runtime.loadEpisodeImages(sourceKey, comicId, epId)
+    }
+
+    /**
+     * Synchronous in-memory cache lookup so grid/list view switches & horizontal carousels
+     * render already-decoded covers on Frame 0 with ZERO grey-placeholder flash!
+     */
+    fun getCachedCoverBitmap(sourceKey: String, coverUrl: String): Bitmap? {
+        if (coverUrl.isBlank()) return null
+        return coverBitmapCache["$sourceKey::$coverUrl"]?.takeIf { !it.isRecycled }
+    }
+
+    /**
+     * Fetches and caches a thumbnail / cover bitmap (honoring `onThumbnailLoad` headers & cookies).
+     */
+    suspend fun loadCoverBitmap(sourceKey: String, coverUrl: String): Bitmap? {
+        if (coverUrl.isBlank()) return null
+        val cacheKey = "$sourceKey::$coverUrl"
+        coverBitmapCache[cacheKey]?.takeIf { !it.isRecycled }?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val diskFile = File(
+                File(imageCacheRootDir, "${safePathSegment(sourceKey)}/covers"),
+                "${sha1Hex(coverUrl)}.img",
+            )
+            if (diskFile.exists() && diskFile.length() > 64L) {
+                val bmp = runCatching { BitmapFactory.decodeFile(diskFile.absolutePath) }.getOrNull()
+                if (bmp != null) {
+                    if (coverBitmapCache.size > 180) coverBitmapCache.clear()
+                    coverBitmapCache[cacheKey] = bmp
+                    return@withContext bmp
+                }
+            }
+            val cfg = runCatching {
+                ensureSourceLoaded(sourceKey)
+                runtime.resolveImageLoadConfig(sourceKey, coverUrl, isThumbnail = true)
+            }.getOrElse { VeneraImageLoadConfig(url = coverUrl) }
+            val body = cfg.bodyBase64?.let { VeneraCryptoBridge.decodeBase64(it) }
+            val resp = runCatching { httpClient.execute(cfg.method, cfg.url, cfg.headers, body) }.getOrNull()
+                ?: return@withContext null
+            if (resp.status !in 200..299 || resp.bodyBytes.isEmpty()) return@withContext null
+            runCatching {
+                diskFile.parentFile?.mkdirs()
+                diskFile.writeBytes(resp.bodyBytes)
+            }
+            val bmp = runCatching { BitmapFactory.decodeByteArray(resp.bodyBytes, 0, resp.bodyBytes.size) }.getOrNull()
+            if (bmp != null) {
+                if (coverBitmapCache.size > 180) coverBitmapCache.clear()
+                coverBitmapCache[cacheKey] = bmp
+            }
+            bmp
+        }
+    }
+
+    /**
+     * Downloads, decrypts (`onResponse`), unscrambles (`modifyImage`), and caches a comic page to disk.
+     * Returns the cached image file so the existing Reader bitmap pipeline can decode at exact target scale.
+     */
+    suspend fun fetchAndCacheComicPage(
+        sourceKey: String,
+        comicId: String,
+        epId: String,
+        pageIndex: Int,
+        imageUrl: String,
+    ): File? = withContext(Dispatchers.IO) {
+        val epDir = File(
+            imageCacheRootDir,
+            "${safePathSegment(sourceKey)}/${safePathSegment(comicId)}/${safePathSegment(epId)}",
+        )
+        val outFile = File(epDir, "p_${pageIndex}_${sha1Hex(imageUrl).take(10)}.img")
+        if (outFile.exists() && outFile.length() > 64L) return@withContext outFile
+
+        ensureSourceLoaded(sourceKey)
+        val cfg = runCatching {
+            runtime.resolveImageLoadConfig(
+                sourceKey = sourceKey,
+                url = imageUrl,
+                comicId = comicId,
+                epId = epId,
+                isThumbnail = false,
+            )
+        }.getOrElse { VeneraImageLoadConfig(url = imageUrl) }
+        val reqBody = cfg.bodyBase64?.let { VeneraCryptoBridge.decodeBase64(it) }
+        val resp = httpClient.execute(cfg.method, cfg.url, cfg.headers, reqBody)
+        if (resp.status !in 200..299 || resp.bodyBytes.isEmpty()) {
+            return@withContext null
+        }
+        var bytes = resp.bodyBytes
+        val cbId = cfg.onResponseCallbackId
+        if (!cbId.isNullOrBlank()) {
+            bytes = runtime.invokeOnResponse(cbId, bytes)
+        }
+        val modifyScript = cfg.modifyImageScript
+        if (!modifyScript.isNullOrBlank()) {
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (decoded != null) {
+                val transformed = runtime.applyModifyImageScript(modifyScript, decoded)
+                val store = VeneraBitmapImageStore()
+                bytes = store.encodeJpegOrPng(transformed)
+                if (transformed !== decoded && !decoded.isRecycled) decoded.recycle()
+                if (!transformed.isRecycled) transformed.recycle()
+            }
+        }
+        epDir.mkdirs()
+        val tmp = File(epDir, "${outFile.name}.tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(outFile)) {
+            outFile.writeBytes(bytes)
+            tmp.delete()
+        }
+        outFile
+    }
+
+    fun downloadCoverToFile(sourceKey: String, coverUrl: String, destFile: File): Boolean {
+        if (coverUrl.isBlank()) return false
+        return runCatching {
+            val cached = File(
+                File(imageCacheRootDir, "${safePathSegment(sourceKey)}/covers"),
+                "${sha1Hex(coverUrl)}.img",
+            )
+            if (cached.exists() && cached.length() > 64L) {
+                destFile.parentFile?.mkdirs()
+                cached.copyTo(destFile, overwrite = true)
+                return true
+            }
+            val resp = httpClient.execute("GET", coverUrl, emptyMap(), null)
+            if (resp.status in 200..299 && resp.bodyBytes.isNotEmpty()) {
+                destFile.parentFile?.mkdirs()
+                destFile.writeBytes(resp.bodyBytes)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    fun close() {
+        runtime.close()
+        coverBitmapCache.clear()
+    }
+
+    companion object {
+        @Volatile
+        private var instance: VeneraSourceRepository? = null
+
+        fun getInstance(context: Context): VeneraSourceRepository {
+            instance?.let { return it }
+            return synchronized(this) {
+                instance ?: VeneraSourceRepository(
+                    sourcesRootDir = File(context.applicationContext.filesDir, "comic_sources"),
+                    imageCacheRootDir = File(context.applicationContext.cacheDir, "web_comics"),
+                ).also { instance = it }
+            }
+        }
+
+        private fun safePathSegment(raw: String): String =
+            raw.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(64).ifBlank { "x" }
+
+        private fun sha1Hex(text: String): String {
+            val digest = MessageDigest.getInstance("SHA-1").digest(text.toByteArray(Charsets.UTF_8))
+            return VeneraCryptoBridge.hexEncode(digest)
+        }
+    }
+}

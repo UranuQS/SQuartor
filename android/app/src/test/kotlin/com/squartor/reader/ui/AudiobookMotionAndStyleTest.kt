@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.squartor.reader.model.SurfaceMaterialMode
+import com.squartor.reader.ui.reader.AudiobookMorphOriginStyle
 import com.squartor.reader.ui.reader.AUDIOBOOK_SOURCE_HANDOFF_THRESHOLD
 import com.squartor.reader.ui.reader.buildAudioPlayerThemeColors
 import com.squartor.reader.ui.reader.computeAppleMusicAudiobookPhases
@@ -11,9 +12,11 @@ import com.squartor.reader.ui.reader.computeAppleMusicSheetCornerPx
 import com.squartor.reader.ui.reader.computeAudiobookMorphCornerPx
 import com.squartor.reader.ui.reader.computeAudiobookMorphVisualPhases
 import com.squartor.reader.ui.reader.computeAudiobookSourceCapsuleAlpha
+import com.squartor.reader.ui.reader.computeLiquidAudiobookMorphPhases
 import com.squartor.reader.ui.reader.interpolateAudiobookCoverRect
 import com.squartor.reader.ui.reader.resolveAudiobookStartCoverRect
 import com.squartor.reader.ui.reader.shouldMiniBarPullUpExpand
+import com.squartor.reader.ui.reader.shouldShowAudiobookFlyingCover
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -247,6 +250,36 @@ class AudiobookMotionAndStyleTest {
         // Downward or zero drag never expands
         assertFalse(shouldMiniBarPullUpExpand(rawDeltaYPx = 0f, velocityYPxPerSec = 0f, thresholdPx = thresholdPx))
         assertFalse(shouldMiniBarPullUpExpand(rawDeltaYPx = 60f, velocityYPxPerSec = -1500f, thresholdPx = thresholdPx))
+    }
+
+    @Test
+    fun liquidAudiobookMorph_hidesPhantomCoverFromReaderStripAndPreservesTranslucentGlassTransition() {
+        // ReaderStrip has no thumbnail cover -> MUST NOT spawn external flying cover that collides with ReaderDock!
+        assertFalse(shouldShowAudiobookFlyingCover(AudiobookMorphOriginStyle.ReaderStrip))
+        assertTrue(shouldShowAudiobookFlyingCover(AudiobookMorphOriginStyle.HomeMiniBar))
+
+        // Opening starts as translucent Liquid Glass with specular rim (zero opaque black slab at p=0.12)
+        val openEarly = computeLiquidAudiobookMorphPhases(progress = 0.12f, isOpening = true)
+        assertEquals(0f, openEarly.ambientBgAlpha, 0.0001f)
+        assertEquals(1f, openEarly.glassShellAlpha, 0.0001f)
+        assertEquals(1f, openEarly.opticalRimAlpha, 0.0001f)
+
+        val openMid = computeLiquidAudiobookMorphPhases(progress = 0.45f, isOpening = true)
+        assertTrue("Ambient should bloom mid-flight", openMid.ambientBgAlpha in 0.2f..0.85f)
+        assertTrue("Hero cover inside shell should bloom mid-flight", openMid.coverInsideAlpha in 0.2f..0.85f)
+
+        val openFull = computeLiquidAudiobookMorphPhases(progress = 1f, isOpening = true)
+        assertEquals(1f, openFull.ambientBgAlpha, 0.0001f)
+        assertEquals(1f, openFull.coverInsideAlpha, 0.0001f)
+        assertEquals(1f, openFull.controlsAlpha, 0.0001f)
+        assertEquals(0f, openFull.opticalRimAlpha, 0.0001f)
+
+        // Closing retreats dark ambient back into translucent crystal glass before landing in strip
+        val closeLanding = computeLiquidAudiobookMorphPhases(progress = 0.14f, isOpening = false)
+        assertEquals(0f, closeLanding.ambientBgAlpha, 0.0001f)
+        assertEquals(1f, closeLanding.glassShellAlpha, 0.0001f)
+        assertEquals(0f, closeLanding.controlsAlpha, 0.0001f)
+        assertEquals(1f, closeLanding.opticalRimAlpha, 0.0001f)
     }
 
     @Test

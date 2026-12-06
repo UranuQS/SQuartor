@@ -447,6 +447,8 @@ internal fun resolveSingleCoverTargetOnPage(
     fallbackCoverAspect: Float,
     allowScrollCheck: Boolean = true,
     imageAspectOverride: ((String) -> Float?)? = null,
+    isMangaScrollMode: Boolean = false,
+    screenWidthPx: Int = contentWidthPx,
 ): HeroCoverTarget? {
     if (chapterIndex < 0 || pageIndex < 0 || page == null || !allowScrollCheck) return null
     val imageSlices = page.elements.filterIsInstance<PageElement.ImageSlice>()
@@ -466,11 +468,12 @@ internal fun resolveSingleCoverTargetOnPage(
             }
             ?: safeFallback
     }
-    if (abs(rawImgAspect - safeFallback) / safeFallback.coerceAtLeast(0.1f) > 0.38f) return null
+    if (!isMangaScrollMode && abs(rawImgAspect - safeFallback) / safeFallback.coerceAtLeast(0.1f) > 0.38f) return null
     // Only snap near-cover aspect ratio to coverAspect on Chapter 0 Page 0 (the actual cover page).
     // Interior manga pages (e.g. Ch 32 with aspect 0.661 vs volume cover 0.696) MUST keep their exact
     // rawImgAspect so opening or closing never crops top & bottom panels then snaps back!
     val effectiveAspect = if (
+        !isMangaScrollMode &&
         chapterIndex == 0 &&
         pageIndex == 0 &&
         textSlices.isEmpty() &&
@@ -479,6 +482,17 @@ internal fun resolveSingleCoverTargetOnPage(
         safeFallback
     } else {
         rawImgAspect
+    }
+    if (isMangaScrollMode) {
+        // Vertical scroll-mode manga renders full-width flush at top = 0 with 0.dp corners —
+        // never apply paged-mode topMarginPx or 10.dp rounded corners (prevents top dark band flash!).
+        val fullW = screenWidthPx.coerceAtLeast(1).toFloat()
+        val fullH = (fullW / effectiveAspect.coerceIn(0.20f, 4.0f)).coerceAtLeast(1f)
+        return HeroCoverTarget(
+            imageSrc = el.imageSrc,
+            rect = Rect(0f, 0f, fullW, fullH),
+            cornerRadiusDp = 0f,
+        )
     }
     val rect = computeFittedCoverRectInBox(
         boxLeft = horizontalMarginPx.toFloat(),

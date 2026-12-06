@@ -14,6 +14,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -57,6 +58,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -141,6 +143,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -162,6 +165,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -181,6 +185,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -488,6 +493,209 @@ internal class SettingsCatalogGlassEnv {
     var heroPrimaryColor by mutableStateOf(SettingsHeroTheme.primary)
 }
 
+/**
+ * One-shot GraphicsLayer recorder bookkeeping shared by nested Settings card transforms.
+ * Plain fields are intentional: these values are read/mutated only from draw/capture phases and
+ * must not schedule recompositions while a container-transform is running.
+ */
+internal class SettingsRecordedLayerState {
+    var recorded: Boolean = false
+    var recordedKey: Any? = null
+    var recordedSize: IntSize = IntSize.Zero
+
+    fun reset(layer: GraphicsLayer? = null) {
+        recorded = false
+        recordedKey = null
+        recordedSize = IntSize.Zero
+        layer?.alpha = 1f
+        layer?.compositingStrategy = LayerCompositingStrategy.Auto
+    }
+}
+
+/**
+ * Reusable Settings container-transform overlay.
+ *
+ * This is the same three-layer pipeline used by SettingsScreen:
+ * 1. a one-shot standard ios27 glass shell recorded at the origin card bounds;
+ * 2. a frozen full-screen child page;
+ * 3. transparent foreground-only origin card content.
+ *
+ * The actual motion/crossfade is delegated to [SettingsFastPropertyMorphOverlay], so nested
+ * settings pages share the exact spring, corner, rim and alpha choreography of the main catalog.
+ */
+@Composable
+internal fun SettingsNestedCardTransformOverlay(
+    targetKey: Any,
+    originRect: Rect,
+    progress: Animatable<Float, AnimationVector1D>,
+    isActive: Boolean,
+    isClosing: Boolean,
+    isOpeningPreparing: Boolean,
+    isClosingCapturing: Boolean,
+    isOriginCapturePending: Boolean,
+    isRobolectric: Boolean,
+    palette: AppPalette,
+    style: ReadingStyle,
+    heroAccentColor: Color,
+    backdrop: GlassBackdrop?,
+    preBlurredBackdrops: List<com.squartor.reader.ui.glass.SharedPreBlurredVitroBackdrop>,
+    preBlurredLayers: List<GraphicsLayer>,
+    originShellLayer: GraphicsLayer,
+    originContentLayer: GraphicsLayer,
+    childFrozenLayer: GraphicsLayer,
+    shellState: SettingsRecordedLayerState,
+    contentState: SettingsRecordedLayerState,
+    childState: SettingsRecordedLayerState,
+    cardOriginCornerPx: Float,
+    screenCornerRadiusPx: Float,
+    shellBackingColor: Color = iosSettingsCanvasBackground(palette),
+    childContent: @Composable () -> Unit,
+) {
+    val freezeForMorph by remember(
+        progress,
+        isClosing,
+        isOpeningPreparing,
+        isRobolectric,
+    ) {
+        derivedStateOf {
+            !isRobolectric && (
+                isClosing ||
+                    isOpeningPreparing ||
+                    progress.isRunning ||
+                    progress.value < 0.996f
+                )
+        }
+    }
+    val fixedOriginWidth = originRect.width.roundToInt().coerceAtLeast(8)
+    val fixedOriginHeight = originRect.height.roundToInt().coerceAtLeast(8)
+    val fixedSampleRect = remember(originRect) { originRect }
+    val shellReady = shellState.recorded && shellState.recordedKey == targetKey
+    val contentReady = contentState.recorded && contentState.recordedKey == targetKey
+    val childReady = childState.recorded && childState.recordedKey == targetKey
+    val showMorph = freezeForMorph &&
+        !isOriginCapturePending &&
+        !isClosingCapturing &&
+        shellReady &&
+        contentReady &&
+        childReady
+    val mountChild = isActive || isClosingCapturing || isRobolectric
+
+    if (freezeForMorph) {
+        CompositionLocalProvider(
+            LocalVitroBackdrop provides backdrop,
+            LocalPreBlurredVitroBackdrops provides preBlurredBackdrops,
+            LocalPreBlurredVitroLayers provides preBlurredLayers,
+        ) {
+            Box(
+                modifier = Modifier
+                    .layout { measurable, _ ->
+                        val placeable = measurable.measure(
+                            Constraints.fixed(fixedOriginWidth, fixedOriginHeight),
+                        )
+                        layout(fixedOriginWidth, fixedOriginHeight) {
+                            placeable.place(0, 0)
+                        }
+                    }
+                    .drawWithContent {
+                        val sizeInt = IntSize(fixedOriginWidth, fixedOriginHeight)
+                        if (!shellState.recorded ||
+                            shellState.recordedKey != targetKey ||
+                            shellState.recordedSize != sizeInt
+                        ) {
+                            originShellLayer.alpha = 1f
+                            originShellLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                            originShellLayer.record(size = sizeInt) {
+                                drawRect(shellBackingColor)
+                                this@drawWithContent.drawContent()
+                            }
+                            shellState.recorded = true
+                            shellState.recordedKey = targetKey
+                            shellState.recordedSize = sizeInt
+                        }
+                    }
+                    .ios27GlassSurface(
+                        shape = RoundedCornerShape(22.dp),
+                        palette = palette,
+                        style = style,
+                        variant = Ios27GlassVariant.Card,
+                        backdrop = backdrop,
+                        tintOverride = Color.Transparent,
+                        isInteractive = false,
+                        isHidden = false,
+                        showRim = false,
+                        showFingerHighlight = false,
+                        backdropSampleRectProvider = { fixedSampleRect },
+                    ),
+            )
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithContent {
+                if (freezeForMorph) {
+                    val sizeInt = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                    if (sizeInt.width > 0 && sizeInt.height > 0) {
+                        if (!childState.recorded ||
+                            childState.recordedKey != targetKey ||
+                            childState.recordedSize != sizeInt
+                        ) {
+                            childFrozenLayer.alpha = 1f
+                            childFrozenLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                            childFrozenLayer.record(size = sizeInt) {
+                                drawRect(shellBackingColor)
+                                this@drawWithContent.drawContent()
+                            }
+                            childState.recorded = true
+                            childState.recordedKey = targetKey
+                            childState.recordedSize = sizeInt
+                        }
+                        // Keep the latest child visible while close-time recapture is still in flight.
+                        // This prevents the live hub from flashing through before the morph player mounts.
+                        if (isClosing && !showMorph) {
+                            childFrozenLayer.alpha = 1f
+                            drawLayer(childFrozenLayer)
+                        }
+                    }
+                    return@drawWithContent
+                }
+                if (childState.recorded ||
+                    childFrozenLayer.compositingStrategy != LayerCompositingStrategy.Auto
+                ) {
+                    childState.reset(childFrozenLayer)
+                }
+                drawContent()
+            },
+    ) {
+        if (mountChild) {
+            childContent()
+        }
+    }
+
+    if (showMorph) {
+        SettingsFastPropertyMorphOverlay(
+            morphOrigin = originRect,
+            pushPopAnim = progress,
+            isClosingProvider = { isClosing },
+            hideForPrep = false,
+            forcePreRaster = isOpeningPreparing && childReady,
+            cardOriginCornerPx = cardOriginCornerPx,
+            screenCornerRadiusPx = screenCornerRadiusPx,
+            isLightPalette = palette.isLight,
+            originCardShellLayer = originShellLayer,
+            isShellRecordedProvider = { shellReady },
+            shellRecordedSizeProvider = { shellState.recordedSize },
+            subPageFrozenLayer = childFrozenLayer,
+            isSubPageRecordedProvider = { childReady },
+            originCardContentLayer = originContentLayer,
+            isContentRecordedProvider = { contentReady },
+            contentRecordedSizeProvider = { contentState.recordedSize },
+            shellBackingColor = shellBackingColor,
+        )
+    }
+}
+
 internal val LocalSettingsSharedSubPagePreBlur =
     androidx.compose.runtime.compositionLocalOf<SettingsSharedSubPagePreBlurHost?> { null }
 
@@ -501,11 +709,10 @@ internal val LocalSuppressAboutHeroCanopy =
     androidx.compose.runtime.compositionLocalOf { false }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun SettingsUnifiedGlassBackdropHost(
     palette: AppPalette,
     heroPrimaryColor: Color,
-    heroSecondaryColor: Color,
-    intensityScale: Float,
     modifier: Modifier = Modifier,
     useSharedSubPagePreBlur: Boolean = false,
     drawAtmosphereBackground: Boolean = true,
@@ -515,6 +722,12 @@ internal fun SettingsUnifiedGlassBackdropHost(
     val powerSave = LocalPowerSaveMode.current
     val surfaceMaterial = LocalSurfaceMaterialMode.current
     val style = LocalReadingStyle.current
+    val density = LocalDensity.current
+    val statusTopInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val cutoutTopInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val topInset = maxOf(statusTopInset, cutoutTopInset)
+    // 与书架页完全同构：顶部线性天光覆盖 topInset + 166.dp。
+    val topGlowHeightPx = with(density) { (topInset + 166.dp).toPx().roundToInt() }
     val useRealtimeBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
     val useSharedPreBlur = useRealtimeBackdrop && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val parentModalBackdrop = LocalVitroBackdrop.current
@@ -525,18 +738,17 @@ internal fun SettingsUnifiedGlassBackdropHost(
     val glowSig = remember(
         palette.isLight,
         heroPrimaryColor.toArgb(),
-        heroSecondaryColor.toArgb(),
-        (intensityScale * 100f).roundToInt(),
+        topGlowHeightPx,
         surfaceMaterial.ordinal,
         (style.glassBlurLevel * 100f).roundToInt(),
     ) {
-        var h = if (palette.isLight) 1L else 0L
-        h = 31L * h + heroPrimaryColor.toArgb().toLong()
-        h = 31L * h + heroSecondaryColor.toArgb().toLong()
-        h = 31L * h + (intensityScale * 100f).roundToInt().toLong()
-        h = 31L * h + surfaceMaterial.ordinal.toLong()
-        h = 31L * h + (style.glassBlurLevel * 100f).roundToInt().toLong()
-        h
+        settingsAtmosphereGlowSignature(
+            isLight = palette.isLight,
+            accentColor = heroPrimaryColor,
+            topGlowHeightPx = topGlowHeightPx,
+            surfaceMaterial = surfaceMaterial,
+            glassBlurLevel = style.glassBlurLevel,
+        )
     }
     val reuseResidentPreBlur = useSharedPreBlur &&
         sharedSubPageHost != null &&
@@ -611,9 +823,8 @@ internal fun SettingsUnifiedGlassBackdropHost(
             if (drawAtmosphereBackground) {
                 SettingsThemeAtmosphereGlow(
                     palette = palette,
-                    heroPrimaryColor = heroPrimaryColor,
-                    heroSecondaryColor = heroSecondaryColor,
-                    intensityScale = intensityScale,
+                    accentColor = heroPrimaryColor,
+                    topGlowHeightPx = topGlowHeightPx,
                 )
             }
         } else {
@@ -645,11 +856,9 @@ internal fun SettingsUnifiedGlassBackdropHost(
                                     fullW = wPx,
                                     fullH = hPx,
                                     baseCanvas = iosSettingsCanvasBackground(palette),
-                                    topRightColor = heroPrimaryColor,
-                                    topLeftColor = heroSecondaryColor,
-                                    topCrownColor = lerpColor(heroSecondaryColor, heroPrimaryColor, 0.50f),
+                                    accentColor = heroPrimaryColor,
                                     isLight = palette.isLight,
-                                    scale = intensityScale.coerceIn(0f, 1.2f),
+                                    topGlowHeightPx = topGlowHeightPx,
                                 )
                                 localBgPreBlur.bakeImageBitmap(
                                     drawScope = this,
@@ -671,9 +880,8 @@ internal fun SettingsUnifiedGlassBackdropHost(
                     ) {
                         SettingsThemeAtmosphereGlow(
                             palette = palette,
-                            heroPrimaryColor = heroPrimaryColor,
-                            heroSecondaryColor = heroSecondaryColor,
-                            intensityScale = intensityScale,
+                            accentColor = heroPrimaryColor,
+                            topGlowHeightPx = topGlowHeightPx,
                         )
                     }
                 }
@@ -734,6 +942,8 @@ internal fun HyperOsBentoTile(
     heroAccentColor: Color = SettingsHeroTheme.primary,
     activeTint: Color? = null,
     isGlassHidden: Boolean = false,
+    showRim: Boolean = false,
+    useHeroSurfaceTint: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     verticalArrangement: Arrangement.Vertical = Arrangement.SpaceBetween,
     contentDrawModifier: Modifier = Modifier,
@@ -747,7 +957,11 @@ internal fun HyperOsBentoTile(
     val powerSave = LocalPowerSaveMode.current
     val backdrop = LocalVitroBackdrop.current
     val useInteractiveLiquidCard = surfaceMaterial.usesRealtimeBackdrop && !powerSave
-    val glassTint = settingsGlassSurfaceTint(palette, heroAccentColor, activeTint)
+    val glassTint = if (useHeroSurfaceTint) {
+        settingsGlassSurfaceTint(palette, heroAccentColor, activeTint)
+    } else {
+        Color.Transparent
+    }
     val surfaceModifier = if (useInteractiveLiquidCard) {
         // 全应用统一真实单趟 AGSL 液态玻璃 / 原生磨砂材质 + 2D 弹性拖拽 + 1.032x 按压放大 + 实时手指光斑
         Modifier.vitroInteractiveCard(
@@ -763,6 +977,7 @@ internal fun HyperOsBentoTile(
             pressScaleTarget = 1.032f,
             showFingerHighlight = true,
             fingerHighlightIntensity = if (isLight) 0.50f else 0.36f,
+            showRim = showRim,
             isHidden = isGlassHidden,
             onClick = onClick,
         )
@@ -776,6 +991,7 @@ internal fun HyperOsBentoTile(
                 backdrop = null,
                 tintOverride = glassTint,
                 isInteractive = false,
+                showRim = showRim,
                 showFingerHighlight = false,
             )
             .glassPressable(
@@ -804,6 +1020,9 @@ internal fun HyperOsUnifiedGlassSheet(
     cornerRadius: Dp = 22.dp,
     heroAccentColor: Color = SettingsHeroTheme.primary,
     isGlassHidden: Boolean = false,
+    showRim: Boolean = false,
+    showFingerHighlight: Boolean = true,
+    useHeroSurfaceTint: Boolean = false,
     interactiveDrag: Boolean = false,
     maxPullDp: Dp = 10.dp,
     pressScaleTarget: Float = 1.018f,
@@ -888,7 +1107,7 @@ internal fun HyperOsUnifiedGlassSheet(
 
     // Passive spotlight tracker in Initial pass: gives ONE seamless sheet-wide finger spotlight
     // across the entire glass card with ZERO clipping at internal hairline dividers!
-    val spotlightTrackModifier = if (!powerSave && !isGlassHidden) {
+    val spotlightTrackModifier = if (showFingerHighlight && !powerSave && !isGlassHidden) {
         Modifier.pointerInput(Unit) {
             val marginPx = 28.dp.toPx()
             awaitPointerEventScope {
@@ -1014,9 +1233,14 @@ internal fun HyperOsUnifiedGlassSheet(
         style = style,
         variant = Ios27GlassVariant.Card,
         backdrop = backdrop,
-        tintOverride = settingsGlassSurfaceTint(palette, heroAccentColor),
+        tintOverride = if (useHeroSurfaceTint) {
+            settingsGlassSurfaceTint(palette, heroAccentColor)
+        } else {
+            Color.Transparent
+        },
         isInteractive = false,
         isHidden = isGlassHidden,
+        showRim = showRim,
         showFingerHighlight = false,
     )
 
@@ -1029,7 +1253,7 @@ internal fun HyperOsUnifiedGlassSheet(
             .then(surfaceModifier)
             .clip(sheetShape)
             .then(
-                if (!powerSave) {
+                if (showFingerHighlight && !powerSave) {
                     Modifier.vitroFingerSpotlight(
                         shape = sheetShape,
                         accentColor = heroAccentColor,
@@ -1202,15 +1426,16 @@ internal fun SubPageScaffold(
     title: String,
     palette: AppPalette,
     onBack: () -> Unit,
+    sectionSpacing: Dp = 18.dp,
+    headerGap: Dp = 14.dp,
+    bottomPadding: Dp = 24.dp,
+    catalogGlassEnv: SettingsCatalogGlassEnv? = null,
     content: @Composable () -> Unit,
 ) {
     val topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     val bottomInset = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
     val density = LocalDensity.current
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val style = LocalReadingStyle.current
-    val useRealtimeBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
     val canvasBg = iosSettingsCanvasBackground(palette)
     val scrollState = rememberScrollState()
     val headerScrollThresholdPx = with(density) { 42.dp.toPx().roundToInt() }
@@ -1241,7 +1466,6 @@ internal fun SubPageScaffold(
     val localPopoverHost = rememberVitroPopoverHostState()
     val effectivePopoverHost = existingPopoverHost ?: localPopoverHost
     val subPageGlowPrimary = SettingsHeroTheme.primary
-    val subPageGlowSecondary = SettingsHeroTheme.secondary
 
     // 二级页接入与全应用 100% 同源的 SettingsUnifiedGlassBackdropHost：单次预烘静态背景 + 真实单趟 AGSL 液态玻璃 /
     // 原生磨砂 / 纯净模式，同时阻断祖先 rootKyantBackdrop 环路，保留根级 VitroPopoverOverlayHost 实时折射弹出菜单。
@@ -1252,9 +1476,8 @@ internal fun SubPageScaffold(
         SettingsUnifiedGlassBackdropHost(
             palette = palette,
             heroPrimaryColor = subPageGlowPrimary,
-            heroSecondaryColor = subPageGlowSecondary,
-            intensityScale = if (useRealtimeBackdrop) 0.68f else 0.36f,
             useSharedSubPagePreBlur = true,
+            catalogGlassEnv = catalogGlassEnv,
             modifier = Modifier.background(canvasBg),
         ) {
             // Plain verticalScroll Column instead of 2-item LazyColumn: eliminates SubcomposeLayout
@@ -1267,9 +1490,9 @@ internal fun SubPageScaffold(
                         start = 20.dp,
                         top = topInset + 66.dp,
                         end = 20.dp,
-                        bottom = bottomInset + 24.dp,
+                        bottom = bottomInset + bottomPadding,
                     ),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(headerGap),
             ) {
                 Text(
                     text = title,
@@ -1282,7 +1505,7 @@ internal fun SubPageScaffold(
                         .graphicsLayer { alpha = largeTitleAlphaState.value },
                 )
 
-                Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(sectionSpacing)) {
                     content()
                 }
             }
@@ -1381,6 +1604,9 @@ internal fun IosSettingsSection(
     footer: String? = null,
     contentPadding: PaddingValues = PaddingValues(vertical = 0.dp),
     interactiveDrag: Boolean = !LocalSubPageCanScroll.current,
+    showFingerHighlight: Boolean = true,
+    sheetModifier: Modifier = Modifier,
+    sheetContentDrawModifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1398,7 +1624,9 @@ internal fun IosSettingsSection(
             palette = palette,
             cornerRadius = 22.dp,
             interactiveDrag = interactiveDrag,
-            modifier = Modifier.fillMaxWidth(),
+            showFingerHighlight = showFingerHighlight,
+            modifier = sheetModifier.fillMaxWidth(),
+            contentDrawModifier = sheetContentDrawModifier,
         ) {
             Column(
                 modifier = Modifier
@@ -1590,20 +1818,20 @@ internal fun <T> SettingsPickerRow(
             visible = expanded,
             anchorBoundsInRoot = anchorBounds,
             items = menuItems,
-            palette = accentPalette,
+            palette = palette,
             onDismiss = { expanded = false },
-            backdrop = null,
+            backdrop = LocalSettingsModalBackdrop.current ?: LocalVitroBackdrop.current,
             width = popoverWidth,
             anchorCornerDp = 16.dp,
             anchorContent = anchorPillContent,
-            tintOverride = settingsGlassSurfaceTint(palette),
+            tintOverride = Color.Transparent,
             onOrbVisibilityChanged = { anchorVisibility = it },
         )
     } else {
         InWindowVitroModal(
             visible = expanded,
             onDismissRequest = { expanded = false },
-            palette = accentPalette,
+            palette = palette,
             backdrop = LocalSettingsModalBackdrop.current ?: LocalVitroBackdrop.current,
             cornerRadius = 24.dp,
         ) {

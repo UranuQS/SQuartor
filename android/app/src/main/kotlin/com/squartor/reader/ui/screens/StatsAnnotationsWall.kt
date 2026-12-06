@@ -550,7 +550,7 @@ internal fun buildAnnotationsMarkdownExport(
                 item.isMangaBook && item.kind == StatsAnnotationItemKind.Bookmark ->
                     "第 ${item.chapterIndex + 1} 页"
                 item.kind == StatsAnnotationItemKind.Bookmark -> {
-                    val pct = (item.progress * 100.0).roundToInt().coerceIn(0, 100)
+                    val pct = com.squartor.reader.model.formatReadingProgressPercent(item.progress)
                     "${item.chapterTitle} · $pct%"
                 }
                 else -> item.chapterTitle
@@ -796,11 +796,21 @@ internal fun StatsAnnotationsWallContent(
     val heroAnnotationSlotAlpha = LocalHeroAnnotationSlotAlpha.current
     val registerAnnotationHeroSpec = LocalAnnotationHeroSpecRegistrar.current
 
+    val annotationsCanvasBg = if (isDark) palette.unifiedDarkCanvas else palette.background
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.background),
+            .background(annotationsCanvasBg),
     ) {
+        if (isDark) {
+            DitheredDockBottomThemeGlow(
+                accentColor = palette.primary,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(bottomDockPadding + 84.dp),
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1667,7 +1677,7 @@ private fun StatsTextAnnotationMasonryCard(
 
         // Main quote / bookmark snippet with left 3dp fluorescent accent bar
         val displayExcerpt = item.excerptText.ifBlank {
-            val pct = (item.progress * 100.0).roundToInt().coerceIn(0, 100)
+            val pct = com.squartor.reader.model.formatReadingProgressPercent(item.progress)
             "${item.chapterTitle} · $pct%"
         }
         Row(

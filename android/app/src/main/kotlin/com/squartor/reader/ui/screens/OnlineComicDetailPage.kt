@@ -1,0 +1,4040 @@
+package com.squartor.reader.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
+import com.squartor.reader.HeroMotionSpec
+import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
+import com.squartor.reader.comic.VeneraComicChapter
+import com.squartor.reader.comic.VeneraComicComment
+import com.squartor.reader.comic.VeneraComicDetails
+import com.squartor.reader.comic.VeneraComicSummary
+import com.squartor.reader.comic.VeneraSourceRepository
+import com.squartor.reader.model.AppPalette
+import com.squartor.reader.model.BookEntry
+import com.squartor.reader.model.DEFAULT_SHELF_NAME
+import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
+import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.LocalRootModalHost
+import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
+import com.squartor.reader.ui.glass.displayAppZh
+import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.vitroInteractiveCard
+import io.github.itshedimisawi.vitro.glassBackdrop
+import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal data class ActiveOnlineComicLaunch(
+    val summary: VeneraComicSummary,
+    val originRect: Rect,
+    val initialCoverBitmap: Bitmap?,
+    val skipOpenHeroAnimation: Boolean = false,
+    val originContainerRect: Rect? = null,
+    val launchedOverReader: Boolean = false,
+    /** Library card id whose resting cover must stay hidden for the whole open/close flight. */
+    val sourceBookId: String? = null,
+)
+
+private const val CHAPTER_RANGE_SIZE = 50
+
+internal fun BookEntry.toOnlineComicSummary(): VeneraComicSummary? {
+    val meta = remoteComicMeta ?: return null
+    return VeneraComicSummary(
+        sourceKey = meta.sourceKey,
+        sourceName = meta.sourceName,
+        id = meta.comicId,
+        title = title,
+        subtitle = author,
+        cover = meta.coverUrl,
+        tags = meta.tags,
+        description = meta.description,
+    )
+}
+
+/**
+ * Scheme A (v3) — Centered Editorial Apple iOS 26 Liquid Glass Online Comic Detail Page lifted into
+ * [LocalRootModalHost] (`zIndex = 84f`), featuring:
+ * - Full-bleed blurred actual comic cover backdrop feathering organically into open canvas;
+ * - Real Vitro Liquid Glass top orbs (`[ ← ]` back & `[ 💬 ]` comments) refracting the blurred cover art;
+ * - Exact [HeroMotionSpec] critical-damped spring curve (`0.96f`, `230f/280f`, `v0 = 0.6/-0.8`);
+ * - Bookmark button opening an Apple iOS 26 multi-select `加入书架` bottom sheet;
+ * - Open-canvas zero-box-in-box chapters wall with feathered horizontal tags & underline range selector.
+ */
+@Composable
+internal fun OnlineComicDetailFullScreenHost(
+    launch: ActiveOnlineComicLaunch?,
+    isReaderOpen: Boolean = false,
+    flipHost: HomeSearchFlipHost? = null,
+    repo: VeneraSourceRepository,
+    palette: AppPalette,
+    libraryBooks: List<BookEntry>,
+    availableShelves: List<String>,
+    onHeroSlotStateChanged: (String?, Float) -> Unit,
+    onOpenChapterInReader: suspend (VeneraComicDetails, Int, Rect?) -> Unit,
+    onSaveShelves: suspend (VeneraComicDetails, Boolean, Set<String>) -> BookEntry?,
+    onCreateShelf: (String) -> Unit,
+    onSearchByTag: ((sourceKey: String, namespace: String, tag: String) -> Unit)? = null,
+    renderInline: Boolean = false,
+    onDismissFinished: () -> Unit,
+) {
+    val fallbackModalHost = LocalRootModalHost.current
+    val readingStyle = LocalReadingStyle.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val powerSave = LocalPowerSaveMode.current
+    val glassDarkTheme = !palette.isLight
+    val token = remember { Any() }
+
+    val launchKey = launch?.let { "${it.summary.sourceKey}::${it.summary.id}" }
+    var cachedDetails by remember(launchKey) { mutableStateOf<VeneraComicDetails?>(null) }
+    var cachedCover by remember(launchKey) { mutableStateOf<Bitmap?>(launch?.initialCoverBitmap) }
+    var cachedReverseChapters by remember(launchKey) { mutableStateOf(false) }
+    var cachedSelectedGroupIndex by remember(launchKey) { mutableIntStateOf(0) }
+    var cachedSelectedRangeIndex by remember(launchKey) { mutableIntStateOf(0) }
+
+    val renderDetailContent: @Composable () -> Unit = {
+        if (launch != null) {
+            OnlineComicDetailFullScreenContent(
+                launch = launch,
+                isReaderOpen = isReaderOpen,
+                flipHost = flipHost,
+                initialDetails = cachedDetails,
+                initialCover = cachedCover,
+                initialReverseChapters = cachedReverseChapters,
+                initialSelectedGroupIndex = cachedSelectedGroupIndex,
+                initialSelectedRangeIndex = cachedSelectedRangeIndex,
+                onDetailsUpdated = { cachedDetails = it },
+                onCoverUpdated = { cachedCover = it },
+                onReverseChaptersUpdated = { cachedReverseChapters = it },
+                onSelectedGroupIndexUpdated = { cachedSelectedGroupIndex = it },
+                onSelectedRangeIndexUpdated = { cachedSelectedRangeIndex = it },
+                repo = repo,
+                palette = palette,
+                libraryBooks = libraryBooks,
+                availableShelves = availableShelves,
+                onHeroSlotStateChanged = onHeroSlotStateChanged,
+                onOpenChapterInReader = onOpenChapterInReader,
+                onSaveShelves = onSaveShelves,
+                onCreateShelf = onCreateShelf,
+                onSearchByTag = onSearchByTag,
+                onDismissFinished = onDismissFinished,
+            )
+        }
+    }
+
+    // Inline mount (used by MainOnlineComicDetailSlot when jumping directly from Reader Book Info at z=65f)
+    if (renderInline) {
+        if (launch != null) {
+            renderDetailContent()
+        }
+        return
+    }
+
+    // Preferred mount: `flipHost.detailPageOverlayContentState` -> `MainOnlineComicDetailSlot` (z=65f, BELOW MainReaderHeroOverlayHost!)
+    // so Detail Page stays LIVE underneath Reader & Hero cover flies directly out of / back into Detail's centered cover!
+    if (flipHost != null) {
+        SideEffect {
+            flipHost.detailPageOverlayContentState.value = if (launch != null) renderDetailContent else null
+        }
+        DisposableEffect(flipHost) {
+            onDispose {
+                onHeroSlotStateChanged(null, 1f)
+                flipHost.detailPageOverlayContentState.value = null
+            }
+        }
+    } else if (fallbackModalHost != null) {
+        SideEffect {
+            if (launch != null && !isReaderOpen) {
+                fallbackModalHost.upsert(
+                    token = token,
+                    zIndex = 84f,
+                    readingStyle = readingStyle,
+                    surfaceMaterial = surfaceMaterial,
+                    powerSave = powerSave,
+                    glassDarkTheme = glassDarkTheme,
+                    content = renderDetailContent,
+                )
+            } else {
+                fallbackModalHost.remove(token)
+            }
+        }
+        DisposableEffect(fallbackModalHost, token) {
+            onDispose {
+                onHeroSlotStateChanged(null, 1f)
+                fallbackModalHost.remove(token)
+            }
+        }
+    } else if (launch != null) {
+        renderDetailContent()
+    }
+}
+
+private data class ComicChapterGroup(
+    val id: String,
+    val label: String,
+    val chapters: List<VeneraComicChapter>,
+)
+
+private val VOLUME_CHAPTER_PATTERN = Regex(
+    """(第?\s*\d+\s*卷|卷\s*\d+|vol\.?\s*\d+|volume\s*\d+|单行本|單行本|全一册|全一冊|番外卷)""",
+    RegexOption.IGNORE_CASE,
+)
+
+/**
+ * Scheme 2A: Automatically detects mixed Volume (`卷01~卷35`) + Episode (`33 / 150 / 182~189`) chapters
+ * and splits them cleanly into `单行本` & `连载话` tabs. If a comic only contains one type, returns a single group.
+ */
+private fun partitionComicChapters(chapters: List<VeneraComicChapter>): List<ComicChapterGroup> {
+    if (chapters.isEmpty()) return emptyList()
+    val volumes = mutableListOf<VeneraComicChapter>()
+    val episodes = mutableListOf<VeneraComicChapter>()
+    for (ch in chapters) {
+        if (VOLUME_CHAPTER_PATTERN.containsMatchIn(ch.title.trim())) {
+            volumes.add(ch)
+        } else {
+            episodes.add(ch)
+        }
+    }
+    if (volumes.isNotEmpty() && episodes.isNotEmpty()) {
+        return listOf(
+            ComicChapterGroup(id = "volumes", label = "单行本 · ${volumes.size}", chapters = volumes),
+            ComicChapterGroup(id = "episodes", label = "连载话 · ${episodes.size}", chapters = episodes),
+        )
+    }
+    return listOf(ComicChapterGroup(id = "all", label = "全部", chapters = chapters))
+}
+
+private fun compactChapterRangeEndpoint(title: String, fallbackIndex: Int): String {
+    val clean = title.trim()
+        .replace(Regex("""^(第\s*)"""), "")
+        .replace(Regex("""\s*(话|話|章|回)$"""), "")
+        .trim()
+    if (clean.isEmpty()) return "${fallbackIndex + 1}"
+    val firstToken = clean.split(Regex("""[\s:：\-—/]+""")).firstOrNull { it.isNotBlank() } ?: clean
+    return if (firstToken.length <= 6) firstToken else firstToken.take(5) + "…"
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
+private fun OnlineComicDetailFullScreenContent(
+    launch: ActiveOnlineComicLaunch,
+    isReaderOpen: Boolean,
+    flipHost: HomeSearchFlipHost?,
+    initialDetails: VeneraComicDetails?,
+    initialCover: Bitmap?,
+    initialReverseChapters: Boolean,
+    initialSelectedGroupIndex: Int,
+    initialSelectedRangeIndex: Int,
+    onDetailsUpdated: (VeneraComicDetails) -> Unit,
+    onCoverUpdated: (Bitmap) -> Unit,
+    onReverseChaptersUpdated: (Boolean) -> Unit,
+    onSelectedGroupIndexUpdated: (Int) -> Unit,
+    onSelectedRangeIndexUpdated: (Int) -> Unit,
+    repo: VeneraSourceRepository,
+    palette: AppPalette,
+    libraryBooks: List<BookEntry>,
+    availableShelves: List<String>,
+    onHeroSlotStateChanged: (String?, Float) -> Unit,
+    onOpenChapterInReader: suspend (VeneraComicDetails, Int, Rect?) -> Unit,
+    onSaveShelves: suspend (VeneraComicDetails, Boolean, Set<String>) -> BookEntry?,
+    onCreateShelf: (String) -> Unit,
+    onSearchByTag: ((sourceKey: String, namespace: String, tag: String) -> Unit)?,
+    onDismissFinished: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val readingStyle = LocalReadingStyle.current
+    val powerSave = LocalPowerSaveMode.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val detailBackdrop = rememberGlassBackdrop()
+    val isDark = !palette.isLight
+    val summary = launch.summary
+    val summaryKey = "${summary.sourceKey}::${summary.id}"
+
+    val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val cutoutTop = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val topInset = maxOf(statusTop, cutoutTop)
+    val navBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
+    val windowWidthPx = LocalWindowInfo.current.containerSize.width.toFloat()
+        .takeIf { it > 0f } ?: with(density) { 390.dp.toPx() }
+    val windowHeightPx = LocalWindowInfo.current.containerSize.height.toFloat()
+        .takeIf { it > 0f } ?: with(density) { 844.dp.toPx() }
+
+    val heroCoverWidthDp = 138.dp
+    val heroCoverHeightDp = heroCoverWidthDp / 0.71f
+    val predictedTargetRect = remember(topInset, density, windowWidthPx) {
+        with(density) {
+            val w = heroCoverWidthDp.toPx()
+            val h = heroCoverHeightDp.toPx()
+            val left = (windowWidthPx - w) * 0.5f
+            val top = (topInset + 10.dp + 44.dp + 12.dp).toPx()
+            Rect(left, top, left + w, top + h)
+        }
+    }
+    var measuredTargetRect by remember(summaryKey) { mutableStateOf<Rect?>(null) }
+    val heroProgress = remember(summaryKey) { Animatable(if (launch.skipOpenHeroAnimation) 1f else 0f) }
+    var isClosing by remember(summaryKey) { mutableStateOf(false) }
+    var suppressCloseHeroFlight by remember(summaryKey) { mutableStateOf(false) }
+    // On the first close frame, record the complete Detail UI into one GPU layer. After two
+    // vsyncs the live interactive tree is removed and only that layer keeps shrinking, so a
+    // rapid tap can reach the page underneath instead of accidentally opening a chapter tile
+    // from the retiring Detail page.
+    val closeContentFreezeLayer = rememberGraphicsLayer()
+    val closeChromeFreezeLayer = rememberGraphicsLayer()
+    var closeContentFrozen by remember(summaryKey) { mutableStateOf(false) }
+    val closeContentFreezeState = remember(summaryKey) {
+        object {
+            var recorded = false
+            var size = IntSize.Zero
+
+            fun release() {
+                if (recorded) {
+                    recorded = false
+                    size = IntSize.Zero
+                    closeContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                }
+            }
+        }
+    }
+    DisposableEffect(closeContentFreezeLayer, summaryKey) {
+        onDispose { closeContentFreezeState.release() }
+    }
+    val closeChromeFreezeState = remember(summaryKey) {
+        object {
+            var recorded = false
+            var size = IntSize.Zero
+
+            fun release() {
+                if (recorded) {
+                    recorded = false
+                    size = IntSize.Zero
+                    closeChromeFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                }
+            }
+        }
+    }
+    DisposableEffect(closeChromeFreezeLayer, summaryKey) {
+        onDispose { closeChromeFreezeState.release() }
+    }
+    LaunchedEffect(isClosing, summaryKey) {
+        if (isClosing) {
+            androidx.compose.runtime.withFrameNanos { }
+            androidx.compose.runtime.withFrameNanos { }
+            closeContentFrozen = true
+        } else {
+            closeContentFrozen = false
+            closeContentFreezeState.release()
+            closeChromeFreezeState.release()
+        }
+    }
+    val useRealtimeBackdrop = surfaceMaterial.usesRealtimeBackdrop && !powerSave && !isClosing
+
+    // Modal bottom sheet + inline lower dual-tab (`章节目录` | `吐槽`) & tag copy toast state
+    var showShelfSheet by remember(summaryKey) { mutableStateOf(false) }
+    var activeLowerTab by remember(summaryKey) { mutableIntStateOf(0) } // 0 = 章节目录, 1 = 吐槽
+    var copiedTagToast by remember(summaryKey) { mutableStateOf<String?>(null) }
+    LaunchedEffect(copiedTagToast) {
+        if (copiedTagToast != null) {
+            delay(1600)
+            copiedTagToast = null
+        }
+    }
+
+    // Inline Comments state (lazily loaded when user switches to `吐槽` tab)
+    val allRepoSources by repo.sources.collectAsState()
+    val sourceSupportsComments = remember(allRepoSources, summary.sourceKey) {
+        allRepoSources.firstOrNull { it.key == summary.sourceKey }?.hasComments ?: true
+    }
+    var commentsSupported by remember(summaryKey) { mutableStateOf(true) }
+    var commentsLoading by remember(summaryKey) { mutableStateOf(false) }
+    var commentsLoadingMore by remember(summaryKey) { mutableStateOf(false) }
+    var commentsError by remember(summaryKey) { mutableStateOf<String?>(null) }
+    var commentsList by remember(summaryKey) { mutableStateOf<List<VeneraComicComment>>(emptyList()) }
+    var commentsPage by remember(summaryKey) { mutableIntStateOf(1) }
+    var commentsMaxPage by remember(summaryKey) { mutableIntStateOf(1) }
+    var commentsLoadedOnce by remember(summaryKey) { mutableStateOf(false) }
+    var detailSubId by remember(summaryKey) { mutableStateOf(initialDetails?.subId) }
+    var detailSettledForComments by remember(summaryKey) { mutableStateOf(initialDetails != null) }
+
+    fun fetchCommentsPage(targetPage: Int, append: Boolean) {
+        if (append) commentsLoadingMore = true else commentsLoading = true
+        commentsError = null
+        val activeSubId = detailSubId
+        scope.launch {
+            val res = repo.loadComicComments(
+                sourceKey = summary.sourceKey,
+                comicId = summary.id,
+                subId = activeSubId,
+                page = targetPage,
+            )
+            commentsSupported = res.supported
+            commentsError = res.error
+            if (res.error == null) {
+                commentsList = if (append) {
+                    val existing = commentsList.map { it.id }.toHashSet()
+                    commentsList + res.comments.filter { it.id !in existing }
+                } else {
+                    res.comments
+                }
+                commentsPage = targetPage
+                commentsMaxPage = res.maxPage ?: targetPage
+            }
+            commentsLoadedOnce = true
+            commentsLoading = false
+            commentsLoadingMore = false
+        }
+    }
+
+    LaunchedEffect(activeLowerTab, summaryKey, detailSettledForComments) {
+        if (activeLowerTab == 1 && !commentsLoadedOnce && sourceSupportsComments && detailSettledForComments) {
+            fetchCommentsPage(1, append = false)
+        }
+    }
+
+    // Continuously publish resting-slot glow alpha during open & close flights so the underlying
+    // Grid/List card's cover aura fades in smoothly across final landing frames (ZERO pop flash!).
+    // Release the airborne slot once fully closed (`closing && prog <= 0.002f`) AND on dispose so
+    // the underlying Grid/List cover can NEVER stay stuck hidden (`alpha = 0f`) after close!
+    DisposableEffect(summaryKey) {
+        onDispose {
+            onHeroSlotStateChanged(null, 1f)
+        }
+    }
+    LaunchedEffect(summaryKey) {
+        snapshotFlow { heroProgress.value to isClosing }.collect { (prog, closing) ->
+            if ((prog >= 1f && !closing) || (closing && prog <= 0.002f)) {
+                onHeroSlotStateChanged(null, 1f)
+            } else {
+                // While closing across final 22% of flight, smoothly ramp underlying resting glow 0 -> 1
+                // so by landing frame the ambient glow is already 100% present with zero pop!
+                val glowAlpha = if (closing) (1f - prog / 0.22f).coerceIn(0f, 1f) else 0f
+                onHeroSlotStateChanged(summaryKey, glowAlpha)
+            }
+        }
+    }
+
+    // Exact SQuartor Book-Open HeroMotionSpec critical-damped spring curve!
+    LaunchedEffect(summaryKey) {
+        if (launch.skipOpenHeroAnimation) {
+            heroProgress.snapTo(1f)
+            onHeroSlotStateChanged(null, 1f)
+            return@LaunchedEffect
+        }
+        onHeroSlotStateChanged(summaryKey, 0f)
+        if (powerSave || launch.originRect == Rect.Zero) {
+            heroProgress.snapTo(1f)
+        } else {
+            heroProgress.animateTo(
+                targetValue = 1f,
+                initialVelocity = HeroMotionSpec.OPEN_X_INITIAL_VELOCITY,
+                animationSpec = spring(
+                    dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
+                    stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
+                    visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                ),
+            )
+        }
+        onHeroSlotStateChanged(null, 1f)
+    }
+
+    fun triggerClose(skipHeroFlight: Boolean = false) {
+        if (isClosing) return
+        if (showShelfSheet) {
+            showShelfSheet = false
+            return
+        }
+        val useCleanFade = skipHeroFlight || launch.originRect == Rect.Zero
+        suppressCloseHeroFlight = useCleanFade
+        isClosing = true
+        scope.launch {
+            if (useCleanFade) {
+                onHeroSlotStateChanged(null, 1f)
+                if (powerSave) {
+                    heroProgress.snapTo(0f)
+                } else {
+                    // Let Reader unmount + Tab 0 Search Back Face snap complete invisibly behind this
+                    // opaque overlay on Frame 0, then execute a pure GPU-composited alpha/scale fade!
+                    androidx.compose.runtime.withFrameNanos { }
+                    heroProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                    )
+                }
+            } else {
+                onHeroSlotStateChanged(summaryKey, 0f)
+                if (powerSave) {
+                    heroProgress.snapTo(0f)
+                } else {
+                    heroProgress.animateTo(
+                        targetValue = 0f,
+                        initialVelocity = HeroMotionSpec.CLOSE_X_INITIAL_VELOCITY,
+                        animationSpec = spring(
+                            dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
+                            stiffness = HeroMotionSpec.CLOSE_X_STIFFNESS,
+                            visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                        ),
+                    )
+                }
+            }
+            onHeroSlotStateChanged(null, 1f)
+            onDismissFinished()
+        }
+    }
+
+    BackHandler(enabled = !isClosing && !isReaderOpen && !showShelfSheet) {
+        triggerClose()
+    }
+
+    // The Detail content is mounted through `detailPageOverlayContentState`, so also publish the
+    // close request to the root Detail slot. Its parent BackHandler is the final guard that keeps
+    // system edge-back inside the app instead of letting the Activity finish.
+    DisposableEffect(summaryKey, flipHost) {
+        val requestClose: () -> Unit = { triggerClose() }
+        val requestState = flipHost?.detailPageDismissRequestState
+        requestState?.value = requestClose
+        onDispose {
+            if (requestState?.value === requestClose) {
+                requestState.value = null
+            }
+        }
+    }
+
+    var details by remember(summaryKey) { mutableStateOf<VeneraComicDetails?>(initialDetails) }
+    var loading by remember(summaryKey) { mutableStateOf(initialDetails == null) }
+    var errorMsg by remember(summaryKey) { mutableStateOf<String?>(null) }
+    var coverBmp by remember(summaryKey) { mutableStateOf<Bitmap?>(initialCover ?: launch.initialCoverBitmap) }
+    var reverseChapters by remember(summaryKey) { mutableStateOf(initialReverseChapters) }
+    var reverseComments by remember(summaryKey) { mutableStateOf(false) }
+    var selectedGroupIndex by remember(summaryKey) { mutableIntStateOf(initialSelectedGroupIndex) }
+    var selectedRangeIndex by remember(summaryKey) { mutableIntStateOf(initialSelectedRangeIndex) }
+    var synopsisExpanded by remember(summaryKey) { mutableStateOf(false) }
+    var actionBusy by remember(summaryKey) { mutableStateOf(false) }
+    var pendingAutoStartReading by remember(summaryKey) { mutableStateOf(false) }
+    var reloadNonce by remember(summaryKey) { mutableIntStateOf(0) }
+
+    val existingInShelf = remember(libraryBooks, summary.sourceKey, summary.id) {
+        libraryBooks.firstOrNull {
+            val meta = it.remoteComicMeta
+            meta != null && meta.sourceKey == summary.sourceKey && meta.comicId == summary.id
+        }
+    }
+    // Lightweight transient history progress so Detail shows `继续阅读 · 03` even when NOT added to Shelf!
+    val transientChapterIndex = remember(summaryKey, isReaderOpen, existingInShelf?.id) {
+        val prefs = context.getSharedPreferences("squartor_online_comic_history", android.content.Context.MODE_PRIVATE)
+        prefs.getString(summaryKey, null)?.substringBefore(':')?.toIntOrNull()
+    }
+    val activeTransientChapterIndex = flipHost?.activeTransientOnlineBookState?.value
+        ?.takeIf {
+            val meta = it.remoteComicMeta
+            meta != null && meta.sourceKey == summary.sourceKey && meta.comicId == summary.id
+        }
+        ?.currentChapterIndex
+    val liveTransientChapterIndex = flipHost?.recentTransientBooksState?.value
+        ?.firstOrNull {
+            val meta = it.remoteComicMeta
+            meta != null && meta.sourceKey == summary.sourceKey && meta.comicId == summary.id
+        }
+        ?.currentChapterIndex
+    val effectiveCurrentChapterIndex = existingInShelf?.currentChapterIndex
+        ?: activeTransientChapterIndex
+        ?: liveTransientChapterIndex
+        ?: transientChapterIndex
+    var lastLaunchedFromChapterTile by remember(summaryKey) { mutableStateOf(false) }
+    val chapterTileBoundsMap = remember(summaryKey) { mutableStateMapOf<Int, Rect>() }
+    val deterministicHeroBookId = remember(existingInShelf?.id, summary.sourceKey, summary.id) {
+        existingInShelf?.id ?: run {
+            val safeSrc = summary.sourceKey.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(24)
+            val safeComic = summary.id.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(40)
+            "webcomic_${safeSrc}_$safeComic"
+        }
+    }
+    val readerHeroSlotAlpha = LocalHeroBookSlotAlpha.current
+
+    LaunchedEffect(coverBmp) {
+        val bmp = coverBmp
+        if (bmp != null && !bmp.isRecycled) {
+            onCoverUpdated(bmp)
+        }
+    }
+
+    LaunchedEffect(summaryKey, reloadNonce) {
+        if (reloadNonce == 0 && details != null) {
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        errorMsg = null
+        if (coverBmp == null && summary.cover.isNotBlank()) {
+            val loaded = repo.loadCoverBitmap(summary.sourceKey, summary.cover)
+            if (loaded != null) {
+                coverBmp = loaded
+                onCoverUpdated(loaded)
+            }
+        }
+        runCatching { repo.loadComicDetails(summary.sourceKey, summary.id) }
+            .onSuccess { rawDetails ->
+                val authorFromTags = rawDetails.tags.entries
+                    .firstOrNull { (k, _) ->
+                        k.contains("作者") || k.equals("author", ignoreCase = true) || k.equals("authors", ignoreCase = true)
+                    }
+                    ?.value
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    ?.distinct()
+                    ?.joinToString(" / ")
+                    .orEmpty()
+                val resolvedSubtitle = rawDetails.subtitle.trim()
+                    .ifBlank { authorFromTags }
+                    .ifBlank { summary.subtitle.trim() }
+                val d = if (resolvedSubtitle != rawDetails.subtitle) {
+                    rawDetails.copy(subtitle = resolvedSubtitle)
+                } else {
+                    rawDetails
+                }
+                details = d
+                detailSubId = d.subId
+                detailSettledForComments = true
+                onDetailsUpdated(d)
+                if (coverBmp == null && d.cover.isNotBlank()) {
+                    val loaded = repo.loadCoverBitmap(d.sourceKey, d.cover)
+                    if (loaded != null) {
+                        coverBmp = loaded
+                        onCoverUpdated(loaded)
+                    }
+                }
+            }
+            .onFailure {
+                detailSettledForComments = true
+                errorMsg = it.message ?: "加载漫画详情失败"
+            }
+        loading = false
+    }
+
+    val scrollState = rememberScrollState()
+    val showCollapsedBarTitle by remember {
+        derivedStateOf { scrollState.value > with(density) { 210.dp.toPx() } }
+    }
+
+    // Read heroProgress ONLY inside graphicsLayer/drawWithContent & isolated Layer 3 so open/close
+    // animations execute at 120fps with ZERO full-page Compose recomposition!
+    val isHeroFlightVisible by remember(summaryKey, launch.originRect) {
+        derivedStateOf {
+            !suppressCloseHeroFlight &&
+                launch.originRect != Rect.Zero &&
+                // The flight layer owns the cover through the exact final frame and from the
+                // first close frame. Handing off at 0.998 allowed a one-frame position/size snap.
+                (isClosing || heroProgress.value < 1f)
+        }
+    }
+    // Opening reveals the page and its content early while the cover is still flying. Closing keeps
+    // the slower tail so the landing cover remains the visual focus and never pops over full content.
+    val detailContentRevealAlphaState = remember(summaryKey) {
+        derivedStateOf {
+            val p = heroProgress.value.coerceIn(0f, 1f)
+            when {
+                suppressCloseHeroFlight -> 1f
+                !isClosing -> ((p - 0.02f) / 0.38f).coerceIn(0f, 1f)
+                else -> ((p - 0.14f) / 0.86f).coerceIn(0f, 1f)
+            }
+        }
+    }
+    // Keep Vitro backdrop active from Frame 0 (NEVER gate on !isHeroFlightVisible) so top orbs have ZERO 1-frame flash on Hero landing!
+    val effectiveDetailBackdrop = if (useRealtimeBackdrop) detailBackdrop else null
+    val suspendDetailGlass = !useRealtimeBackdrop
+
+    val canvasBg = palette.unifiedCanvasBackground
+    // Use the same vibrant-cover extraction as the app-wide book-cover theme pipeline, but keep
+    // this comic's own seed. The previous global-palette override made unrelated comics inherit
+    // the currently-read book's theme color.
+    val coverAccentTokens = rememberOnlineComicAccentTokens(
+        bitmap = coverBmp,
+        cacheKey = summaryKey,
+        palette = palette,
+    )
+    val auraPrimary = coverAccentTokens.primarySolidBg
+    val auraSecondary = coverAccentTokens.accentOnGlass
+    val accent by animateColorAsState(
+        targetValue = coverAccentTokens.accent,
+        animationSpec = tween(240, easing = FastOutSlowInEasing),
+        label = "comicCoverAccent",
+    )
+    val accentOnGlass by animateColorAsState(
+        targetValue = coverAccentTokens.accentOnGlass,
+        animationSpec = tween(240, easing = FastOutSlowInEasing),
+        label = "comicCoverAccentOnGlass",
+    )
+    val ctaInk by animateColorAsState(
+        targetValue = coverAccentTokens.ctaInk,
+        animationSpec = tween(240, easing = FastOutSlowInEasing),
+        label = "comicCoverCtaInk",
+    )
+    val primarySolidBg by animateColorAsState(
+        targetValue = coverAccentTokens.primarySolidBg,
+        animationSpec = tween(240, easing = FastOutSlowInEasing),
+        label = "comicCoverPrimarySolidBg",
+    )
+    // Preserve the global theme hue while applying the contrast-safe solid/glass token pair used
+    // by active chapter pills and sheets.
+    val comicPalette = remember(palette, accent, accentOnGlass, primarySolidBg) {
+        palette.copy(
+            primary = primarySolidBg,
+            primarySoft = accentOnGlass,
+        )
+    }
+    val chipGlassBg = if (isDark) Color.White.copy(alpha = 0.085f) else Color.White.copy(alpha = 0.72f)
+    val rimCol = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.085f)
+
+    val loadedDetails = details
+    val inShelf = existingInShelf != null
+    val displayTitle = loadedDetails?.title?.ifBlank { summary.title } ?: summary.title
+    val displayAuthor = loadedDetails?.subtitle?.ifBlank { loadedDetails.uploader ?: summary.subtitle } ?: summary.subtitle
+    val displayUpdateTime = loadedDetails?.updateTime.orEmpty()
+    val taggedItems = remember(loadedDetails, summary, displayAuthor) {
+        val pairs = buildList {
+            val map = loadedDetails?.tags
+            if (!map.isNullOrEmpty()) {
+                for ((ns, list) in map) {
+                    for (t in list) {
+                        val clean = t.trim()
+                        if (clean.isNotEmpty() && !clean.equals(displayAuthor, ignoreCase = true)) {
+                            add(ns to clean)
+                        }
+                    }
+                }
+            } else {
+                for (t in summary.tags) {
+                    val clean = t.trim()
+                    if (clean.isNotEmpty() && !clean.equals(displayAuthor, ignoreCase = true)) {
+                        add("" to clean)
+                    }
+                }
+            }
+        }
+        pairs.distinctBy { it.second.lowercase() }
+    }
+    val resumeChapterTitle = remember(loadedDetails, effectiveCurrentChapterIndex) {
+        val curIdx = effectiveCurrentChapterIndex ?: return@remember null
+        loadedDetails?.chapters?.firstOrNull { it.index == curIdx }?.title
+    }
+
+    fun buildFallbackDetails(): VeneraComicDetails = loadedDetails ?: VeneraComicDetails(
+        sourceKey = summary.sourceKey,
+        sourceName = summary.sourceName,
+        id = summary.id,
+        title = summary.title,
+        subtitle = summary.subtitle,
+        cover = summary.cover,
+        description = summary.description,
+        tags = if (summary.tags.isNotEmpty()) mapOf("标签" to summary.tags) else emptyMap(),
+    )
+
+    val annotationSpecRegistrar = com.squartor.reader.ui.glass.LocalAnnotationHeroSpecRegistrar.current
+    val heroAnnotationSlotAlpha = com.squartor.reader.ui.glass.LocalHeroAnnotationSlotAlpha.current
+
+    fun startReading(
+        chapterIndex: Int,
+        chapterTileRect: Rect? = null,
+        chapterTileSpec: com.squartor.reader.ui.glass.AnnotationHeroCardSpec? = null,
+    ) {
+        // A retiring Detail page must never launch Reader from its still-visible chapter wall.
+        if (isClosing) return
+        val d = loadedDetails ?: run {
+            if (!actionBusy) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                pendingAutoStartReading = true
+            }
+            return
+        }
+        if (actionBusy) return
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        actionBusy = true
+        pendingAutoStartReading = false
+        val topVisibleThreshold = with(density) { (topInset + 54.dp).toPx() }
+        val fullCoverH = with(density) { heroCoverHeightDp.toPx() }
+        val visibleCoverRect = measuredTargetRect?.takeIf { r ->
+            if (r.width < 8f || r.height < 8f) return@takeIf false
+            val visibleTop = maxOf(r.top, topVisibleThreshold)
+            val visibleBottom = minOf(r.bottom, windowHeightPx)
+            val visibleH = (visibleBottom - visibleTop).coerceAtLeast(0f)
+            visibleH >= fullCoverH * 0.45f
+        } ?: if (!showCollapsedBarTitle && scrollState.value <= 24) predictedTargetRect else null
+
+        val validChapterTileRect = chapterTileRect?.takeIf { r ->
+            r.width >= 16f && r.height >= 16f &&
+                r.bottom > topVisibleThreshold && r.top < windowHeightPx - 8f
+        }
+        val originRect = if (visibleCoverRect != null) {
+            // Cover is visible on screen -> classic full cover Hero flight!
+            lastLaunchedFromChapterTile = false
+            annotationSpecRegistrar?.invoke(null)
+            visibleCoverRect
+        } else if (validChapterTileRect != null && chapterTileSpec != null) {
+            // Cover scrolled off-screen -> shared-container morph directly from & back to the tapped chapter tile!
+            lastLaunchedFromChapterTile = true
+            annotationSpecRegistrar?.invoke(chapterTileSpec)
+            validChapterTileRect
+        } else {
+            lastLaunchedFromChapterTile = false
+            annotationSpecRegistrar?.invoke(null)
+            null
+        }
+        scope.launch {
+            runCatching { onOpenChapterInReader(d, chapterIndex, originRect) }
+            actionBusy = false
+            if (launch.launchedOverReader) {
+                triggerClose(skipHeroFlight = true)
+            }
+        }
+    }
+
+    LaunchedEffect(loadedDetails, pendingAutoStartReading) {
+        val d = loadedDetails
+        if (pendingAutoStartReading && d != null && !actionBusy) {
+            pendingAutoStartReading = false
+            startReading(effectiveCurrentChapterIndex ?: 0)
+        }
+    }
+
+    // Background-prefetch target chapter's episode list + Page 1 full-res bitmap while user views Detail
+    // so tapping "开始阅读 / 继续阅读" zooms directly into crisp Page 1 (zero low-res thumbnail showcase!).
+    LaunchedEffect(loadedDetails?.id, loadedDetails?.chapters?.size, effectiveCurrentChapterIndex) {
+        val d = loadedDetails ?: return@LaunchedEffect
+        val targetIdx = (effectiveCurrentChapterIndex ?: 0).coerceIn(0, (d.chapters.size - 1).coerceAtLeast(0))
+        val targetEpId = d.chapters.getOrNull(targetIdx)?.id.orEmpty()
+        withContext(Dispatchers.IO) {
+            runCatching {
+                com.squartor.reader.comic.WebComicStreamEngine.prefetchChapterFirstPage(
+                    sourceKey = d.sourceKey,
+                    comicId = d.id,
+                    epId = targetEpId,
+                    context = context,
+                )
+            }
+        }
+    }
+
+    val explicitOriginContainer = launch.originContainerRect?.takeIf { it.width >= 32f && it.height >= 32f }
+    // Every Hero launch has a deterministic cover rect. Use it as the Detail canvas' spatial origin
+    // when no larger card container was supplied, so the page expands out of / retracts into the
+    // exact source cover instead of fading in as a full-screen flash.
+    val originContainer = explicitOriginContainer
+        ?: launch.originRect.takeIf { it.width >= 16f && it.height >= 16f }
+    val cardMorphPath = remember { androidx.compose.ui.graphics.Path() }
+    val cardMorphCornerPx = with(density) {
+        if (explicitOriginContainer != null) 28.dp.toPx() else 11.dp.toPx()
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize()) {
+        // ── Layer 1: Full-Screen Detail Canvas with Blurred Cover Header (glassBackdrop BEFORE background so canvasBg is recorded!) ──
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithContent {
+                    val pNow = heroProgress.value.coerceIn(0f, 1f)
+                    if (originContainer != null && !suppressCloseHeroFlight && pNow < 1f) {
+                        val cl = lerp(originContainer.left, 0f, pNow)
+                        val ct = lerp(originContainer.top, 0f, pNow)
+                        val cr = lerp(originContainer.right, size.width, pNow)
+                        val cb = lerp(originContainer.bottom, size.height, pNow)
+                        val corner = lerp(cardMorphCornerPx, 0f, pNow).coerceAtLeast(0f)
+                        cardMorphPath.reset()
+                        cardMorphPath.addRoundRect(
+                            androidx.compose.ui.geometry.RoundRect(
+                                left = cl,
+                                top = ct,
+                                right = cr,
+                                bottom = cb,
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner, corner),
+                            ),
+                        )
+                        clipPath(cardMorphPath) {
+                            this@drawWithContent.drawContent()
+                        }
+                    } else {
+                        drawContent()
+                    }
+                }
+                .graphicsLayer {
+                    val pNow = heroProgress.value.coerceIn(0f, 1f)
+                    alpha = if (originContainer != null && !suppressCloseHeroFlight) {
+                        // The clipped Detail canvas is already spatially anchored to the source
+                        // cover. Keep it opaque so the underlying page never flashes through.
+                        1f
+                    } else if (suppressCloseHeroFlight) {
+                        pNow
+                    } else if (!isClosing) {
+                        // The incoming Detail canvas becomes opaque during the first Hero frames;
+                        // the old 68% ramp exposed a near-black frame above the still-visible Home page.
+                        (pNow / 0.16f).coerceIn(0f, 1f)
+                    } else {
+                        (pNow / 0.68f).coerceIn(0f, 1f)
+                    }
+                    if (suppressCloseHeroFlight) {
+                        val s = lerp(0.95f, 1f, pNow)
+                        scaleX = s
+                        scaleY = s
+                    }
+                }
+                .then(if (useRealtimeBackdrop) Modifier.glassBackdrop(detailBackdrop) else Modifier)
+                .background(canvasBg),
+        ) {
+            // Freeze only the interactive Detail content. The outer canvas keeps its live
+            // Hero clip/alpha modifiers, so the closing page continues to shrink while the
+            // recorded layer can no longer consume taps meant for the page underneath.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        if (closeContentFrozen) {
+                            drawLayer(closeContentFreezeLayer)
+                            return@drawWithContent
+                        }
+                        if (isClosing) {
+                            val freezeSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                            if (freezeSize.width > 1 && freezeSize.height > 1) {
+                                if (!closeContentFreezeState.recorded || closeContentFreezeState.size != freezeSize) {
+                                    closeContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                    closeContentFreezeLayer.record(size = freezeSize) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    closeContentFreezeState.recorded = true
+                                    closeContentFreezeState.size = freezeSize
+                                }
+                                drawLayer(closeContentFreezeLayer)
+                                return@drawWithContent
+                            }
+                        } else if (closeContentFreezeState.recorded) {
+                            closeContentFreezeState.release()
+                        }
+                        drawContent()
+                    },
+            ) {
+            if (!closeContentFrozen) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(bottom = navBottom + 36.dp),
+            ) {
+                // ── Hero Cover Zone with Immersive Blurred Actual Cover Backdrop ──
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clipToBounds(),
+                ) {
+                    // Blurred Real Cover Backdrop feathered seamlessly into canvasBg
+                    val backdropHeight = topInset + 310.dp
+                    val loadedCover = coverBmp
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(backdropHeight)
+                            .clipToBounds(),
+                    ) {
+                        if (loadedCover != null && !loadedCover.isRecycled) {
+                            Image(
+                                bitmap = loadedCover.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = 1.24f
+                                        scaleY = 1.24f
+                                        alpha = if (isDark) 0.72f else 0.78f
+                                    }
+                                    .blur(radius = 30.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
+                            )
+                            // Seamless feather fade into open canvas (brightened top scrim so light-mode Liquid Glass orbs stay crystal-luminous!)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to canvasBg.copy(alpha = if (isDark) 0.28f else 0.36f),
+                                                0.45f to canvasBg.copy(alpha = if (isDark) 0.58f else 0.56f),
+                                                0.82f to canvasBg.copy(alpha = 0.94f),
+                                                1.0f to canvasBg,
+                                            ),
+                                        ),
+                                    ),
+                            )
+                        } else {
+                            // Subtle ambient fallback while cover loads
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .drawBehind {
+                                        drawRect(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(
+                                                    auraPrimary.copy(alpha = if (isDark) 0.28f else 0.18f),
+                                                    auraSecondary.copy(alpha = if (isDark) 0.10f else 0.06f),
+                                                    Color.Transparent,
+                                                ),
+                                                center = Offset(size.width * 0.5f, size.height * 0.30f),
+                                                radius = size.width * 0.90f,
+                                            ),
+                                        )
+                                    },
+                            )
+                        }
+                    }
+
+                    // Centered Editorial Cover + Title + Meta
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = topInset + 10.dp + 44.dp + 12.dp, start = 20.dp, end = 20.dp),
+                    ) {
+                        // Centered Hero Cover Slot (participates in BOTH Explore->Detail Hero AND Detail->Reader Hero!)
+                        Box(
+                            modifier = Modifier
+                                .width(heroCoverWidthDp)
+                                .aspectRatio(0.71f)
+                                .onGloballyPositioned { coords ->
+                                    if (coords.isAttached) {
+                                        measuredTargetRect = coords.boundsInRoot()
+                                    }
+                                }
+                                .graphicsLayer {
+                                    val detailSlotAlpha = if (isHeroFlightVisible) 0f else 1f
+                                    // When launched OVER a live Reader (Book Info -> Detail), Reader stays open underneath,
+                                    // so ignore Reader's global slot-hiding alpha (`0f`) so the Detail cover stays crisp & visible!
+                                    val readerSlotAlpha = if (launch.launchedOverReader) {
+                                        1f
+                                    } else {
+                                        readerHeroSlotAlpha(deterministicHeroBookId).coerceIn(0f, 1f)
+                                    }
+                                    alpha = detailSlotAlpha * readerSlotAlpha
+                                }
+                                .shadow(
+                                    elevation = 20.dp,
+                                    shape = RoundedCornerShape(16.dp),
+                                    ambientColor = auraPrimary.copy(alpha = 0.42f),
+                                    spotColor = auraPrimary.copy(alpha = 0.46f),
+                                )
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (isDark) Color(0xFF1F222D) else Color(0xFFE9ECF2)),
+                        ) {
+                            OnlineComicCoverImage(
+                                bitmap = loadedCover,
+                                initiallyCached = initialCover != null || launch.initialCoverBitmap != null,
+                                contentDescription = displayTitle,
+                                palette = palette,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        // Editorial Title + Meta
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    val ca = detailContentRevealAlphaState.value
+                                    alpha = ca
+                                    translationY = if (suppressCloseHeroFlight) 0f else (1f - ca) * 18f
+                                },
+                        ) {
+                            Text(
+                                text = displayTitle.displayAppZh(),
+                                color = palette.text,
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 27.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            val compactUpdateDate = remember(displayUpdateTime) {
+                                displayUpdateTime.trim().substringBefore('T').substringBefore(' ')
+                            }
+                            val metaLine = buildList {
+                                if (displayAuthor.isNotBlank()) add(displayAuthor)
+                                if (summary.sourceName.isNotBlank()) add(summary.sourceName)
+                                if (loadedDetails != null && loadedDetails.chapters.isNotEmpty()) {
+                                    add("${loadedDetails.chapters.size} 话")
+                                }
+                                if (compactUpdateDate.isNotBlank()) {
+                                    add(compactUpdateDate)
+                                }
+                            }.joinToString("  ·  ")
+                            if (metaLine.isNotBlank()) {
+                                Text(
+                                    text = metaLine.displayAppZh(),
+                                    color = palette.muted,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // ── Feathered Edge-to-Edge Horizontal Tag Strip (ZERO right-edge scissor cut!) ──
+                if (taggedItems.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                alpha = detailContentRevealAlphaState.value
+                            },
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp),
+                        ) {
+                            taggedItems.take(12).forEach { (tagNamespace, tag) ->
+                                val displayTag = tag.displayAppZh()
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .height(28.dp)
+                                        .clip(CircleShape)
+                                        .combinedClickable(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSearchByTag?.invoke(summary.sourceKey, tagNamespace, tag)
+                                                triggerClose(skipHeroFlight = true)
+                                            },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                runCatching {
+                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                    cm?.setPrimaryClip(ClipData.newPlainText("comic_tag", displayTag))
+                                                }
+                                                copiedTagToast = "已复制「$displayTag」"
+                                            },
+                                        )
+                                        .ios27GlassSurface(
+                                            shape = CircleShape,
+                                            palette = palette,
+                                            style = readingStyle,
+                                            variant = Ios27GlassVariant.SubtlePill,
+                                            backdrop = null,
+                                            isInteractive = false,
+                                            showContrastBorder = false,
+                                            shadowScale = 0.25f,
+                                            showFingerHighlight = false,
+                                        )
+                                        .padding(horizontal = 12.dp),
+                                ) {
+                                    Text(
+                                        text = displayTag,
+                                        color = palette.muted,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        // Soft right-edge fade mask into canvasBg
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .width(28.dp)
+                                .height(28.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(Color.Transparent, canvasBg),
+                                    ),
+                                ),
+                        )
+                    }
+                }
+
+                // ── Action Row: Multi-Shelf Bookmark Orb [ 🔖 ] + Dominant Reading CTA ──
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, top = 18.dp)
+                        .graphicsLayer {
+                            if (suppressCloseHeroFlight) {
+                                alpha = 1f
+                                translationY = 0f
+                            } else {
+                                    val ca = detailContentRevealAlphaState.value
+                                alpha = ca
+                                translationY = (1f - ca) * 20f
+                            }
+                        },
+                ) {
+                    // Bookmark Orb -> opens Multi-Select `加入书架` Bottom Sheet
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .glassPressable(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showShelfSheet = true
+                                },
+                                shape = CircleShape,
+                                tier = GlassPressTier.Orb,
+                                isDarkSurface = isDark,
+                            )
+                            .ios27GlassSurface(
+                                shape = CircleShape,
+                                palette = palette,
+                                style = readingStyle,
+                                variant = Ios27GlassVariant.Chrome,
+                                backdrop = null,
+                                isInteractive = false,
+                                showContrastBorder = false,
+                                shadowScale = 0.55f,
+                                showFingerHighlight = false,
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = if (inShelf) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            contentDescription = "加入书架",
+                            tint = if (inShelf) accentOnGlass else palette.text,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+
+                    // Dominant Start / Continue Reading CTA Capsule:
+                    // Keep full cover-harmonized primarySolidBg from Frame 0 (ZERO muddy-to-bright color snap when chapters finish loading!).
+                    val showCtaSpinner = actionBusy || (pendingAutoStartReading && loadedDetails == null)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .shadow(
+                                elevation = 10.dp,
+                                shape = CircleShape,
+                                ambientColor = primarySolidBg.copy(alpha = 0.34f),
+                                spotColor = primarySolidBg.copy(alpha = 0.38f),
+                            )
+                            .glassPressable(
+                                onClick = {
+                                    if (!showCtaSpinner) {
+                                        startReading(effectiveCurrentChapterIndex ?: 0)
+                                    }
+                                },
+                                shape = CircleShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                isDarkSurface = true,
+                            )
+                            .clip(CircleShape)
+                            .background(primarySolidBg)
+                            .padding(horizontal = 18.dp),
+                    ) {
+                        if (showCtaSpinner) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                val ctaLabel = when {
+                                    effectiveCurrentChapterIndex != null && !resumeChapterTitle.isNullOrBlank() ->
+                                        "继续阅读 · $resumeChapterTitle"
+                                    effectiveCurrentChapterIndex != null -> "继续阅读"
+                                    else -> "开始阅读"
+                                }
+                                AnimatedContent(
+                                    targetState = ctaLabel,
+                                    transitionSpec = {
+                                        (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                                            androidx.compose.animation.slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 3 })
+                                            .togetherWith(
+                                                fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                                                    androidx.compose.animation.slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { -it / 3 },
+                                            )
+                                    },
+                                    label = "comicDetailCtaLabel",
+                                ) { labelText ->
+                                    Text(
+                                        text = labelText,
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── Optional Compact Collapsible Synopsis on Open Canvas (ZERO box!) ──
+                val descText = loadedDetails?.description?.trim().orEmpty()
+                if (descText.isNotBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 20.dp, top = 16.dp)
+                            .animateContentSize()
+                            .graphicsLayer {
+                                alpha = detailContentRevealAlphaState.value
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { synopsisExpanded = !synopsisExpanded },
+                    ) {
+                        Text(
+                            text = descText.displayAppZh(),
+                            color = palette.muted,
+                            fontSize = 13.sp,
+                            lineHeight = 19.5.sp,
+                            maxLines = if (synopsisExpanded) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                // ── Inline Dual-Tab Header Strip (`章节目录` | `吐槽`) right at the divider below 「继续阅读」 ──
+                val showCommentsTab = sourceSupportsComments && commentsSupported
+                val effectiveLowerTab = if (showCommentsTab) activeLowerTab else 0
+                val rawChapters = loadedDetails?.chapters.orEmpty()
+                val dividerInk = palette.text.copy(alpha = if (isDark) 0.10f else 0.075f)
+                val lowerTabBounds = remember(summaryKey, showCommentsTab) { mutableStateMapOf<Int, Pair<Float, Float>>() }
+                val lowerIndLeft = remember(summaryKey) { Animatable(0f) }
+                val lowerIndWidth = remember(summaryKey) { Animatable(0f) }
+                var lowerIndInit by remember(summaryKey) { mutableStateOf(false) }
+
+                LaunchedEffect(effectiveLowerTab, showCommentsTab, powerSave) {
+                    snapshotFlow { lowerTabBounds[effectiveLowerTab] }.collectLatest { bounds ->
+                        if (bounds == null || bounds.second <= 0f) return@collectLatest
+                        val (tLeft, tW) = bounds
+                        val barW = (tW * 0.66f).coerceIn(28f, tW)
+                        val barLeft = tLeft + (tW - barW) * 0.5f
+                        if (!lowerIndInit || powerSave) {
+                            lowerIndLeft.snapTo(barLeft)
+                            lowerIndWidth.snapTo(barW)
+                            lowerIndInit = true
+                        } else {
+                            coroutineScope {
+                                launch {
+                                    lowerIndLeft.animateTo(barLeft, spring(dampingRatio = 0.76f, stiffness = 440f))
+                                }
+                                launch {
+                                    lowerIndWidth.animateTo(barW, spring(dampingRatio = 0.76f, stiffness = 440f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 20.dp)
+                        .graphicsLayer {
+                            if (suppressCloseHeroFlight) {
+                                alpha = 1f
+                                translationY = 0f
+                            } else {
+                                    val ca = detailContentRevealAlphaState.value
+                                alpha = ca
+                                translationY = (1f - ca) * 24f
+                            }
+                        },
+                ) {
+                    val chapterGroups = remember(rawChapters) { partitionComicChapters(rawChapters) }
+                    val safeGroupIdx = selectedGroupIndex.coerceIn(0, (chapterGroups.size - 1).coerceAtLeast(0))
+                    val activeGroup = chapterGroups.getOrNull(safeGroupIdx)
+                    val groupChapters = activeGroup?.chapters.orEmpty()
+                    val chapters = remember(groupChapters, reverseChapters) {
+                        if (reverseChapters) groupChapters.asReversed() else groupChapters
+                    }
+                    val totalRanges = if (chapters.isEmpty()) 0 else ((chapters.size - 1) / CHAPTER_RANGE_SIZE) + 1
+                    val safeRangeIdx = selectedRangeIndex.coerceIn(0, (totalRanges - 1).coerceAtLeast(0))
+                    val rangeLabels = remember(chapters, totalRanges) {
+                        (0 until totalRanges).map { rIdx ->
+                            val from = rIdx * CHAPTER_RANGE_SIZE
+                            val to = min(from + CHAPTER_RANGE_SIZE, chapters.size) - 1
+                            val firstCh = chapters[from]
+                            val lastCh = chapters[to]
+                            val a = compactChapterRangeEndpoint(firstCh.title, firstCh.index)
+                            val b = compactChapterRangeEndpoint(lastCh.title, lastCh.index)
+                            if (a == b) a else "$a–$b"
+                        }
+                    }
+                    val visibleChapters = remember(chapters, safeRangeIdx) {
+                        if (chapters.isEmpty()) {
+                            emptyList()
+                        } else {
+                            val from = safeRangeIdx * CHAPTER_RANGE_SIZE
+                            val to = min(from + CHAPTER_RANGE_SIZE, chapters.size)
+                            chapters.subList(from, to)
+                        }
+                    }
+
+                    // Plan 1: Silently keep Detail's active chapter range synced while the user advances chapters
+                    // inside Reader (e.g. entered at ch 96 in `50-98`, read to ch 106 in `99-148`), without
+                    // fighting manual range taps when browsing Detail.
+                    var lastSyncedChapterIdx by remember(summaryKey) { mutableStateOf(effectiveCurrentChapterIndex) }
+                    LaunchedEffect(effectiveCurrentChapterIndex, chapterGroups.size, reverseChapters) {
+                        val curIdx = effectiveCurrentChapterIndex ?: return@LaunchedEffect
+                        if (curIdx == lastSyncedChapterIdx) return@LaunchedEffect
+                        for (gIdx in chapterGroups.indices) {
+                            val gList = chapterGroups[gIdx].chapters
+                            val ordered = if (reverseChapters) gList.asReversed() else gList
+                            val pos = ordered.indexOfFirst { it.index == curIdx }
+                            if (pos >= 0) {
+                                val rIdx = pos / CHAPTER_RANGE_SIZE
+                                if (selectedGroupIndex != gIdx) {
+                                    selectedGroupIndex = gIdx
+                                    onSelectedGroupIndexUpdated(gIdx)
+                                }
+                                if (selectedRangeIndex != rIdx) {
+                                    selectedRangeIndex = rIdx
+                                    onSelectedRangeIndexUpdated(rIdx)
+                                }
+                                lastSyncedChapterIdx = curIdx
+                                break
+                            }
+                        }
+                    }
+
+                    // When the user launched THIS Reader session from a chapter tile and read across chapters
+                    // (e.g. 96 -> 106), silently center the newly-active chapter tile behind the open Reader
+                    // if it is currently off-screen so closing Reader morphs cleanly into the live `106` tile!
+                    val topVisibleThresholdPx = with(density) { (topInset + 54.dp).toPx() }
+                    LaunchedEffect(isReaderOpen, effectiveCurrentChapterIndex, safeGroupIdx, safeRangeIdx, lastLaunchedFromChapterTile) {
+                        if (!isReaderOpen || !lastLaunchedFromChapterTile) return@LaunchedEffect
+                        val curIdx = effectiveCurrentChapterIndex ?: return@LaunchedEffect
+                        val rect = snapshotFlow { chapterTileBoundsMap[curIdx] }
+                            .filterNotNull()
+                            .first()
+                        val offScreen = rect.bottom <= topVisibleThresholdPx + 24f || rect.top >= windowHeightPx - 48f
+                        if (offScreen && rect.height >= 16f) {
+                            val desiredCenterY = windowHeightPx * 0.55f
+                            val deltaY = rect.center.y - desiredCenterY
+                            val targetScroll = (scrollState.value + deltaY.roundToInt()).coerceIn(0, scrollState.maxValue)
+                            if (kotlin.math.abs(targetScroll - scrollState.value) > 4) {
+                                scrollState.scrollTo(targetScroll)
+                            }
+                        }
+                    }
+
+                    // Kept in a small leaf composable so the already-large Detail method does not
+                    // exhaust DEX registers (the previous inline branch produced an Android
+                    // VerifyError: `type Float unexpected as arg to if-eqz`).
+                    OnlineComicDetailChapterCloseRetargetRegistration(
+                        flipHost = flipHost,
+                        launchedOverReader = launch.launchedOverReader,
+                        summaryKey = summaryKey,
+                        deterministicHeroBookId = deterministicHeroBookId,
+                        visibleChapters = visibleChapters,
+                        chapterTileBoundsMap = chapterTileBoundsMap,
+                        topVisibleThresholdPx = topVisibleThresholdPx,
+                        windowHeightPx = windowHeightPx,
+                        accent = accent,
+                        accentOnGlass = accentOnGlass,
+                        isDark = isDark,
+                    )
+
+                    // Dual-Tab Bar integrated directly into the hairline divider below 「继续阅读」
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawBehind {
+                                    drawLine(
+                                        color = dividerInk,
+                                        start = Offset(0f, size.height - 0.5.dp.toPx()),
+                                        end = Offset(size.width, size.height - 0.5.dp.toPx()),
+                                        strokeWidth = 0.8.dp.toPx(),
+                                    )
+                                    if (lowerIndInit && lowerIndWidth.value > 1f) {
+                                        val hPx = 2.6.dp.toPx()
+                                        drawRoundRect(
+                                            color = accent,
+                                            topLeft = Offset(lowerIndLeft.value, size.height - hPx),
+                                            size = Size(lowerIndWidth.value, hPx),
+                                            cornerRadius = CornerRadius(hPx * 0.5f, hPx * 0.5f),
+                                        )
+                                    }
+                                },
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .onPlaced { coords ->
+                                        lowerTabBounds[0] = coords.positionInParent().x to coords.size.width.toFloat()
+                                    }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        if (activeLowerTab != 0) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            activeLowerTab = 0
+                                        }
+                                    }
+                                    .padding(top = 4.dp, bottom = 11.dp),
+                            ) {
+                                Text(
+                                    text = "章节目录",
+                                    color = if (effectiveLowerTab == 0) palette.text else palette.muted,
+                                    fontSize = 16.sp,
+                                    fontWeight = if (effectiveLowerTab == 0) FontWeight.Bold else FontWeight.Medium,
+                                )
+                                if (rawChapters.isNotEmpty()) {
+                                    Text(
+                                        text = "${rawChapters.size}",
+                                        color = if (effectiveLowerTab == 0) accentOnGlass else palette.muted.copy(alpha = 0.72f),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+
+                            if (showCommentsTab) {
+                                Spacer(modifier = Modifier.width(22.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .onPlaced { coords ->
+                                            lowerTabBounds[1] = coords.positionInParent().x to coords.size.width.toFloat()
+                                        }
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) {
+                                            if (activeLowerTab != 1) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                activeLowerTab = 1
+                                            }
+                                        }
+                                        .padding(top = 4.dp, bottom = 11.dp),
+                                ) {
+                                    Text(
+                                        text = "吐槽",
+                                        color = if (effectiveLowerTab == 1) palette.text else palette.muted,
+                                        fontSize = 16.sp,
+                                        fontWeight = if (effectiveLowerTab == 1) FontWeight.Bold else FontWeight.Medium,
+                                    )
+                                    if (commentsList.isNotEmpty()) {
+                                        Text(
+                                            text = "${commentsList.size}",
+                                            color = if (effectiveLowerTab == 1) accentOnGlass else palette.muted.copy(alpha = 0.72f),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.weight(1f))
+
+                            val showSortPill = (effectiveLowerTab == 0 && chapters.size > 1) ||
+                                effectiveLowerTab == 1
+                            if (showSortPill) {
+                                val isReversedNow = if (effectiveLowerTab == 0) reverseChapters else reverseComments
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .padding(bottom = 8.dp)
+                                        .height(30.dp)
+                                        .glassPressable(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (effectiveLowerTab == 0) {
+                                                    reverseChapters = !reverseChapters
+                                                    onReverseChaptersUpdated(reverseChapters)
+                                                    selectedRangeIndex = 0
+                                                    onSelectedRangeIndexUpdated(0)
+                                                } else {
+                                                    reverseComments = !reverseComments
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            tier = GlassPressTier.CapsuleItem,
+                                            isDarkSurface = isDark,
+                                        )
+                                        .ios27GlassSurface(
+                                            shape = CircleShape,
+                                            palette = palette,
+                                            style = readingStyle,
+                                            variant = Ios27GlassVariant.Chrome,
+                                            backdrop = null,
+                                            isInteractive = false,
+                                            showContrastBorder = false,
+                                            shadowScale = 0.40f,
+                                            showFingerHighlight = false,
+                                        )
+                                        .padding(horizontal = 11.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SwapVert,
+                                            contentDescription = null,
+                                            tint = palette.text.copy(alpha = 0.8f),
+                                            modifier = Modifier.size(13.5.dp),
+                                        )
+                                        Text(
+                                            text = if (isReversedNow) "倒序" else "正序",
+                                            color = palette.text,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (showCommentsTab) {
+                                    Modifier.pointerInput(showCommentsTab, activeLowerTab) {
+                                        var dragTotal = 0f
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { dragTotal = 0f },
+                                            onHorizontalDrag = { _, dragAmount -> dragTotal += dragAmount },
+                                            onDragEnd = {
+                                                if (dragTotal < -90f && activeLowerTab == 0) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    activeLowerTab = 1
+                                                } else if (dragTotal > 90f && activeLowerTab == 1) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    activeLowerTab = 0
+                                                }
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        AnimatedContent(
+                            targetState = effectiveLowerTab,
+                            transitionSpec = {
+                                val dir = if (targetState > initialState) 1 else -1
+                                (slideInHorizontally(
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                    initialOffsetX = { w -> dir * (w / 5) },
+                                ) + fadeIn(tween(210, easing = FastOutSlowInEasing)))
+                                    .togetherWith(
+                                        slideOutHorizontally(
+                                            animationSpec = tween(160, easing = FastOutSlowInEasing),
+                                            targetOffsetX = { w -> -dir * (w / 5) },
+                                        ) + fadeOut(tween(140)),
+                                    )
+                            },
+                            label = "comicDetailLowerDualTab",
+                        ) { tabIdx ->
+                            if (tabIdx == 1) {
+                                val displayedComments = remember(commentsList, reverseComments) {
+                                    if (reverseComments) commentsList.asReversed() else commentsList
+                                }
+                                OnlineComicInlineCommentsSection(
+                                    sourceKey = summary.sourceKey,
+                                    repo = repo,
+                                    comments = displayedComments,
+                                    loading = commentsLoading || !detailSettledForComments,
+                                    loadingMore = commentsLoadingMore,
+                                    errorMsg = commentsError,
+                                    hasMore = commentsPage < commentsMaxPage,
+                                    palette = comicPalette,
+                                    accent = accent,
+                                    accentOnGlass = accentOnGlass,
+                                    isDark = isDark,
+                                    powerSave = powerSave,
+                                    dividerColor = dividerInk,
+                                    onRetry = { fetchCommentsPage(1, append = false) },
+                                    onLoadMore = { fetchCommentsPage(commentsPage + 1, append = true) },
+                                )
+                            } else {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Scheme 2A: Auto-detected `单行本 · N` / `连载话 · M` type pills wrapped in smooth AnimatedVisibility
+                    // so chapter shimmer never jumps/flashes downward when details arrive!
+                    AnimatedVisibility(
+                        visible = chapterGroups.size >= 2,
+                        enter = expandVertically(
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                            expandFrom = Alignment.Top,
+                        ) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(140)) + fadeOut(tween(120)),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
+                        ) {
+                            chapterGroups.forEachIndexed { gIdx, grp ->
+                                val isSel = gIdx == safeGroupIdx
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .height(32.dp)
+                                        .glassPressable(
+                                            onClick = {
+                                                if (gIdx != safeGroupIdx) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    selectedGroupIndex = gIdx
+                                                    onSelectedGroupIndexUpdated(gIdx)
+                                                    selectedRangeIndex = 0
+                                                    onSelectedRangeIndexUpdated(0)
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            tier = GlassPressTier.CapsuleItem,
+                                            isDarkSurface = isDark,
+                                        )
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isSel) {
+                                                accent.copy(alpha = if (isDark) 0.22f else 0.14f)
+                                            } else {
+                                                if (isDark) Color.White.copy(alpha = 0.075f) else Color.Black.copy(alpha = 0.055f)
+                                            },
+                                        )
+                                        .border(
+                                            width = if (isSel) 1.dp else 0.8.dp,
+                                            color = if (isSel) {
+                                                accent.copy(alpha = if (isDark) 0.52f else 0.38f)
+                                            } else {
+                                                rimCol
+                                            },
+                                            shape = CircleShape,
+                                        )
+                                        .padding(horizontal = 14.dp),
+                                ) {
+                                    Text(
+                                        text = grp.label.displayAppZh(),
+                                        color = if (isSel) accentOnGlass else palette.muted,
+                                        style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(
+                                            12.5.sp,
+                                            if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        }
+                    }
+
+                    // Minimal Feathered Underline Range Selector with Real First-Last Labels & Spring-Gliding Indicator!
+                    if (totalRanges > 1) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        val rangeScrollState = rememberScrollState()
+                        val rangeTabBounds = remember(safeGroupIdx, totalRanges, reverseChapters) {
+                            mutableStateMapOf<Int, Pair<Float, Float>>()
+                        }
+                        val indLeftAnim = remember(summaryKey, safeGroupIdx, reverseChapters) { Animatable(0f) }
+                        val indWidthAnim = remember(summaryKey, safeGroupIdx, reverseChapters) { Animatable(0f) }
+                        var indInitialized by remember(summaryKey, safeGroupIdx, reverseChapters) { mutableStateOf(false) }
+
+                        LaunchedEffect(safeRangeIdx, safeGroupIdx, totalRanges, reverseChapters, powerSave) {
+                            snapshotFlow { rangeTabBounds[safeRangeIdx] }.collectLatest { bounds ->
+                                if (bounds == null || bounds.second <= 0f) return@collectLatest
+                                val (targetLeft, targetW) = bounds
+                                val barW = (targetW * 0.62f).coerceIn(22f, targetW)
+                                val barLeft = targetLeft + (targetW - barW) * 0.5f
+                                if (!indInitialized || powerSave) {
+                                    indLeftAnim.snapTo(barLeft)
+                                    indWidthAnim.snapTo(barW)
+                                    indInitialized = true
+                                } else {
+                                    coroutineScope {
+                                        launch {
+                                            indLeftAnim.animateTo(
+                                                targetValue = barLeft,
+                                                animationSpec = spring(dampingRatio = 0.76f, stiffness = 440f),
+                                            )
+                                        }
+                                        launch {
+                                            indWidthAnim.animateTo(
+                                                targetValue = barW,
+                                                animationSpec = spring(dampingRatio = 0.76f, stiffness = 440f),
+                                            )
+                                        }
+                                    }
+                                }
+                                val viewport = rangeScrollState.viewportSize
+                                if (viewport > 0) {
+                                    val centerTarget = (targetLeft + targetW * 0.5f - viewport * 0.5f)
+                                        .roundToInt()
+                                        .coerceIn(0, rangeScrollState.maxValue)
+                                    rangeScrollState.animateScrollTo(centerTarget)
+                                }
+                            }
+                        }
+
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rangeScrollState)
+                                    .padding(horizontal = 20.dp)
+                                    .drawBehind {
+                                        if (indInitialized && indWidthAnim.value > 1f) {
+                                            val hPx = 2.6.dp.toPx()
+                                            val yPx = size.height - hPx
+                                            drawRoundRect(
+                                                color = accent,
+                                                topLeft = Offset(indLeftAnim.value, yPx),
+                                                size = Size(indWidthAnim.value, hPx),
+                                                cornerRadius = CornerRadius(hPx * 0.5f, hPx * 0.5f),
+                                            )
+                                        }
+                                    },
+                            ) {
+                                rangeLabels.forEachIndexed { rIdx, rangeLabel ->
+                                    val isSel = rIdx == safeRangeIdx
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .onPlaced { coords ->
+                                                rangeTabBounds[rIdx] = coords.positionInParent().x to coords.size.width.toFloat()
+                                            }
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                            ) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                selectedRangeIndex = rIdx
+                                                onSelectedRangeIndexUpdated(rIdx)
+                                            }
+                                            .padding(bottom = 8.dp),
+                                    ) {
+                                        Text(
+                                            text = rangeLabel,
+                                            color = if (isSel) accentOnGlass else palette.muted,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .width(28.dp)
+                                    .height(28.dp)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(Color.Transparent, canvasBg),
+                                        ),
+                                    ),
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    val chapterBodyState = when {
+                        loading -> "loading"
+                        errorMsg != null && loadedDetails == null -> "error"
+                        visibleChapters.isEmpty() -> "empty"
+                        else -> "ready"
+                    }
+                    AnimatedContent(
+                        targetState = chapterBodyState,
+                        transitionSpec = {
+                            fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                                fadeOut(tween(150, easing = FastOutSlowInEasing))
+                        },
+                        label = "comicChapterLoadStateTransition",
+                    ) { stateKey ->
+                    when (stateKey) {
+                        "loading" -> {
+                            // Scheme A: 3x4 Chapter Pill Shimmer Skeleton (zero spinning circle!)
+                            OnlineComicChapterShimmerGrid(
+                                isDark = isDark,
+                                powerSave = powerSave,
+                            )
+                        }
+
+                        "error" -> {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 28.dp, horizontal = 20.dp),
+                            ) {
+                                Text(
+                                    text = errorMsg ?: "加载失败",
+                                    color = palette.muted,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .glassPressable(
+                                            onClick = { reloadNonce += 1 },
+                                            shape = CircleShape,
+                                            tier = GlassPressTier.CapsuleItem,
+                                            isDarkSurface = isDark,
+                                        )
+                                        .clip(CircleShape)
+                                        .background(accent.copy(alpha = if (isDark) 0.24f else 0.14f))
+                                        .padding(horizontal = 18.dp),
+                                ) {
+                                    Text(
+                                        text = "重新加载",
+                                        color = ctaInk,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+
+                        "empty" -> {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                            ) {
+                                Text(
+                                    text = "点击「开始阅读」直接进入正文",
+                                    color = palette.muted,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                        }
+
+                        else -> {
+                            // Smooth directional slide + crossfade when switching group or chapter ranges
+                            AnimatedContent(
+                                targetState = Triple(safeGroupIdx, safeRangeIdx, reverseChapters),
+                                transitionSpec = {
+                                    val forward = if (targetState.first != initialState.first) {
+                                        targetState.first >= initialState.first
+                                    } else {
+                                        targetState.second >= initialState.second
+                                    }
+                                    val dir = if (forward) 1 else -1
+                                    (slideInHorizontally(
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                        initialOffsetX = { fullWidth -> dir * (fullWidth / 7) },
+                                    ) + fadeIn(tween(200, easing = FastOutSlowInEasing)))
+                                        .togetherWith(
+                                            slideOutHorizontally(
+                                                animationSpec = tween(160, easing = FastOutSlowInEasing),
+                                                targetOffsetX = { fullWidth -> -dir * (fullWidth / 7) },
+                                            ) + fadeOut(tween(140)),
+                                        )
+                                },
+                                label = "chapterRangeContent",
+                            ) { (targetGroupIdx, targetRangeIdx, targetRev) ->
+                                val grpList = chapterGroups.getOrNull(targetGroupIdx)?.chapters.orEmpty()
+                                val ordered = if (targetRev) grpList.asReversed() else grpList
+                                val from = (targetRangeIdx * CHAPTER_RANGE_SIZE).coerceAtMost(ordered.size)
+                                val to = min(from + CHAPTER_RANGE_SIZE, ordered.size)
+                                val chunked = remember(ordered, from, to) {
+                                    ordered.subList(from, to).chunked(3)
+                                }
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp),
+                                ) {
+                                    chunked.forEach { rowItems ->
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            rowItems.forEach { ch ->
+                                                val isCurrent = effectiveCurrentChapterIndex == ch.index
+                                                val currentFillColor by animateColorAsState(
+                                                    targetValue = if (isCurrent) {
+                                                        accent.copy(alpha = if (isDark) 0.24f else 0.14f)
+                                                    } else {
+                                                        Color.Transparent
+                                                    },
+                                                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                                                    label = "comicChapPillFill",
+                                                )
+                                                val currentBorderColor by animateColorAsState(
+                                                    targetValue = if (isCurrent) {
+                                                        accent.copy(alpha = if (isDark) 0.56f else 0.42f)
+                                                    } else {
+                                                        Color.Transparent
+                                                    },
+                                                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                                                    label = "comicChapPillBorder",
+                                                )
+                                                val currentTextColor by animateColorAsState(
+                                                    targetValue = if (isCurrent) accentOnGlass else palette.text,
+                                                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                                                    label = "comicChapPillText",
+                                                )
+                                                val tileHeroKey = "comic_chapter_${summaryKey}_${ch.index}"
+                                                val tileLabel = ch.title.ifBlank { "第 ${ch.index + 1} 话" }.displayAppZh()
+                                                // Match the active-chapter highlight style so closing Reader lands 1:1 on the newly-current tile!
+                                                val tileActiveBg = androidx.compose.ui.graphics.lerp(
+                                                    if (isDark) Color(0xFF1F222C) else Color(0xFFF0F2F7),
+                                                    accent,
+                                                    if (isDark) 0.24f else 0.14f,
+                                                )
+                                                val tileActiveBorder = accent.copy(alpha = if (isDark) 0.56f else 0.42f)
+                                                var tileBoundsInRoot by remember(tileHeroKey) { mutableStateOf<Rect?>(null) }
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(41.dp)
+                                                        .onGloballyPositioned { coords ->
+                                                            if (coords.isAttached) {
+                                                                val bounds = coords.boundsInRoot()
+                                                                tileBoundsInRoot = bounds
+                                                                chapterTileBoundsMap[ch.index] = bounds
+                                                            }
+                                                        }
+                                                        .graphicsLayer {
+                                                            alpha = heroAnnotationSlotAlpha(tileHeroKey).coerceIn(0f, 1f)
+                                                        }
+                                                        .glassPressable(
+                                                            onClick = {
+                                                                val tileSpec = com.squartor.reader.ui.glass.AnnotationHeroCardSpec(
+                                                                    key = tileHeroKey,
+                                                                    cardBgColor = tileActiveBg,
+                                                                    cardBorderColor = tileActiveBorder,
+                                                                    showBorder = true,
+                                                                    cornerDp = 13.dp,
+                                                                    centerContentVertically = true,
+                                                                    renderContent = {
+                                                                        Box(
+                                                                            contentAlignment = Alignment.Center,
+                                                                            modifier = Modifier
+                                                                                .fillMaxSize()
+                                                                                .background(tileActiveBg, RoundedCornerShape(13.dp))
+                                                                                .padding(horizontal = 8.dp),
+                                                                        ) {
+                                                                            Text(
+                                                                                text = tileLabel,
+                                                                                color = accentOnGlass,
+                                                                                fontSize = 12.5.sp,
+                                                                                fontWeight = FontWeight.Bold,
+                                                                                maxLines = 1,
+                                                                                overflow = TextOverflow.Ellipsis,
+                                                                                textAlign = TextAlign.Center,
+                                                                            )
+                                                                        }
+                                                                    },
+                                                                )
+                                                                startReading(
+                                                                    chapterIndex = ch.index,
+                                                                    chapterTileRect = tileBoundsInRoot,
+                                                                    chapterTileSpec = tileSpec,
+                                                                )
+                                                            },
+                                                            shape = RoundedCornerShape(13.dp),
+                                                            tier = GlassPressTier.Row,
+                                                            isDarkSurface = isDark,
+                                                        )
+                                                        .ios27GlassSurface(
+                                                            shape = RoundedCornerShape(13.dp),
+                                                            palette = comicPalette,
+                                                            style = readingStyle,
+                                                            variant = Ios27GlassVariant.SubtlePill,
+                                                            backdrop = null,
+                                                            isInteractive = false,
+                                                            showContrastBorder = false,
+                                                            shadowScale = 0.22f,
+                                                            showFingerHighlight = false,
+                                                        )
+                                                        .background(currentFillColor, RoundedCornerShape(13.dp))
+                                                        .border(
+                                                            width = if (isCurrent) 0.9.dp else 0.dp,
+                                                            color = currentBorderColor,
+                                                            shape = RoundedCornerShape(13.dp),
+                                                        )
+                                                        .padding(horizontal = 8.dp),
+                                                ) {
+                                                    Text(
+                                                        text = tileLabel,
+                                                        color = currentTextColor,
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        textAlign = TextAlign.Center,
+                                                    )
+                                                }
+                                            }
+                                            repeat(3 - rowItems.size) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            }
+        }
+        }
+
+        // Floating chrome uses its own frozen layer so it can keep fading while the interactive
+        // tree is removed on close.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val pNow = heroProgress.value.coerceIn(0f, 1f)
+                    alpha = if (suppressCloseHeroFlight) pNow else (pNow / 0.68f).coerceIn(0f, 1f)
+                }
+                .drawWithContent {
+                    if (closeContentFrozen) {
+                        drawLayer(closeChromeFreezeLayer)
+                        return@drawWithContent
+                    }
+                    if (isClosing) {
+                        val freezeSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                        if (freezeSize.width > 1 && freezeSize.height > 1) {
+                            if (!closeChromeFreezeState.recorded || closeChromeFreezeState.size != freezeSize) {
+                                closeChromeFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                closeChromeFreezeLayer.record(size = freezeSize) {
+                                    this@drawWithContent.drawContent()
+                                }
+                                closeChromeFreezeState.recorded = true
+                                closeChromeFreezeState.size = freezeSize
+                            }
+                            drawLayer(closeChromeFreezeLayer)
+                            return@drawWithContent
+                        }
+                    } else if (closeChromeFreezeState.recorded) {
+                        closeChromeFreezeState.release()
+                    }
+                    drawContent()
+                },
+        ) {
+        if (!closeContentFrozen) {
+        // ── Layer 2: Floating Real Liquid Glass Top Bar (1:1 SettingsAboutSubPage.kt:1643-1671 Orbs, ZERO Flash!) ──
+        val topOrbTint = if (palette.isLight) {
+            Color.White.copy(alpha = 0.56f)
+        } else {
+            Color(0xFF1A1420).copy(alpha = 0.52f)
+        }
+        val topOrbIconTint = if (palette.isLight) Color(0xFF1D1721) else Color.White
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp),
+        ) {
+            // Left Back Orb (exact SettingsAboutSubPage Liquid Glass interactive orb!)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(44.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "返回"
+                    }
+                    .vitroInteractiveCard(
+                        shape = CircleShape,
+                        variant = Ios27GlassVariant.Chrome,
+                        palette = palette,
+                        style = readingStyle,
+                        backdrop = effectiveDetailBackdrop,
+                        disableVitroBackdrop = effectiveDetailBackdrop == null,
+                        tintOverride = topOrbTint,
+                        showFloatingCapsuleChrome = true,
+                        verticalOnly = false,
+                        maxPullDp = 14.dp,
+                        pressScaleTarget = 1.12f,
+                        onClick = { triggerClose() },
+                    ),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = null,
+                    tint = topOrbIconTint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            // Center Collapsing Liquid Glass Title Pill (fades in once scrolled past cover)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.weight(1f),
+            ) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showCollapsedBarTitle,
+                    enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(140)),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(44.dp)
+                            .ios27GlassSurface(
+                                shape = CircleShape,
+                                palette = palette,
+                                style = readingStyle,
+                                variant = Ios27GlassVariant.Chrome,
+                                backdrop = effectiveDetailBackdrop,
+                                isInteractive = false,
+                                showContrastBorder = false,
+                                suspendVitroBlur = suspendDetailGlass,
+                                showFingerHighlight = false,
+                                tintOverride = topOrbTint,
+                            )
+                            .padding(horizontal = 18.dp),
+                    ) {
+                        Text(
+                            text = displayTitle.displayAppZh(),
+                            color = topOrbIconTint,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            // Right balance spacer (keeps collapsed title pill dead-center; comments moved inline into lower dual-tab!)
+            Spacer(modifier = Modifier.size(44.dp))
+        }
+
+        // Bottom-Left Floating Liquid Glass Back-to-Top Orb (1:1 visual parity with Top-Left Back Orb!)
+        val showBackToTopOrb by remember(summaryKey) {
+            derivedStateOf { showCollapsedBarTitle && heroProgress.value > 0.85f && !isClosing }
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showBackToTopOrb,
+            enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                androidx.compose.animation.scaleIn(initialScale = 0.86f, animationSpec = tween(200, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(140)) +
+                androidx.compose.animation.scaleOut(targetScale = 0.88f, animationSpec = tween(140)),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 20.dp, bottom = navBottom + 24.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(44.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "回到顶部"
+                    }
+                    .vitroInteractiveCard(
+                        shape = CircleShape,
+                        variant = Ios27GlassVariant.Chrome,
+                        palette = palette,
+                        style = readingStyle,
+                        backdrop = effectiveDetailBackdrop,
+                        disableVitroBackdrop = effectiveDetailBackdrop == null,
+                        tintOverride = topOrbTint,
+                        showFloatingCapsuleChrome = true,
+                        verticalOnly = false,
+                        maxPullDp = 14.dp,
+                        pressScaleTarget = 1.12f,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scope.launch { scrollState.animateScrollTo(0) }
+                        },
+                    ),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = null,
+                    tint = topOrbIconTint,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+
+        // Subtle floating Liquid Glass toast pill when user long-presses a tag to copy
+        AnimatedVisibility(
+            visible = copiedTagToast != null,
+            enter = fadeIn(tween(180)) + androidx.compose.animation.slideInVertically(tween(200)) { it / 2 },
+            exit = fadeOut(tween(160)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = navBottom + 28.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .height(36.dp)
+                    .ios27GlassSurface(
+                        shape = CircleShape,
+                        palette = palette,
+                        style = readingStyle,
+                        variant = Ios27GlassVariant.Chrome,
+                        backdrop = effectiveDetailBackdrop,
+                        isInteractive = false,
+                        showContrastBorder = false,
+                        suspendVitroBlur = suspendDetailGlass,
+                        showFingerHighlight = false,
+                    )
+                    .padding(horizontal = 16.dp),
+            ) {
+                Text(
+                    text = copiedTagToast.orEmpty(),
+                    color = palette.text,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+        }
+        }
+
+        // ── Layer 3: True Hero Cover Flight Overlay (Isolated leaf composable -> ZERO full-page recomposition!) ──
+        if (isHeroFlightVisible) {
+            OnlineComicDetailHeroCoverFlightLayer(
+                startRect = launch.originRect,
+                endRect = measuredTargetRect ?: predictedTargetRect,
+                heroProgressProvider = { heroProgress.value },
+                auraPrimary = auraPrimary,
+                isDark = isDark,
+                coverBmp = coverBmp,
+            )
+        }
+    }
+    }
+
+    // ── Bottom Sheet 1: Scheme 1A Redesigned `加入书架` (Cover Preview Strip + FlowRow Liquid Glass Chips!) ──
+    OnlineComicMultiShelfSheet(
+        visible = showShelfSheet,
+        onDismiss = { showShelfSheet = false },
+        comicTitle = displayTitle,
+        comicMeta = listOfNotNull(
+            displayAuthor.takeIf { it.isNotBlank() },
+            summary.sourceName.takeIf { it.isNotBlank() },
+        ).joinToString(" · "),
+        coverBitmap = coverBmp,
+        auraColor = auraPrimary,
+        palette = comicPalette,
+        backdrop = effectiveDetailBackdrop,
+        libraryBooks = libraryBooks,
+        availableShelves = availableShelves,
+        existingBook = existingInShelf,
+        onCreateShelf = onCreateShelf,
+        onConfirm = { includeDefaultShelf, selectedCustomShelves ->
+            showShelfSheet = false
+            val targetDetails = buildFallbackDetails()
+            scope.launch {
+                runCatching {
+                    onSaveShelves(targetDetails, includeDefaultShelf, selectedCustomShelves)
+                }
+            }
+        },
+    )
+}
+
+/**
+ * Registers the live chapter-tile close target for Detail launched underneath Reader.
+ *
+ * This intentionally lives outside [OnlineComicDetailFullScreenContent]: keeping the conditional
+ * effect inline pushed that very large Compose method over the DEX register budget and produced
+ * an Android runtime `VerifyError` when the Detail class was first loaded.
+ */
+@Composable
+private fun OnlineComicDetailChapterCloseRetargetRegistration(
+    flipHost: HomeSearchFlipHost?,
+    launchedOverReader: Boolean,
+    summaryKey: String,
+    deterministicHeroBookId: String,
+    visibleChapters: List<VeneraComicChapter>,
+    chapterTileBoundsMap: SnapshotStateMap<Int, Rect>,
+    topVisibleThresholdPx: Float,
+    windowHeightPx: Float,
+    accent: Color,
+    accentOnGlass: Color,
+    isDark: Boolean,
+) {
+    val latestVisibleChapters by rememberUpdatedState(visibleChapters)
+    val latestAccent by rememberUpdatedState(accent)
+    val latestAccentOnGlass by rememberUpdatedState(accentOnGlass)
+    val latestIsDark by rememberUpdatedState(isDark)
+
+    if (flipHost == null || launchedOverReader) return
+
+    DisposableEffect(flipHost, summaryKey, deterministicHeroBookId) {
+        val resolver: (String, Int) -> Pair<Rect, com.squartor.reader.ui.glass.AnnotationHeroCardSpec>? =
+            { closingBookId, closingChIdx ->
+                if (closingBookId != deterministicHeroBookId || closingChIdx < 0) {
+                    null
+                } else {
+                    val chapter = latestVisibleChapters.firstOrNull { it.index == closingChIdx }
+                    val rect = chapter?.let { chapterTileBoundsMap[closingChIdx] }
+                    val isOnScreen = rect != null &&
+                        rect.width >= 16f &&
+                        rect.height >= 16f &&
+                        rect.bottom > topVisibleThresholdPx &&
+                        rect.top < windowHeightPx - 8f
+                    if (chapter != null && isOnScreen && rect != null) {
+                        val tileHeroKey = "comic_chapter_${summaryKey}_${chapter.index}"
+                        val rawTileLabel = chapter.title.ifBlank { "第 ${chapter.index + 1} 话" }
+                        val darkNow = latestIsDark
+                        val accentNow = latestAccent
+                        val accentOnGlassNow = latestAccentOnGlass
+                        val tileActiveBg = lerpColor(
+                            if (darkNow) Color(0xFF1F222C) else Color(0xFFF0F2F7),
+                            accentNow,
+                            if (darkNow) 0.24f else 0.14f,
+                        )
+                        val tileActiveBorder = accentNow.copy(alpha = if (darkNow) 0.56f else 0.42f)
+                        val spec = com.squartor.reader.ui.glass.AnnotationHeroCardSpec(
+                            key = tileHeroKey,
+                            cardBgColor = tileActiveBg,
+                            cardBorderColor = tileActiveBorder,
+                            showBorder = true,
+                            cornerDp = 13.dp,
+                            centerContentVertically = true,
+                            renderContent = {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(tileActiveBg, RoundedCornerShape(13.dp))
+                                        .padding(horizontal = 8.dp),
+                                ) {
+                                    Text(
+                                        text = rawTileLabel.displayAppZh(),
+                                        color = accentOnGlassNow,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            },
+                        )
+                        rect to spec
+                    } else {
+                        null
+                    }
+                }
+            }
+        flipHost.resolveLiveDetailChapterCloseTarget = resolver
+        onDispose {
+            if (flipHost.resolveLiveDetailChapterCloseTarget === resolver) {
+                flipHost.resolveLiveDetailChapterCloseTarget = null
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlineComicDetailHeroCoverFlightLayer(
+    startRect: Rect,
+    endRect: Rect,
+    heroProgressProvider: () -> Float,
+    auraPrimary: Color,
+    isDark: Boolean,
+    coverBmp: Bitmap?,
+) {
+    val density = LocalDensity.current
+    val pFlight = heroProgressProvider().coerceIn(0f, 1f)
+    val curLeft = lerp(startRect.left, endRect.left, pFlight)
+    val curTop = lerp(startRect.top, endRect.top, pFlight)
+    val curWidthPx = lerp(startRect.width, endRect.width, pFlight).coerceAtLeast(1f)
+    val curHeightPx = lerp(startRect.height, endRect.height, pFlight).coerceAtLeast(1f)
+    val curCornerDp = lerp(11f, 16f, pFlight).dp
+    val curElevationDp = lerp(4f, 20f, pFlight).dp
+
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(curLeft.roundToInt(), curTop.roundToInt()) }
+            .size(
+                width = with(density) { curWidthPx.toDp() },
+                height = with(density) { curHeightPx.toDp() },
+            )
+            .shadow(
+                elevation = curElevationDp,
+                shape = RoundedCornerShape(curCornerDp),
+                ambientColor = auraPrimary.copy(alpha = 0.42f * pFlight),
+                spotColor = auraPrimary.copy(alpha = 0.46f * pFlight),
+            )
+            .clip(RoundedCornerShape(curCornerDp))
+            .background(if (isDark) Color(0xFF1F222D) else Color(0xFFE9ECF2)),
+    ) {
+        if (coverBmp != null && !coverBmp.isRecycled) {
+            Image(
+                bitmap = coverBmp.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OnlineComicMultiShelfSheet(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    comicTitle: String,
+    comicMeta: String,
+    coverBitmap: Bitmap?,
+    auraColor: Color,
+    palette: AppPalette,
+    backdrop: io.github.itshedimisawi.vitro.GlassBackdrop?,
+    libraryBooks: List<BookEntry>,
+    availableShelves: List<String>,
+    existingBook: BookEntry?,
+    onCreateShelf: (String) -> Unit,
+    onConfirm: (includeDefaultShelf: Boolean, customShelves: Set<String>) -> Unit,
+) {
+    val isDark = !palette.isLight
+    val haptics = LocalHapticFeedback.current
+    val accent = if (palette.isLight) palette.primary else palette.primarySoft
+    val primarySolidBg = if (palette.isLight) palette.primary else lerpColor(palette.primary, Color.White, 0.10f)
+    val dividerColor = palette.text.copy(alpha = if (isDark) 0.10f else 0.075f)
+    val closeBtnBg = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+    val unselectedChipBg = if (isDark) Color.White.copy(alpha = 0.075f) else Color.Black.copy(alpha = 0.052f)
+    val unselectedChipBorder = if (isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.09f)
+    val selectedChipBg = accent.copy(alpha = if (isDark) 0.22f else 0.14f)
+    val selectedChipBorder = accent.copy(alpha = if (isDark) 0.54f else 0.40f)
+
+    var includeDefaultShelf by remember { mutableStateOf(true) }
+    var selectedCustomShelves by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showNewShelfInput by remember { mutableStateOf(false) }
+    var newShelfDraft by remember { mutableStateOf("") }
+    val newShelfFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(showNewShelfInput) {
+        if (showNewShelfInput) {
+            kotlinx.coroutines.delay(80)
+            runCatching { newShelfFocusRequester.requestFocus() }
+            keyboardController?.show()
+        } else {
+            keyboardController?.hide()
+        }
+    }
+
+    LaunchedEffect(visible, existingBook?.id, existingBook?.shelfName, existingBook?.extraShelfNames) {
+        if (visible) {
+            includeDefaultShelf = true
+            selectedCustomShelves = existingBook?.allCustomShelfNames ?: emptySet()
+            showNewShelfInput = false
+            newShelfDraft = ""
+        }
+    }
+
+    val customShelfList = remember(availableShelves, selectedCustomShelves) {
+        (availableShelves + selectedCustomShelves)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != DEFAULT_SHELF_NAME }
+            .distinct()
+    }
+    val selectedTotalCount = (if (includeDefaultShelf) 1 else 0) + selectedCustomShelves.size
+    val isRemovingFromShelf = existingBook != null && selectedTotalCount == 0
+    val canConfirm = selectedTotalCount > 0 || existingBook != null
+
+    // Smoked Obsidian / Milky Frosted Liquid Glass tint (crisp readability + live Vitro blur, ZERO dirty grey!)
+    val smokedSheetTint = remember(isDark, auraColor) {
+        if (isDark) {
+            lerpColor(Color(0xFF0E111A), auraColor, 0.08f).copy(alpha = 0.86f)
+        } else {
+            lerpColor(Color(0xFFF7F8FC), auraColor, 0.04f).copy(alpha = 0.88f)
+        }
+    }
+
+    InWindowVitroBottomSheet(
+        visible = visible,
+        onDismissRequest = onDismiss,
+        palette = palette,
+        backdrop = backdrop,
+        zIndex = 92f,
+        bottomPadding = 12.dp,
+        showGrabber = true,
+        horizontalPadding = 20.dp,
+        verticalPadding = 14.dp,
+        preferOpaqueIosSheet = false,
+        tintOverride = smokedSheetTint,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f))
+                .imePadding(),
+        ) {
+            // Apple iOS 26 3-Part Header: true geometric center title (`ShelfDialogs.kt:2754-2831`)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(36.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .size(34.dp)
+                        .glassPressable(
+                            onClick = onDismiss,
+                            shape = CircleShape,
+                            tier = GlassPressTier.CapsuleItem,
+                            isDarkSurface = isDark,
+                        )
+                        .clip(CircleShape)
+                        .background(closeBtnBg),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "关闭",
+                        tint = palette.text,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Text(
+                    text = "加入书架",
+                    color = palette.text,
+                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(17.sp, FontWeight.Bold),
+                    maxLines = 1,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .height(34.dp)
+                        .glassPressable(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onConfirm(includeDefaultShelf, selectedCustomShelves)
+                            },
+                            enabled = canConfirm,
+                            shape = CircleShape,
+                            tier = GlassPressTier.CapsuleItem,
+                            isDarkSurface = isDark,
+                        )
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isRemovingFromShelf -> Color(0xFFEF4444)
+                                canConfirm -> primarySolidBg
+                                else -> closeBtnBg
+                            },
+                        )
+                        .padding(horizontal = 16.dp),
+                ) {
+                    Text(
+                        text = if (isRemovingFromShelf) "移出" else "保存",
+                        color = if (canConfirm) Color.White else palette.muted,
+                        style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Compact Cover Preview Strip (Zero box-in-box, matching Shelf's Book Meta / Merge Series sheet!)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 46.dp, height = 64.dp)
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = RoundedCornerShape(9.dp),
+                            ambientColor = auraColor.copy(alpha = 0.36f),
+                            spotColor = auraColor.copy(alpha = 0.40f),
+                        )
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (isDark) Color(0xFF232734) else Color(0xFFE7EAF2))
+                        .border(0.7.dp, Color.White.copy(alpha = if (isDark) 0.22f else 0.55f), RoundedCornerShape(9.dp)),
+                ) {
+                    if (coverBitmap != null && !coverBitmap.isRecycled) {
+                        Image(
+                            bitmap = coverBitmap.asImageBitmap(),
+                            contentDescription = comicTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                            contentDescription = null,
+                            tint = palette.muted.copy(alpha = 0.45f),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .align(Alignment.Center),
+                        )
+                    }
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = comicTitle,
+                        color = palette.text,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (comicMeta.isNotBlank()) {
+                        Text(
+                            text = comicMeta,
+                            color = palette.muted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = when {
+                            isRemovingFromShelf -> "点击右上角「移出」可从书架移除"
+                            selectedTotalCount > 0 -> "已选 $selectedTotalCount 个书架"
+                            else -> "请选择至少一个书架"
+                        },
+                        color = if (isRemovingFromShelf) Color(0xFFEF4444) else accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider(color = dividerColor)
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = "选择要放入的书架",
+                color = palette.muted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Scheme 1A: Open-Canvas FlowRow Liquid Glass Capsule Chips (ZERO ugly dark boxes!)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                ShelfCapsuleChip(
+                    title = "默认书架",
+                    count = libraryBooks.size,
+                    checked = includeDefaultShelf,
+                    accent = accent,
+                    selectedBg = selectedChipBg,
+                    selectedBorder = selectedChipBorder,
+                    unselectedBg = unselectedChipBg,
+                    unselectedBorder = unselectedChipBorder,
+                    palette = palette,
+                    onToggle = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        includeDefaultShelf = !includeDefaultShelf
+                    },
+                )
+                customShelfList.forEach { shelfName ->
+                    val isChecked = shelfName in selectedCustomShelves
+                    val count = remember(libraryBooks, shelfName) {
+                        libraryBooks.count { it.belongsToCustomShelf(shelfName) }
+                    }
+                    ShelfCapsuleChip(
+                        title = shelfName,
+                        count = count,
+                        checked = isChecked,
+                        accent = accent,
+                        selectedBg = selectedChipBg,
+                        selectedBorder = selectedChipBorder,
+                        unselectedBg = unselectedChipBg,
+                        unselectedBorder = unselectedChipBorder,
+                        palette = palette,
+                        onToggle = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedCustomShelves = if (isChecked) {
+                                selectedCustomShelves - shelfName
+                            } else {
+                                selectedCustomShelves + shelfName
+                            }
+                        },
+                    )
+                }
+                if (!showNewShelfInput) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .height(40.dp)
+                            .glassPressable(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showNewShelfInput = true
+                                },
+                                shape = CircleShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                isDarkSurface = isDark,
+                            )
+                            .clip(CircleShape)
+                            .border(1.dp, selectedChipBorder, CircleShape)
+                            .padding(horizontal = 14.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "新建书架",
+                            color = accent,
+                            style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            // Inline 48dp Frosted Input Slot when "+ 新建书架" is tapped (smooth animated height transition!)
+            AnimatedVisibility(
+                visible = showNewShelfInput,
+                enter = fadeIn(tween(180)) + expandVertically(spring(dampingRatio = 0.84f, stiffness = 440f)),
+                exit = fadeOut(tween(130)) + shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 480f)),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isDark) Color.White.copy(alpha = 0.088f) else Color.Black.copy(alpha = 0.055f))
+                            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            if (newShelfDraft.isEmpty()) {
+                                Text(
+                                    text = "输入新书架名称",
+                                    color = palette.muted.copy(alpha = 0.7f),
+                                    fontSize = 14.sp,
+                                )
+                            }
+                            BasicTextField(
+                                value = newShelfDraft,
+                                onValueChange = { newShelfDraft = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = palette.text,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                cursorBrush = SolidColor(accent),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        val clean = newShelfDraft.trim()
+                                        if (clean.isNotEmpty() && clean != DEFAULT_SHELF_NAME) {
+                                            onCreateShelf(clean)
+                                            selectedCustomShelves = selectedCustomShelves + clean
+                                            newShelfDraft = ""
+                                            showNewShelfInput = false
+                                        }
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(newShelfFocusRequester),
+                            )
+                        }
+                        if (newShelfDraft.isNotEmpty()) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { newShelfDraft = "" },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "清空",
+                                    tint = palette.text.copy(alpha = 0.56f),
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+                    }
+                    val canCreate = newShelfDraft.trim().let { it.isNotEmpty() && it != DEFAULT_SHELF_NAME }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .glassPressable(
+                                onClick = {
+                                    val clean = newShelfDraft.trim()
+                                    if (clean.isNotEmpty() && clean != DEFAULT_SHELF_NAME) {
+                                        onCreateShelf(clean)
+                                        selectedCustomShelves = selectedCustomShelves + clean
+                                        newShelfDraft = ""
+                                        showNewShelfInput = false
+                                    }
+                                },
+                                enabled = canCreate,
+                                shape = RoundedCornerShape(16.dp),
+                                tier = GlassPressTier.CapsuleItem,
+                                isDarkSurface = isDark,
+                            )
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (canCreate) primarySolidBg else closeBtnBg)
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        Text(
+                            text = "创建",
+                            color = if (canCreate) Color.White else palette.muted,
+                            style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+    }
+}
+
+@Composable
+private fun ShelfCapsuleChip(
+    title: String,
+    count: Int,
+    checked: Boolean,
+    accent: Color,
+    selectedBg: Color,
+    selectedBorder: Color,
+    unselectedBg: Color,
+    unselectedBorder: Color,
+    palette: AppPalette,
+    onToggle: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .height(40.dp)
+            .glassPressable(
+                onClick = onToggle,
+                shape = CircleShape,
+                tier = GlassPressTier.CapsuleItem,
+                isDarkSurface = !palette.isLight,
+            )
+            .clip(CircleShape)
+            .background(if (checked) selectedBg else unselectedBg, CircleShape)
+            .border(
+                width = if (checked) 1.1.dp else 0.85.dp,
+                color = if (checked) selectedBorder else unselectedBorder,
+                shape = CircleShape,
+            )
+            .padding(horizontal = 14.dp),
+    ) {
+        if (checked) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        Text(
+            text = title,
+            color = if (checked) accent else palette.text,
+            style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(
+                13.5.sp,
+                if (checked) FontWeight.Bold else FontWeight.Medium,
+            ),
+            maxLines = 1,
+        )
+        Text(
+            text = "$count",
+            color = if (checked) accent.copy(alpha = 0.78f) else palette.muted,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Standalone full-screen Apple iOS 26 Liquid Glass Comments Page (`zIndex = 90f` above Detail Page).
+ * Opaque canvas (`palette.unifiedCanvasBackground`) with floating `vitroInteractiveCard` `[ ← ]` / `[ ↻ ]` orbs,
+ * smooth horizontal slide transition, and ZERO background bleed-through!
+ */
+@Composable
+private fun OnlineComicCommentsFullScreenPage(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    comicTitle: String,
+    sourceKey: String,
+    comicId: String,
+    repo: VeneraSourceRepository,
+    palette: AppPalette,
+) {
+    val host = LocalRootModalHost.current
+    val readingStyle = LocalReadingStyle.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val powerSave = LocalPowerSaveMode.current
+    val glassDarkTheme = !palette.isLight
+    val token = remember { Any() }
+
+    val slideProgress = remember { Animatable(if (visible) 1f else 0f) }
+    var keepMounted by remember { mutableStateOf(visible) }
+
+    LaunchedEffect(visible, powerSave) {
+        if (visible) {
+            keepMounted = true
+            if (powerSave) {
+                slideProgress.snapTo(1f)
+            } else {
+                slideProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f, visibilityThreshold = 0.001f),
+                )
+            }
+        } else {
+            if (powerSave) {
+                slideProgress.snapTo(0f)
+            } else {
+                slideProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                )
+            }
+            keepMounted = false
+        }
+    }
+
+    val shouldMount = visible || keepMounted
+
+    if (host != null) {
+        SideEffect {
+            if (shouldMount) {
+                host.upsert(
+                    token = token,
+                    zIndex = 90f,
+                    readingStyle = readingStyle,
+                    surfaceMaterial = surfaceMaterial,
+                    powerSave = powerSave,
+                    glassDarkTheme = glassDarkTheme,
+                ) {
+                    OnlineComicCommentsPageContent(
+                        visible = visible,
+                        slideProgress = slideProgress.value,
+                        onDismiss = onDismiss,
+                        comicTitle = comicTitle,
+                        sourceKey = sourceKey,
+                        comicId = comicId,
+                        repo = repo,
+                        palette = palette,
+                    )
+                }
+            } else {
+                host.remove(token)
+            }
+        }
+        DisposableEffect(host, token) {
+            onDispose { host.remove(token) }
+        }
+    } else if (shouldMount) {
+        OnlineComicCommentsPageContent(
+            visible = visible,
+            slideProgress = slideProgress.value,
+            onDismiss = onDismiss,
+            comicTitle = comicTitle,
+            sourceKey = sourceKey,
+            comicId = comicId,
+            repo = repo,
+            palette = palette,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OnlineComicCommentsPageContent(
+    visible: Boolean,
+    slideProgress: Float,
+    onDismiss: () -> Unit,
+    comicTitle: String,
+    sourceKey: String,
+    comicId: String,
+    repo: VeneraSourceRepository,
+    palette: AppPalette,
+) {
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val readingStyle = LocalReadingStyle.current
+    val powerSave = LocalPowerSaveMode.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val useRealtimeBackdrop = surfaceMaterial.usesRealtimeBackdrop && !powerSave
+    val commentsBackdrop = rememberGlassBackdrop()
+    val effectiveBackdrop = if (useRealtimeBackdrop) commentsBackdrop else null
+    val isDark = !palette.isLight
+    val canvasBg = palette.unifiedCanvasBackground
+    val accent = if (palette.isLight) palette.primary else palette.primarySoft
+    val dividerColor = palette.text.copy(alpha = if (isDark) 0.10f else 0.075f)
+
+    val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val cutoutTop = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val topInset = maxOf(statusTop, cutoutTop)
+    val navBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
+
+    BackHandler(enabled = visible) {
+        onDismiss()
+    }
+
+    var loading by remember(sourceKey, comicId) { mutableStateOf(false) }
+    var loadingMore by remember(sourceKey, comicId) { mutableStateOf(false) }
+    var supported by remember(sourceKey, comicId) { mutableStateOf(true) }
+    var errorMsg by remember(sourceKey, comicId) { mutableStateOf<String?>(null) }
+    var comments by remember(sourceKey, comicId) { mutableStateOf<List<VeneraComicComment>>(emptyList()) }
+    var page by remember(sourceKey, comicId) { mutableIntStateOf(1) }
+    var maxPage by remember(sourceKey, comicId) { mutableIntStateOf(1) }
+    var loadedOnce by remember(sourceKey, comicId) { mutableStateOf(false) }
+
+    fun fetchPage(targetPage: Int, append: Boolean) {
+        if (append) loadingMore = true else loading = true
+        errorMsg = null
+        scope.launch {
+            val res = repo.loadComicComments(sourceKey, comicId, page = targetPage)
+            supported = res.supported
+            errorMsg = res.error
+            if (res.error == null) {
+                comments = if (append) {
+                    val existing = comments.map { it.id }.toHashSet()
+                    comments + res.comments.filter { it.id !in existing }
+                } else {
+                    res.comments
+                }
+                page = targetPage
+                maxPage = res.maxPage ?: targetPage
+            }
+            loadedOnce = true
+            loading = false
+            loadingMore = false
+        }
+    }
+
+    LaunchedEffect(visible, sourceKey, comicId) {
+        if (visible && !loadedOnce) {
+            fetchPage(1, append = false)
+        }
+    }
+
+    val p = slideProgress.coerceIn(0f, 1f)
+    val topBarClearance = topInset + 10.dp + 44.dp + 12.dp
+    val commentsListState = rememberLazyListState()
+    val commentsScrolled by remember(commentsListState) {
+        derivedStateOf {
+            commentsListState.firstVisibleItemIndex > 0 || commentsListState.firstVisibleItemScrollOffset > 0
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationX = (1f - p) * size.width
+                alpha = (p / 0.35f).coerceIn(0f, 1f)
+            },
+    ) {
+        // Layer 1: Full-screen opaque canvas captured by commentsBackdrop (glassBackdrop BEFORE background!)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (useRealtimeBackdrop) Modifier.glassBackdrop(commentsBackdrop) else Modifier)
+                .background(canvasBg),
+        ) {
+            when {
+                loading && comments.isEmpty() -> {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        CircularProgressIndicator(
+                            color = accent,
+                            strokeWidth = 2.4.dp,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+
+                !supported -> {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 32.dp),
+                    ) {
+                        Text(
+                            text = "当前书源暂不支持评论",
+                            color = palette.muted,
+                            fontSize = 14.sp,
+                        )
+                    }
+                }
+
+                errorMsg != null && comments.isEmpty() -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 32.dp),
+                    ) {
+                        Text(
+                            text = errorMsg ?: "评论加载失败",
+                            color = palette.muted,
+                            fontSize = 13.5.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(36.dp)
+                                .glassPressable(
+                                    onClick = { fetchPage(1, append = false) },
+                                    shape = CircleShape,
+                                    tier = GlassPressTier.CapsuleItem,
+                                    isDarkSurface = isDark,
+                                )
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = if (isDark) 0.24f else 0.14f))
+                                .padding(horizontal = 18.dp),
+                        ) {
+                            Text(
+                                text = "重试",
+                                color = accent,
+                                style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold),
+                            )
+                        }
+                    }
+                }
+
+                comments.isEmpty() -> {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 32.dp),
+                    ) {
+                        Text(
+                            text = "暂无评论",
+                            color = palette.muted,
+                            fontSize = 14.sp,
+                        )
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        state = commentsListState,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            top = topBarClearance,
+                            bottom = navBottom + 28.dp,
+                            start = 20.dp,
+                            end = 20.dp,
+                        ),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        itemsIndexed(
+                            items = comments,
+                            key = { idx, cm -> "${cm.id}_$idx" },
+                        ) { idx, cm ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 15.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(accent.copy(alpha = if (isDark) 0.26f else 0.15f)),
+                                    ) {
+                                        Text(
+                                            text = cm.userName.trim().take(1).ifEmpty { "读" },
+                                            color = if (palette.isLight) palette.accentText else palette.primarySoft,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    Text(
+                                        text = cm.userName,
+                                        color = palette.text,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (!cm.time.isNullOrBlank()) {
+                                        Text(
+                                            text = formatComicCommentTime(cm.time),
+                                            color = palette.muted,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(7.dp))
+                                Text(
+                                    text = cm.content,
+                                    color = palette.text.copy(alpha = 0.92f),
+                                    fontSize = 14.sp,
+                                    lineHeight = 21.sp,
+                                    modifier = Modifier.padding(start = 40.dp),
+                                )
+                                val footerMeta = buildList {
+                                    if (cm.score != null && cm.score > 0) add("♥ ${cm.score}")
+                                    if (cm.replyCount != null && cm.replyCount > 0) add("${cm.replyCount} 条回复")
+                                }.joinToString("  ·  ")
+                                if (footerMeta.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = footerMeta,
+                                        color = palette.muted,
+                                        fontSize = 11.5.sp,
+                                        modifier = Modifier.padding(start = 40.dp),
+                                    )
+                                }
+                            }
+                            if (idx < comments.lastIndex) {
+                                HorizontalDivider(color = dividerColor)
+                            }
+                        }
+                        if (page < maxPage) {
+                            item(key = "load_more_comments") {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp),
+                                ) {
+                                    if (loadingMore) {
+                                        CircularProgressIndicator(
+                                            color = accent,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    } else {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .height(36.dp)
+                                                .glassPressable(
+                                                    onClick = { fetchPage(page + 1, append = true) },
+                                                    shape = CircleShape,
+                                                    tier = GlassPressTier.CapsuleItem,
+                                                    isDarkSurface = isDark,
+                                                )
+                                                .padding(horizontal = 16.dp),
+                                        ) {
+                                            Text(
+                                                text = "加载更多评论",
+                                                color = if (palette.isLight) palette.accentText else palette.primarySoft,
+                                                style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(13.5.sp, FontWeight.SemiBold),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Soft top scroll feather veil behind floating header orbs (only when scrolled, 1:1 Shelf!)
+            if (commentsScrolled) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(topBarClearance + 14.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to canvasBg,
+                                0.62f to canvasBg.copy(alpha = 0.90f),
+                                1.0f to Color.Transparent,
+                            ),
+                        ),
+                )
+            }
+        }
+
+        // Layer 2: Floating Real Liquid Glass Top Bar (1:1 SettingsAboutSubPage & Detail Page Orbs!)
+        val topOrbTint = if (palette.isLight) {
+            Color.White.copy(alpha = 0.56f)
+        } else {
+            Color(0xFF1A1420).copy(alpha = 0.52f)
+        }
+        val topOrbIconTint = if (palette.isLight) Color(0xFF1D1721) else Color.White
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(top = topInset + 10.dp, start = 20.dp, end = 20.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(44.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = "返回" }
+                    .vitroInteractiveCard(
+                        shape = CircleShape,
+                        variant = Ios27GlassVariant.Chrome,
+                        palette = palette,
+                        style = readingStyle,
+                        backdrop = effectiveBackdrop,
+                        disableVitroBackdrop = effectiveBackdrop == null,
+                        tintOverride = topOrbTint,
+                        showFloatingCapsuleChrome = true,
+                        verticalOnly = false,
+                        maxPullDp = 14.dp,
+                        pressScaleTarget = 1.12f,
+                        onClick = onDismiss,
+                    ),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = null,
+                    tint = topOrbIconTint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = if (comments.isNotEmpty()) "评论 · ${comments.size}" else "评论",
+                    color = palette.text,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (comicTitle.isNotBlank()) {
+                    Text(
+                        text = comicTitle,
+                        color = palette.muted,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Right balance spacer (keeps title optically dead-center, NO redundant refresh button!)
+            Spacer(modifier = Modifier.size(44.dp))
+        }
+    }
+}
+
+/**
+ * Scheme A: 3×4 Chapter Pill Shimmer Skeleton matching the exact `41.dp` / `13.dp`-radius chapter pill grid.
+ */
+@Composable
+private fun OnlineComicChapterShimmerGrid(
+    isDark: Boolean,
+    powerSave: Boolean,
+) {
+    val baseBg = if (isDark) Color.White.copy(alpha = 0.065f) else Color.Black.copy(alpha = 0.055f)
+    val rimColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
+    val shimmerHi = if (isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.72f)
+    val phase = if (powerSave) {
+        0.5f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "chapterPillShimmer")
+        infinite.animateFloat(
+            initialValue = -0.5f,
+            targetValue = 1.5f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1220, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "chapterPillShimmerPhase",
+        ).value
+    }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(9.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+    ) {
+        repeat(4) { rowIdx ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                repeat(3) { colIdx ->
+                    val staggerShift = (rowIdx * 0.08f + colIdx * 0.12f)
+                    val localPhase = phase - staggerShift
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(41.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .drawBehind {
+                                drawRect(baseBg)
+                                if (!powerSave) {
+                                    val w = size.width.coerceAtLeast(1f)
+                                    val sx = w * localPhase - w * 0.5f
+                                    drawRect(
+                                        brush = Brush.linearGradient(
+                                            colors = listOf(Color.Transparent, shimmerHi, Color.Transparent),
+                                            start = Offset(sx, 0f),
+                                            end = Offset(sx + w, size.height),
+                                        ),
+                                    )
+                                }
+                            }
+                            .border(0.65.dp, rimColor, RoundedCornerShape(13.dp)),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Inline open-canvas `吐槽` tab rendered directly in the lower half of [OnlineComicDetailFullScreenContent].
+ */
+@Composable
+private fun OnlineComicInlineCommentsSection(
+    sourceKey: String,
+    repo: VeneraSourceRepository,
+    comments: List<VeneraComicComment>,
+    loading: Boolean,
+    loadingMore: Boolean,
+    errorMsg: String?,
+    hasMore: Boolean,
+    palette: AppPalette,
+    accent: Color,
+    accentOnGlass: Color,
+    isDark: Boolean,
+    powerSave: Boolean,
+    dividerColor: Color,
+    onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+    ) {
+        when {
+            loading && comments.isEmpty() -> {
+                val baseBg = if (isDark) Color.White.copy(alpha = 0.065f) else Color.Black.copy(alpha = 0.055f)
+                val shimmerHi = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.72f)
+                val phase = if (powerSave) {
+                    0.5f
+                } else {
+                    val infinite = rememberInfiniteTransition(label = "commentsShimmer")
+                    infinite.animateFloat(
+                        initialValue = -0.5f,
+                        targetValue = 1.5f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1260, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart,
+                        ),
+                        label = "commentsShimmerPhase",
+                    ).value
+                }
+                repeat(3) { idx ->
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(baseBg),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(96.dp)
+                                    .height(13.dp)
+                                    .clip(CircleShape)
+                                    .drawBehind {
+                                        drawRect(baseBg)
+                                        if (!powerSave) {
+                                            val w = size.width.coerceAtLeast(1f)
+                                            val sx = w * (phase - idx * 0.12f) - w * 0.5f
+                                            drawRect(
+                                                brush = Brush.linearGradient(
+                                                    listOf(Color.Transparent, shimmerHi, Color.Transparent),
+                                                    start = Offset(sx, 0f),
+                                                    end = Offset(sx + w, size.height),
+                                                ),
+                                            )
+                                        }
+                                    },
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 38.dp)
+                                .fillMaxWidth(0.92f)
+                                .height(13.dp)
+                                .clip(CircleShape)
+                                .background(baseBg),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 38.dp)
+                                .fillMaxWidth(0.64f)
+                                .height(13.dp)
+                                .clip(CircleShape)
+                                .background(baseBg),
+                        )
+                    }
+                    if (idx < 2) HorizontalDivider(color = dividerColor)
+                }
+            }
+
+            errorMsg != null && comments.isEmpty() -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 32.dp),
+                ) {
+                    Text(
+                        text = errorMsg,
+                        color = palette.muted,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .glassPressable(
+                                onClick = onRetry,
+                                shape = CircleShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                isDarkSurface = isDark,
+                            )
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = if (isDark) 0.22f else 0.14f))
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        Text(
+                            text = "重试",
+                            color = accentOnGlass,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+
+            comments.isEmpty() -> {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 36.dp),
+                ) {
+                    Text(
+                        text = "暂无吐槽",
+                        color = palette.muted,
+                        fontSize = 13.5.sp,
+                    )
+                }
+            }
+
+            else -> {
+                comments.forEachIndexed { idx, cm ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 13.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            val avatarUrl = cm.avatar?.trim().orEmpty()
+                            val cachedAvatar = remember(sourceKey, avatarUrl) {
+                                if (avatarUrl.isNotEmpty()) repo.getCachedCoverBitmap(sourceKey, avatarUrl) else null
+                            }
+                            var loadedAvatar by remember(sourceKey, avatarUrl) { mutableStateOf(cachedAvatar) }
+                            LaunchedEffect(sourceKey, avatarUrl) {
+                                if (avatarUrl.isNotEmpty() && loadedAvatar == null) {
+                                    loadedAvatar = repo.loadCoverBitmap(sourceKey, avatarUrl)
+                                }
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = if (isDark) 0.24f else 0.14f)),
+                            ) {
+                                val bmp = loadedAvatar
+                                if (bmp != null && !bmp.isRecycled) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Text(
+                                        text = cm.userName.trim().take(1).ifEmpty { "读" },
+                                        color = accentOnGlass,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = cm.userName.displayAppZh(),
+                                color = palette.text,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (!cm.time.isNullOrBlank()) {
+                                Text(
+                                    text = formatComicCommentTime(cm.time),
+                                    color = palette.muted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = cm.content.displayAppZh(),
+                            color = palette.text.copy(alpha = 0.90f),
+                            fontSize = 13.5.sp,
+                            lineHeight = 20.sp,
+                            modifier = Modifier.padding(start = 38.dp),
+                        )
+                        val footerMeta = buildList {
+                            if (cm.score != null && cm.score > 0) add("♥ ${cm.score}")
+                            if (cm.replyCount != null && cm.replyCount > 0) add("${cm.replyCount} 条回复")
+                        }.joinToString("  ·  ")
+                        if (footerMeta.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text(
+                                text = footerMeta,
+                                color = palette.muted,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(start = 38.dp),
+                            )
+                        }
+                    }
+                    if (idx < comments.lastIndex) {
+                        HorizontalDivider(color = dividerColor)
+                    }
+                }
+                if (hasMore) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 14.dp, bottom = 6.dp),
+                    ) {
+                        if (loadingMore) {
+                            CircularProgressIndicator(
+                                color = accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .glassPressable(
+                                        onClick = onLoadMore,
+                                        shape = CircleShape,
+                                        tier = GlassPressTier.CapsuleItem,
+                                        isDarkSurface = isDark,
+                                    )
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = if (isDark) 0.20f else 0.12f))
+                                    .padding(horizontal = 16.dp),
+                            ) {
+                                Text(
+                                    text = "加载更多吐槽",
+                                    color = accentOnGlass,
+                                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(12.5.sp, FontWeight.SemiBold),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Cleans ISO-8601 comment timestamps (e.g. `2026-03-13T02:27:33Z` -> `2026-03-13 02:27`).
+ */
+private fun formatComicCommentTime(raw: String): String {
+    val trimmed = raw.trim()
+    val iso = Regex("""^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$""")
+        .matchEntire(trimmed)
+    if (iso != null) {
+        return "${iso.groupValues[1]} ${iso.groupValues[2]}"
+    }
+    return trimmed
+}
+

@@ -214,7 +214,7 @@ import kotlin.math.sin
 
 internal fun selectWaterfallBookIds(
     books: List<BookEntry>,
-    maxCount: Int = 24,
+    maxCount: Int = 48,
 ): List<String> {
     if (books.isEmpty() || maxCount <= 0) return emptyList()
     val covered = books.filter { !it.coverPath.isNullOrBlank() }
@@ -265,15 +265,17 @@ internal fun selectWaterfallBookIds(
     }
 
     val selected = ArrayList<String>(minOf(maxCount, covered.size))
-    val seen = HashSet<String>(minOf(maxCount, covered.size) * 2)
+    val seenIds = HashSet<String>(minOf(maxCount, covered.size) * 2)
+    val seenCoverPaths = HashSet<String>(minOf(maxCount, covered.size) * 2)
     var pass = 0
     while (selected.size < maxCount) {
         var addedInPass = false
         for (group in interleavedGroups) {
             if (pass < group.size) {
-                val id = group[pass].id
-                if (seen.add(id)) {
-                    selected.add(id)
+                val entry = group[pass]
+                val coverKey = entry.coverPath?.trim().orEmpty()
+                if (seenIds.add(entry.id) && (coverKey.isEmpty() || seenCoverPaths.add(coverKey))) {
+                    selected.add(entry.id)
                     addedInPass = true
                     if (selected.size >= maxCount) break
                 }
@@ -365,12 +367,16 @@ internal fun ReadingNowTopWaterfallAmbient(
     val filterMode = readingStyle.activeWaterfallFilter(isLight)
     val transitionStyle = readingStyle.activeWaterfallTransitionStyle(isLight)
     val wash = remember(palette.primary, isLight) { computeWaterfallColorWashPalette(palette.primary, isLight) }
-    val isGradientMapMode = filterMode == LightWaterfallFilter.duotone ||
-        filterMode == LightWaterfallFilter.tritone
+    val isGradientMapMode = isLight && (
+        filterMode == LightWaterfallFilter.duotone ||
+            filterMode == LightWaterfallFilter.tritone
+        )
     val oppositeFilterMode = readingStyle.activeWaterfallFilter(!isLight)
-    val oppositeIsGradientMapMode = oppositeFilterMode == LightWaterfallFilter.duotone ||
-        oppositeFilterMode == LightWaterfallFilter.tritone
-    // Register active LUT for streaming IO bakes + prewarm BOTH current and opposite Light/Dark tiles
+    val oppositeIsGradientMapMode = !isLight && (
+        oppositeFilterMode == LightWaterfallFilter.duotone ||
+            oppositeFilterMode == LightWaterfallFilter.tritone
+        )
+    // Register active LUT for streaming IO bakes + prewarm Light LUT tiles
     // on Dispatchers.Default so cold start, cover streaming, and Light<->Dark toggles hit 100% cache on Frame 1.
     LaunchedEffect(bookIds, filterMode, oppositeFilterMode, palette.primary, isLight, versionTick) {
         CoverAssetCache.setActiveWaterfallGradientTarget(
@@ -401,6 +407,7 @@ internal fun ReadingNowTopWaterfallAmbient(
         wash = wash,
         isLight = isLight,
         enabled = true,
+        darkFloorColor = palette.unifiedDarkCanvas,
     )
     val brushCache = remember(
         isLight,
@@ -415,8 +422,8 @@ internal fun ReadingNowTopWaterfallAmbient(
     }
     // 17-stop C2 floor dissolve (used as base floor for `prismCloud` and clean API < 33 fallback for `auroraWave`)
     // Works identically for Light Mode (OKLAB-compensated into pure #FFFFFF) and Dark Mode (deep jewel into pure #000000).
-    val floorDissolveBrush = remember(isLight, wash, transitionStyle) {
-        val floorColor = if (isLight) Color.White else Color.Black
+    val floorDissolveBrush = remember(isLight, wash, transitionStyle, palette.unifiedDarkCanvas) {
+        val floorColor = if (isLight) Color.White else palette.unifiedDarkCanvas
         val bridge = wash.dissolveBridge
         val isPrismBase = transitionStyle == LightWaterfallTransitionStyle.prismCloud
         val yStart = if (isPrismBase) 0.40f else 0.43f
@@ -540,43 +547,6 @@ internal fun ReadingNowTopWaterfallAmbient(
         }
     }
     val windowHeightPx = LocalWindowInfo.current.containerSize.height.toFloat().coerceAtLeast(1f)
-    val auroraOrbCache = remember(isLight, filterMode, wash) {
-        object {
-            var lastHero: Color = Color.Unspecified
-            var lastSec: Color = Color.Unspecified
-            var cached: Triple<Brush, Brush, Brush>? = null
-            fun obtain(hColor: Color, sColor: Color): Triple<Brush, Brush, Brush>? {
-                if (filterMode != LightWaterfallFilter.aurora) return null
-                val cur = cached
-                if (cur != null && hColor == lastHero && sColor == lastSec) return cur
-                lastHero = hColor
-                lastSec = sColor
-                val c1 = lerpColor(wash.auroraOrb1, hColor, if (isLight) 0.35f else 0.25f)
-                val c2 = lerpColor(wash.auroraOrb2, sColor, if (isLight) 0.35f else 0.25f)
-                val c3 = wash.auroraOrb3
-                val peak1 = if (isLight) 0.86f else 0.70f
-                val peak2 = if (isLight) 0.78f else 0.62f
-                val peak3 = if (isLight) 0.70f else 0.56f
-                return Triple(
-                    Brush.radialGradient(
-                        colors = listOf(c1.copy(alpha = peak1), c1.copy(alpha = peak1 * 0.42f), Color.Transparent),
-                        center = Offset.Zero,
-                        radius = 1f,
-                    ),
-                    Brush.radialGradient(
-                        colors = listOf(c2.copy(alpha = peak2), c2.copy(alpha = peak2 * 0.36f), Color.Transparent),
-                        center = Offset.Zero,
-                        radius = 1f,
-                    ),
-                    Brush.radialGradient(
-                        colors = listOf(c3.copy(alpha = peak3), c3.copy(alpha = peak3 * 0.32f), Color.Transparent),
-                        center = Offset.Zero,
-                        radius = 1f,
-                    ),
-                ).also { cached = it }
-            }
-        }
-    }
     // Non-state monotonic flow accumulator (index 0 = accumulated flow seconds, index 1 = last source seconds):
     // avoids mutating Compose MutableState inside Canvas.onDraw (which caused double draw invalidation every tick).
     val flowTracker = remember {
@@ -629,45 +599,17 @@ internal fun ReadingNowTopWaterfallAmbient(
             }
         }
 
-        // Layer 2: Unfiltered Hero Aurora orbs / scatter glow + 2-mode flowing organic light curtain (`auroraWave` / `prismCloud`)
+        // Layer 2: Unfiltered scatter glow + 2-mode flowing organic light curtain (`auroraWave` / `prismCloud`)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val logicalH = logicalHeightPx?.coerceAtLeast(size.height) ?: size.height
             val upperStageBottom = (logicalH * 0.71f).coerceAtMost(size.height)
             val (liveHeroGlow, liveSecondaryGlow) = glowColorsState?.value ?: (heroGlow to secondaryGlow)
             brushCache.ensureForSize(Size(size.width, logicalH), liveHeroGlow, liveSecondaryGlow)
-            val auroraOrbBrushes = auroraOrbCache.obtain(liveHeroGlow, liveSecondaryGlow)
             val currentFlowSeconds = resolveWaterfallFlowSeconds()
             val phase = currentFlowSeconds * 0.48f
             val driftX1 = sin(phase) * size.width * 0.08f
             val driftY1 = cos(phase * 0.72f) * logicalH * 0.032f
             val pulse = 0.88f + 0.12f * ((sin(phase * 0.90f) + 1f) * 0.5f)
-
-            if (auroraOrbBrushes != null) {
-                val (b1, b2, b3) = auroraOrbBrushes
-                clipRect(bottom = upperStageBottom) {
-                    val r1 = size.width * 0.76f
-                    val r2 = size.width * 0.70f
-                    val r3 = size.width * 0.64f
-                    withTransform({
-                        translate(left = size.width * 0.24f + driftX1 * 0.85f, top = logicalH * 0.41f + driftY1 * 0.7f)
-                        scale(scaleX = r1, scaleY = r1 * 0.76f, pivot = Offset.Zero)
-                    }) {
-                        drawCircle(brush = b1, radius = 1f, center = Offset.Zero)
-                    }
-                    withTransform({
-                        translate(left = size.width * 0.82f - driftX1 * 0.7f, top = logicalH * 0.37f - driftY1 * 0.8f)
-                        scale(scaleX = r2, scaleY = r2 * 0.74f, pivot = Offset.Zero)
-                    }) {
-                        drawCircle(brush = b2, radius = 1f, center = Offset.Zero)
-                    }
-                    withTransform({
-                        translate(left = size.width * 0.54f + driftX1 * 0.5f, top = logicalH * 0.49f + driftY1 * 0.5f)
-                        scale(scaleX = r3, scaleY = r3 * 0.66f, pivot = Offset.Zero)
-                    }) {
-                        drawCircle(brush = b3, radius = 1f, center = Offset.Zero)
-                    }
-                }
-            }
 
             // Draw scatter glow BEFORE dissolve curtain so upper highlights melt seamlessly into pure #FFFFFF / #000000
             brushCache.centerGlowBrush?.let { brush ->
@@ -704,7 +646,7 @@ internal fun ReadingNowTopWaterfallAmbient(
                 }
                 if (size.height > waveBottom) {
                     drawRect(
-                        color = if (isLight) Color.White else Color.Black,
+                        color = if (isLight) Color.White else palette.unifiedDarkCanvas,
                         topLeft = Offset(0f, waveBottom),
                         size = Size(size.width, size.height - waveBottom),
                     )
@@ -784,7 +726,7 @@ internal fun ReadingNowBottomCornerAmbient(
             drawRect(color = Color.White)
         } else {
             drawRect(
-                color = palette.background,
+                color = palette.unifiedDarkCanvas,
                 topLeft = Offset(0f, size.height * 0.55f),
             )
             drawGeminiCornerAmbientGlow(

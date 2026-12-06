@@ -8,9 +8,11 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -290,7 +292,7 @@ internal suspend fun decodeReaderImageBitmap(
     return try {
         decodedResult = withContext(Dispatchers.IO) {
             val bytes = ReaderImageCache.getBytes(source) ?: when {
-                source.startsWith("sq-epub://") || source.startsWith("sq-cbz://") || source.startsWith("sq-mobi://") || source.startsWith("sq-pdf-thumb://") -> loadImageBytes(source)
+                source.startsWith("sq-epub://") || source.startsWith("sq-cbz://") || source.startsWith("sq-webcomic://") || source.startsWith("sq-mobi://") || source.startsWith("sq-pdf-thumb://") -> loadImageBytes(source)
                 source.startsWith("data:image", ignoreCase = true) -> {
                     val comma = source.indexOf(',')
                     if (comma > 0) Base64.decode(source.substring(comma + 1), Base64.DEFAULT) else null
@@ -351,7 +353,7 @@ internal suspend fun peekReaderImageDimensions(
     return withContext(Dispatchers.IO) {
         runCatching {
             val bytes = ReaderImageCache.getBytes(source) ?: when {
-                source.startsWith("sq-epub://") || source.startsWith("sq-cbz://") || source.startsWith("sq-mobi://") || source.startsWith("sq-pdf-thumb://") -> loadImageBytes(source)
+                source.startsWith("sq-epub://") || source.startsWith("sq-cbz://") || source.startsWith("sq-webcomic://") || source.startsWith("sq-mobi://") || source.startsWith("sq-pdf-thumb://") -> loadImageBytes(source)
                 source.startsWith("data:image", ignoreCase = true) -> {
                     val comma = source.indexOf(',')
                     if (comma > 0) Base64.decode(source.substring(comma + 1), Base64.DEFAULT) else null
@@ -418,15 +420,25 @@ internal fun MangaImagePageSlicesLayer(
 
     for (el in page.elements) {
         if (el is PageElement.ImageSlice) {
-            key(el.imageSrc, el.yOffset) {
+            // Key strictly by `el.imageSrc` (NOT `el.yOffset`) so scroll-mode aspect-ratio reflow of earlier
+            // pages NEVER destroys & recreates already-decoded downstream images (eliminating reload flashes!).
+            key(el.imageSrc) {
+                val isSingleImagePage = page.elements.count { it is PageElement.ImageSlice } == 1
+                val isFullWidthCenteredMangaPage = isMangaMode && !isScrollPage && isSingleImagePage && !hasTextSlices
                 val topDp = with(density) { (el.yOffset + topMarginPx).toDp() }
                 val heightDp = with(density) { el.height.toDp() }
                 val marginDp = with(density) { horizontalMarginPx.toDp() }
-                val coordsHolder = remember(el.imageSrc, el.yOffset) { arrayOfNulls<LayoutCoordinates>(1) }
-                val imageContentCoordsHolder = remember(el.imageSrc, el.yOffset) { arrayOfNulls<LayoutCoordinates>(1) }
+                val coordsHolder = remember(el.imageSrc) { arrayOfNulls<LayoutCoordinates>(1) }
+                val imageContentCoordsHolder = remember(el.imageSrc) { arrayOfNulls<LayoutCoordinates>(1) }
 
+                val wasInitiallyCached = remember(el.imageSrc) {
+                    ReaderImageCache.getBitmap(el.imageSrc) != null
+                }
                 var decodeDone by remember(el.imageSrc) {
-                    mutableStateOf(ReaderImageCache.getBitmap(el.imageSrc) != null)
+                    mutableStateOf(wasInitiallyCached)
+                }
+                val imageFadeAlpha = remember(el.imageSrc) {
+                    Animatable(if (wasInitiallyCached) 1f else 0f)
                 }
                 val bmp by produceState<ImageBitmap?>(
                     initialValue = ReaderImageCache.getBitmap(el.imageSrc),
@@ -445,28 +457,44 @@ internal fun MangaImagePageSlicesLayer(
                     }
                     value = decoded
                     decodeDone = true
-                    val newRatio = NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
-                    val newDims = NativeStaticLayoutPager.getCachedImageDimensions(el.imageSrc)
-                    val ratioChanged = prevRatio == null || (newRatio != null && kotlin.math.abs(newRatio - prevRatio) > 0.015f)
-                    val smallIntrinsicDiscovered = prevDims == null && newDims != null &&
-                        (kotlin.math.min(newDims.first, newDims.second) < 120 || kotlin.math.max(newDims.first, newDims.second) < 360)
-                    if (decoded != null && (ratioChanged || smallIntrinsicDiscovered)) {
-                        onImageDecoded(el.imageSrc)
+                    // Full-screen single-image paged manga fits the viewport natively regardless of aspect ratio:
+                    // skip chapter-wide re-pagination so decoding each streamed page NEVER flashes neighboring pages!
+                    if (!isFullWidthCenteredMangaPage) {
+                        val newRatio = NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
+                        val newDims = NativeStaticLayoutPager.getCachedImageDimensions(el.imageSrc)
+                        val ratioChanged = prevRatio == null || (newRatio != null && kotlin.math.abs(newRatio - prevRatio) > 0.015f)
+                        val smallIntrinsicDiscovered = prevDims == null && newDims != null &&
+                            (kotlin.math.min(newDims.first, newDims.second) < 120 || kotlin.math.max(newDims.first, newDims.second) < 360)
+                        if (decoded != null && (ratioChanged || smallIntrinsicDiscovered)) {
+                            onImageDecoded(el.imageSrc)
+                        }
                     }
                 }
 
-                val isSingleImagePage = page.elements.count { it is PageElement.ImageSlice } == 1
                 val imageCornerRadiusDp = if (el.isSmallOrnament) {
                     0.dp
                 } else {
                     resolveReaderImageCornerRadiusDp(isMangaMode)
                 }
                 val imageCornerShape = RoundedCornerShape(imageCornerRadiusDp)
-                val isFullWidthCenteredMangaPage = isMangaMode && !isScrollPage && isSingleImagePage && !hasTextSlices
                 val isHidden = hiddenImageSrc == el.imageSrc ||
                     (hiddenImageSrc == PREDICTED_COVER_TARGET_SENTINEL && isSingleImagePage)
                 val displayBmp = bmp ?: ReaderImageCache.getBitmap(el.imageSrc)
                 val latestDisplayBmp by rememberUpdatedState(displayBmp)
+                LaunchedEffect(el.imageSrc, displayBmp != null, wasInitiallyCached) {
+                    if (displayBmp != null) {
+                        if (wasInitiallyCached) {
+                            imageFadeAlpha.snapTo(1f)
+                        } else if (imageFadeAlpha.value < 0.99f) {
+                            imageFadeAlpha.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                            )
+                        }
+                    } else {
+                        imageFadeAlpha.snapTo(0f)
+                    }
+                }
                 val exactIntrinsicAspect = NativeStaticLayoutPager.getCachedImageDimensions(el.imageSrc)
                     ?.takeIf { it.first > 0 && it.second > 0 }
                     ?.let { (iw, ih) -> (iw.toFloat() / ih.toFloat()).coerceIn(0.05f, 40f) }
@@ -622,6 +650,7 @@ internal fun MangaImagePageSlicesLayer(
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier
                                             .fillMaxSize()
+                                            .graphicsLayer { alpha = imageFadeAlpha.value }
                                             .mangaRealtimeEnhance(
                                                 enabled = mangaEnhanceEnabled,
                                                 strength = activeMangaEnhancePreset.strength,
@@ -676,6 +705,7 @@ internal fun MangaImagePageSlicesLayer(
                                     contentScale = if (isMangaMode && isScrollPage) ContentScale.FillWidth else ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxSize()
+                                        .graphicsLayer { alpha = imageFadeAlpha.value }
                                         .mangaRealtimeEnhance(
                                             enabled = mangaEnhanceEnabled,
                                             strength = activeMangaEnhancePreset.strength,
@@ -684,9 +714,26 @@ internal fun MangaImagePageSlicesLayer(
                             }
                         }
                     } else if (!decodeDone) {
-                        if (showDelayedLoadingText) {
-                            Text("加载插图中…", color = mutedColor, fontSize = 12.sp)
-                        }
+                        // Subtle frosted breathing placeholder while online/streamed manga page downloads (ZERO harsh pop!)
+                        val breathTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "mangaPageBreath")
+                        val breathPhase by breathTransition.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 1f,
+                            animationSpec = androidx.compose.animation.core.infiniteRepeatable<Float>(
+                                animation = tween<Float>(durationMillis = 1100, easing = FastOutSlowInEasing),
+                                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+                            ),
+                            label = "mangaPageBreathAlpha",
+                        )
+                        val skelBase = mutedColor.copy(alpha = 0.08f + breathPhase * 0.09f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (imageCornerRadiusDp > 0.dp) Modifier.clip(imageCornerShape) else Modifier,
+                                )
+                                .background(skelBase),
+                        )
                     } else {
                         Box(
                             contentAlignment = Alignment.Center,

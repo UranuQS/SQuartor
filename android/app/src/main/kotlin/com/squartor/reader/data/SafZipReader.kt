@@ -38,6 +38,8 @@ object AppContentResolverHolder {
         appContext = context.applicationContext ?: context
     }
 
+    fun contextOrNull(): Context? = appContext
+
     fun getContext(): Context? = appContext
 
     fun getContentResolver(): ContentResolver? = appContext?.contentResolver

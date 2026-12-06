@@ -152,7 +152,7 @@ object CoverAssetCache {
     }
     private val thumbIsExtendedByBookId = ConcurrentHashMap<String, Boolean>()
     private val rawCoverBitmapCache = LruCache<String, Bitmap>(60)
-    private val waterfallSharpTileCache = LruCache<String, Bitmap>(60)
+    private val waterfallSharpTileCache = LruCache<String, Bitmap>(80)
     private val blurredCache = LruCache<String, ImageBitmap>(60)
     private val rawSharpBitmapCache = LruCache<String, Bitmap>(40)
     private val rawHazeBitmapCache = LruCache<String, Bitmap>(40)
@@ -499,7 +499,7 @@ object CoverAssetCache {
         AmbientWaterfallRenderer.evictWaterfallGradientCaches()
         if (level >= 40) {
             rawCoverBitmapCache.trimToSize(20)
-            waterfallSharpTileCache.trimToSize(28)
+            waterfallSharpTileCache.trimToSize(40)
         } else {
             rawCoverBitmapCache.trimToSize(40)
         }

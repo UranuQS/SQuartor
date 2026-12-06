@@ -27,7 +27,7 @@ import org.intellij.lang.annotations.Language
  * floating scroll containers (`ScrollChrome.scrollEdgeVeil` / `floatingScrollEdgeBlurFade`)
  * and Hero modal clip synchronization (`heroSeriesModalEdgeBlurFade`).
  *
- * Defaults for regular scroll containers: `uOffsetY = 0.0`, `uStrength = 1.0`.
+ * Defaults for regular scroll containers: `uOffsetY = 0.0`, both edge strengths `1.0`.
  */
 @Language("AGSL")
 private const val AGSL_UNIFIED_SCROLL_EDGE_VEIL = """
@@ -41,7 +41,8 @@ uniform float uBottomEnabled;
 uniform float uBottomStart;
 uniform float uBottomEnd;
 uniform float uMaxBlurPx;
-uniform float uStrength;
+uniform float uTopStrength;
+uniform float uBottomStrength;
 
 half4 sampleClamped(float2 pt) {
     float minY = uOffsetY;
@@ -75,30 +76,30 @@ half4 main(float2 fragCoord) {
     float localY = fragCoord.y - uOffsetY;
     if (uTopEnabled > 0.5 && localY < uTopEnd) {
         if (localY <= uTopStart) {
-            if (uStrength >= 0.999) {
+            if (uTopStrength >= 0.999) {
                 return half4(0.0);
             }
-            return uContent.eval(fragCoord) * half(1.0 - uStrength);
+            return uContent.eval(fragCoord) * half(1.0 - uTopStrength);
         }
         float t = clamp((localY - uTopStart) / max(uTopEnd - uTopStart, 1.0), 0.0, 1.0);
-        float blurFactor = (1.0 - t) * (1.0 - t) * uStrength;
+        float blurFactor = (1.0 - t) * (1.0 - t) * uTopStrength;
         half4 acc = sampleRadialBlur(fragCoord, blurFactor * uMaxBlurPx);
         float s = t * t * (3.0 - 2.0 * t);
-        float fadeAlpha = mix(1.0, s * mix(0.65, 1.0, s), uStrength);
+        float fadeAlpha = mix(1.0, s * mix(0.65, 1.0, s), uTopStrength);
         return acc * half(fadeAlpha);
     }
     if (uBottomEnabled > 0.5 && localY > uBottomStart) {
         if (localY >= uBottomEnd) {
-            if (uStrength >= 0.999) {
+            if (uBottomStrength >= 0.999) {
                 return half4(0.0);
             }
-            return uContent.eval(fragCoord) * half(1.0 - uStrength);
+            return uContent.eval(fragCoord) * half(1.0 - uBottomStrength);
         }
         float t = clamp((uBottomEnd - localY) / max(uBottomEnd - uBottomStart, 1.0), 0.0, 1.0);
-        float blurFactor = (1.0 - t) * (1.0 - t) * uStrength;
+        float blurFactor = (1.0 - t) * (1.0 - t) * uBottomStrength;
         half4 acc = sampleRadialBlur(fragCoord, blurFactor * uMaxBlurPx);
         float s = t * t * (3.0 - 2.0 * t);
-        float fadeAlpha = mix(1.0, s * mix(0.65, 1.0, s), uStrength);
+        float fadeAlpha = mix(1.0, s * mix(0.65, 1.0, s), uBottomStrength);
         return acc * half(fadeAlpha);
     }
     return uContent.eval(fragCoord);
@@ -115,7 +116,8 @@ private class UnifiedScrollEdgeEffectCache {
     var bottomStart = -1f
     var bottomEnd = -1f
     var maxBlur = -1f
-    var strengthQuant = -1
+    var topStrengthQuant = -1
+    var bottomStrengthQuant = -1
     var effect: RenderEffect? = null
 
     fun getOrCreate(
@@ -129,8 +131,10 @@ private class UnifiedScrollEdgeEffectCache {
         bottomStart: Float,
         bottomEnd: Float,
         maxBlur: Float,
-        strengthQuant: Int,
-        quantStrength: Float,
+        topStrengthQuant: Int,
+        quantTopStrength: Float,
+        bottomStrengthQuant: Int,
+        quantBottomStrength: Float,
     ): RenderEffect {
         val cached = effect
         if (cached != null &&
@@ -143,7 +147,8 @@ private class UnifiedScrollEdgeEffectCache {
             abs(this.bottomStart - bottomStart) <= 0.5f &&
             abs(this.bottomEnd - bottomEnd) <= 0.5f &&
             abs(this.maxBlur - maxBlur) <= 0.5f &&
-            this.strengthQuant == strengthQuant
+            this.topStrengthQuant == topStrengthQuant &&
+            this.bottomStrengthQuant == bottomStrengthQuant
         ) {
             return cached
         }
@@ -156,7 +161,8 @@ private class UnifiedScrollEdgeEffectCache {
         shader.setFloatUniform("uBottomStart", bottomStart)
         shader.setFloatUniform("uBottomEnd", bottomEnd)
         shader.setFloatUniform("uMaxBlurPx", maxBlur)
-        shader.setFloatUniform("uStrength", quantStrength)
+        shader.setFloatUniform("uTopStrength", quantTopStrength)
+        shader.setFloatUniform("uBottomStrength", quantBottomStrength)
         val created = AndroidRenderEffect.createRuntimeShaderEffect(
             shader,
             "uContent",
@@ -170,7 +176,8 @@ private class UnifiedScrollEdgeEffectCache {
         this.bottomStart = bottomStart
         this.bottomEnd = bottomEnd
         this.maxBlur = maxBlur
-        this.strengthQuant = strengthQuant
+        this.topStrengthQuant = topStrengthQuant
+        this.bottomStrengthQuant = bottomStrengthQuant
         this.effect = created
         return created
     }
@@ -184,6 +191,8 @@ private class FloatingEdgeDstInCache {
     var topEnd = -1f
     var bottomStart = -1f
     var bottomEnd = -1f
+    var topStrengthQuant = -1
+    var bottomStrengthQuant = -1
     var brush: Brush? = null
 }
 
@@ -203,6 +212,9 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
     enabled: Boolean = true,
     offsetYPx: Float = 0f,
     strength: Float = 1f,
+    topStrengthProvider: (() -> Float)? = null,
+    bottomStrengthProvider: (() -> Float)? = null,
+    keepEffectMounted: Boolean = false,
 ): Modifier = composed {
     val powerSave = LocalPowerSaveMode.current
     val useShader = !powerSave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -214,8 +226,20 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
 
     this
         .graphicsLayer {
-            val clampedStrength = strength.coerceIn(0f, 1f)
-            val needFade = enabled && (enableTop || enableBottom) && size.height > 1f && clampedStrength > 0.01f
+            val topStrength = if (enableTop) {
+                (topStrengthProvider?.invoke() ?: strength).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val bottomStrength = if (enableBottom) {
+                (bottomStrengthProvider?.invoke() ?: strength).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val hasActiveStrength = topStrength > 0.01f || bottomStrength > 0.01f
+            val needFade = enabled &&
+                size.height > 1f &&
+                (hasActiveStrength || (keepEffectMounted && shader != null))
             if (!needFade) {
                 renderEffect = null
                 compositingStrategy = CompositingStrategy.Auto
@@ -232,8 +256,8 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
                     .coerceAtLeast(if (enableTop) h * 0.52f else rawTopEnd + 1f)
                     .coerceAtMost(rawBotEnd - 1f)
                 val blurPx = maxBlur.toPx().coerceAtLeast(0f)
-                val sQuant = (clampedStrength * 40f).roundToInt().coerceIn(0, 40)
-                val quantStrength = sQuant / 40f
+                val topQuant = (topStrength * 40f).roundToInt().coerceIn(0, 40)
+                val bottomQuant = (bottomStrength * 40f).roundToInt().coerceIn(0, 40)
 
                 renderEffect = effectCache.getOrCreate(
                     shader = shader,
@@ -246,8 +270,10 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
                     bottomStart = rawBotStart,
                     bottomEnd = rawBotEnd,
                     maxBlur = blurPx,
-                    strengthQuant = sQuant,
-                    quantStrength = quantStrength,
+                    topStrengthQuant = topQuant,
+                    quantTopStrength = topQuant / 40f,
+                    bottomStrengthQuant = bottomQuant,
+                    quantBottomStrength = bottomQuant / 40f,
                 )
                 compositingStrategy = CompositingStrategy.Auto
             } else {
@@ -257,7 +283,21 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
         }
         .drawWithContent {
             drawContent()
-            val needFallback = enabled && (enableTop || enableBottom) && shader == null && size.height > 2f && strength > 0.01f
+            val topStrength = if (enableTop) {
+                (topStrengthProvider?.invoke() ?: strength).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val bottomStrength = if (enableBottom) {
+                (bottomStrengthProvider?.invoke() ?: strength).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val needFallback = enabled &&
+                (enableTop || enableBottom) &&
+                shader == null &&
+                size.height > 2f &&
+                (topStrength > 0.01f || bottomStrength > 0.01f)
             if (needFallback) {
                 val h = size.height
                 val rawTopStart = topFadeStart.toPx().coerceIn(0f, h * 0.25f)
@@ -278,7 +318,9 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
                     abs(dstInCache.topStart - rawTopStart) <= 0.5f &&
                     abs(dstInCache.topEnd - rawTopEnd) <= 0.5f &&
                     abs(dstInCache.bottomStart - rawBotStart) <= 0.5f &&
-                    abs(dstInCache.bottomEnd - rawBotEnd) <= 0.5f
+                    abs(dstInCache.bottomEnd - rawBotEnd) <= 0.5f &&
+                    dstInCache.topStrengthQuant == (topStrength * 40f).roundToInt() &&
+                    dstInCache.bottomStrengthQuant == (bottomStrength * 40f).roundToInt()
                 ) {
                     cachedBrush
                 } else {
@@ -289,11 +331,11 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
                             val span = eF - sF
                             add(0.0f to Color.Transparent)
                             if (sF > 0.001f) add(sF to Color.Transparent)
-                            add((sF + span * 0.20f) to Color.Black.copy(alpha = 0.08f))
-                            add((sF + span * 0.42f) to Color.Black.copy(alpha = 0.28f))
-                            add((sF + span * 0.66f) to Color.Black.copy(alpha = 0.60f))
-                            add((sF + span * 0.86f) to Color.Black.copy(alpha = 0.88f))
-                            add(eF to Color.Black)
+                            add((sF + span * 0.20f) to Color.Black.copy(alpha = 0.08f * topStrength))
+                            add((sF + span * 0.42f) to Color.Black.copy(alpha = 0.28f * topStrength))
+                            add((sF + span * 0.66f) to Color.Black.copy(alpha = 0.60f * topStrength))
+                            add((sF + span * 0.86f) to Color.Black.copy(alpha = 0.88f * topStrength))
+                            add(eF to Color.Black.copy(alpha = topStrength))
                         } else {
                             add(0.0f to Color.Black)
                         }
@@ -301,11 +343,11 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
                             val bSF = (rawBotStart / h).coerceIn(0.01f, 0.995f)
                             val bEF = (rawBotEnd / h).coerceIn(bSF + 0.002f, 1.0f)
                             val span = bEF - bSF
-                            add(bSF to Color.Black)
-                            add((bSF + span * 0.14f) to Color.Black.copy(alpha = 0.88f))
-                            add((bSF + span * 0.34f) to Color.Black.copy(alpha = 0.60f))
-                            add((bSF + span * 0.58f) to Color.Black.copy(alpha = 0.28f))
-                            add((bSF + span * 0.80f) to Color.Black.copy(alpha = 0.08f))
+                            add(bSF to Color.Black.copy(alpha = bottomStrength))
+                            add((bSF + span * 0.14f) to Color.Black.copy(alpha = 0.88f * bottomStrength))
+                            add((bSF + span * 0.34f) to Color.Black.copy(alpha = 0.60f * bottomStrength))
+                            add((bSF + span * 0.58f) to Color.Black.copy(alpha = 0.28f * bottomStrength))
+                            add((bSF + span * 0.80f) to Color.Black.copy(alpha = 0.08f * bottomStrength))
                             add(bEF to Color.Transparent)
                             if (bEF < 0.999f) add(1.0f to Color.Transparent)
                         } else {
@@ -320,6 +362,8 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
                         dstInCache.topEnd = rawTopEnd
                         dstInCache.bottomStart = rawBotStart
                         dstInCache.bottomEnd = rawBotEnd
+                        dstInCache.topStrengthQuant = (topStrength * 40f).roundToInt()
+                        dstInCache.bottomStrengthQuant = (bottomStrength * 40f).roundToInt()
                         dstInCache.brush = it
                     }
                 }
@@ -417,8 +461,10 @@ internal fun Modifier.heroSeriesModalEdgeBlurFade(
                 bottomStart = rawBotStart,
                 bottomEnd = rawBotEnd,
                 maxBlur = blurPx,
-                strengthQuant = sQuant,
-                quantStrength = quantStrength,
+                topStrengthQuant = sQuant,
+                quantTopStrength = quantStrength,
+                bottomStrengthQuant = sQuant,
+                quantBottomStrength = quantStrength,
             )
             compositingStrategy = CompositingStrategy.Offscreen
         }

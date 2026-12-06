@@ -219,7 +219,7 @@ class SettingsAndStatsComposeTest {
         composeRule.onNodeWithText("存储空间").assertIsDisplayed()
         composeRule.onNodeWithText("WebDAV 同步").assertIsDisplayed()
         composeRule.onNodeWithText("听书与语音").assertIsDisplayed()
-        composeRule.onNodeWithText("阅读时屏幕常亮").assertIsDisplayed()
+        composeRule.onNodeWithText("书源与账号").assertIsDisplayed()
 
         composeRule.onNodeWithText("外观与材质").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(450L)
@@ -539,17 +539,70 @@ class SettingsAndStatsComposeTest {
             com.squartor.reader.model.LightWaterfallTransitionStyle.auroraWave,
             legacyDecoded.darkWaterfallTransitionStyle,
         )
-        // Independent Light vs Dark persistence & helper routing
+        // Independent Light vs Dark persistence & helper routing (Dark excludes duotone/tritone cleanly)
+        assertEquals(
+            listOf(
+                com.squartor.reader.model.LightWaterfallFilter.duotone,
+                com.squartor.reader.model.LightWaterfallFilter.tritone,
+                com.squartor.reader.model.LightWaterfallFilter.tinted,
+                com.squartor.reader.model.LightWaterfallFilter.split,
+                com.squartor.reader.model.LightWaterfallFilter.cinema,
+            ),
+            com.squartor.reader.model.LightWaterfallFilter.entriesFor(isLight = true),
+        )
+        assertEquals(
+            listOf(
+                com.squartor.reader.model.LightWaterfallFilter.cinema,
+                com.squartor.reader.model.LightWaterfallFilter.split,
+                com.squartor.reader.model.LightWaterfallFilter.tinted,
+            ),
+            com.squartor.reader.model.LightWaterfallFilter.entriesFor(isLight = false),
+        )
         val dualStyle = ReadingStyle()
             .withActiveWaterfallFilter(isLight = true, filter = com.squartor.reader.model.LightWaterfallFilter.split)
             .withActiveWaterfallTransitionStyle(isLight = true, transitionStyle = com.squartor.reader.model.LightWaterfallTransitionStyle.prismCloud)
-            .withActiveWaterfallFilter(isLight = false, filter = com.squartor.reader.model.LightWaterfallFilter.tritone)
+            .withActiveWaterfallFilter(isLight = false, filter = com.squartor.reader.model.LightWaterfallFilter.tinted)
             .withActiveWaterfallTransitionStyle(isLight = false, transitionStyle = com.squartor.reader.model.LightWaterfallTransitionStyle.auroraWave)
         val decodedDual = ReadingStyle.fromJson(dualStyle.toJson())
         assertEquals(com.squartor.reader.model.LightWaterfallFilter.split, decodedDual.activeWaterfallFilter(isLight = true))
         assertEquals(com.squartor.reader.model.LightWaterfallTransitionStyle.prismCloud, decodedDual.activeWaterfallTransitionStyle(isLight = true))
-        assertEquals(com.squartor.reader.model.LightWaterfallFilter.tritone, decodedDual.activeWaterfallFilter(isLight = false))
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.tinted, decodedDual.activeWaterfallFilter(isLight = false))
         assertEquals(com.squartor.reader.model.LightWaterfallTransitionStyle.auroraWave, decodedDual.activeWaterfallTransitionStyle(isLight = false))
+
+        // Legacy dark duotone/tritone/experimental filters migrate safely to cinema
+        val migratedLegacyDark = ReadingStyle.fromJson(
+            org.json.JSONObject()
+                .put("lightWaterfallFilter", "duotone")
+                .put("darkWaterfallFilter", "tritone"),
+        )
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.duotone, migratedLegacyDark.activeWaterfallFilter(isLight = true))
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.cinema, migratedLegacyDark.activeWaterfallFilter(isLight = false))
+        val migratedFilmstrip = ReadingStyle.fromJson(
+            org.json.JSONObject().put("darkWaterfallFilter", "filmstrip"),
+        )
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.cinema, migratedFilmstrip.activeWaterfallFilter(isLight = false))
+
+        // Verify adaptive Dock veil continuity across full [0f..1f] luminance range (zero step cliff at 0.48f!)
+        for (appIsLight in listOf(false, true)) {
+            var prevAlpha = -1f
+            for (step in 0..100) {
+                val lum = step / 100f
+                val veil = com.squartor.reader.ui.glass.resolveAdaptiveDockVeilColor(
+                    appIsLight = appIsLight,
+                    blurLevel = 0.5f,
+                    darkFrac = 1f,
+                    luminance = lum,
+                )
+                if (prevAlpha >= 0f) {
+                    val delta = kotlin.math.abs(veil.alpha - prevAlpha)
+                    assertTrue(
+                        "Dock adaptive veil alpha must be smooth without step jumps (appIsLight=$appIsLight, lum=$lum, delta=$delta)",
+                        delta < 0.03f,
+                    )
+                }
+                prevAlpha = veil.alpha
+            }
+        }
     }
 
     @Test
@@ -1272,26 +1325,31 @@ class SettingsAndStatsComposeTest {
         )
         assertEquals(StatsEchoCoverFilter.mangaBw, unknownDecoded.statsEchoCoverFilter)
 
-        // Legacy v1 default ("softMist" without schema version) auto-upgrades once to mangaBw,
-        // while explicit v2 round-trip preserves softMist.
-        val legacyDefaultDecoded = ReadingStyle.fromJson(
-            org.json.JSONObject().put("statsEchoCoverFilter", "softMist"),
+        // Removed legacy echo filters ("softMist", "colorWash", "off") all fall back safely to mangaBw.
+        for (legacy in listOf("softMist", "colorWash", "off")) {
+            val decoded = ReadingStyle.fromJson(
+                org.json.JSONObject().put("statsEchoCoverFilter", legacy),
+            )
+            assertEquals(StatsEchoCoverFilter.mangaBw, decoded.statsEchoCoverFilter)
+        }
+        // Removed legacy waterfall filter ("aurora") falls back to duotone (light) / cinema (dark).
+        val legacyAuroraDecoded = ReadingStyle.fromJson(
+            org.json.JSONObject()
+                .put("lightWaterfallFilter", "aurora")
+                .put("darkWaterfallFilter", "aurora"),
         )
-        assertEquals(StatsEchoCoverFilter.mangaBw, legacyDefaultDecoded.statsEchoCoverFilter)
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.duotone, legacyAuroraDecoded.lightWaterfallFilter)
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.cinema, legacyAuroraDecoded.darkWaterfallFilter)
 
+        assertEquals(listOf(StatsEchoCoverFilter.mangaBw, StatsEchoCoverFilter.dimmed), StatsEchoCoverFilter.entries)
         for (filter in StatsEchoCoverFilter.entries) {
             val encoded = ReadingStyle(statsEchoCoverFilter = filter).toJson()
             val decoded = ReadingStyle.fromJson(encoded)
             assertEquals(filter, decoded.statsEchoCoverFilter)
 
             val spec = buildStatsEchoFilterSpec(filter, Color(0xFF2F6FA8))
-            if (filter == StatsEchoCoverFilter.off) {
-                assertEquals(null, spec.imageColorFilter)
-                assertEquals(0f, spec.veilColor.alpha, 0.001f)
-            } else {
-                assertNotNull("Expected non-null ColorFilter for $filter", spec.imageColorFilter)
-                assertTrue("Expected subtle translucent veil for $filter", spec.veilColor.alpha > 0.10f)
-            }
+            assertNotNull("Expected non-null ColorFilter for $filter", spec.imageColorFilter)
+            assertTrue("Expected subtle translucent veil for $filter", spec.veilColor.alpha > 0.10f)
             assertEquals(filter == StatsEchoCoverFilter.mangaBw, spec.isMangaInkStyle)
         }
 
@@ -1340,20 +1398,18 @@ class SettingsAndStatsComposeTest {
             composeRule.waitForIdle()
         }
 
-        pickEchoFilter("主题水洗")
-        assertEquals(StatsEchoCoverFilter.colorWash, currentStyle.statsEchoCoverFilter)
-
         pickEchoFilter("暗幕聚光")
         assertEquals(StatsEchoCoverFilter.dimmed, currentStyle.statsEchoCoverFilter)
 
-        pickEchoFilter("关闭")
-        assertEquals(StatsEchoCoverFilter.off, currentStyle.statsEchoCoverFilter)
-
-        pickEchoFilter("柔雾淡彩")
-        assertEquals(StatsEchoCoverFilter.softMist, currentStyle.statsEchoCoverFilter)
-
         pickEchoFilter("漫画黑白")
         assertEquals(StatsEchoCoverFilter.mangaBw, currentStyle.statsEchoCoverFilter)
+
+        // 3. Hex color parser handles #RRGGBB, RRGGBB, #RGB, and rejects malformed strings
+        assertEquals(0xFFB00046.toInt(), com.squartor.reader.ui.screens.parseHexColorInput("#B00046"))
+        assertEquals(0xFFB00046.toInt(), com.squartor.reader.ui.screens.parseHexColorInput("b00046"))
+        assertEquals(0xFF33AAFF.toInt(), com.squartor.reader.ui.screens.parseHexColorInput("#3af"))
+        assertEquals(null, com.squartor.reader.ui.screens.parseHexColorInput("#GGGGGG"))
+        assertEquals(null, com.squartor.reader.ui.screens.parseHexColorInput("1234"))
     }
 
     @Test
@@ -2228,6 +2284,16 @@ class SettingsAndStatsComposeTest {
         assertTrue(com.squartor.reader.ui.screens.compareSemanticVersion("v1.2.0", "1.1.1") > 0)
         assertEquals(0, com.squartor.reader.ui.screens.compareSemanticVersion("v1.1.1", "1.1.1"))
         assertTrue(com.squartor.reader.ui.screens.compareSemanticVersion("1.1.0", "1.1.1") < 0)
+
+        val assets = org.json.JSONArray()
+            .put(org.json.JSONObject().put("name", "checksums.txt").put("browser_download_url", "https://example.com/a.txt").put("size", 1024))
+            .put(org.json.JSONObject().put("name", "SQuartor-v1.1.3.apk").put("browser_download_url", "https://example.com/SQuartor-v1.1.3.apk").put("size", 30_303_846))
+        val picked = com.squartor.reader.ui.screens.selectReleaseApkAsset(assets)
+        assertNotNull(picked)
+        assertEquals("SQuartor-v1.1.3.apk", picked!!.name)
+        assertEquals("https://example.com/SQuartor-v1.1.3.apk", picked.downloadUrl)
+        assertEquals("28.9 MB", com.squartor.reader.ui.screens.formatUpdateTransferSize(picked.sizeBytes))
+        assertEquals("512 KB", com.squartor.reader.ui.screens.formatUpdateTransferSize(512L * 1024L))
     }
 
     @Test

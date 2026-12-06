@@ -50,6 +50,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
@@ -63,6 +64,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -383,6 +385,7 @@ internal fun VitroPopoverParentMenuContent(
     highlightHeightProvider: () -> Float,
     onColumnTopPositioned: (Float) -> Unit,
     onRowPositioned: (String, Float, Float) -> Unit,
+    childCutoutInParentRef: FloatArray = FloatArray(4),
 ) {
     val parentHighlightPath = remember { Path() }
     val parentHighlightBrushCache = remember(isLight, hasLightInk) { PopoverHighlightBrushCache() }
@@ -391,6 +394,7 @@ internal fun VitroPopoverParentMenuContent(
     val parentClipDensity = LocalDensity.current
     val parentMaxCornerPx = with(parentClipDensity) { 24.dp.toPx() }
     val parentLiveClipPath = remember { Path() }
+    val parentChildCutoutPath = remember { Path() }
     Box(
         modifier = Modifier
             .drawWithContent {
@@ -408,7 +412,45 @@ internal fun VitroPopoverParentMenuContent(
                     ),
                 )
                 clipPath(parentLiveClipPath) {
-                    this@drawWithContent.drawContent()
+                    val cascadeP = cascadeProgressProvider()
+                    val cw = childCutoutInParentRef[2]
+                    val ch = childCutoutInParentRef[3]
+                    if (cascadeP >= 0.35f && cw > 12f && ch > 12f) {
+                        val cl = childCutoutInParentRef[0] - 0.75f
+                        val ct = childCutoutInParentRef[1] - 0.75f
+                        val cr = childCutoutInParentRef[0] + cw + 0.75f
+                        val cb = childCutoutInParentRef[1] + ch + 0.75f
+                        if (cr > cl + 2f && cb > ct + 2f) {
+                            val r = minOf(parentMaxCornerPx, (cr - cl) * 0.5f, (cb - ct) * 0.5f)
+                            parentChildCutoutPath.reset()
+                            parentChildCutoutPath.addRoundRect(
+                                RoundRect(
+                                    left = cl,
+                                    top = ct,
+                                    right = cr,
+                                    bottom = cb,
+                                    cornerRadius = CornerRadius(r, r),
+                                ),
+                            )
+                            if (cb >= clipH - 8f) {
+                                parentChildCutoutPath.addRect(
+                                    androidx.compose.ui.geometry.Rect(
+                                        left = minOf(cl, -32f),
+                                        top = ct + r,
+                                        right = maxOf(cr, clipW + 32f),
+                                        bottom = maxOf(cb, clipH + 32f),
+                                    ),
+                                )
+                            }
+                            clipPath(parentChildCutoutPath, clipOp = ClipOp.Difference) {
+                                this@drawWithContent.drawContent()
+                            }
+                        } else {
+                            this@drawWithContent.drawContent()
+                        }
+                    } else {
+                        this@drawWithContent.drawContent()
+                    }
                 }
             }
             .clip(dynamicGlassShape)
@@ -484,14 +526,16 @@ internal fun VitroPopoverParentMenuContent(
                         .onGloballyPositioned { coords ->
                             onRowPositioned(
                                 parentKey,
-                                coords.positionInRoot().y,
+                                coords.positionInParent().y,
                                 coords.size.height.toFloat(),
                             )
                         }
                         .graphicsLayer {
                             val p = cascadeProgressProvider().coerceIn(0f, 1f)
                             alpha = if (isExpandedRow) {
-                                (1f - p * 2.8f).coerceIn(0f, 1f)
+                                // Exact atomic single-frame handoff at p >= 0.003f matching parent cutout,
+                                // L2 glass pane, and L2 header so the title NEVER dips to blank or flickers!
+                                if (p >= 0.003f) 0f else 1f
                             } else {
                                 lerpFloat(1f, 0.48f, p)
                             }
@@ -633,12 +677,36 @@ internal fun VitroPopoverChildSubmenuGlassPane(
             val pFade = ((p - 0.18f) / 0.48f).coerceIn(0f, 1f)
             val bFade = ((latestBoundsTProvider() - 0.28f) / 0.44f).coerceIn(0f, 1f)
             (pFade * bFade * baseA).coerceIn(0f, 1f)
+        } else if (p >= 0.35f) {
+            // Stay 100% opaque while L1's ClipOp.Difference cutout is active (p >= 0.35f) so
+            // releasing L1's cutout at p = 0.35f happens completely behind solid L2 glass!
+            baseA
+        } else if (p >= 0.003f) {
+            // Smoothly dissolve L2 glass over 100% intact, full-blur L1 glass (ZERO blur holes!).
+            val rawSeam = (p / 0.35f).coerceIn(0f, 1f)
+            val seamBlend = rawSeam * rawSeam * (3f - 2f * rawSeam)
+            (seamBlend * baseA).coerceIn(0f, 1f)
         } else {
-            ((p / 0.20f).coerceIn(0f, 1f) * baseA).coerceIn(0f, 1f)
+            0f
         }
     }
-    val childMorphingState = remember(cascadeProgressState, isDirectExitingFromChild) {
-        derivedStateOf { isDirectExitingFromChild || cascadeProgressState.value < 0.96f }
+    val childChromeRimAlphaProvider: () -> Float = {
+        val p = cascadeProgressState.value.coerceIn(0f, 1f)
+        val baseA = childEffectiveAlphaProvider()
+        if (isDirectExitingFromChild || !visible) {
+            baseA
+        } else {
+            // Dissolve the 0.85dp optical rim & outer shadow completely before the final landing
+            // so no curved contour line lingers between parent rows on collapse!
+            val raw = ((p - 0.12f) / 0.32f).coerceIn(0f, 1f)
+            val smooth = raw * raw * (3f - 2f * raw)
+            (smooth * baseA).coerceIn(0f, 1f)
+        }
+    }
+    // Keep live Vitro glass blur active throughout internal L2 expand/collapse (only disable blur during
+    // full menu dismiss so tapping to collapse L2 never flashes transparent on Frame 1!).
+    val childMorphingState = remember(isDirectExitingFromChild) {
+        derivedStateOf { isDirectExitingFromChild }
     }
     val childHiddenState = remember(cascadeProgressState, isDirectExitingFromChild, visible) {
         derivedStateOf { childEffectiveAlphaProvider() <= 0.004f }
@@ -646,12 +714,7 @@ internal fun VitroPopoverChildSubmenuGlassPane(
     Box(
         modifier = Modifier
             .drawBehind {
-                val p = cascadeProgressState.value.coerceIn(0f, 1f)
-                val a = if (isDirectExitingFromChild || !visible) {
-                    childEffectiveAlphaProvider()
-                } else {
-                    (p / 0.35f).coerceIn(0f, 1f) * surfaceAlphaProvider()
-                }
+                val a = childChromeRimAlphaProvider()
                 if (a > 0.01f && !powerSave && size.width > 1f && size.height > 1f) {
                     drawIos27DockOuterShadows(
                         cache = childDockShadowCache,
@@ -699,11 +762,7 @@ internal fun VitroPopoverChildSubmenuGlassPane(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    alpha = if (isDirectExitingFromChild || !visible) {
-                        childEffectiveAlphaProvider()
-                    } else {
-                        (cascadeProgressState.value.coerceIn(0f, 1f) / 0.25f).coerceIn(0f, 1f) * surfaceAlphaProvider()
-                    }
+                    alpha = childChromeRimAlphaProvider()
                 }
                 .border(width = 0.85.dp, brush = childOpticalRimBrush, shape = activeChildShape),
         )
@@ -809,7 +868,7 @@ internal fun VitroPopoverChildSubmenuContent(
                     }
                     .graphicsLayer {
                         val p = cascadeProgressProvider().coerceIn(0f, 1f)
-                        alpha = (p / 0.22f).coerceIn(0f, 1f) * contentFadeProvider()
+                        alpha = if (p >= 0.003f) contentFadeProvider() else 0f
                     }
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
@@ -834,7 +893,11 @@ internal fun VitroPopoverChildSubmenuContent(
                         color = headerTint,
                         fontSize = 14.5.sp,
                         lineHeight = 19.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = if (submenuDisplayItem.selected || submenuDisplayItem.armedHighlight) {
+                            FontWeight.SemiBold
+                        } else {
+                            FontWeight.Medium
+                        },
                         style = TextStyle(
                             shadow = textShadow,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -844,15 +907,17 @@ internal fun VitroPopoverChildSubmenuContent(
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    // Smoothly rotates `>` counterclockwise -90° into `^` (exact Apple UIMenu collapse chevron!)
+                    // Smoothly rotates `>` counterclockwise -90° into `^` (finishes returning to 0° before handoff!)
                     Icon(
                         imageVector = Icons.Rounded.ChevronRight,
                         contentDescription = "收起二级菜单",
-                        tint = if (backRowHovered) palette.accentText else palette.muted.copy(alpha = 0.85f),
+                        tint = if (backRowHovered) palette.accentText else palette.muted.copy(alpha = 0.72f),
                         modifier = Modifier
                             .size(18.dp)
                             .graphicsLayer {
-                                rotationZ = -90f * cascadeProgressProvider().coerceIn(0f, 1f)
+                                val p = cascadeProgressProvider().coerceIn(0f, 1f)
+                                val rotP = ((p - 0.12f) / 0.88f).coerceIn(0f, 1f)
+                                rotationZ = -90f * rotP
                             },
                     )
                 }

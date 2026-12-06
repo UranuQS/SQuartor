@@ -152,7 +152,7 @@ internal fun SeriesVolumeGridTile(
     skipCoverAndAnimationsForClosing: Boolean = false,
 ) {
     val isLight = palette.isLight
-    val progressPct = (book.progress * 100).roundToInt()
+    val progressPct = com.squartor.reader.model.formatReadingProgressPercent(book.progress, book.isFinished)
     val coverCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val actionBadgeCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
@@ -282,6 +282,28 @@ internal fun SeriesVolumeGridTile(
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
                     label = "seriesVolumeOrbPress",
                 )
+                val orbPowerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
+                val orbLandScale = remember { Animatable(1f) }
+                LaunchedEffect(orbPowerSave) {
+                    var armed = false
+                    snapshotFlow { currentOrbVisibility() < 0.15f }
+                        .distinctUntilChanged()
+                        .collect { hidden ->
+                            if (hidden) {
+                                armed = true
+                            } else if (armed) {
+                                armed = false
+                                if (!orbPowerSave) {
+                                    orbLandScale.snapTo(0.84f)
+                                    orbLandScale.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
+                                        initialVelocity = 1.6f,
+                                    )
+                                }
+                            }
+                        }
+                }
                 val orbFillBrush = remember(isLight) {
                     if (isLight) {
                         Brush.verticalGradient(
@@ -327,7 +349,7 @@ internal fun SeriesVolumeGridTile(
                             val modeVis = (1f - reorderProgress).coerceIn(0f, 1f)
                             val vis = (coverAlpha * currentChromeAlphaProvider() * currentOrbVisibility() * modeVis).coerceIn(0f, 1f)
                             val modeScale = 0.84f + 0.16f * modeVis
-                            val totalScale = (orbScale * modeScale).coerceIn(0.6f, 1.35f)
+                            val totalScale = (orbScale * orbLandScale.value * modeScale).coerceIn(0.6f, 1.35f)
                             alpha = vis
                             scaleX = totalScale
                             scaleY = totalScale
@@ -367,8 +389,19 @@ internal fun SeriesVolumeGridTile(
             }
             val latestCoverAlpha by rememberUpdatedState(coverAlpha)
             val latestHeroSlotAlpha by rememberUpdatedState(heroSlotAlpha)
-            if (book.progress > 0.0) {
-                val targetProgressFraction = book.progress.toFloat().coerceIn(0.06f, 1f)
+            val targetProgressAlpha = if (book.progress > 0.0 || book.isFinished) 1f else 0f
+            val targetProgressFraction = if (book.isFinished) 1f else if (book.progress > 0.0) book.progress.toFloat().coerceIn(0.06f, 1f) else 0f
+            val animatedBarAlpha by animateFloatAsState(
+                targetValue = targetProgressAlpha,
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                label = "seriesTileBarAlpha",
+            )
+            val animatedBarFraction by animateFloatAsState(
+                targetValue = targetProgressFraction,
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+                label = "seriesTileBarFraction",
+            )
+            if (targetProgressAlpha > 0f || animatedBarAlpha > 0.004f) {
                 val primaryColor = palette.primary
                 Box(
                     modifier = Modifier
@@ -377,12 +410,12 @@ internal fun SeriesVolumeGridTile(
                         .height(3.dp)
                         .drawBehind {
                             val heroVis = if (latestHeroSlotAlpha(book.id) >= 0.5f) 1f else 0f
-                            val a = (latestCoverAlpha * heroVis * currentChromeAlphaProvider()).coerceIn(0f, 1f)
+                            val a = (latestCoverAlpha * heroVis * currentChromeAlphaProvider() * animatedBarAlpha).coerceIn(0f, 1f)
                             if (a > 0.002f) {
                                 drawRect(color = Color.Black.copy(alpha = 0.34f * a))
                                 drawRect(
                                     color = primaryColor.copy(alpha = a),
-                                    size = Size(size.width * targetProgressFraction, size.height),
+                                    size = Size(size.width * animatedBarFraction.coerceIn(0f, 1f), size.height),
                                 )
                             }
                         },
@@ -411,16 +444,26 @@ internal fun SeriesVolumeGridTile(
                 progressPct > 0 -> "已读 $progressPct%"
                 else -> "未读"
             }
-            Text(
-                text = statusText,
-                color = if (progressPct in 1..99) {
-                    accentOnGlass
-                } else {
-                    palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
+            val statusInProgress = !book.isFinished && progressPct in 1..99
+            AnimatedContent(
+                targetState = statusText to statusInProgress,
+                transitionSpec = {
+                    fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
                 },
-                fontSize = 10.5.sp,
-                maxLines = 1,
-            )
+                label = "seriesTileStatusFade",
+            ) { (label, inProgress) ->
+                Text(
+                    text = label,
+                    color = if (inProgress) {
+                        accentOnGlass
+                    } else {
+                        palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
+                    },
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -446,7 +489,7 @@ internal fun SeriesVolumeRow(
     onRemoveFromSeries: () -> Unit,
 ) {
     val isLight = palette.isLight
-    val progressPct = (book.progress * 100).roundToInt()
+    val progressPct = com.squartor.reader.model.formatReadingProgressPercent(book.progress, book.isFinished)
     val coverCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
     val currentCoverAlphaProvider by rememberUpdatedState(coverAlphaProvider)

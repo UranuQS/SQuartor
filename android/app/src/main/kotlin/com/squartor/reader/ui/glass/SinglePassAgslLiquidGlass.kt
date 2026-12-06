@@ -504,11 +504,12 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
     val shader = remember { SharedAgslRuntimeShaderPool.single() }
     DisposableEffect(refractLayer, bakedPostLayer) {
         onDispose {
+            // Reset Kotlin-side draw cache only; do NOT mutate `refractLayer.renderEffect = null`
+            // here because a parent `subPageFrozenLayer` (e.g. AboutSubPage closing over the hero
+            // canopy) may still hold a native RenderNode ref to `refractLayer` during the close
+            // animation—clearing `renderEffect` strips the AGSL circular mask into a dark square!
+            // `rememberGraphicsLayer()` releases the layer cleanly once all parent refs drop.
             drawCache.reset()
-            refractLayer.renderEffect = null
-            refractLayer.compositingStrategy = LayerCompositingStrategy.Auto
-            bakedPostLayer.renderEffect = null
-            bakedPostLayer.compositingStrategy = LayerCompositingStrategy.Auto
         }
     }
 
@@ -943,8 +944,6 @@ internal fun Modifier.trueRefractionFusedDockGlass(
     DisposableEffect(dockLayer) {
         onDispose {
             drawCache.reset()
-            dockLayer.renderEffect = null
-            dockLayer.compositingStrategy = LayerCompositingStrategy.Auto
         }
     }
 

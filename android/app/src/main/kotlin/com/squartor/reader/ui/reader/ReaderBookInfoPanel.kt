@@ -63,6 +63,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -145,6 +147,7 @@ internal fun ReaderBookInfoSheet(
     onToggleFavorite: () -> Unit,
     onOpenSeries: (() -> Unit)?,
     onEditBookInfo: (() -> Unit)?,
+    onOpenComicDetail: ((coverRect: androidx.compose.ui.geometry.Rect, cardRect: androidx.compose.ui.geometry.Rect) -> Unit)? = null,
     onRestartReading: (() -> Unit)? = null,
     onShareExcerpt: (() -> Unit)?,
     pullOffsetYProvider: (() -> Float)? = null,
@@ -302,8 +305,14 @@ internal fun ReaderBookInfoSheet(
         }
     }
 
+    var sheetBoundsInRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    var coverBoundsInRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+
     Box(
         modifier = modifier
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) sheetBoundsInRoot = coords.boundsInRoot()
+            }
             .then(
                 if (backdrop != null) {
                     Modifier.ios27GlassSurface(
@@ -381,6 +390,9 @@ internal fun ReaderBookInfoSheet(
                             modifier = Modifier
                                 .width(coverWidth)
                                 .aspectRatio(coverAspect)
+                                .onGloballyPositioned { coords ->
+                                    if (coords.isAttached) coverBoundsInRoot = coords.boundsInRoot()
+                                }
                                 .graphicsLayer {
                                     scaleX = heroScale
                                     scaleY = heroScale
@@ -438,7 +450,10 @@ internal fun ReaderBookInfoSheet(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = book.title,
+                            text = com.squartor.reader.ui.glass.displayAppZh(
+                                book.title,
+                                style.convertAppTraditionalToSimplified,
+                            ),
                             color = glass.text,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
@@ -515,7 +530,7 @@ internal fun ReaderBookInfoSheet(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
-                                    text = if (book.isFinished) "已读完 · 100%" else "已读 ${(overallProgress * 100f).roundToInt()}%",
+                                    text = if (book.isFinished) "已读完 · 100%" else "已读 ${com.squartor.reader.model.formatReadingProgressPercent(overallProgress, false)}%",
                                     color = glass.text,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -873,7 +888,10 @@ internal fun ReaderBookInfoSheet(
                         }
                     }
                     Text(
-                        text = book.title,
+                        text = com.squartor.reader.ui.glass.displayAppZh(
+                            book.title,
+                            style.convertAppTraditionalToSimplified,
+                        ),
                         color = glass.text,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -889,6 +907,30 @@ internal fun ReaderBookInfoSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (onOpenComicDetail != null) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(glass.pill)
+                                .glassPressable(
+                                    onClick = { onOpenComicDetail(coverBoundsInRoot, sheetBoundsInRoot) },
+                                    shape = CircleShape,
+                                    tier = GlassPressTier.Orb,
+                                    haptic = HapticFeedbackType.TextHandleMove,
+                                    isDarkSurface = glass.dark,
+                                    contentDescription = "查看漫画详情",
+                                ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoStories,
+                                contentDescription = null,
+                                tint = glass.text,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
                     if (onEditBookInfo != null) {
                         Box(
                             contentAlignment = Alignment.Center,

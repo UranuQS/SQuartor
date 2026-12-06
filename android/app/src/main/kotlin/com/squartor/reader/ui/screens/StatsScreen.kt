@@ -302,6 +302,7 @@ fun StatsScreen(
 
     var granularityOrdinal by rememberSaveable { mutableIntStateOf(0) }
     val granularity = StatsGranularity.entries[granularityOrdinal.coerceIn(0, StatsGranularity.entries.lastIndex)]
+    var lastNonAllGranularityOrdinal by rememberSaveable { mutableIntStateOf(0) }
     var periodOffset by rememberSaveable(granularityOrdinal) { mutableIntStateOf(0) }
     var groupBySeries by rememberSaveable { mutableStateOf(style.statsGroupBySeries) }
     LaunchedEffect(style.statsGroupBySeries) {
@@ -672,7 +673,7 @@ fun StatsScreen(
     // Dashboard sheet to refined Dark Smoked Liquid Glass (100% legible over bright anime artwork).
     // Empty PosterWall AND AnnotationsWall follow system Light/Dark polarity cleanly across all 3 material tiers.
     LaunchedEffect(adaptiveChromeHost, activeUnits.isEmpty(), isCameraFocused, surfaceMaterial.usesRealtimeBackdrop, style.statsEchoCoverFilter) {
-        val defaultWallLum = if (style.statsEchoCoverFilter == com.squartor.reader.model.StatsEchoCoverFilter.mangaBw) 0.72f else 0.36f
+        val defaultWallLum = if (style.statsEchoCoverFilter == com.squartor.reader.model.StatsEchoCoverFilter.mangaBw) 0.46f else 0.34f
         snapshotFlow {
             val vis = resolvedIsVisibleState.value
             val backFace = adaptiveChromeHost?.wallFlipProgressState?.floatValue?.let { it >= 0.5f } ?: isAnnotationsWall
@@ -776,6 +777,9 @@ fun StatsScreen(
 
     val selectGranularity: (StatsGranularity) -> Unit = { next ->
         if (next != granularity) {
+            if (next != StatsGranularity.All) {
+                lastNonAllGranularityOrdinal = next.ordinal
+            }
             selectedSpineIndex = null
             isScrubbing = false
             dismissCameraFocusNonce++
@@ -793,6 +797,13 @@ fun StatsScreen(
             granularityOrdinal = next.ordinal
             periodOffset = 0
         }
+    }
+
+    // Pure-All showcase lowers the Main Dock and exposes only the Mini-Dock. Keep system Back
+    // deterministic as a second escape route so the user can never be trapped in this mode even
+    // if a future layout change overlaps another touch layer.
+    BackHandler(enabled = resolvedIsVisibleState.value && isPureAllShowcase && !isCameraFocused) {
+        selectGranularity(StatsGranularity.entries[lastNonAllGranularityOrdinal])
     }
 
     val triggerPosterExport: (Boolean) -> Unit = { hideTitles ->
@@ -1148,7 +1159,8 @@ fun StatsScreen(
             (t > 0.005f && t < 0.995f) || t < 0.5f
         }
     }
-    val stageBackdropBaseColor = if (isDark) Color(0xFF0A0C12) else palette.background
+    val annotationsCanvasBg = if (isDark) palette.unifiedDarkCanvas else palette.background
+    val stageBackdropBaseColor = annotationsCanvasBg
     val flipRimTintBase = if (isDark) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.48f)
 
     val latestOnOpenBookCb by rememberUpdatedState(onOpenBook)
@@ -1173,7 +1185,10 @@ fun StatsScreen(
     val stableOnOpenBookFromFocusedTile = remember {
         { book: BookEntry, liveRectInRoot: Rect? ->
             val tracker = latestLaunchTrackerCb
-            if (tracker != null && liveRectInRoot != null) {
+            if (tracker != null) {
+                // Online comics must always enter Detail first, even during a transient frame where
+                // the poster tile has no resolved root bounds. Detail can fall back to a centered
+                // Hero launch, while routing through onOpenBook here would incorrectly open Reader.
                 tracker(book, liveRectInRoot, HeroLandingSlotKind.StatsPosterTile)
             } else {
                 latestOnOpenBookCb(book)
@@ -1181,11 +1196,11 @@ fun StatsScreen(
         }
     }
     val zoneLumInitializedRef = remember { booleanArrayOf(false) }
-    val smoothTopLumAnim = remember { Animatable(0.25f) }
-    val smoothMiniLumAnim = remember { Animatable(0.25f) }
-    val smoothDockLumAnim = remember { Animatable(0.25f) }
+    val smoothTopLumAnim = remember { Animatable(0.42f) }
+    val smoothMiniLumAnim = remember { Animatable(0.42f) }
+    val smoothDockLumAnim = remember { Animatable(0.42f) }
     val lumSmoothSpec = remember {
-        spring<Float>(dampingRatio = 1f, stiffness = 190f)
+        spring<Float>(dampingRatio = 1f, stiffness = 130f)
     }
     LaunchedEffect(sharedTopChromeHost, adaptiveChromeHost) {
         snapshotFlow {
@@ -1209,13 +1224,14 @@ fun StatsScreen(
                     }
                 }
             }
-            if (!zoneLumInitializedRef[0]) {
+            if (!zoneLumInitializedRef[0] && !resolvedIsVisibleState.value) {
                 zoneLumInitializedRef[0] = true
                 smoothTopLumAnim.snapTo(tgtTop)
                 smoothMiniLumAnim.snapTo(tgtMini)
                 smoothDockLumAnim.snapTo(tgtDock)
                 publishLums(tgtTop, tgtMini, tgtDock)
             } else {
+                zoneLumInitializedRef[0] = true
                 kotlinx.coroutines.coroutineScope {
                     val j1 = launch {
                         smoothTopLumAnim.animateTo(tgtTop, animationSpec = lumSmoothSpec) {
@@ -1313,7 +1329,7 @@ fun StatsScreen(
     val stableOnOpenEmptyBook = remember {
         { book: BookEntry, rect: Rect? ->
             val tracker = latestLaunchTrackerCb
-            if (tracker != null && rect != null) {
+            if (tracker != null) {
                 tracker(book, rect, HeroLandingSlotKind.Other)
             } else {
                 latestOnOpenBookCb(book)
@@ -1418,12 +1434,10 @@ fun StatsScreen(
                                     val s = 1f - 0.125f * lift
                                     alpha = 1f
                                     rotationY = -180f * t
-                                    rotationX = 2.6f * lift
+                                    rotationX = 2.5f * lift
                                     scaleX = s
                                     scaleY = s
                                     cameraDistance = 15f * density
-                                    // Keep clip=false RectangleShape under 3D perspective rotationY so Skia
-                                    // stays 100% hardware GPU (avoids 1077x2400 CPU RRect mask uploads!).
                                     clip = false
                                     shape = RectangleShape
                                 }
@@ -1580,7 +1594,7 @@ fun StatsScreen(
                                         val s = 1f - 0.125f * lift
                                         alpha = 1f
                                         rotationY = 180f * (1f - t)
-                                        rotationX = -2.6f * lift
+                                        rotationX = -2.5f * lift
                                         scaleX = s
                                         scaleY = s
                                         cameraDistance = 15f * density
@@ -1603,7 +1617,7 @@ fun StatsScreen(
                                                     backFlipCacheLayer.compositingStrategy =
                                                         androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
                                                     backFlipCacheLayer.record(size = sz) {
-                                                        drawRect(palette.background)
+                                                        drawRect(annotationsCanvasBg)
                                                         this@drawWithContent.drawContent()
                                                     }
                                                     flipCacheState.backRecorded = true
@@ -1615,7 +1629,7 @@ fun StatsScreen(
                                         }
                                         drawContent()
                                     }
-                                    .background(palette.background),
+                                    .background(annotationsCanvasBg),
                             ) {
                                 // Freeze hidden back-face period props while viewing PosterWall so switching
                                 // `周/月/年/全部` on PosterWall NEVER recomposes or re-aggregates the offscreen

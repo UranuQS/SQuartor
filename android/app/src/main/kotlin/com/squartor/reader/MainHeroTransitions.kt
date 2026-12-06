@@ -98,6 +98,7 @@ private class HeroReaderSessionCallbacks(
     val onUpdateColorSemantic: (Int, String) -> Unit,
     val onExportAnnotationsMarkdown: () -> String,
     val onRestartReading: () -> Unit,
+    val onMarkBookFinished: () -> Unit,
 )
 
 @Composable
@@ -123,6 +124,9 @@ private fun rememberHeroReaderSessionCallbacks(
                 when {
                     src.startsWith("sq-cbz://", ignoreCase = true) -> {
                         com.squartor.reader.data.CbzStreamEngine.readCbzImageBytes(src)
+                    }
+                    src.startsWith("sq-webcomic://", ignoreCase = true) -> {
+                        com.squartor.reader.comic.WebComicStreamEngine.readWebComicImageBytes(src)
                     }
                     src.startsWith("sq-mobi://", ignoreCase = true) -> {
                         com.squartor.reader.data.MobiStreamEngine.readMobiImageBytes(src)
@@ -205,6 +209,9 @@ private fun rememberHeroReaderSessionCallbacks(
                 }
                 viewModel.restartReadingBook(bookId)
             },
+            onMarkBookFinished = {
+                viewModel.markBookFinished(bookId)
+            },
         )
     }
 }
@@ -247,6 +254,7 @@ internal fun MainReaderHeroOverlay(
     doubleBackRetargetAnim: Animatable<Float, AnimationVector1D>,
     onSaveImageToGallery: (ByteArray, String) -> Unit,
     onImportFontClick: () -> Unit = {},
+    isFadeClosingToDetailState: State<Boolean> = remember { mutableStateOf(false) },
 ) {
     // 桌面级分轴弹性 Hero 过渡：开书快起手一镜到底直达物理 R 角全屏（正文就绪后再溶出封面），关书同源 3D 阴影丝滑归槽
     val readerBook = remember(
@@ -345,7 +353,11 @@ internal fun MainReaderHeroOverlay(
                 }
             },
     ) {
-        val srcRect = launchSourceRectState.value?.takeIf { it.width >= 8f && it.height >= 8f }?.let { r ->
+        val srcRect = launchSourceRectState.value?.takeIf { r ->
+            r.width >= 8f && r.height >= 8f &&
+                r.bottom > screenH * 0.04f && r.top < screenH * 0.96f &&
+                r.right > screenW * 0.04f && r.left < screenW * 0.96f
+        }?.let { r ->
             Rect(
                 left = r.left.coerceIn(-screenW * 0.2f, screenW * 0.95f),
                 top = r.top.coerceIn(-screenH * 0.2f, screenH * 0.95f),
@@ -354,10 +366,10 @@ internal fun MainReaderHeroOverlay(
             )
         }
         val startRect = srcRect ?: Rect(
-            left = screenW * 0.13f,
-            top = screenH * 0.13f,
-            right = screenW * 0.87f,
-            bottom = screenH * 0.87f,
+            left = screenW * 0.18f,
+            top = screenH * 0.18f,
+            right = screenW * 0.82f,
+            bottom = screenH * 0.82f,
         )
         val startCornerDp = with(rootDensity) {
             if (srcRect != null) {
@@ -369,14 +381,14 @@ internal fun MainReaderHeroOverlay(
                     HeroLandingSlotKind.SeriesList -> 7.dp
                     HeroLandingSlotKind.ReadingNowHero -> 13.dp
                     HeroLandingSlotKind.StatsPosterTile -> 0.dp
-                    HeroLandingSlotKind.AnnotationCard -> 18.dp
+                    HeroLandingSlotKind.AnnotationCard -> launchAnnotationSpecState?.value?.cornerDp ?: 18.dp
                     HeroLandingSlotKind.Other -> {
                         val wDp = srcRect.width.toDp().value
                         (wDp * 0.112f).coerceIn(7f, 13f).dp
                     }
                 }
             } else {
-                28.dp
+                32.dp
             }
         }
         val startCornerPx = with(rootDensity) { startCornerDp.toPx() }
@@ -447,14 +459,23 @@ internal fun MainReaderHeroOverlay(
             )
         }
 
+        val heroContext = androidx.compose.ui.platform.LocalContext.current
         val coverThumb = remember(readerBook.id, readerBook.coverPath, launchSlotKindState.value, CoverAssetCache.versionTick) {
-            if (launchSlotKindState.value == HeroLandingSlotKind.StatsPosterTile) {
+            val baseThumb = if (launchSlotKindState.value == HeroLandingSlotKind.StatsPosterTile) {
                 CoverAssetCache.getRawCoverBitmap(readerBook.id)?.takeIf { !it.isRecycled }?.asImageBitmap()
                     ?: CoverAssetCache.getThumb(readerBook.id)
                     ?: readerBook.coverPath?.takeIf { it.isNotBlank() }?.let { CoverBitmapCache.get(it) }
             } else {
                 CoverAssetCache.getThumb(readerBook.id)
                     ?: readerBook.coverPath?.takeIf { it.isNotBlank() }?.let { CoverBitmapCache.get(it) }
+            }
+            baseThumb ?: readerBook.remoteComicMeta?.let { meta ->
+                com.squartor.reader.comic.VeneraSourceRepository.getInstance(heroContext)
+                    .getCachedCoverBitmap(meta.sourceKey, meta.coverUrl)
+                    ?.asImageBitmap()
+                    ?.also { img ->
+                        readerBook.coverPath?.takeIf { it.isNotBlank() }?.let { CoverBitmapCache.put(it, img) }
+                    }
             }
         }
         val readerUsesBookCoverTheme = style.themeColorSource == ThemeColorSource.bookCover
@@ -625,7 +646,7 @@ internal fun MainReaderHeroOverlay(
             }
 
             val resolveHeroCoverAlpha: () -> Float = {
-                if (isAnnotationCardLaunch) {
+                if (isAnnotationCardLaunch || isFadeClosingToDetailState.value) {
                     0f
                 } else {
                     val revealT = readerContentReveal.value.coerceIn(0f, 1f)
@@ -639,11 +660,18 @@ internal fun MainReaderHeroOverlay(
                             1f - heroFlightSmoothstep01(revealT)
                         }
                     } else if (activeReaderBookIdState.value != null) {
-                        computeNonSeamlessLoadingAwareCoverAlpha(
-                            closing = false,
-                            tAvg = tAvgNow,
-                            revealT = revealT,
-                        )
+                        if (readerBook.format == com.squartor.reader.model.BookFormat.webComic) {
+                            // Cold random online comic without prefetched Page 1: gracefully dissolve the small
+                            // low-res thumbnail during the first half of expansion (`tAvg = 0.08..0.44`) into clean
+                            // Reader paper + frosted skeleton — NEVER blowing up a 200px cover to 1080px blurry!
+                            (1f - heroFlightSmoothstep01(((tAvgNow - 0.08f) / 0.36f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
+                        } else {
+                            computeNonSeamlessLoadingAwareCoverAlpha(
+                                closing = false,
+                                tAvg = tAvgNow,
+                                revealT = revealT,
+                            )
+                        }
                     } else {
                         if (mountedReaderForSession) {
                             computeNonSeamlessHeroCoverAlpha(closing = true, tAvg = tAvgNow)
@@ -711,7 +739,9 @@ internal fun MainReaderHeroOverlay(
             }
             val effectiveLandingBook = doubleBackLeadBook ?: readerBook
 
-            val targetCoverCornerPx = with(rootDensity) { 10.dp.toPx() }
+            val isMangaTargetBook = readerBook.format == com.squartor.reader.model.BookFormat.webComic ||
+                com.squartor.reader.data.BookMangaDetector.isMangaBook(readerBook)
+            val targetCoverCornerPx = if (isMangaTargetBook) 0f else with(rootDensity) { 10.dp.toPx() }
             val showcaseCornerPx = with(rootDensity) { 12.dp.toPx() }
             val frameGeometry = remember(readerBook.id, fitW, fitH, startRect, startCornerPx, deviceCornerPx) {
                 HeroFrameGeometry()
@@ -871,7 +901,20 @@ internal fun MainReaderHeroOverlay(
                         } else {
                             1f
                         }
-                        val combinedAlpha = stackFade * annotationFade
+                        val fadeToDetailAlpha = if (isFadeClosingToDetailState.value) {
+                            heroFlightSmoothstep01(readerContentReveal.value.coerceIn(0f, 1f))
+                        } else {
+                            1f
+                        }
+                        val combinedAlpha = stackFade * annotationFade * fadeToDetailAlpha
+                        if (isFadeClosingToDetailState.value) {
+                            val s = heroFlightLerpFloat(0.965f, 1f, readerContentReveal.value.coerceIn(0f, 1f))
+                            scaleX = s
+                            scaleY = s
+                        } else {
+                            scaleX = 1f
+                            scaleY = 1f
+                        }
                         shape = if (fullyExpanded) RectangleShape else heroCardBoundsShape
                         clip = !fullyExpanded
                         alpha = combinedAlpha
@@ -980,6 +1023,7 @@ internal fun MainReaderHeroOverlay(
                                 onUpdateColorSemantic = callbacks.onUpdateColorSemantic,
                                 onExportAnnotationsMarkdown = callbacks.onExportAnnotationsMarkdown,
                                 onRestartReading = callbacks.onRestartReading,
+                                onMarkBookFinished = callbacks.onMarkBookFinished,
                                 initialAnchorCharOffset = launchAnnotationJumpTargetState?.value
                                     ?.takeIf { it.bookId == readerBook.id }
                                     ?.charOffset

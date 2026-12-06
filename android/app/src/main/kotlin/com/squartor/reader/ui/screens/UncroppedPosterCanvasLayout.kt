@@ -312,6 +312,7 @@ internal object Ios26AdaptiveGlassPhysics {
         lightFrac: Float,
         luminance: Float,
         standaloneNeutralVitro: Boolean = false,
+        standaloneBoostFrac: Float = if (standaloneNeutralVitro) 1f else 0f,
     ): Color {
         val lf = lightFrac.coerceIn(0f, 1f)
         val b = blurLevel.coerceIn(0f, 1f)
@@ -320,23 +321,21 @@ internal object Ios26AdaptiveGlassPhysics {
 
         // Unified Dark Glass: sleek translucent smoked glass over colorful covers; if a single bar sits
         // directly over a bright white patch (e.g. white shirt), smoothly deepen smoked contrast locally
-        // so white ink stays razor-sharp without breaking 3-bar polarity unity.
+        // with continuous interpolation (zero binary step cliff!) so white ink stays razor-sharp.
         val darkLumPressure = ((lum - 0.34f) / 0.48f).coerceIn(0f, 1f)
         val darkBrightGuard = darkLumPressure * (0.20f + (1f - b) * 0.12f)
-        val darkAlpha = if (appIsLight || standaloneNeutralVitro) {
-            (0.26f + bEase * 0.24f + darkBrightGuard).coerceIn(0.24f, 0.68f)
-        } else {
-            (0.04f + darkBrightGuard * 0.90f).coerceIn(0f, 0.50f)
-        }
+        val baseDarkAlpha = (0.04f + darkBrightGuard * 0.90f).coerceIn(0f, 0.50f)
+        val standaloneDarkAlpha = (0.26f + bEase * 0.24f + darkBrightGuard).coerceIn(0.24f, 0.68f)
+        val effectiveBoost = if (appIsLight) 1f else standaloneBoostFrac.coerceIn(0f, 1f)
+        val darkAlpha = baseDarkAlpha + (standaloneDarkAlpha - baseDarkAlpha) * effectiveBoost
 
         // Unified Light Glass (predominantly bright white canvas): stay crystal clear with zero chalky milk.
         val lightLumPressure = ((0.68f - lum) / 0.36f).coerceIn(0f, 1f)
         val lightLowBlurGuard = lightLumPressure * (0.10f + (1f - b) * 0.08f)
-        val lightAlpha = if (!appIsLight || standaloneNeutralVitro) {
-            (0.14f + bEase * 0.38f + lightLowBlurGuard).coerceIn(0.12f, 0.64f)
-        } else {
-            (0.005f + lightLowBlurGuard * 0.72f).coerceIn(0f, 0.34f)
-        }
+        val baseLightAlpha = (0.005f + lightLowBlurGuard * 0.72f).coerceIn(0f, 0.34f)
+        val standaloneLightAlpha = (0.14f + bEase * 0.38f + lightLowBlurGuard).coerceIn(0.12f, 0.64f)
+        val effectiveLightBoost = if (!appIsLight) 1f else standaloneBoostFrac.coerceIn(0f, 1f)
+        val lightAlpha = baseLightAlpha + (standaloneLightAlpha - baseLightAlpha) * effectiveLightBoost
 
         val darkVeil = Color(0xFF191D2A).copy(alpha = darkAlpha)
         val lightVeil = Color(0xFFF8F9FD).copy(alpha = lightAlpha)

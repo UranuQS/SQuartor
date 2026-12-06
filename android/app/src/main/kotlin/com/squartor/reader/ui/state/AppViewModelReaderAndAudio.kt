@@ -618,7 +618,9 @@ internal fun AppViewModel.setHeroOrSeriesTransitionBusyImpl(busy: Boolean) {
     deferredReorderBusy = busy
     if (wasBusy && !busy) {
         lastUiInteractionElapsedMs = SystemClock.elapsedRealtime()
-        val hasPending = synchronized(patchLock) { pendingBookPatches.isNotEmpty() } ||
+        val hasPending = synchronized(patchLock) {
+            pendingBookPatches.isNotEmpty() || pendingTransientRecentBooks.isNotEmpty()
+        } ||
             synchronized(readingStatsLock) { pendingDeferredSessionSlices.isNotEmpty() }
         if (hasPending) {
             scheduleDeferredBookPatchCommitImpl()
@@ -642,7 +644,9 @@ internal fun AppViewModel.scheduleDeferredBookPatchCommitImpl(
             delay(minDelayMs)
         }
         while (true) {
-            val hasPending = synchronized(patchLock) { pendingBookPatches.isNotEmpty() } ||
+            val hasPending = synchronized(patchLock) {
+                pendingBookPatches.isNotEmpty() || pendingTransientRecentBooks.isNotEmpty()
+            } ||
                 synchronized(readingStatsLock) { pendingDeferredSessionSlices.isNotEmpty() }
             if (!hasPending) return@launch
             if (deferredReorderBusy) {
@@ -663,7 +667,7 @@ internal fun AppViewModel.scheduleDeferredBookPatchCommitImpl(
 }
 
 private fun AppViewModel.stageEarnedLastReadTimestamp(bookId: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
-    return synchronized(patchLock) {
+    val shelfHit = synchronized(patchLock) {
         val existingPatch = pendingBookPatches[bookId]
         val target = _books.value.firstOrNull { it.id == bookId } ?: return@synchronized false
         pendingBookPatches[bookId] = PendingBookProgress(
@@ -676,6 +680,23 @@ private fun AppViewModel.stageEarnedLastReadTimestamp(bookId: String, nowMillis:
         )
         true
     }
+    if (shelfHit) {
+        revealRecentReadingBook(bookId)
+        return true
+    }
+    // Transient online comic earned >= 3s dwell or >= 1 real page turn: NOW record into Recent Reading!
+    val transient = _transientOnlineBook.value?.takeIf { it.id == bookId }
+        ?: _recentTransientBooks.value.firstOrNull { it.id == bookId }
+        ?: return false
+    val earned = transient.copy(
+        lastReadAtMillis = maxOf(nowMillis, transient.lastReadAtMillis ?: 0L),
+    )
+    _transientOnlineBook.value = earned
+    stageOrRecordRecentTransientBook(earned)
+    earned.remoteComicMeta?.let { meta ->
+        saveTransientComicProgress(meta.sourceKey, meta.comicId, earned.currentChapterIndex, earned.currentPage)
+    }
+    return false
 }
 
 internal fun AppViewModel.openBookImpl(bookId: String, previewOnly: Boolean = false) {
@@ -747,6 +768,36 @@ internal fun AppViewModel.restartReadingBookImpl(bookId: String) {
     persistBooksDebounced(updated, delayMs = 200L)
 }
 
+internal fun AppViewModel.markBookFinishedImpl(bookId: String) {
+    if (bookId.isBlank()) return
+    val nowMillis = System.currentTimeMillis()
+    synchronized(patchLock) {
+        pendingBookPatches.remove(bookId)
+    }
+    val current = _books.value
+    var changed = false
+    val updated = current.map { book ->
+        if (book.id == bookId) {
+            changed = true
+            val lastChapterIdx = (book.chapters.size - 1).coerceAtLeast(book.currentChapterIndex).coerceAtLeast(0)
+            val lastPageIdx = (book.pageCount - 1).coerceAtLeast(book.currentPage).coerceAtLeast(0)
+            book.copy(
+                currentChapterIndex = lastChapterIdx,
+                currentPage = lastPageIdx,
+                progress = 1.0,
+                finishedAtMillis = book.finishedAtMillis ?: nowMillis,
+                lastReadAtMillis = nowMillis,
+                startedAtMillis = book.startedAtMillis ?: nowMillis,
+            )
+        } else {
+            book
+        }
+    }
+    if (!changed) return
+    _books.value = updated
+    persistBooksDebounced(updated, delayMs = 200L)
+}
+
 internal fun AppViewModel.closeActiveBookImpl(bookId: String?) {
     val nowElapsed = SystemClock.elapsedRealtime()
     val nowMillis = System.currentTimeMillis()
@@ -803,9 +854,9 @@ internal fun AppViewModel.closeActiveBookImpl(bookId: String?) {
     }
     val hasPending = synchronized(patchLock) {
         if (targetId != null) {
-            pendingBookPatches.containsKey(targetId)
+            pendingBookPatches.containsKey(targetId) || pendingTransientRecentBooks.containsKey(targetId)
         } else {
-            pendingBookPatches.isNotEmpty()
+            pendingBookPatches.isNotEmpty() || pendingTransientRecentBooks.isNotEmpty()
         }
     }
     if (hasPending) {
@@ -831,7 +882,58 @@ internal fun AppViewModel.updateBookProgressImpl(
         )
     if (isPreviewSession) return
     val currentBooks = _books.value
-    val stored = currentBooks.firstOrNull { it.id == bookId } ?: return
+    val stored = currentBooks.firstOrNull { it.id == bookId }
+    if (stored == null) {
+        // Ephemeral online comic not added to Shelf: track chapter/page progress lightly without inserting into Shelf!
+        val transient = _transientOnlineBook.value?.takeIf { it.id == bookId }
+            ?: _recentTransientBooks.value.firstOrNull { it.id == bookId }
+            ?: return
+        val safePgCount = pageCount.coerceAtLeast(1)
+        val safeChIdx = if (transient.chapters.isEmpty()) 0 else chapterIndex.coerceIn(0, transient.chapters.size - 1)
+        val safePg = page.coerceIn(0, safePgCount - 1)
+        val resolvedProg = if (progress >= 0.0 && !progress.isNaN()) {
+            progress.coerceIn(0.0, 1.0)
+        } else {
+            AppViewModel.computeReadingProgress(
+                chapterCount = transient.chapters.size,
+                chapterIndex = safeChIdx,
+                page = safePg,
+                pageCount = safePgCount,
+                chapters = transient.chapters,
+            )
+        }
+        val dwellMs = if (isActiveOpenNow && activeBookOpenedAtElapsedMs > 0L) {
+            (nowElapsed - activeBookOpenedAtElapsedMs).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        // Ignore initial <1000ms Scroll-mode image hydration / layout settle shifts so quick open+exit
+        // NEVER counts as a real page turn or hijacks ReadingNow's center Hero Card!
+        val movedPosition = safeChIdx != transient.currentChapterIndex || safePg != transient.currentPage
+        if (isActiveOpenNow && movedPosition && dwellMs >= 1000L) {
+            activeBookPageTurnCount += 1
+        }
+        val earnedNow = activeBookLastReadEarned ||
+            (isActiveOpenNow && HeroMotionSpec.shouldCommitLastReadTimestamp(dwellMs, activeBookPageTurnCount))
+        if (earnedNow && isActiveOpenNow) {
+            activeBookLastReadEarned = true
+        }
+        val updatedTransient = transient.copy(
+            currentChapterIndex = safeChIdx,
+            currentPage = safePg,
+            pageCount = safePgCount,
+            progress = resolvedProg,
+            lastReadAtMillis = if (earnedNow) System.currentTimeMillis() else transient.lastReadAtMillis,
+        )
+        _transientOnlineBook.value = updatedTransient
+        if (earnedNow) {
+            stageOrRecordRecentTransientBook(updatedTransient)
+            transient.remoteComicMeta?.let { meta ->
+                saveTransientComicProgress(meta.sourceKey, meta.comicId, safeChIdx, safePg)
+            }
+        }
+        return
+    }
     val existingPatch = synchronized(patchLock) { pendingBookPatches[bookId] }
     val latest = if (existingPatch != null) applyProgressPatch(stored, existingPatch) else stored
 
@@ -873,10 +975,10 @@ internal fun AppViewModel.updateBookProgressImpl(
     if (samePosition && lastReadFresh && isCurrentlyTopRecent) return
 
     val isActiveOpen = _activeBookId.value == bookId
-    if (isActiveOpen && positionChanged) {
+    val dwellMs = (nowElapsed - activeBookOpenedAtElapsedMs).coerceAtLeast(0L)
+    if (isActiveOpen && positionChanged && dwellMs >= 1000L) {
         activeBookPageTurnCount++
     }
-    val dwellMs = (nowElapsed - activeBookOpenedAtElapsedMs).coerceAtLeast(0L)
     val earnedLastRead = if (isActiveOpen) {
         if (activeBookLastReadEarned || HeroMotionSpec.shouldCommitLastReadTimestamp(dwellMs, activeBookPageTurnCount)) {
             activeBookLastReadEarned = true
@@ -1064,6 +1166,29 @@ internal fun AppViewModel.openBookAudiobookPlayerImpl(
         autoPlay = false,
     )
     _audiobookPlayerExpanded.value = true
+}
+
+internal fun AppViewModel.prepareBookAudiobookInPlaceImpl(
+    book: BookEntry,
+    chapterIndex: Int,
+    startCharOffset: Int,
+    preloadedLogicalText: String?,
+    autoPlay: Boolean,
+) {
+    val cur = audiobookState.value
+    if (cur.active && cur.book?.id == book.id) {
+        if (autoPlay && !cur.isPlaying) {
+            audiobookManager.play()
+        }
+        return
+    }
+    audiobookManager.startBook(
+        book = book,
+        chapterIndex = chapterIndex,
+        startCharOffset = startCharOffset,
+        preloadedLogicalText = preloadedLogicalText,
+        autoPlay = autoPlay,
+    )
 }
 
 internal fun AppViewModel.openAudiobookPlayerImpl(anchorBoundsInRoot: Rect?) {

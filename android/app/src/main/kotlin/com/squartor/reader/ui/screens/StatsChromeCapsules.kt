@@ -893,6 +893,7 @@ internal fun StatsBottomPeriodCapsule(
     val usePhotoWallOverlay = !isAnnotationsWall && hasPosterWallContent
     // 1f = populated PosterWall photo backdrop (smoked veil + protective optical rim);
     // 0f = empty PosterWall OR AnnotationsWall clean app canvas (exact 1:1 shadow & crystal glass parity with LiquidNavigationDock!)
+    val miniDockAdaptiveEasing = remember { CubicBezierEasing(0.32f, 0.0f, 0.20f, 1.0f) }
     val photoWallOverlayAnim = remember { Animatable(if (usePhotoWallOverlay) 1f else 0f) }
     LaunchedEffect(usePhotoWallOverlay, powerSave) {
         val target = if (usePhotoWallOverlay) 1f else 0f
@@ -901,7 +902,7 @@ internal fun StatsBottomPeriodCapsule(
         } else if (abs(photoWallOverlayAnim.value - target) > 0.001f) {
             photoWallOverlayAnim.animateTo(
                 targetValue = target,
-                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 340, easing = miniDockAdaptiveEasing),
             )
         }
     }
@@ -990,7 +991,7 @@ internal fun StatsBottomPeriodCapsule(
                     } else if (abs(lightFracAnim.value - target) > 0.001f) {
                         lightFracAnim.animateTo(
                             targetValue = target,
-                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                            animationSpec = tween(durationMillis = 340, easing = miniDockAdaptiveEasing),
                         )
                     }
                 }
@@ -1001,7 +1002,7 @@ internal fun StatsBottomPeriodCapsule(
             } else if (abs(lightFracAnim.value - target) > 0.001f) {
                 lightFracAnim.animateTo(
                     targetValue = target,
-                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                    animationSpec = tween(durationMillis = 340, easing = miniDockAdaptiveEasing),
                 )
             }
         }

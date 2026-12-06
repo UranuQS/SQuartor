@@ -1329,6 +1329,9 @@ internal object BookRepositoryImportAndStorage {
         repo: BookRepository,
         book: BookEntry,
     ): Boolean {
+        if (book.format == BookFormat.webComic || book.remoteComicMeta != null) {
+            return true
+        }
         val src = book.sourcePath.trim()
         if (src.isNotEmpty()) {
             val readable = if (AppContentResolverHolder.isContentUri(src)) {
@@ -1889,6 +1892,7 @@ internal object BookRepositoryImportAndStorage {
                     reader.entries.isNotEmpty()
                 }
             }.getOrDefault(false)
+            BookFormat.webComic -> true
             BookFormat.txt, BookFormat.pdf, BookFormat.mobi -> runCatching {
                 repo.context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
                     FileInputStream(pfd.fileDescriptor).use { fis ->

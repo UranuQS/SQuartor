@@ -121,15 +121,27 @@ enum class LightWaterfallFilter(
     cinema(
         label = "原彩影院柔幕",
         description = "保留 100% 饱满动漫原彩不染色，叠加克制主题微光暗幕托起纯透玻璃。",
-    ),
-    aurora(
-        label = "顶彩瀑极光",
-        description = "顶部保留鲜活原彩书封，下半段经主角书大卡融化为多彩流体极光。",
     );
 
     companion object {
-        fun fromName(name: String?): LightWaterfallFilter =
-            entries.firstOrNull { it.name == name } ?: duotone
+        val lightEntries: List<LightWaterfallFilter> = listOf(duotone, tritone, tinted, split, cinema)
+        val darkEntries: List<LightWaterfallFilter> = listOf(cinema, split, tinted)
+
+        fun entriesFor(isLight: Boolean): List<LightWaterfallFilter> =
+            if (isLight) lightEntries else darkEntries
+
+        fun coerceForBrightness(filter: LightWaterfallFilter, isLight: Boolean): LightWaterfallFilter =
+            if (isLight) {
+                filter
+            } else {
+                if (filter == duotone || filter == tritone) cinema else filter
+            }
+
+        fun fromName(
+            name: String?,
+            fallback: LightWaterfallFilter = duotone,
+        ): LightWaterfallFilter =
+            entries.firstOrNull { it.name == name } ?: fallback
     }
 }
 
@@ -162,25 +174,10 @@ enum class StatsEchoCoverFilter(
         badgeLabel = "网点墨韵",
         description = "以高反差漫画黑白、轻度网点纸纹与分镜墨线呈现外围封面，令中央全彩阅读拼图如彩页扉页般跃出。",
     ),
-    softMist(
-        label = "柔雾淡彩",
-        badgeLabel = "轻雾层次",
-        description = "轻柔降低外围重复封面饱和度与明度，令中央带时长的核心阅读拼图自然跃出。",
-    ),
-    colorWash(
-        label = "主题水洗",
-        badgeLabel = "主题呼应",
-        description = "以当前全局主题色轻染外围重复封面，与「在读」页水洗氛围呼应，层次统一高级。",
-    ),
     dimmed(
         label = "暗幕聚光",
         badgeLabel = "影院聚光",
         description = "保留原色并压低外围明度，令中央核心阅读记录如舞台追光般鲜明醒目。",
-    ),
-    off(
-        label = "关闭",
-        badgeLabel = "100% 原彩",
-        description = "不对背景重复封面施加滤镜，统计海报墙所有区域统一呈现 100% 原彩书封。",
     );
 
     companion object {
@@ -299,6 +296,17 @@ data class AppPalette(
 ) {
     val isLight: Boolean get() = background.luminance() > 0.5f
     val accentText: Color get() = if (isLight) primary else primarySoft
+
+    /**
+     * Crisp neutral elevated dark canvas (#0A0B0F) shared across Shelf, ReadingNow lower stage,
+     * AnnotationsWall, and Online Comic Search; theme hue is applied strictly as a subtle dithered
+     * ambient whisper near the bottom Dock rather than tinting the entire body.
+     */
+    val unifiedDarkCanvas: Color
+        get() = Color(0xFF0A0B0F)
+
+    val unifiedCanvasBackground: Color
+        get() = if (isLight) Color(0xFFF5F5F7) else unifiedDarkCanvas
 }
 
 @Immutable
@@ -648,6 +656,7 @@ data class ReadingStyle(
     val mangaRtlEnabled: Boolean = false,
     val mangaDoublePageLandscape: Boolean = true,
     val chineseScriptMode: String = "original",
+    val convertAppTraditionalToSimplified: Boolean = false,
     val seriesDrawerGridMode: Boolean = true,
     val statsGroupBySeries: Boolean = false,
 ) {
@@ -658,13 +667,18 @@ data class ReadingStyle(
         get() = readerPalettes[readerBackground] ?: readerPalettes[ReaderBackgroundId.green]!!
 
     fun activeWaterfallFilter(isLight: Boolean): LightWaterfallFilter =
-        if (isLight) lightWaterfallFilter else darkWaterfallFilter
+        LightWaterfallFilter.coerceForBrightness(
+            if (isLight) lightWaterfallFilter else darkWaterfallFilter,
+            isLight = isLight,
+        )
 
     fun activeWaterfallTransitionStyle(isLight: Boolean): LightWaterfallTransitionStyle =
         if (isLight) lightWaterfallTransitionStyle else darkWaterfallTransitionStyle
 
-    fun withActiveWaterfallFilter(isLight: Boolean, filter: LightWaterfallFilter): ReadingStyle =
-        if (isLight) copy(lightWaterfallFilter = filter) else copy(darkWaterfallFilter = filter)
+    fun withActiveWaterfallFilter(isLight: Boolean, filter: LightWaterfallFilter): ReadingStyle {
+        val coerced = LightWaterfallFilter.coerceForBrightness(filter, isLight = isLight)
+        return if (isLight) copy(lightWaterfallFilter = coerced) else copy(darkWaterfallFilter = coerced)
+    }
 
     fun withActiveWaterfallTransitionStyle(
         isLight: Boolean,
@@ -816,6 +830,7 @@ data class ReadingStyle(
         put("mangaRtlEnabled", mangaRtlEnabled)
         put("mangaDoublePageLandscape", mangaDoublePageLandscape)
         put("chineseScriptMode", normalizeChineseScriptModeKey(chineseScriptMode))
+        put("convertAppTraditionalToSimplified", convertAppTraditionalToSimplified)
         put("seriesDrawerGridMode", seriesDrawerGridMode)
         put("statsGroupBySeries", statsGroupBySeries)
     }
@@ -903,31 +918,31 @@ data class ReadingStyle(
                 readerOverlayOpacity = obj.optDouble("readerOverlayOpacity", 0.50).let {
                     if (it.isNaN()) 0.50f else it.toFloat().coerceIn(0f, 1f)
                 },
-                lightWaterfallFilter = LightWaterfallFilter.fromName(
-                    obj.optString("lightWaterfallFilter").takeIf { it.isNotEmpty() && !obj.isNull("lightWaterfallFilter") },
+                lightWaterfallFilter = LightWaterfallFilter.coerceForBrightness(
+                    LightWaterfallFilter.fromName(
+                        obj.optString("lightWaterfallFilter").takeIf { it.isNotEmpty() && !obj.isNull("lightWaterfallFilter") },
+                    ),
+                    isLight = true,
                 ),
                 lightWaterfallTransitionStyle = LightWaterfallTransitionStyle.fromName(
                     obj.optString("lightWaterfallTransitionStyle")
                         .takeIf { it.isNotEmpty() && !obj.isNull("lightWaterfallTransitionStyle") },
                 ),
-                darkWaterfallFilter = obj.optString("darkWaterfallFilter")
-                    .takeIf { it.isNotEmpty() && !obj.isNull("darkWaterfallFilter") }
-                    ?.let { LightWaterfallFilter.fromName(it) }
-                    ?: LightWaterfallFilter.cinema,
+                darkWaterfallFilter = LightWaterfallFilter.coerceForBrightness(
+                    obj.optString("darkWaterfallFilter")
+                        .takeIf { it.isNotEmpty() && !obj.isNull("darkWaterfallFilter") }
+                        ?.let { LightWaterfallFilter.fromName(it, fallback = LightWaterfallFilter.cinema) }
+                        ?: LightWaterfallFilter.cinema,
+                    isLight = false,
+                ),
                 darkWaterfallTransitionStyle = LightWaterfallTransitionStyle.fromName(
                     obj.optString("darkWaterfallTransitionStyle")
                         .takeIf { it.isNotEmpty() && !obj.isNull("darkWaterfallTransitionStyle") },
                 ),
-                statsEchoCoverFilter = run {
-                    val savedName = obj.optString("statsEchoCoverFilter")
-                        .takeIf { it.isNotEmpty() && !obj.isNull("statsEchoCoverFilter") }
-                    val schemaVer = obj.optInt("statsEchoCoverFilterSchemaVersion", 1)
-                    if (schemaVer < 2 && savedName.equals(StatsEchoCoverFilter.softMist.name, ignoreCase = true)) {
-                        StatsEchoCoverFilter.mangaBw
-                    } else {
-                        StatsEchoCoverFilter.fromName(savedName)
-                    }
-                },
+                statsEchoCoverFilter = StatsEchoCoverFilter.fromName(
+                    obj.optString("statsEchoCoverFilter")
+                        .takeIf { it.isNotEmpty() && !obj.isNull("statsEchoCoverFilter") },
+                ),
                 ambientGlowSource = ambientGlowSource,
                 defaultBookStorageMode = obj.optString("defaultBookStorageMode")
                     .takeIf { it.isNotEmpty() && !obj.isNull("defaultBookStorageMode") }
@@ -946,6 +961,7 @@ data class ReadingStyle(
                 chineseScriptMode = normalizeChineseScriptModeKey(
                     obj.optString("chineseScriptMode").takeIf { it.isNotEmpty() && !obj.isNull("chineseScriptMode") },
                 ),
+                convertAppTraditionalToSimplified = obj.optBoolean("convertAppTraditionalToSimplified", false),
                 seriesDrawerGridMode = obj.optBoolean("seriesDrawerGridMode", true),
                 statsGroupBySeries = obj.optBoolean("statsGroupBySeries", false),
             )

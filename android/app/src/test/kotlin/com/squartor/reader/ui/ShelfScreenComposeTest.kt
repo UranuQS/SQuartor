@@ -360,10 +360,11 @@ class ShelfScreenComposeTest {
         composeRule.onNodeWithText("test").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
-        // Open More menu
-        composeRule.onNodeWithContentDescription("更多操作").assertIsDisplayed().performClick()
+        // Open Shelf switcher menu (delete option now lives directly below 修改书架名)
+        composeRule.onNodeWithContentDescription("切换书架").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("修改书架名").assertIsDisplayed()
         // First tap: arms inline confirmation without closing popover or opening modal
         composeRule.onNodeWithText("删除「test」").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(400L)

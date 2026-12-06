@@ -929,6 +929,7 @@ internal fun MainTabsStageContent(
             onReorderSeriesBooks = viewModel::reorderSeriesBooks,
             onRemoveFromSeries = viewModel::removeBookFromSeries,
             onRestartReading = viewModel::restartReadingBook,
+            onMarkBookFinished = viewModel::markBookFinished,
             onUpdateBookMeta = { id, title, author, coverFile ->
                 viewModel.updateBookMeta(id, title, author, coverFile)
             },
@@ -1234,6 +1235,7 @@ private class ShelfTabCallbacks(
     val onReorderSeriesBooks: (List<String>) -> Unit,
     val onRemoveFromSeries: (String) -> Unit,
     val onRestartReading: (String) -> Unit,
+    val onMarkBookFinished: (String) -> Unit,
     val onUpdateBookMeta: (String, String, String, java.io.File?) -> Unit,
     val onAddShelf: (String) -> Unit,
     val onRenameShelf: (String, String) -> Unit,
@@ -1721,6 +1723,7 @@ private fun Tab1ShelfHost(
         onReorderSeriesBooks = callbacks.onReorderSeriesBooks,
         onRemoveFromSeries = callbacks.onRemoveFromSeries,
         onRestartReading = callbacks.onRestartReading,
+        onMarkBookFinished = callbacks.onMarkBookFinished,
         onUpdateBookMeta = callbacks.onUpdateBookMeta,
         onAddShelf = callbacks.onAddShelf,
         onRenameShelf = callbacks.onRenameShelf,

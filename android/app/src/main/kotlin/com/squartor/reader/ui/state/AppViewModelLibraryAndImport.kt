@@ -477,7 +477,13 @@ internal fun AppViewModel.renameShelfImpl(oldName: String, newName: String) {
     val nextBooks = synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
         currentBooks.map { book ->
-            if (book.shelfName == trimmedOld) book.copy(shelfName = trimmedNew) else book
+            val nextPrimary = if (book.shelfName == trimmedOld) trimmedNew else book.shelfName
+            val nextExtras = book.extraShelfNames.map { if (it == trimmedOld) trimmedNew else it }.distinct()
+            if (nextPrimary != book.shelfName || nextExtras != book.extraShelfNames) {
+                book.copy(shelfName = nextPrimary, extraShelfNames = nextExtras.filterNot { it == nextPrimary })
+            } else {
+                book
+            }
         }.also { _books.value = it }
     }
 
@@ -500,7 +506,15 @@ internal fun AppViewModel.deleteShelfImpl(name: String) {
     val nextBooks = synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
         currentBooks.map { book ->
-            if (book.shelfName == trimmed) book.copy(shelfName = null) else book
+            val remaining = book.allCustomShelfNames.filterNot { it == trimmed }
+            if (remaining.size != book.allCustomShelfNames.size) {
+                book.copy(
+                    shelfName = remaining.firstOrNull(),
+                    extraShelfNames = remaining.drop(1),
+                )
+            } else {
+                book
+            }
         }.also { _books.value = it }
     }
 
@@ -519,7 +533,7 @@ internal fun AppViewModel.moveBooksToShelfImpl(ids: Set<String>, shelfName: Stri
     }
     val nextBooks = synchronized(patchLock) {
         consumePendingPatchesLocked(_books.value).map { book ->
-            if (book.id in ids) book.copy(shelfName = normalizedShelf) else book
+            if (book.id in ids) book.copy(shelfName = normalizedShelf, extraShelfNames = emptyList()) else book
         }.also { _books.value = it }
     }
     persistBooksAsync(nextBooks)

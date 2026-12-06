@@ -34,6 +34,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
@@ -59,28 +62,28 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.R
@@ -232,6 +235,9 @@ internal fun AppearanceAndGlassSubPage(
         title = "外观与材质",
         palette = palette,
         onBack = onBack,
+        sectionSpacing = 12.dp,
+        headerGap = 10.dp,
+        bottomPadding = 16.dp,
     ) {
         // 顶部实景预览窗（使用与设置主页同源的日/夜占位图，实时呈现材质与模糊度变化；静置/滚动时自动烘焙为静态位图）
         HonestLiquidGlassLivePreview(
@@ -337,12 +343,22 @@ internal fun AppearanceAndGlassSubPage(
                 options = echoFilterOptions,
                 selected = style.statsEchoCoverFilter,
                 palette = palette,
-                rowShape = bottomRowShape,
                 onSelect = { nextFilter ->
                     if (nextFilter != currentStyle.statsEchoCoverFilter) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         onUpdateStyle(currentStyle.copy(statsEchoCoverFilter = nextFilter))
                     }
+                },
+            )
+            SettingsRowDivider(palette)
+            SettingsToggleRow(
+                title = "应用内繁体转简体",
+                checked = style.convertAppTraditionalToSimplified,
+                palette = palette,
+                rowShape = bottomRowShape,
+                onCheckedChange = { enabled ->
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onUpdateStyle(currentStyle.copy(convertAppTraditionalToSimplified = enabled))
                 },
             )
         }
@@ -493,23 +509,10 @@ private fun ScheduledHourStepperRow(
 
 /**
  * 同源日/夜占位图实时材质预览窗（高 152dp，圆角 22dp 匹配下方所有玻璃卡片）：
- * - 直接复用设置主页日/夜占位图（`settings_hero_day` ↔ `settings_hero_night` 480ms 平滑交叉淡变），视觉语境 100% 统一；
- * - 右上浮置日/夜液态玻璃切换圆钮，底部浮置真实实时液态玻璃 `[≡]` 菜单圆钮与 `[🔍 搜索]` 胶囊栏。
+ * - 直接复用设置主页占位图，实时呈现材质与模糊度变化；
+ * - 始终保持实时预览子树挂载，依赖 `previewPreBlur` 的 `contentSignature` 跳过静置期重复烘焙，
+ *   彻底消除按下/拖动模糊度滑块时卸载重建预览子树导致的 1~2 帧闪烁。
  */
-private object AppearancePreviewBakedCache {
-    private val cache = object : LinkedHashMap<Int, ImageBitmap>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ImageBitmap>?): Boolean = size > 6
-    }
-
-    @Synchronized
-    fun get(key: Int): ImageBitmap? = cache[key]
-
-    @Synchronized
-    fun put(key: Int, bitmap: ImageBitmap) {
-        cache[key] = bitmap
-    }
-}
-
 @Composable
 internal fun HonestLiquidGlassLivePreview(
     previewStyle: ReadingStyle,
@@ -526,9 +529,8 @@ internal fun HonestLiquidGlassLivePreview(
     )
     val artworkBackdrop = rememberGlassBackdrop()
     val effectiveBackdrop = if (powerSave || !previewEffectiveMaterial.usesRealtimeBackdrop) null else artworkBackdrop
-    val subPageSettled = LocalSettingsSubPageTransitionSettled.current
     val previewPreBlurScale = com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale(
-        blurLevel = previewStyle.glassBlurLevel,
+        blurLevel = previewStyle.glassBlurLevel.coerceAtLeast(0.05f),
         material = previewEffectiveMaterial,
         enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
         liquidPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale,
@@ -537,7 +539,7 @@ internal fun HonestLiquidGlassLivePreview(
         blurLevel = previewStyle.glassBlurLevel,
         material = previewEffectiveMaterial,
         enableLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur,
-    )
+    ).coerceAtLeast(if (previewEffectiveMaterial == SurfaceMaterialMode.frostedGlass) 2.6f else 0.75f)
     val usePreviewPreBlur = effectiveBackdrop != null &&
         !isRobolectric &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -558,6 +560,12 @@ internal fun HonestLiquidGlassLivePreview(
         if (usePreviewPreBlur && previewPreBlur.backdrop != null) listOf(previewPreBlur.outputLayer) else emptyList()
     }
     val artworkCoordsRef = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    LaunchedEffect(usePreviewPreBlur, previewPreBlur, previewIsDark, previewEffectiveMaterial) {
+        if (usePreviewPreBlur) {
+            withFrameNanos { }
+            previewPreBlur.notifyReadyIfBaked()
+        }
+    }
     val cardShape = RoundedCornerShape(22.dp)
     val previewLight = !previewIsDark
     val previewHalo = remember(previewLight, previewEffectiveMaterial) {
@@ -600,72 +608,6 @@ internal fun HonestLiquidGlassLivePreview(
         }
     }
 
-    // 实时滑块拖拽或日/夜切换动画期间 100% 实时跑 Vitro 模糊折射；静置后自动烘焙为静态 ImageBitmap 并入全局 LRU 缓存，
-    // 让「外观与材质」打开首帧 (Frame 0)、预测性返回与上下滚动全程仅需 0.03ms 单次贴图，彻底消除 4 组多 Pass 模糊 FBO 卡顿！
-    val previewBakeLayer = rememberGraphicsLayer()
-    var previewBoxSize by remember { mutableStateOf(IntSize.Zero) }
-    val blurBucket = (previewStyle.glassBlurLevel * 100f).roundToInt()
-    val targetBakeKey = remember(
-        previewEffectiveMaterial,
-        blurBucket,
-        previewIsDark,
-        previewPalette.primary.toArgb(),
-        previewBoxSize,
-    ) {
-        var k = previewEffectiveMaterial.ordinal
-        k = 31 * k + blurBucket
-        k = 31 * k + if (previewIsDark) 1 else 0
-        k = 31 * k + previewPalette.primary.toArgb()
-        k = 31 * k + previewBoxSize.width
-        k = 31 * k + previewBoxSize.height
-        k
-    }
-    var bakedPreviewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    var bakedPreviewKey by remember { mutableIntStateOf(0) }
-    val recordedPreviewKeyRef = remember { IntArray(1) }
-    val cachedBitmap = remember(targetBakeKey, previewBoxSize) {
-        if (previewBoxSize.width > 0 && previewBoxSize.height > 0) {
-            AppearancePreviewBakedCache.get(targetBakeKey)
-        } else {
-            null
-        }
-    }
-    val effectiveBakedBitmap = if (bakedPreviewKey == targetBakeKey && bakedPreviewBitmap != null) {
-        bakedPreviewBitmap
-    } else {
-        cachedBitmap
-    }
-    val canUseBakedPreview = !isRobolectric &&
-        !isLiveEditing &&
-        isNightBlendSettled &&
-        effectiveBackdrop != null &&
-        effectiveBakedBitmap != null
-
-    LaunchedEffect(
-        targetBakeKey,
-        isLiveEditing,
-        isNightBlendSettled,
-        effectiveBackdrop != null,
-        cachedBitmap != null,
-        subPageSettled,
-    ) {
-        if (isRobolectric || isLiveEditing || !isNightBlendSettled || !subPageSettled || effectiveBackdrop == null) {
-            return@LaunchedEffect
-        }
-        if (previewBoxSize.width <= 0 || previewBoxSize.height <= 0) return@LaunchedEffect
-        if (cachedBitmap != null || (bakedPreviewBitmap != null && bakedPreviewKey == targetBakeKey)) return@LaunchedEffect
-        kotlinx.coroutines.delay(120L)
-        withFrameNanos { }
-        if (recordedPreviewKeyRef[0] == targetBakeKey && !isLiveEditing && isNightBlendSettled && subPageSettled) {
-            val bmp = runCatching { previewBakeLayer.toImageBitmap() }.getOrNull()
-            if (bmp != null) {
-                AppearancePreviewBakedCache.put(targetBakeKey, bmp)
-                bakedPreviewBitmap = bmp
-                bakedPreviewKey = targetBakeKey
-            }
-        }
-    }
-
     CompositionLocalProvider(
         LocalGlassDarkTheme provides previewIsDark,
         LocalReadingStyle provides previewStyle,
@@ -678,61 +620,11 @@ internal fun HonestLiquidGlassLivePreview(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(152.dp)
-                .onSizeChanged { sz ->
-                    if (sz != previewBoxSize) {
-                        previewBoxSize = sz
-                        bakedPreviewBitmap = null
-                    }
-                }
+                .height(132.dp)
                 .clip(cardShape)
                 .border(0.7.dp, previewRimBrush, cardShape),
         ) {
-            val baked = effectiveBakedBitmap
-            if (canUseBakedPreview) {
-                Image(
-                    bitmap = baked,
-                    contentDescription = null,
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                // Keep top-right theme toggle orb instantly interactive over the baked snapshot
-                val previewHaptics = LocalHapticFeedback.current
-                val bakedToggleInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 10.dp, end = 10.dp)
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = bakedToggleInteraction,
-                            indication = null,
-                        ) {
-                            previewHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            bakedPreviewBitmap = null
-                            onTogglePreviewTheme()
-                        },
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawWithContent {
-                            val sizeInt = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                            if (!isRobolectric && subPageSettled && effectiveBackdrop != null && !isLiveEditing && isNightBlendSettled &&
-                                sizeInt.width > 0 && sizeInt.height > 0
-                            ) {
-                                previewBakeLayer.record(size = sizeInt) {
-                                    this@drawWithContent.drawContent()
-                                }
-                                recordedPreviewKeyRef[0] = targetBakeKey
-                                drawLayer(previewBakeLayer)
-                            } else {
-                                drawContent()
-                            }
-                        },
-                ) {
+            Box(modifier = Modifier.fillMaxSize()) {
                     // Layer 1: Settings Hero artwork (shared pre-decoded lossless PNG cache, 0-recomposition)
                     val heroPainter = rememberSettingsHeroPainter(R.drawable.settings_hero)
                     Box(
@@ -911,13 +803,29 @@ internal fun HonestLiquidGlassLivePreview(
                         }
                     }
                 }
-            }
         }
     }
 }
 
+internal fun parseHexColorInput(raw: String): Int? {
+    val cleaned = raw.trim().removePrefix("#").trim()
+    val hex6 = when (cleaned.length) {
+        3 -> buildString(6) {
+            for (ch in cleaned) {
+                append(ch)
+                append(ch)
+            }
+        }
+        6 -> cleaned
+        else -> return null
+    }
+    if (!hex6.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+    val rgb = hex6.toIntOrNull(16) ?: return null
+    return (0xFF000000.toInt()) or rgb
+}
+
 /**
- * 原位交互式 HSV 色轮 + 亮度条 + 精选 6 预设色 + 最近使用历史色。
+ * 原位交互式 HSV 色轮 + 亮度条 + 手动色号输入 + 精选 6 预设色 + 最近使用历史色。
  */
 @Composable
 internal fun InlineHsvColorWheelPicker(
@@ -927,6 +835,7 @@ internal fun InlineHsvColorWheelPicker(
     onColorPicked: (Int) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
     val initialHsv = remember(currentArgb) {
         FloatArray(3).also { AndroidColor.colorToHSV(currentArgb, it) }
     }
@@ -940,6 +849,16 @@ internal fun InlineHsvColorWheelPicker(
     }
 
     val liveColor = Color(AndroidColor.HSVToColor(floatArrayOf(hue, sat, brightness)))
+    val formattedHex = remember(liveColor) {
+        String.format(Locale.US, "%06X", 0xFFFFFF and liveColor.toArgb())
+    }
+    var hexInput by remember { mutableStateOf(formattedHex) }
+    var hexFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(formattedHex, hexFocused) {
+        if (!hexFocused && hexInput != formattedHex) {
+            hexInput = formattedHex
+        }
+    }
     val wheelSweepBrush = remember {
         Brush.sweepGradient(
             listOf(
@@ -1049,19 +968,103 @@ internal fun InlineHsvColorWheelPicker(
                             .clip(CircleShape)
                             .background(liveColor),
                     )
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = "自定义色值",
                             color = palette.text,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        Text(
-                            text = String.format(Locale.US, "#%06X", 0xFFFFFF and liveColor.toArgb()),
-                            color = palette.muted,
-                            fontSize = 12.sp,
-                            style = TabularNumStyle,
-                        )
+                        val hexBg = if (palette.isLight) {
+                            Color(0xFF131826).copy(alpha = if (hexFocused) 0.08f else 0.05f)
+                        } else {
+                            Color.White.copy(alpha = if (hexFocused) 0.12f else 0.07f)
+                        }
+                        val hexBorder = if (hexFocused) {
+                            palette.primary.copy(alpha = 0.72f)
+                        } else if (palette.isLight) {
+                            Color(0xFF131826).copy(alpha = 0.12f)
+                        } else {
+                            Color.White.copy(alpha = 0.14f)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(hexBg)
+                                .border(0.8.dp, hexBorder, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = "#",
+                                color = palette.muted,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                style = TabularNumStyle,
+                            )
+                            BasicTextField(
+                                value = hexInput,
+                                onValueChange = { raw ->
+                                    val filtered = raw
+                                        .removePrefix("#")
+                                        .filter { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+                                        .take(6)
+                                        .uppercase(Locale.US)
+                                    hexInput = filtered
+                                    if (filtered.length == 6) {
+                                        parseHexColorInput(filtered)?.let { parsed ->
+                                            val hsv = FloatArray(3).also { AndroidColor.colorToHSV(parsed, it) }
+                                            hue = hsv[0]
+                                            sat = hsv[1]
+                                            brightness = hsv[2].coerceIn(0.25f, 1f)
+                                            onColorPicked(parsed)
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                textStyle = TabularNumStyle.copy(
+                                    color = palette.text,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                cursorBrush = SolidColor(palette.primary),
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Characters,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        parseHexColorInput(hexInput)?.let { parsed ->
+                                            val hsv = FloatArray(3).also { AndroidColor.colorToHSV(parsed, it) }
+                                            hue = hsv[0]
+                                            sat = hsv[1]
+                                            brightness = hsv[2].coerceIn(0.25f, 1f)
+                                            onColorPicked(parsed)
+                                        } ?: run {
+                                            hexInput = formattedHex
+                                        }
+                                        focusManager.clearFocus()
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .width(66.dp)
+                                    .semantics { contentDescription = "输入十六进制色号" }
+                                    .onFocusChanged { state ->
+                                        hexFocused = state.isFocused
+                                        if (!state.isFocused) {
+                                            parseHexColorInput(hexInput)?.let { parsed ->
+                                                val hsv = FloatArray(3).also { AndroidColor.colorToHSV(parsed, it) }
+                                                hue = hsv[0]
+                                                sat = hsv[1]
+                                                brightness = hsv[2].coerceIn(0.25f, 1f)
+                                                onColorPicked(parsed)
+                                            } ?: run {
+                                                hexInput = formattedHex
+                                            }
+                                        }
+                                    },
+                            )
+                        }
                     }
                 }
                 Text(

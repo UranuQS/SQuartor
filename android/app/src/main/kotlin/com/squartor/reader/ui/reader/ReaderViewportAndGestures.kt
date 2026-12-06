@@ -664,6 +664,9 @@ internal fun BoxScope.ReaderViewportStageLayer(
             }
         }
 
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.squartor.reader.ui.glass.LocalVitroBackdrop provides null,
+        ) {
         ReaderPageViewport(
             bookId = book.id,
             style = style,
@@ -724,7 +727,21 @@ internal fun BoxScope.ReaderViewportStageLayer(
             readerRootCoordsHolder = readerRootCoordsHolder,
             isMangaRtl = pagination.isMangaRtlActive,
             mangaSpreadSlots = pagination.activeMangaSpreadSlots,
+            isWebComic = book.format == com.squartor.reader.model.BookFormat.webComic,
+            chapterTitles = remember(book.chapters) { book.chapters.map { it.title } },
+            onRequestStepChapter = if (book.format == com.squartor.reader.model.BookFormat.webComic) {
+                { delta ->
+                    val targetCh = (contentState.currentChapterIndex + delta)
+                        .coerceIn(0, (chapterCount - 1).coerceAtLeast(0))
+                    if (targetCh != contentState.currentChapterIndex) {
+                        contentState.requestExternalJump(targetCh, if (delta > 0) 0 else 99999)
+                    }
+                }
+            } else {
+                null
+            },
         )
+        }
 
         // 1.3 Fixed-Page Snapshot Typography Preview Canvas during Aa slider drags:
         // Isolated in a dedicated leaf composable so 144Hz slider drags recompose ONLY this leaf

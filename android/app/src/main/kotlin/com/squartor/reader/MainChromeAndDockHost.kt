@@ -65,6 +65,7 @@ import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.reader.AudiobookDockCompactState
 import com.squartor.reader.ui.reader.GlobalAudiobookMiniBar
+import com.squartor.reader.ui.screens.HomeSearchFlipHost
 import com.squartor.reader.ui.screens.ReadingNowTopWaterfallAmbient
 import com.squartor.reader.ui.screens.SharedPagerChevronHost
 import com.squartor.reader.ui.screens.ShelfBatchActions
@@ -110,6 +111,7 @@ internal class MainChromeAndDockState(
     val showCreateShelfFromDockState: MutableState<Boolean>,
     val addDockOrbBoundsState: MutableState<Rect?>,
     val statsAdaptiveChromeHost: StatsAdaptiveChromeHost,
+    val homeSearchFlipHost: HomeSearchFlipHost,
     val audiobookDockCompactState: AudiobookDockCompactState,
     val sharedPagerChevronHost: SharedPagerChevronHost,
     val sharedTopChromeHost: SharedTopChromeHost,
@@ -157,6 +159,7 @@ internal fun rememberMainChromeAndDockState(
     val showCreateShelfFromDockState = remember { mutableStateOf(false) }
     val addDockOrbBoundsState = remember { mutableStateOf<Rect?>(null) }
     val statsAdaptiveChromeHost = remember { StatsAdaptiveChromeHost() }
+    val homeSearchFlipHost = remember { HomeSearchFlipHost() }
     val audiobookDockCompactState = remember { AudiobookDockCompactState() }
     SideEffect {
         audiobookDockCompactState.onExpandFromCompactOrb = {
@@ -188,6 +191,7 @@ internal fun rememberMainChromeAndDockState(
         showImportPageState,
         tabTransitionCoordinator,
         statsAdaptiveChromeHost,
+        homeSearchFlipHost,
         audiobookDockCompactState,
         popoverHostState,
     ) {
@@ -213,6 +217,7 @@ internal fun rememberMainChromeAndDockState(
             showCreateShelfFromDockState = showCreateShelfFromDockState,
             addDockOrbBoundsState = addDockOrbBoundsState,
             statsAdaptiveChromeHost = statsAdaptiveChromeHost,
+            homeSearchFlipHost = homeSearchFlipHost,
             audiobookDockCompactState = audiobookDockCompactState,
             sharedPagerChevronHost = sharedPagerChevronHost,
             sharedTopChromeHost = sharedTopChromeHost,
@@ -309,6 +314,7 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                 !latestPowerSaveState.value &&
                 selectedTabState.intValue == 0 &&
                 tabTransitionCoordinator.settledTabState.intValue == 0 &&
+                !chromeState.homeSearchFlipHost.isSearchFaceState.value &&
                 waterfallFlowCoolDownReadyState.value &&
                 !chromeState.showStatsDetailState.value &&
                 !chromeState.showImportPageState.value &&
@@ -406,7 +412,9 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                             (tab0Cache.bitmap != null &&
                                 (tab0Cache.bitmapFlowSec.isNaN() || abs(tab0Cache.bitmapFlowSec - curFlow) > 1.8f))
                         )
-                    if (!tab0Cache.hasRecorded || tab0FlowDrifted) {
+                    val tab0OnComicFace = chromeState.homeSearchFlipHost.isSearchFaceState.value ||
+                        chromeState.homeSearchFlipHost.flipProgressState.floatValue > 0.005f
+                    if (!tab0Cache.hasRecorded || tab0FlowDrifted || tab0OnComicFace) {
                         tab0Cache.dirtyRevision++
                         tab0Cache.bitmap = null
                     }
@@ -820,7 +828,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
         }
     }
     val sharedWaterfallBookIds = remember(displayTabBooks) {
-        selectWaterfallBookIds(displayTabBooks, maxCount = 24)
+        selectWaterfallBookIds(displayTabBooks, maxCount = 48)
     }
     val sharedStatusTopInset = maxOf(
         WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(),
@@ -842,10 +850,12 @@ internal fun MainSharedTopWaterfallAmbientProducer(
         )
     }
 
+    val homeStageSurfaceBg = if (palette.isLight) palette.background else palette.unifiedDarkCanvas
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background),
+            .background(homeStageSurfaceBg),
     ) {
         val waterfallTickState = remember {
             derivedStateOf {
@@ -1053,7 +1063,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                 heroGlow = palette.primary,
                 secondaryGlow = palette.primarySoft,
                 flowTimeProvider = { sharedFlowSecondsState.floatValue },
-                surfaceBgColor = palette.background,
+                surfaceBgColor = homeStageSurfaceBg,
                 pauseFlowProvider = {
                     isTabPagerTransitioningState.value || (retainedReaderBookIdState?.value != null)
                 },
@@ -1138,7 +1148,7 @@ internal fun MainTabSlideOverlayLayer(
             },
             isThemeRevealingState = rememberUpdatedState(isThemeRevealingState.value),
             isLightTheme = palette.isLight,
-            backgroundColor = palette.background,
+            backgroundColor = if (palette.isLight) palette.background else palette.unifiedDarkCanvas,
         )
     }
 }

@@ -7,14 +7,14 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Process
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.core.content.FileProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,13 +25,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -70,9 +67,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -96,8 +92,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -105,19 +99,13 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -126,10 +114,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.HeroMotionSpec
@@ -150,19 +135,22 @@ import com.squartor.reader.ui.glass.vitroInteractiveCard
 import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import java.io.BufferedReader
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlin.math.abs
-import kotlin.math.hypot
+import java.util.Locale
 import kotlin.math.roundToInt
-import kotlin.math.tanh
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -190,8 +178,31 @@ private data class AboutUpdateCheckResult(
     val publishedDate: String,
     val releaseNotes: String,
     val releaseUrl: String,
+    val apkDownloadUrl: String? = null,
+    val apkFileName: String? = null,
+    val apkSizeBytes: Long = 0L,
     val errorMessage: String? = null,
 )
+
+@Immutable
+internal data class ReleaseApkAsset(
+    val name: String,
+    val downloadUrl: String,
+    val sizeBytes: Long,
+)
+
+private sealed interface UpdateDownloadState {
+    data object Idle : UpdateDownloadState
+    data class Downloading(val downloadedBytes: Long, val totalBytes: Long) : UpdateDownloadState
+    data class ReadyToInstall(val apkFile: File, val needsUnknownSourcesPermission: Boolean) : UpdateDownloadState
+    data class Failed(val message: String) : UpdateDownloadState
+}
+
+private enum class ApkInstallLaunchResult {
+    Launched,
+    NeedsPermission,
+    Failed,
+}
 
 @Immutable
 private data class AboutOpenSourceLib(
@@ -335,6 +346,178 @@ private fun openExternalUrl(context: Context, url: String): Boolean = runCatchin
     true
 }.getOrDefault(false)
 
+internal fun selectReleaseApkAsset(assets: JSONArray?): ReleaseApkAsset? {
+    if (assets == null || assets.length() == 0) return null
+    var fallbackApk: ReleaseApkAsset? = null
+    for (i in 0 until assets.length()) {
+        val obj = assets.optJSONObject(i) ?: continue
+        val name = obj.optString("name").trim()
+        val url = obj.optString("browser_download_url").trim()
+        if (!name.endsWith(".apk", ignoreCase = true) || url.isBlank()) continue
+        val asset = ReleaseApkAsset(
+            name = name,
+            downloadUrl = url,
+            sizeBytes = obj.optLong("size", 0L).coerceAtLeast(0L),
+        )
+        if (name.startsWith("SQuartor", ignoreCase = true)) return asset
+        if (fallbackApk == null) fallbackApk = asset
+    }
+    return fallbackApk
+}
+
+internal fun formatUpdateTransferSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1.0) {
+        String.format(Locale.US, "%.1f MB", mb)
+    } else {
+        val kb = (bytes / 1024.0).coerceAtLeast(1.0)
+        String.format(Locale.US, "%.0f KB", kb)
+    }
+}
+
+private fun updatesCacheDir(context: Context): File = File(context.cacheDir, "updates")
+
+private fun cleanupStaleUpdateApks(context: Context, keepFileName: String? = null) {
+    runCatching {
+        val dir = updatesCacheDir(context)
+        if (!dir.exists() || !dir.isDirectory) return
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name != keepFileName) {
+                file.delete()
+            }
+        }
+    }
+}
+
+private suspend fun downloadUpdateApk(
+    context: Context,
+    downloadUrl: String,
+    fileName: String,
+    expectedBytes: Long,
+    currentVersion: String,
+    onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+): File = withContext(Dispatchers.IO) {
+    val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "SQuartor-update.apk" }
+    val dir = updatesCacheDir(context).apply { mkdirs() }
+    cleanupStaleUpdateApks(context, keepFileName = safeName)
+    val finalFile = File(dir, safeName)
+    if (finalFile.isFile && finalFile.length() > 1024L && (expectedBytes <= 0L || finalFile.length() == expectedBytes)) {
+        onProgress(finalFile.length(), finalFile.length())
+        return@withContext finalFile
+    }
+    val partFile = File(dir, "$safeName.part")
+    if (partFile.exists()) partFile.delete()
+
+    var currentUrl = downloadUrl
+    var conn: HttpURLConnection? = null
+    try {
+        var redirects = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = 25_000
+                setRequestProperty("User-Agent", "SQuartor-Android/$currentVersion")
+                setRequestProperty("Accept", "application/octet-stream")
+            }
+            val code = c.responseCode
+            if (code in 300..399 && redirects < 6) {
+                val location = c.getHeaderField("Location")
+                c.disconnect()
+                if (location.isNullOrBlank()) {
+                    error("下载重定向地址为空（HTTP $code）")
+                }
+                currentUrl = URL(URL(currentUrl), location).toString()
+                redirects++
+                continue
+            }
+            if (code !in 200..299) {
+                c.disconnect()
+                error("服务器返回 HTTP $code")
+            }
+            conn = c
+            break
+        }
+        val activeConn = requireNotNull(conn)
+        val contentLen = activeConn.contentLengthLong.takeIf { it > 0L } ?: expectedBytes.coerceAtLeast(0L)
+        var downloaded = 0L
+        var lastEmitMs = 0L
+        onProgress(0L, contentLen)
+        activeConn.inputStream.use { input ->
+            FileOutputStream(partFile).use { output ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (n > 0) {
+                        output.write(buf, 0, n)
+                        downloaded += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmitMs >= 80L || (contentLen > 0L && downloaded >= contentLen)) {
+                            lastEmitMs = now
+                            onProgress(downloaded, contentLen)
+                        }
+                    }
+                }
+                output.flush()
+            }
+        }
+        if (downloaded < 1024L) {
+            error("下载的安装包不完整")
+        }
+        if (finalFile.exists()) finalFile.delete()
+        if (!partFile.renameTo(finalFile)) {
+            partFile.copyTo(finalFile, overwrite = true)
+            partFile.delete()
+        }
+        onProgress(downloaded, if (contentLen > 0L) contentLen else downloaded)
+        finalFile
+    } catch (e: CancellationException) {
+        partFile.delete()
+        throw e
+    } catch (e: Throwable) {
+        partFile.delete()
+        throw e
+    } finally {
+        conn?.disconnect()
+    }
+}
+
+private fun launchApkInstaller(context: Context, apkFile: File): ApkInstallLaunchResult {
+    if (!apkFile.isFile || apkFile.length() <= 0L) return ApkInstallLaunchResult.Failed
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+        val permIntent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}"),
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val opened = runCatching {
+            context.startActivity(permIntent)
+            true
+        }.getOrDefault(false)
+        return if (opened) ApkInstallLaunchResult.NeedsPermission else ApkInstallLaunchResult.Failed
+    }
+    return runCatching {
+        val contentUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile,
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(contentUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(installIntent)
+        ApkInstallLaunchResult.Launched
+    }.getOrDefault(ApkInstallLaunchResult.Failed)
+}
+
 private fun fetchLatestGithubRelease(currentVersion: String): AboutUpdateCheckResult {
     return runCatching {
         val conn = (URL(SQUARTOR_GITHUB_API_LATEST_RELEASE).openConnection() as HttpURLConnection).apply {
@@ -371,6 +554,7 @@ private fun fetchLatestGithubRelease(currentVersion: String): AboutUpdateCheckRe
             val notes = json.optString("body").trim().ifBlank { "本次发布未附带详细说明。" }
             val published = json.optString("published_at").take(10)
             val htmlUrl = json.optString("html_url").ifBlank { SQUARTOR_GITHUB_RELEASES_URL }
+            val apkAsset = selectReleaseApkAsset(json.optJSONArray("assets"))
             val hasNew = tag.isNotBlank() && compareSemanticVersion(tag, currentVersion) > 0
             AboutUpdateCheckResult(
                 latestVersion = tag.ifBlank { "v$currentVersion" },
@@ -378,6 +562,9 @@ private fun fetchLatestGithubRelease(currentVersion: String): AboutUpdateCheckRe
                 publishedDate = published,
                 releaseNotes = notes,
                 releaseUrl = htmlUrl,
+                apkDownloadUrl = apkAsset?.downloadUrl,
+                apkFileName = apkAsset?.name,
+                apkSizeBytes = apkAsset?.sizeBytes ?: 0L,
             )
         } finally {
             conn.disconnect()
@@ -487,7 +674,6 @@ internal fun AboutSubPage(
     val useRealtimeBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
     val canvasBg = iosSettingsCanvasBackground(palette)
     val heroPrimary = SettingsHeroTheme.primary
-    val heroSecondary = SettingsHeroTheme.secondary
     val accentColor = SettingsHeroTheme.accent(palette.isLight, heroPrimary)
     val isLight = palette.isLight
 
@@ -533,8 +719,17 @@ internal fun AboutSubPage(
         }
     }
 
+    // Auto-clean stale cached update APKs on About entry so updates never bloat app storage
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            cleanupStaleUpdateApks(context)
+        }
+    }
+
     // Inline Check-Update pill state (up-to-date morphs in-place; new release/error opens Sheet ①)
     var updatePillState by remember { mutableStateOf(UpdatePillState.Idle) }
+    var updateDownloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
+    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(updatePillState) {
         if (updatePillState == UpdatePillState.UpToDate) {
             delay(2400L)
@@ -549,8 +744,6 @@ internal fun AboutSubPage(
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
     val suppressHeroCanopy = LocalSuppressAboutHeroCanopy.current
     val cardOriginCornerPx = with(density) { 22.dp.toPx() }
-    val morphCardOriginShape = remember { RoundedCornerShape(22.dp) }
-    val morphCornerShapesPool = remember { Array(49) { dp -> RoundedCornerShape(dp.dp) } }
     val screenCornerRadiusPx = remember(hostView, density) {
         val fallback = with(density) { 32.dp.toPx() }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -565,8 +758,6 @@ internal fun AboutSubPage(
     val morphBackdropFill = remember(palette.isLight, palette.background) {
         if (palette.isLight) lerpColor(palette.background, Color(0xFF141820), 0.12f) else Color.Black
     }
-    var aboutBoxWidthPx by remember { mutableIntStateOf(1) }
-    var aboutBoxHeightPx by remember { mutableIntStateOf(1) }
     val aboutContentCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val cardCoordsMap = remember { HashMap<AboutChildPage, LayoutCoordinates>(3) }
     var activeChildPage by remember { mutableStateOf<AboutChildPage?>(null) }
@@ -578,16 +769,11 @@ internal fun AboutSubPage(
     var isChildClosingCapturing by remember { mutableStateOf(false) }
     var captureChildCardSlot by remember { mutableStateOf<AboutChildPage?>(null) }
     val originChildCardLayer = rememberGraphicsLayer()
-    val originChildCardState = remember {
-        object {
-            var recorded = false
-            var recordedSlot: AboutChildPage? = null
-            var recordedSize = IntSize.Zero
-        }
-    }
+    val originChildCardState = remember { SettingsRecordedLayerState() }
+    val originChildShellLayer = rememberGraphicsLayer()
+    val originChildShellState = remember { SettingsRecordedLayerState() }
     val childFrozenLayer = rememberGraphicsLayer()
-    val childRecordedRef = remember { arrayOf<Any?>(null, IntSize.Zero) }
-    val childMorphClipPath = remember { Path() }
+    val childLayerState = remember { SettingsRecordedLayerState() }
     val aboutSinkClipPath = remember { Path() }
 
     fun resolveChildOriginRect(target: AboutChildPage?): Rect? {
@@ -611,7 +797,8 @@ internal fun AboutSubPage(
             retainedChildPage == target &&
             activeChildPage == null &&
             childMorphAnim.value > 0.01f &&
-            childRecordedRef[0] == target &&
+            childLayerState.recorded &&
+            childLayerState.recordedKey == target &&
             activeChildOriginRect != null
         if (canReverseMidFlight) {
             isChildClosingCapturing = false
@@ -629,14 +816,15 @@ internal fun AboutSubPage(
                         visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
                     ),
                 )
-                childRecordedRef[0] = null
+                childLayerState.reset(childFrozenLayer)
+                originChildShellState.reset(originChildShellLayer)
             }
             return
         }
         isChildClosingCapturing = false
-        childRecordedRef[0] = null
-        originChildCardState.recorded = false
-        originChildCardState.recordedSlot = target
+        childLayerState.reset(childFrozenLayer)
+        originChildShellState.reset(originChildShellLayer)
+        originChildCardState.reset(originChildCardLayer)
         activeChildOriginRect = resolveChildOriginRect(target)
         retainedChildPage = target
         activeChildPage = target
@@ -650,11 +838,20 @@ internal fun AboutSubPage(
                 return@launch
             }
             childMorphAnim.snapTo(0f)
-            withFrameNanos { }
-            if (!originChildCardState.recorded) {
+            var prepFrames = 0
+            while (prepFrames < 4) {
                 withFrameNanos { }
+                prepFrames++
+                val contentReady = originChildCardState.recorded &&
+                    originChildCardState.recordedKey == target
+                val shellReady = originChildShellState.recorded &&
+                    originChildShellState.recordedKey == target
+                val childReady = childLayerState.recorded &&
+                    childLayerState.recordedKey == target
+                if (contentReady && shellReady && childReady) break
             }
             captureChildCardSlot = null
+            withFrameNanos { }
             isChildOpeningPreparing = false
             childMorphAnim.animateTo(
                 targetValue = 1f,
@@ -665,7 +862,8 @@ internal fun AboutSubPage(
                     visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
                 ),
             )
-            childRecordedRef[0] = null
+            childLayerState.reset(childFrozenLayer)
+            originChildShellState.reset(originChildShellLayer)
         }
     }
 
@@ -680,35 +878,42 @@ internal fun AboutSubPage(
             retainedChildPage = null
             activeChildOriginRect = null
             captureChildCardSlot = null
-            childRecordedRef[0] = null
+            childLayerState.reset(childFrozenLayer)
+            originChildShellState.reset(originChildShellLayer)
+            originChildCardState.reset(originChildCardLayer)
             childMorphJob = scope.launch { childMorphAnim.snapTo(0f) }
             return
         }
-        isChildClosingCapturing = childRecordedRef[0] != closing
+        isChildClosingCapturing = !childLayerState.recorded ||
+            childLayerState.recordedKey != closing
+        originChildCardState.reset(originChildCardLayer)
+        originChildShellState.reset(originChildShellLayer)
+        captureChildCardSlot = closing
         activeChildPage = null
         childMorphJob = scope.launch {
-            val needRecaptureCard = !originChildCardState.recorded || originChildCardState.recordedSlot != closing
-            if (needRecaptureCard || isChildClosingCapturing) {
-                if (needRecaptureCard) {
-                    captureChildCardSlot = closing
-                }
+            var captureFrames = 0
+            while (captureFrames < 4) {
                 withFrameNanos { }
-                if ((needRecaptureCard && !originChildCardState.recorded) ||
-                    (isChildClosingCapturing && childRecordedRef[0] != closing)
-                ) {
-                    withFrameNanos { }
-                }
-                captureChildCardSlot = null
-                isChildClosingCapturing = false
+                captureFrames++
+                val contentReady = originChildCardState.recorded &&
+                    originChildCardState.recordedKey == closing
+                val shellReady = originChildShellState.recorded &&
+                    originChildShellState.recordedKey == closing
+                val childReady = !isChildClosingCapturing ||
+                    (childLayerState.recorded && childLayerState.recordedKey == closing)
+                if (contentReady && shellReady && childReady) break
             }
+            withFrameNanos { }
+            captureChildCardSlot = null
+            isChildClosingCapturing = false
             val startVel = minOf(childMorphAnim.velocity, HeroMotionSpec.CLOSE_X_INITIAL_VELOCITY)
             childMorphAnim.animateTo(
                 targetValue = 0f,
                 initialVelocity = startVel,
                 animationSpec = spring(
                     dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
-                    stiffness = 360f,
-                    visibilityThreshold = 0.004f,
+                    stiffness = HeroMotionSpec.CLOSE_X_STIFFNESS,
+                    visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
                 ),
             )
             if (activeChildPage == null) {
@@ -716,9 +921,9 @@ internal fun AboutSubPage(
                 retainedChildPage = null
                 activeChildOriginRect = null
                 captureChildCardSlot = null
-                childRecordedRef[0] = null
-                originChildCardState.recorded = false
-                originChildCardLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                childLayerState.reset(childFrozenLayer)
+                originChildShellState.reset(originChildShellLayer)
+                originChildCardState.reset(originChildCardLayer)
             }
         }
     }
@@ -840,26 +1045,26 @@ internal fun AboutSubPage(
     val sheetPageBackdrop = rememberGlassBackdrop()
     val resolvedSheetBackdrop = if (useRealtimeBackdrop) sheetPageBackdrop else null
 
-    val hiddenChildCardForMorph: AboutChildPage? = if (
-        !isRobolectric &&
-        retainedChildPage != null &&
-        activeChildOriginRect != null &&
-        captureChildCardSlot == null &&
-        !isChildOpeningPreparing &&
-        (childMorphAnim.value > 0.002f || activeChildPage != null)
-    ) {
-        retainedChildPage
-    } else {
-        null
+    val hiddenChildCardForMorph by remember {
+        derivedStateOf {
+            if (
+                !isRobolectric &&
+                retainedChildPage != null &&
+                activeChildOriginRect != null &&
+                captureChildCardSlot == null &&
+                !isChildOpeningPreparing &&
+                (childMorphAnim.value > 0.002f || activeChildPage != null)
+            ) {
+                retainedChildPage
+            } else {
+                null
+            }
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .onSizeChanged { sz ->
-                if (sz.width > 0) aboutBoxWidthPx = sz.width
-                if (sz.height > 0) aboutBoxHeightPx = sz.height
-            }
             .drawBehind {
                 if (retainedChildPage != null && childMorphAnim.value > 0.002f) {
                     drawRect(morphBackdropFill)
@@ -869,8 +1074,6 @@ internal fun AboutSubPage(
         SettingsUnifiedGlassBackdropHost(
             palette = palette,
             heroPrimaryColor = heroPrimary,
-            heroSecondaryColor = heroSecondary,
-            intensityScale = if (useRealtimeBackdrop) 0.68f else 0.36f,
             useSharedSubPagePreBlur = true,
             drawAtmosphereBackground = !suppressHeroCanopy,
             catalogGlassEnv = aboutCatalogGlassEnv,
@@ -1181,7 +1384,7 @@ internal fun AboutSubPage(
                                 if (coords.isAttached) cardCoordsMap[AboutChildPage.Changelog] = coords
                             },
                     ) {
-                    AboutMatteCard(
+                    HyperOsUnifiedGlassSheet(
                         palette = palette,
                         heroAccentColor = heroPrimary,
                         cornerRadius = 22.dp,
@@ -1196,7 +1399,7 @@ internal fun AboutSubPage(
                                         this@drawWithContent.drawContent()
                                     }
                                     originChildCardState.recorded = true
-                                    originChildCardState.recordedSlot = AboutChildPage.Changelog
+                                    originChildCardState.recordedKey = AboutChildPage.Changelog
                                     originChildCardState.recordedSize = sz
                                 }
                                 drawContent()
@@ -1254,7 +1457,7 @@ internal fun AboutSubPage(
                                 if (coords.isAttached) cardCoordsMap[AboutChildPage.LogsAndConfig] = coords
                             },
                     ) {
-                    AboutMatteCard(
+                    HyperOsUnifiedGlassSheet(
                         palette = palette,
                         heroAccentColor = heroPrimary,
                         cornerRadius = 22.dp,
@@ -1269,7 +1472,7 @@ internal fun AboutSubPage(
                                         this@drawWithContent.drawContent()
                                     }
                                     originChildCardState.recorded = true
-                                    originChildCardState.recordedSlot = AboutChildPage.LogsAndConfig
+                                    originChildCardState.recordedKey = AboutChildPage.LogsAndConfig
                                     originChildCardState.recordedSize = sz
                                 }
                                 drawContent()
@@ -1315,7 +1518,7 @@ internal fun AboutSubPage(
                                 if (coords.isAttached) cardCoordsMap[AboutChildPage.Licenses] = coords
                             },
                     ) {
-                    AboutMatteCard(
+                    HyperOsUnifiedGlassSheet(
                         palette = palette,
                         heroAccentColor = heroPrimary,
                         cornerRadius = 22.dp,
@@ -1330,7 +1533,7 @@ internal fun AboutSubPage(
                                         this@drawWithContent.drawContent()
                                     }
                                     originChildCardState.recorded = true
-                                    originChildCardState.recordedSlot = AboutChildPage.Licenses
+                                    originChildCardState.recordedKey = AboutChildPage.Licenses
                                     originChildCardState.recordedSize = sz
                                 }
                                 drawContent()
@@ -1482,176 +1685,8 @@ internal fun AboutSubPage(
         val neutralTagBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.095f)
 
         val overlayChild = retainedChildPage
-        if (overlayChild != null) {
-            val freezeChildForMorph = !isRobolectric && (
-                activeChildPage == null ||
-                    isChildOpeningPreparing ||
-                    childMorphAnim.isRunning ||
-                    childMorphAnim.value < 0.996f
-                )
-            val originRect = activeChildOriginRect
-            Box(modifier = Modifier.fillMaxSize()) {
-                // Layer A: 100% opaque calm matte morph shell matching AboutMatteCard (ZERO bleed-through, ZERO AGSL glare!)
-                if (freezeChildForMorph && originRect != null) {
-                    val opaqueCardRgb = remember(isLight, heroPrimary, canvasBg) {
-                        if (isLight) {
-                            lerpColor(canvasBg, Color.White, 0.88f)
-                        } else {
-                            lerpColor(canvasBg, lerpColor(Color(0xFF1D181E), heroPrimary, 0.10f), 0.72f)
-                        }
-                    }
-                    val cardRimColor = remember(isLight) {
-                        if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.065f)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .layout { measurable, constraints ->
-                                val w = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-                                val h = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-                                val t = childMorphAnim.value.coerceIn(0f, 1f)
-                                val oLeft = originRect.left.coerceIn(0f, w)
-                                val oTop = originRect.top.coerceIn(0f, h)
-                                val oRight = originRect.right.coerceIn(oLeft + 8f, w)
-                                val oBottom = originRect.bottom.coerceIn(oTop + 8f, h)
-                                val curLeft = oLeft * (1f - t)
-                                val curTop = oTop * (1f - t)
-                                val curRight = oRight + (w - oRight) * t
-                                val curBottom = oBottom + (h - oBottom) * t
-                                val curW = (curRight - curLeft).roundToInt().coerceAtLeast(2)
-                                val curH = (curBottom - curTop).roundToInt().coerceAtLeast(2)
-                                val placeable = measurable.measure(Constraints.fixed(curW, curH))
-                                layout(constraints.maxWidth, constraints.maxHeight) {
-                                    placeable.place(curLeft.roundToInt(), curTop.roundToInt())
-                                }
-                            }
-                            .graphicsLayer {
-                                val hideForPrep = isChildOpeningPreparing && (captureChildCardSlot != null || !originChildCardState.recorded)
-                                val t = childMorphAnim.value.coerceIn(0f, 1f)
-                                val isClosingNow = activeChildPage == null
-                                val subAlphaNow = if (!isClosingNow) {
-                                    smoothMorph01(((t - 0.10f) / 0.30f).coerceIn(0f, 1f))
-                                } else {
-                                    smoothMorph01(((t - 0.30f) / 0.46f).coerceIn(0f, 1f))
-                                }
-                                alpha = if (hideForPrep || subAlphaNow >= 0.996f) 0f else 1f
-                                val cornerDpInt = with(density) {
-                                    (cardOriginCornerPx + (screenCornerRadiusPx - cardOriginCornerPx) * smoothMorph01(t))
-                                        .toDp().value.roundToInt().coerceIn(0, 48)
-                                }
-                                shape = morphCornerShapesPool[cornerDpInt]
-                                clip = true
-                            }
-                            .drawBehind {
-                                val t = childMorphAnim.value.coerceIn(0f, 1f)
-                                val smoothT = smoothMorph01(t)
-                                drawRect(color = lerpColor(opaqueCardRgb, canvasBg, smoothT))
-                            }
-                            .border(
-                                width = 0.6.dp,
-                                color = cardRimColor,
-                                shape = morphCardOriginShape,
-                            ),
-                    )
-                }
-
-                // Layer B: Overlapping dual crossfade (frozen SubPage + originCardContentLayer on top of Layer A!)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawWithContent {
-                            if (freezeChildForMorph && originRect != null) {
-                                val sizeInt = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                                if (sizeInt.width > 0 && sizeInt.height > 0) {
-                                    if (childRecordedRef[0] != overlayChild || childRecordedRef[1] != sizeInt) {
-                                        childFrozenLayer.alpha = 1f
-                                        childFrozenLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                                        childFrozenLayer.record(size = sizeInt) {
-                                            drawRect(canvasBg)
-                                            this@drawWithContent.drawContent()
-                                        }
-                                        childRecordedRef[0] = overlayChild
-                                        childRecordedRef[1] = sizeInt
-                                    }
-                                    if (isChildOpeningPreparing && (captureChildCardSlot != null || !originChildCardState.recorded)) {
-                                        return@drawWithContent
-                                    }
-                                    val w = size.width.coerceAtLeast(1f)
-                                    val h = size.height.coerceAtLeast(1f)
-                                    val t = childMorphAnim.value.coerceIn(0f, 1f)
-                                    val isClosingNow = activeChildPage == null
-                                    val oLeft = originRect.left.coerceIn(0f, w)
-                                    val oTop = originRect.top.coerceIn(0f, h)
-                                    val oRight = originRect.right.coerceIn(oLeft + 8f, w)
-                                    val oBottom = originRect.bottom.coerceIn(oTop + 8f, h)
-
-                                    val curLeft = oLeft * (1f - t)
-                                    val curTop = oTop * (1f - t)
-                                    val curRight = oRight + (w - oRight) * t
-                                    val curBottom = oBottom + (h - oBottom) * t
-                                    val curW = (curRight - curLeft).coerceAtLeast(1f)
-                                    val curH = (curBottom - curTop).coerceAtLeast(1f)
-                                    val curCorner = (cardOriginCornerPx + (screenCornerRadiusPx - cardOriginCornerPx) * smoothMorph01(t))
-                                        .coerceIn(0f, minOf(curW, curH) * 0.5f)
-
-                                    val subAlpha = if (!isClosingNow) {
-                                        smoothMorph01(((t - 0.10f) / 0.30f).coerceIn(0f, 1f))
-                                    } else {
-                                        smoothMorph01(((t - 0.30f) / 0.46f).coerceIn(0f, 1f))
-                                    }
-                                    val cardAlpha = if (!isClosingNow) {
-                                        1f - smoothMorph01(((t - 0.04f) / 0.28f).coerceIn(0f, 1f))
-                                    } else {
-                                        1f - smoothMorph01(((t - 0.12f) / 0.44f).coerceIn(0f, 1f))
-                                    }
-
-                                    childMorphClipPath.rewind()
-                                    childMorphClipPath.addRoundRect(
-                                        RoundRect(
-                                            left = curLeft,
-                                            top = curTop,
-                                            right = curRight,
-                                            bottom = curBottom,
-                                            cornerRadius = CornerRadius(curCorner, curCorner),
-                                        ),
-                                    )
-                                    clipPath(childMorphClipPath) {
-                                        if (subAlpha > 0.004f) {
-                                            val subScale = maxOf(curW / w, curH / h).coerceAtLeast(0.05f)
-                                            val subDx = curLeft + (curW - w * subScale) * 0.5f
-                                            childFrozenLayer.alpha = subAlpha
-                                            translate(left = subDx, top = curTop) {
-                                                scale(scaleX = subScale, scaleY = subScale, pivot = Offset.Zero) {
-                                                    drawLayer(childFrozenLayer)
-                                                }
-                                            }
-                                        }
-                                        if (cardAlpha > 0.004f && originChildCardState.recorded && originChildCardState.recordedSlot == overlayChild) {
-                                            val recW = originChildCardState.recordedSize.width.toFloat().coerceAtLeast(1f)
-                                            val cardScale = (curW / recW).coerceAtLeast(0.05f)
-                                            originChildCardLayer.alpha = cardAlpha
-                                            translate(left = curLeft, top = curTop) {
-                                                scale(scaleX = cardScale, scaleY = cardScale, pivot = Offset.Zero) {
-                                                    drawLayer(originChildCardLayer)
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    drawContent()
-                                }
-                            } else {
-                                if (childRecordedRef[0] != null) {
-                                    childRecordedRef[0] = null
-                                    childFrozenLayer.alpha = 1f
-                                    childFrozenLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                                }
-                                drawContent()
-                            }
-                        },
-                ) {
-                if (activeChildPage != null || isChildClosingCapturing || isRobolectric) {
-                    when (overlayChild) {
+        val childPageContent: @Composable (AboutChildPage) -> Unit = { childPage ->
+            when (childPage) {
                         AboutChildPage.Changelog -> {
                             SubPageScaffold(
                                 title = "版本更新日志",
@@ -1898,8 +1933,39 @@ internal fun AboutSubPage(
                     }
                 }
             }
-                }
-            }
+        }
+
+        if (overlayChild != null) {
+            val originRect = activeChildOriginRect
+            if (originRect != null) {
+                SettingsNestedCardTransformOverlay(
+                    targetKey = overlayChild,
+                    originRect = originRect,
+                    progress = childMorphAnim,
+                    isActive = activeChildPage == overlayChild,
+                    isClosing = activeChildPage == null,
+                    isOpeningPreparing = isChildOpeningPreparing,
+                    isClosingCapturing = isChildClosingCapturing,
+                    isOriginCapturePending = captureChildCardSlot != null,
+                    isRobolectric = isRobolectric,
+                    palette = palette,
+                    style = style,
+                    heroAccentColor = heroPrimary,
+                    backdrop = aboutCatalogGlassEnv.backdrop,
+                    preBlurredBackdrops = aboutCatalogGlassEnv.preBlurredBackdrops,
+                    preBlurredLayers = aboutCatalogGlassEnv.preBlurredLayers,
+                    originShellLayer = originChildShellLayer,
+                    originContentLayer = originChildCardLayer,
+                    childFrozenLayer = childFrozenLayer,
+                    shellState = originChildShellState,
+                    contentState = originChildCardState,
+                    childState = childLayerState,
+                    cardOriginCornerPx = cardOriginCornerPx,
+                    screenCornerRadiusPx = screenCornerRadiusPx,
+                    childContent = { childPageContent(overlayChild) },
+                )
+            } else if (activeChildPage == overlayChild || isRobolectric) {
+                childPageContent(overlayChild)
             }
         }
 
@@ -1951,9 +2017,63 @@ internal fun AboutSubPage(
             )
         }
         val updateResult = updateSheetResult
+        fun dismissUpdateSheet() {
+            updateDownloadJob?.cancel()
+            updateDownloadJob = null
+            updateDownloadState = UpdateDownloadState.Idle
+            updateSheetResult = null
+        }
+        fun triggerInAppApkDownload(result: AboutUpdateCheckResult) {
+            val apkUrl = result.apkDownloadUrl
+            if (apkUrl.isNullOrBlank()) {
+                dismissUpdateSheet()
+                openExternalUrl(context, result.releaseUrl)
+                return
+            }
+            val fileName = result.apkFileName ?: "SQuartor-${result.latestVersion ?: "latest"}.apk"
+            updateDownloadJob?.cancel()
+            updateDownloadState = UpdateDownloadState.Downloading(0L, result.apkSizeBytes)
+            updateDownloadJob = scope.launch {
+                try {
+                    val apkFile = downloadUpdateApk(
+                        context = context,
+                        downloadUrl = apkUrl,
+                        fileName = fileName,
+                        expectedBytes = result.apkSizeBytes,
+                        currentVersion = aboutVersionName,
+                        onProgress = { dl, total ->
+                            updateDownloadState = UpdateDownloadState.Downloading(dl, total)
+                        },
+                    )
+                    when (launchApkInstaller(context, apkFile)) {
+                        ApkInstallLaunchResult.Launched -> {
+                            updateDownloadState = UpdateDownloadState.ReadyToInstall(
+                                apkFile = apkFile,
+                                needsUnknownSourcesPermission = false,
+                            )
+                        }
+                        ApkInstallLaunchResult.NeedsPermission -> {
+                            updateDownloadState = UpdateDownloadState.ReadyToInstall(
+                                apkFile = apkFile,
+                                needsUnknownSourcesPermission = true,
+                            )
+                        }
+                        ApkInstallLaunchResult.Failed -> {
+                            updateDownloadState = UpdateDownloadState.Failed("无法拉起系统安装器，请尝试在浏览器下载。")
+                        }
+                    }
+                } catch (_: CancellationException) {
+                    updateDownloadState = UpdateDownloadState.Idle
+                } catch (err: Throwable) {
+                    updateDownloadState = UpdateDownloadState.Failed(
+                        "下载失败（${err.message ?: err.javaClass.simpleName}），可重试或改用浏览器下载。",
+                    )
+                }
+            }
+        }
         InWindowVitroBottomSheet(
             visible = updateResult != null,
-            onDismissRequest = { updateSheetResult = null },
+            onDismissRequest = { dismissUpdateSheet() },
             palette = palette,
             backdrop = resolvedSheetBackdrop,
             zIndex = 62f,
@@ -1964,16 +2084,47 @@ internal fun AboutSubPage(
             preferOpaqueIosSheet = false,
         ) {
             if (updateResult != null) {
+                val dlState = updateDownloadState
+                val headerActionLabel = when {
+                    !updateResult.hasUpdate -> "Releases"
+                    dlState is UpdateDownloadState.Downloading -> "取消"
+                    dlState is UpdateDownloadState.ReadyToInstall -> "安装"
+                    dlState is UpdateDownloadState.Failed -> "重试"
+                    else -> "下载"
+                }
                 AboutIos26SheetHeader(
                     title = if (updateResult.errorMessage != null) "检查更新" else "发现新版本",
                     palette = palette,
                     accentColor = accentColor,
-                    onClose = { updateSheetResult = null },
-                    trailingLabel = if (updateResult.hasUpdate) "下载" else "Releases",
-                    trailingIsPrimary = updateResult.hasUpdate,
+                    onClose = { dismissUpdateSheet() },
+                    trailingLabel = headerActionLabel,
+                    trailingIsPrimary = updateResult.hasUpdate && dlState !is UpdateDownloadState.Downloading,
                     onTrailingClick = {
-                        updateSheetResult = null
-                        openExternalUrl(context, updateResult.releaseUrl)
+                        when {
+                            !updateResult.hasUpdate -> {
+                                dismissUpdateSheet()
+                                openExternalUrl(context, updateResult.releaseUrl)
+                            }
+                            dlState is UpdateDownloadState.Downloading -> {
+                                updateDownloadJob?.cancel()
+                                updateDownloadJob = null
+                                updateDownloadState = UpdateDownloadState.Idle
+                            }
+                            dlState is UpdateDownloadState.ReadyToInstall -> {
+                                when (launchApkInstaller(context, dlState.apkFile)) {
+                                    ApkInstallLaunchResult.Launched -> {
+                                        updateDownloadState = dlState.copy(needsUnknownSourcesPermission = false)
+                                    }
+                                    ApkInstallLaunchResult.NeedsPermission -> {
+                                        updateDownloadState = dlState.copy(needsUnknownSourcesPermission = true)
+                                    }
+                                    ApkInstallLaunchResult.Failed -> {
+                                        updateDownloadState = UpdateDownloadState.Failed("无法拉起系统安装器，请尝试在浏览器下载。")
+                                    }
+                                }
+                            }
+                            else -> triggerInAppApkDownload(updateResult)
+                        }
                     },
                 )
 
@@ -2027,12 +2178,126 @@ internal fun AboutSubPage(
                     }
                     if (updateResult.publishedDate.isNotBlank()) {
                         Spacer(modifier = Modifier.height(5.dp))
+                        val sizeSuffix = if (updateResult.apkSizeBytes > 0L) {
+                            " · ${formatUpdateTransferSize(updateResult.apkSizeBytes)}"
+                        } else {
+                            ""
+                        }
                         Text(
-                            text = "发布于 ${updateResult.publishedDate} · GitHub Release",
+                            text = "发布于 ${updateResult.publishedDate}$sizeSuffix · GitHub Release",
                             color = palette.muted,
                             fontSize = 11.5.sp,
                             style = TabularNumStyle,
                         )
+                    }
+                }
+
+                if (dlState !is UpdateDownloadState.Idle) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val statusCardBg = if (isLight) {
+                        Color.Black.copy(alpha = 0.045f)
+                    } else {
+                        Color.White.copy(alpha = 0.065f)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(statusCardBg)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        when (dlState) {
+                            is UpdateDownloadState.Downloading -> {
+                                val fraction = if (dlState.totalBytes > 0L) {
+                                    (dlState.downloadedBytes.toFloat() / dlState.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                }
+                                val pctText = if (dlState.totalBytes > 0L) "${(fraction * 100f).roundToInt()}%" else "下载中…"
+                                val bytesText = if (dlState.totalBytes > 0L) {
+                                    "${formatUpdateTransferSize(dlState.downloadedBytes)} / ${formatUpdateTransferSize(dlState.totalBytes)}"
+                                } else {
+                                    formatUpdateTransferSize(dlState.downloadedBytes)
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "正在下载安装包 · $bytesText",
+                                        color = palette.text,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        style = TabularNumStyle,
+                                    )
+                                    Text(
+                                        text = pctText,
+                                        color = accentColor,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        style = TabularNumStyle,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f)),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(fraction = fraction.coerceAtLeast(0.02f))
+                                            .height(5.dp)
+                                            .clip(CircleShape)
+                                            .background(accentColor),
+                                    )
+                                }
+                            }
+                            is UpdateDownloadState.ReadyToInstall -> {
+                                Text(
+                                    text = if (dlState.needsUnknownSourcesPermission) {
+                                        "安装包已就绪，请在系统设置开启「允许安装未知来源应用」后返回点击「安装」。"
+                                    } else {
+                                        "安装包已下载完成，如未自动弹出安装界面请点击右上角「安装」。"
+                                    },
+                                    color = palette.text,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                )
+                            }
+                            is UpdateDownloadState.Failed -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = dlState.message,
+                                        color = palette.muted,
+                                        fontSize = 12.sp,
+                                        lineHeight = 17.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "浏览器打开",
+                                        color = accentColor,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                openExternalUrl(context, updateResult.releaseUrl)
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                            UpdateDownloadState.Idle -> Unit
+                        }
                     }
                 }
 
@@ -2074,184 +2339,6 @@ internal fun AboutSubPage(
     }
 }
 
-@Composable
-private fun AboutMatteCard(
-    palette: AppPalette,
-    heroAccentColor: Color,
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = 22.dp,
-    interactiveDrag: Boolean = true,
-    maxPullDp: Dp = 9.dp,
-    pressScaleTarget: Float = 1.015f,
-    contentDrawModifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val powerSave = LocalPowerSaveMode.current
-    val density = LocalDensity.current
-    val touchSlop = LocalViewConfiguration.current.touchSlop
-    val scope = rememberCoroutineScope()
-    val maxPullPx = with(density) { maxPullDp.toPx().coerceAtLeast(0f) }
-
-    var fingerPressed by remember { mutableStateOf(false) }
-    val dragOffsetX = remember { mutableFloatStateOf(0f) }
-    val dragOffsetY = remember { mutableFloatStateOf(0f) }
-    var snapBackJob by remember { mutableStateOf<Job?>(null) }
-
-    val pressScaleState = animateFloatAsState(
-        targetValue = if (fingerPressed && interactiveDrag && !powerSave) pressScaleTarget else 1f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = 460f),
-        label = "aboutMatteCardPressScale",
-    )
-
-    fun triggerSnapBack(vx: Float = 0f, vy: Float = 0f) {
-        val sx = dragOffsetX.floatValue
-        val sy = dragOffsetY.floatValue
-        if (abs(sx) < 0.25f && abs(sy) < 0.25f && abs(vx) < 20f && abs(vy) < 20f) {
-            dragOffsetX.floatValue = 0f
-            dragOffsetY.floatValue = 0f
-            return
-        }
-        snapBackJob?.cancel()
-        snapBackJob = scope.launch {
-            launch {
-                animate(
-                    initialValue = sx,
-                    targetValue = 0f,
-                    initialVelocity = vx,
-                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
-                ) { v, _ -> dragOffsetX.floatValue = v }
-            }
-            launch {
-                animate(
-                    initialValue = sy,
-                    targetValue = 0f,
-                    initialVelocity = vy,
-                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
-                ) { v, _ -> dragOffsetY.floatValue = v }
-            }
-        }
-    }
-
-    val shape = RoundedCornerShape(cornerRadius)
-    val fillColor = remember(palette.isLight, heroAccentColor) {
-        if (palette.isLight) {
-            Color.White.copy(alpha = 0.84f)
-        } else {
-            lerpColor(Color(0xFF1A161C), heroAccentColor, 0.10f).copy(alpha = 0.66f)
-        }
-    }
-    val rimColor = remember(palette.isLight) {
-        if (palette.isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.065f)
-    }
-
-    val dragModifier = if (interactiveDrag && !powerSave) {
-        Modifier.pointerInput(maxPullPx, touchSlop) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                snapBackJob?.cancel()
-                fingerPressed = true
-                val startPos = down.position
-                var pointerId = down.id
-                var dragLocked = false
-                var handedOff = false
-                var slopX = 0f
-                var slopY = 0f
-                val velocityTracker = VelocityTracker().apply {
-                    addPosition(down.uptimeMillis, down.position)
-                }
-                try {
-                    while (true) {
-                        val initEvent = awaitPointerEvent(PointerEventPass.Initial)
-                        val initChange = initEvent.changes.firstOrNull { it.id == pointerId }
-                            ?: initEvent.changes.firstOrNull()
-                        if (dragLocked) {
-                            if (initChange == null) break
-                            initChange.consume()
-                            if (!initChange.pressed) break
-                            if (initEvent.changes.count { it.pressed } > 1) {
-                                handedOff = true
-                                break
-                            }
-                            pointerId = initChange.id
-                            velocityTracker.addPosition(initChange.uptimeMillis, initChange.position)
-                            val effDx = initChange.position.x - startPos.x - slopX
-                            val effDy = initChange.position.y - startPos.y - slopY
-                            dragOffsetX.floatValue = maxPullPx * tanh(effDx * 0.36f / maxPullPx.coerceAtLeast(1f))
-                            dragOffsetY.floatValue = maxPullPx * tanh(effDy * 0.36f / maxPullPx.coerceAtLeast(1f))
-                            continue
-                        }
-                        if (initChange == null || !initChange.pressed) break
-                        if (initEvent.changes.count { it.pressed } > 1) {
-                            handedOff = true
-                            break
-                        }
-                        val mainEvent = awaitPointerEvent(PointerEventPass.Main)
-                        val change = mainEvent.changes.firstOrNull { it.id == pointerId }
-                            ?: mainEvent.changes.firstOrNull()
-                        if (change == null || !change.pressed) break
-                        pointerId = change.id
-                        if (change.isConsumed) {
-                            handedOff = true
-                            break
-                        }
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        val dx = change.position.x - startPos.x
-                        val dy = change.position.y - startPos.y
-                        val dist = hypot(dx, dy)
-                        if (maxPullPx > 0f && dist > touchSlop) {
-                            dragLocked = true
-                            val s = (minOf(dist, touchSlop) / dist).coerceIn(0f, 1f)
-                            slopX = dx * s
-                            slopY = dy * s
-                            val effDx = dx - slopX
-                            val effDy = dy - slopY
-                            dragOffsetX.floatValue = maxPullPx * tanh(effDx * 0.36f / maxPullPx.coerceAtLeast(1f))
-                            dragOffsetY.floatValue = maxPullPx * tanh(effDy * 0.36f / maxPullPx.coerceAtLeast(1f))
-                            change.consume()
-                        }
-                    }
-                } finally {
-                    fingerPressed = false
-                    val vel = if (!handedOff && dragLocked) velocityTracker.calculateVelocity() else Velocity.Zero
-                    triggerSnapBack(
-                        vx = (vel.x * 0.30f).coerceIn(-1200f, 1200f),
-                        vy = (vel.y * 0.30f).coerceIn(-1200f, 1200f),
-                    )
-                }
-            }
-        }
-    } else {
-        Modifier
-    }
-
-    Box(
-        modifier = modifier
-            .then(
-                if (interactiveDrag && !powerSave) {
-                    Modifier.graphicsLayer {
-                        val s = pressScaleState.value
-                        scaleX = s
-                        scaleY = s
-                        translationX = dragOffsetX.floatValue
-                        translationY = dragOffsetY.floatValue
-                    }
-                } else {
-                    Modifier
-                },
-            )
-            .then(dragModifier)
-            .clip(shape)
-            .background(fillColor, shape)
-            .border(width = 0.6.dp, color = rimColor, shape = shape),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(contentDrawModifier),
-            content = content,
-        )
-    }
-}
 
 @Composable
 private fun AboutCleanTextRow(

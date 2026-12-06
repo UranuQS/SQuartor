@@ -134,7 +134,7 @@ object BookSearchAndGalleryEngine {
                     )
                 }
 
-                BookFormat.pdf, BookFormat.cbz -> {
+                BookFormat.pdf, BookFormat.cbz, BookFormat.webComic -> {
                     BookExtendedMeta(
                         synopsis = book.synopsis,
                         publisher = book.publisher,
@@ -399,7 +399,7 @@ object BookSearchAndGalleryEngine {
                 BookFormat.mobi -> MobiStreamEngine.streamBookChapterBlocks(book) { idx, ch, blocks ->
                     scanBlocks(idx, ch.title, blocks)
                 }
-                BookFormat.pdf, BookFormat.cbz -> Unit
+                BookFormat.pdf, BookFormat.cbz, BookFormat.webComic -> Unit
             }
 
             if (occurrenceCount <= 0 || firstChapterIndex < 0) {
@@ -577,7 +577,7 @@ object BookSearchAndGalleryEngine {
                     emitProgressIfNeeded()
                 }
             }
-            BookFormat.pdf, BookFormat.cbz -> Unit
+            BookFormat.pdf, BookFormat.cbz, BookFormat.webComic -> Unit
         }
 
         if (lastEmittedSize != hits.size || lastEmittedSize < 0) {

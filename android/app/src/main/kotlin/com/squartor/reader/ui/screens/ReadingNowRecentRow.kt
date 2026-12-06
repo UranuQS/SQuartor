@@ -415,7 +415,10 @@ internal fun RecentVerticalBookCard(
             contentAlignment = Alignment.TopCenter,
         ) {
             Text(
-                text = cleanBookTitle(book.title),
+                text = com.squartor.reader.ui.glass.displayAppZh(
+                    cleanBookTitle(book.title),
+                    com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified,
+                ),
                 color = palette.text,
                 fontSize = 11.8.sp,
                 lineHeight = 15.sp,

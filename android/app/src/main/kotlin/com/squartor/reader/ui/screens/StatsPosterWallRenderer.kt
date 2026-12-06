@@ -142,64 +142,6 @@ internal fun buildStatsEchoFilterSpec(
         )
     }
 
-    StatsEchoCoverFilter.off -> StatsEchoFilterVisualSpec(
-        filter = filter,
-        imageColorFilter = null,
-        veilColor = Color.Transparent,
-        fallbackDesatMix = 0f,
-        innerBezelAlpha = 0.22f,
-    )
-
-    StatsEchoCoverFilter.softMist -> {
-        val sat = AndroidColorMatrix().apply { setSaturation(0.28f) }
-        val tone = AndroidColorMatrix(
-            floatArrayOf(
-                0.70f, 0f, 0f, 0f, 14f,
-                0f, 0.70f, 0f, 0f, 15f,
-                0f, 0f, 0.72f, 0f, 18f,
-                0f, 0f, 0f, 1f, 0f,
-            ),
-        )
-        tone.preConcat(sat)
-        StatsEchoFilterVisualSpec(
-            filter = filter,
-            imageColorFilter = ColorFilter.colorMatrix(ComposeColorMatrix(tone.array)),
-            veilColor = Color(0xFF0E111A).copy(alpha = 0.26f),
-            fallbackDesatMix = 0.65f,
-            innerBezelAlpha = 0.11f,
-        )
-    }
-
-    StatsEchoCoverFilter.colorWash -> {
-        val hsl = FloatArray(3)
-        ColorUtils.colorToHSL(themePrimary.toArgb(), hsl)
-        hsl[1] = hsl[1].coerceIn(0.28f, 0.56f)
-        hsl[2] = 0.44f
-        val washMid = Color(ColorUtils.HSLToColor(hsl))
-        hsl[2] = 0.24f
-        val washDeep = Color(ColorUtils.HSLToColor(hsl))
-        val sat = AndroidColorMatrix().apply { setSaturation(0.22f) }
-        val rScale = 0.46f + washMid.red * 0.42f
-        val gScale = 0.46f + washMid.green * 0.42f
-        val bScale = 0.46f + washMid.blue * 0.42f
-        val tint = AndroidColorMatrix(
-            floatArrayOf(
-                rScale, 0f, 0f, 0f, washMid.red * 26f,
-                0f, gScale, 0f, 0f, washMid.green * 26f,
-                0f, 0f, bScale, 0f, washMid.blue * 26f,
-                0f, 0f, 0f, 1f, 0f,
-            ),
-        )
-        tint.preConcat(sat)
-        StatsEchoFilterVisualSpec(
-            filter = filter,
-            imageColorFilter = ColorFilter.colorMatrix(ComposeColorMatrix(tint.array)),
-            veilColor = washDeep.copy(alpha = 0.34f),
-            fallbackDesatMix = 0.55f,
-            innerBezelAlpha = 0.12f,
-        )
-    }
-
     StatsEchoCoverFilter.dimmed -> {
         val sat = AndroidColorMatrix().apply { setSaturation(0.74f) }
         val dim = AndroidColorMatrix(
@@ -305,7 +247,7 @@ internal fun premeasurePosterTileLabels(
         val hasSub = tileWDp >= 86f
         val hasBadge = tagText != null && tileWDp >= 82f
         val memoKey = if (memoCache != null) {
-            "${mt.sourceId}|${unit.displayTitle}|${unit.seconds}|${unit.volumeCount}|${maxTextW / 4}|$sizeBucket|$hasSub|$hasBadge"
+            "v2|${mt.sourceId}|${unit.displayTitle}|${unit.seconds}|${unit.volumeCount}|${maxTextW / 4}|$sizeBucket|$hasSub|$hasBadge"
         } else {
             null
         }
@@ -315,27 +257,27 @@ internal fun premeasurePosterTileLabels(
                 continue
             }
         }
-        val titleSp = when {
-            tileWDp >= 210f -> 14.5.sp
-            tileWDp >= 135f -> 12.sp
-            tileWDp >= 96f -> 10.5.sp
-            else -> 9.sp
+        val preferredTitleSp = when {
+            tileWDp >= 210f -> 14.5f
+            tileWDp >= 135f -> 12f
+            tileWDp >= 96f -> 10.5f
+            else -> 9f
         }
-        val titleLayout = textMeasurer.measure(
+        val titleLayout = measurePosterTitleWithoutEllipsis(
             text = unit.displayTitle,
-            style = TextStyle(
-                color = Color.White.copy(alpha = 0.96f),
-                fontSize = titleSp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = titleSp * 1.15f,
-                shadow = Shadow(Color.Black.copy(alpha = 0.80f), Offset(0f, 1.4f), 6f),
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-            ),
-            maxLines = if (tileWDp >= 140f) 2 else 1,
-            overflow = TextOverflow.Ellipsis,
-            constraints = Constraints(maxWidth = maxTextW),
+            preferredSizeSp = preferredTitleSp,
+            minSizeSp = if (tileWDp >= 96f) 7f else 6f,
+            maxLinesCandidates = when {
+                tileWDp >= 140f -> intArrayOf(2, 3)
+                tileWDp >= 96f -> intArrayOf(2, 3, 4)
+                else -> intArrayOf(2, 3, 4, 5)
+            },
+            maxWidthPx = maxTextW,
+            textMeasurer = textMeasurer,
         )
-        val subLayout = if (hasSub) {
+        // A long title may need four/five compact lines on a small cover. Drop the duration
+        // caption in that case so the complete title remains the visual priority.
+        val subLayout = if (hasSub && titleLayout.lineCount <= 3) {
             val subSp = if (tileWDp >= 135f) 10.sp else 8.5.sp
             textMeasurer.measure(
                 text = if (unit.seconds > 0) formatShortDuration(unit.seconds) else "本期未读",
@@ -377,6 +319,48 @@ internal fun premeasurePosterTileLabels(
         out[mt.sourceId] = entry
     }
     return out
+}
+
+/**
+ * Fits the complete poster title without ever appending an ellipsis.
+ *
+ * Labels are pre-measured only while the wall is idle, so descending through a few font sizes
+ * and line budgets costs nothing during 120/144Hz Canvas drawing. Small covers prefer wrapping
+ * and a modest font reduction; only extremely long titles reach the smallest size.
+ */
+private fun measurePosterTitleWithoutEllipsis(
+    text: String,
+    preferredSizeSp: Float,
+    minSizeSp: Float,
+    maxLinesCandidates: IntArray,
+    maxWidthPx: Int,
+    textMeasurer: TextMeasurer,
+): androidx.compose.ui.text.TextLayoutResult {
+    var fallback: androidx.compose.ui.text.TextLayoutResult? = null
+    for (maxLines in maxLinesCandidates) {
+        var sizeSp = preferredSizeSp
+        while (sizeSp >= minSizeSp - 0.001f) {
+            val layout = textMeasurer.measure(
+                text = text,
+                style = TextStyle(
+                    color = Color.White.copy(alpha = 0.96f),
+                    fontSize = sizeSp.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = (sizeSp * 1.15f).sp,
+                    shadow = Shadow(Color.Black.copy(alpha = 0.80f), Offset(0f, 1.4f), 6f),
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                maxLines = maxLines,
+                overflow = TextOverflow.Clip,
+                softWrap = true,
+                constraints = Constraints(maxWidth = maxWidthPx),
+            )
+            fallback = layout
+            if (!layout.hasVisualOverflow) return layout
+            sizeSp -= 0.5f
+        }
+    }
+    return requireNotNull(fallback)
 }
 
 /**
@@ -458,7 +442,7 @@ internal fun DrawScope.drawSinglePosterTile(
 
     // Outer repeated echo tiles receive the user-selected lightweight filter (0 per-frame allocations),
     // dissolving smoothly back to 100% vivid full-color if the user focuses an echo tile directly!
-    val echoFade = if (tile.isEcho && echoFilterSpec.filter != StatsEchoCoverFilter.off) {
+    val echoFade = if (tile.isEcho) {
         if (isFocusedTile) (1f - focusT * 2.2f).coerceIn(0f, 1f) else 1f
     } else {
         0f

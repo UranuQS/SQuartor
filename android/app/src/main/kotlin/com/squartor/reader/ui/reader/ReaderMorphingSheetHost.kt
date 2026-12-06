@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.Search
@@ -730,6 +731,7 @@ internal class MorphSheetHostEnv(
     val effectiveGlassPalette: AppPalette,
     val sheetBaseTint: Color,
     val dockOrbChromeTint: Color,
+    val isWebComic: Boolean = false,
 )
 
 @Composable
@@ -755,6 +757,7 @@ internal fun MorphSheetZLayeredHost(
     externalDragOffsetYProvider: () -> Float = MorphSheetDefaultDragOffsetProvider,
     bookInfoPreviewBook: BookEntry? = null,
     bookInfoPreviewProgress: Float = 0f,
+    isWebComic: Boolean = false,
     panelContent: @Composable () -> Unit,
 ) {
     Box(
@@ -791,6 +794,7 @@ internal fun MorphSheetZLayeredHost(
             externalDragOffsetYProvider = externalDragOffsetYProvider,
             bookInfoPreviewBook = bookInfoPreviewBook,
             bookInfoPreviewProgress = bookInfoPreviewProgress,
+            isWebComic = env.isWebComic,
             panelContent = panelContent,
         )
     }
@@ -826,6 +830,7 @@ internal fun ReaderMorphingSheetHost(
     externalDragOffsetYProvider: () -> Float = MorphSheetDefaultDragOffsetProvider,
     bookInfoPreviewBook: BookEntry? = null,
     bookInfoPreviewProgress: Float = 0f,
+    isWebComic: Boolean = false,
     panelContent: @Composable () -> Unit,
 ) {
     val composeDensity = LocalDensity.current
@@ -1182,7 +1187,7 @@ internal fun ReaderMorphingSheetHost(
                                 }
                                 listOf(
                                     Icons.Rounded.Search to searchTint,
-                                    Icons.Rounded.Collections to galleryTint,
+                                    (if (isWebComic) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.Collections) to galleryTint,
                                     Icons.Rounded.AutoAwesomeMotion to pageWheelTint,
                                 ).forEach { (icon, tint) ->
                                     Box(

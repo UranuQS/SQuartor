@@ -490,7 +490,7 @@ internal fun ShelfSeriesGridAndDragCanvas(
             enableBottom = canModalScrollForward,
             topFadeEndOverride = floatingTopClearanceDp,
             bottomFadeSpanOverride = 28.dp,
-            enabled = morphState.settledOpenState.value && (isModalContentScrolled || canModalScrollForward),
+            enabled = isModalContentScrolled || canModalScrollForward,
         )
         seriesLiveState.topEdgeBlurEnabled = isModalContentScrolled
         seriesLiveState.topEdgeFadeStartPx = with(modalDensity) { ScrollEdgeTokens.SheetTop.topFadeStart.toPx() }
@@ -584,7 +584,9 @@ private fun SeriesModalClosingChromeBranch(
         return
     }
     Layout(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .then(topHeaderFadeModifier),
         content = {
             closingEntries.forEachIndexed { index, entry ->
                 val volume = entry.book

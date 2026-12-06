@@ -1,8 +1,13 @@
 package com.squartor.reader.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -94,7 +99,8 @@ internal fun ShelfUnifiedTrayBookCell(
     val powerSave = LocalPowerSaveMode.current
     val leadBook = block.books.first()
     val volumeCount = block.books.size
-    val progressPct = (block.progress * 100.0).roundToInt().coerceIn(0, 100)
+    val allBooksFinished = block.books.isNotEmpty() && block.books.all { it.isFinished }
+    val progressPct = com.squartor.reader.model.formatReadingProgressPercent(block.progress, allBooksFinished)
     val progressFraction = block.progress.toFloat().coerceIn(0f, 1f)
     val hasReadingProgress = progressPct > 0
 
@@ -396,7 +402,10 @@ internal fun ShelfUnifiedTrayBookCell(
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = block.title,
+                text = com.squartor.reader.ui.glass.displayAppZh(
+                    block.title,
+                    com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified,
+                ),
                 color = palette.text,
                 fontSize = 11.8.sp,
                 lineHeight = 14.sp,
@@ -407,49 +416,70 @@ internal fun ShelfUnifiedTrayBookCell(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            if (hasReadingProgress) {
-                val trackColor = palette.text.copy(alpha = if (isLight) 0.10f else 0.14f)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(2.6.dp)
-                            .drawBehind {
-                                val r = size.height * 0.5f
-                                val radius = CornerRadius(r, r)
-                                drawRoundRect(color = trackColor, cornerRadius = radius)
-                                val fillW = (size.width * progressFraction).coerceAtLeast(size.height)
-                                drawRoundRect(
-                                    color = rowAccent,
-                                    size = Size(fillW.coerceAtMost(size.width), size.height),
-                                    cornerRadius = radius,
-                                )
-                            },
-                    )
+            val animatedProgressFraction by animateFloatAsState(
+                targetValue = if (hasReadingProgress) progressFraction else 0f,
+                animationSpec = if (powerSave) {
+                    tween(durationMillis = 120)
+                } else {
+                    spring(dampingRatio = 0.86f, stiffness = 320f)
+                },
+                label = "shelfGridTileProgressFraction",
+            )
+            AnimatedContent(
+                targetState = hasReadingProgress,
+                transitionSpec = {
+                    fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
+                },
+                label = "shelfGridTileProgressMode",
+            ) { showProgress ->
+                if (showProgress) {
+                    val trackColor = palette.text.copy(alpha = if (isLight) 0.10f else 0.14f)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(2.6.dp)
+                                .drawBehind {
+                                    val r = size.height * 0.5f
+                                    val radius = CornerRadius(r, r)
+                                    drawRoundRect(color = trackColor, cornerRadius = radius)
+                                    val frac = animatedProgressFraction.coerceIn(0f, 1f)
+                                    if (frac > 0.001f) {
+                                        val fillW = (size.width * frac).coerceAtLeast(size.height)
+                                        drawRoundRect(
+                                            color = rowAccent,
+                                            size = Size(fillW.coerceAtMost(size.width), size.height),
+                                            cornerRadius = radius,
+                                        )
+                                    }
+                                },
+                        )
+                        Text(
+                            text = "$progressPct%",
+                            color = rowAccent,
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                            maxLines = 1,
+                        )
+                    }
+                } else {
                     Text(
-                        text = "$progressPct%",
-                        color = rowAccent,
-                        fontSize = 9.5.sp,
-                        lineHeight = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = unreadSubLabel,
+                        color = mutedText,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
                         style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            } else {
-                Text(
-                    text = unreadSubLabel,
-                    color = mutedText,
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }

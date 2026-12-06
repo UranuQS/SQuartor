@@ -1052,9 +1052,22 @@ internal fun rememberReaderPaginationPipeline(
                 contentState.pendingReflowTarget = currentChapterIndex to resolvedPage
                 contentState.pendingAnchorJump = null
             } else if (isReflow) {
-                val anchoredPage = NativeStaticLayoutPager.findPageIndexForCharOffset(pages, effectiveAnchorOffset)
-                contentState.pendingTargetPage = anchoredPage
-                contentState.pendingReflowTarget = currentChapterIndex to anchoredPage
+                val isPureImageChapter = pages.isNotEmpty() &&
+                    pages.all { p -> p.elements.isNotEmpty() && p.elements.all { it is PageElement.ImageSlice } }
+                if (isPureImageChapter) {
+                    // Manga / online comic pages carry NO text character offsets (`startCharOffset == 0` on
+                    // every page). Never run `findPageIndexForCharOffset(pages, 0)` here — that returned 0 and
+                    // teleported Scroll Mode back to Image 1 on every newly decoded image!
+                    if (style.readingFlow.isPaged) {
+                        val keepPage = contentState.pendingTargetPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+                        contentState.pendingTargetPage = keepPage
+                        contentState.pendingReflowTarget = currentChapterIndex to keepPage
+                    }
+                } else {
+                    val anchoredPage = NativeStaticLayoutPager.findPageIndexForCharOffset(pages, effectiveAnchorOffset)
+                    contentState.pendingTargetPage = anchoredPage
+                    contentState.pendingReflowTarget = currentChapterIndex to anchoredPage
+                }
             }
             chapterPagesMap[currentChapterIndex] = pages
             chapterPaginatedSigMap[currentChapterIndex] = currentTargetSignature
@@ -1258,12 +1271,15 @@ internal fun rememberReaderPaginationPipeline(
                 } else {
                     latestCenterChapter
                 }
+                val isWebComicBook = book.format == com.squartor.reader.model.BookFormat.webComic
                 val lookaheadOffsets = when {
+                    isWebComicBook -> listOf(0, 1)
                     isMangaScroll -> listOf(0, 1, 2, -1, 3, 4, -2, 5, 6, 7, 8, -3, 9, 10, 11, 12, -4)
                     isManga -> listOf(1, 2, 3, -1, 4, 5, 6, -2)
                     else -> listOf(1, -1)
                 }
                 val bitmapPrefetchSet = when {
+                    isWebComicBook -> setOf(center, center + 1)
                     isMangaScroll -> setOf(
                         center, center + 1, center + 2, center - 1,
                         center + 3, center + 4, center - 2, center + 5, center + 6,
@@ -1285,10 +1301,15 @@ internal fun rememberReaderPaginationPipeline(
                     val sigMissing = chapterPaginatedSigMap[adj] != adjTargetSig
                     val existingBlocks = chapterBlocksMap[adj]
                     val candidateSrcs = if (existingBlocks != null) {
+                        val takeCount = when {
+                            isWebComicBook && adj != center -> 2
+                            isManga -> 4
+                            else -> 2
+                        }
                         existingBlocks.mapNotNull { b ->
                             b.imageSrc?.takeIf { it.isNotBlank() }
                                 ?: if (b.kind.equals("image", ignoreCase = true)) b.text else null
-                        }.take(if (isManga) 4 else 2)
+                        }.take(takeCount)
                     } else {
                         emptyList()
                     }
@@ -1973,6 +1994,11 @@ internal fun rememberReaderPaginationPipeline(
         ?: scrollWindowStartChapter
     val scrollWindowChapters: List<Pair<Int, List<ComposedPage>>> = if (useDirectMangaScrollStream) {
         emptyList()
+    } else if (book.format == com.squartor.reader.model.BookFormat.webComic) {
+        // Online comics isolate each chapter's scroll stream cleanly; chapter boundaries use the
+        // rubber-band pull-to-next/prev-chapter overscroll gesture instead of concatenating 2000+ images.
+        val curPages = chapterPagesMap[currentChapterIndex]
+        if (!curPages.isNullOrEmpty()) listOf(currentChapterIndex to curPages) else emptyList()
     } else {
         resolveScrollWindowChapters(
             chapterCount = chapterCount,

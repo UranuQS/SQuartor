@@ -105,6 +105,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -146,6 +147,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -154,6 +156,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -271,7 +274,7 @@ internal fun ShelfFilterMorphPreview(
                 DEFAULT_SHELF_NAME -> books.size
                 "在读" -> books.count { (it.progress > 0.0 || it.lastReadAtMillis != null) && it.progress < 0.999 }
                 "未读" -> books.count { it.progress <= 0.0 && it.lastReadAtMillis == null }
-                else -> books.count { it.shelfName == tab }
+                else -> books.count { it.belongsToCustomShelf(tab) }
             }
             val label = if (tab == DEFAULT_SHELF_NAME) "$DEFAULT_SHELF_LABEL $count" else "$tab $count"
             Box(
@@ -306,6 +309,7 @@ internal fun ShelfFilterCapsuleTrack(
     onSelectTab: (String) -> Unit,
     onRequestDeleteShelf: (String) -> Unit,
     suppressOuterGlass: Boolean = false,
+    tabLabelOverride: ((String) -> String)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
@@ -644,9 +648,10 @@ internal fun ShelfFilterCapsuleTrack(
                                 DEFAULT_SHELF_NAME -> books.size
                                 "在读" -> books.count { (it.progress > 0.0 || it.lastReadAtMillis != null) && it.progress < 0.999 }
                                 "未读" -> books.count { it.progress <= 0.0 && it.lastReadAtMillis == null }
-                                else -> books.count { it.shelfName == tab }
+                                else -> books.count { it.belongsToCustomShelf(tab) }
                             }
-                            val label = if (tab == DEFAULT_SHELF_NAME) "$DEFAULT_SHELF_LABEL $count" else "$tab $count"
+                            val label = tabLabelOverride?.invoke(tab)
+                                ?: if (tab == DEFAULT_SHELF_NAME) "$DEFAULT_SHELF_LABEL $count" else "$tab $count"
                             val isCustom = tab in customShelves
                             val tabInteraction = remember(tab) { MutableInteractionSource() }
                             val isTabPressed by tabInteraction.collectIsPressedAsState()
@@ -1009,6 +1014,8 @@ internal fun BookMetaEditBottomSheet(
     zIndex: Float = 62f,
     onDismiss: () -> Unit,
     onSave: (bookId: String, title: String, author: String, coverFile: File?) -> Unit,
+    onRestartReading: ((String) -> Unit)? = null,
+    onMarkBookFinished: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -1509,6 +1516,85 @@ internal fun BookMetaEditBottomSheet(
                     }
                 }
             }
+            if (target.isFinished && onRestartReading != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 46.dp)
+                        .glassPressable(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                pickedCoverFile?.let { runCatching { it.delete() } }
+                                pickedCoverFile = null
+                                pickedCoverPreview = null
+                                onRestartReading(target.id)
+                                onDismiss()
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            tier = GlassPressTier.CapsuleItem,
+                            isDarkSurface = !isLight,
+                        )
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(accent.copy(alpha = if (isLight) 0.10f else 0.16f))
+                        .padding(horizontal = 15.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Replay,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "重新阅读（清空已读完并回到第 1 页）",
+                        color = accent,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            } else if (!target.isFinished && onMarkBookFinished != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 46.dp)
+                        .glassPressable(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                pickedCoverFile?.let { runCatching { it.delete() } }
+                                pickedCoverFile = null
+                                pickedCoverPreview = null
+                                onMarkBookFinished(target.id)
+                                onDismiss()
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            tier = GlassPressTier.CapsuleItem,
+                            isDarkSurface = !isLight,
+                        )
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(accent.copy(alpha = if (isLight) 0.10f else 0.16f))
+                        .padding(horizontal = 15.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "标注为已读完",
+                        color = accent,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(2.dp))
         }
     }
@@ -1543,6 +1629,8 @@ internal fun ShelfManagementDialogsAndSheets(
     onMoveBooksToShelf: (Set<String>, String?) -> Unit,
     onGroupSeries: (Set<String>, String) -> Unit,
     onDeleteBooks: (Set<String>) -> Unit,
+    onRestartReading: ((String) -> Unit)? = null,
+    onMarkBookFinished: ((String) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
@@ -1561,6 +1649,26 @@ internal fun ShelfManagementDialogsAndSheets(
             if (selectedBookIds.size == 1 && id in selectedBookIds) {
                 onClearSelection()
             }
+        },
+        onRestartReading = if (onRestartReading != null) {
+            { id ->
+                onRestartReading(id)
+                if (selectedBookIds.size == 1 && id in selectedBookIds) {
+                    onClearSelection()
+                }
+            }
+        } else {
+            null
+        },
+        onMarkBookFinished = if (onMarkBookFinished != null) {
+            { id ->
+                onMarkBookFinished(id)
+                if (selectedBookIds.size == 1 && id in selectedBookIds) {
+                    onClearSelection()
+                }
+            }
+        } else {
+            null
         },
     )
 
@@ -2290,7 +2398,7 @@ internal fun ShelfSearchFilterSlot(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 10.dp, bottom = 6.dp, start = 20.dp, end = 20.dp)
+                                .padding(top = 12.dp, bottom = 0.dp, start = 20.dp, end = 20.dp)
                                 .graphicsLayer {
                                     alpha = (searchExpandAnim.value / 0.85f).coerceIn(0f, 1f)
                                 },
@@ -2556,71 +2664,101 @@ internal fun ShelfHeaderMenus(
                     label = "shelfMenuToCreateMorph",
                 ) { editingShelf ->
                     if (!editingShelf) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp),
-                        ) {
-                            ShelfSwitcherMorphRow(
-                                label = "默认书架",
-                                icon = Icons.Rounded.CollectionsBookmark,
-                                selected = selectedShelf == DEFAULT_SHELF_NAME,
-                                palette = palette,
-                                accentColor = accentOnGlass,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectShelf(DEFAULT_SHELF_NAME)
-                                    onDismissShelfMenu()
-                                },
-                            )
-                            customShelves.forEach { shelf ->
-                                ShelfSwitcherMorphRow(
-                                    label = shelf,
-                                    icon = Icons.Rounded.FolderOpen,
-                                    selected = selectedShelf == shelf,
-                                    palette = palette,
+                        var deleteShelfArmedInMenu by remember(showShelfMenu, selectedShelf) { mutableStateOf(false) }
+                        val shelfMenuRows = buildList {
+                            add(
+                                ShelfSwitcherMenuEntry(
+                                    key = "default",
+                                    label = "默认书架",
+                                    icon = Icons.Rounded.CollectionsBookmark,
+                                    selected = selectedShelf == DEFAULT_SHELF_NAME,
                                     accentColor = accentOnGlass,
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectShelf(shelf)
+                                        onSelectShelf(DEFAULT_SHELF_NAME)
                                         onDismissShelfMenu()
                                     },
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 4.dp)
-                                    .height(0.6.dp)
-                                    .background(palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)),
+                                ),
                             )
-                            if (selectedShelf != DEFAULT_SHELF_NAME && selectedShelf in customShelves) {
-                                ShelfSwitcherMorphRow(
-                                    label = "修改书架名",
-                                    icon = Icons.Rounded.Edit,
-                                    selected = false,
-                                    palette = palette,
-                                    accentColor = accentOnGlass,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        showRenameShelfDialog = true
-                                    },
+                            customShelves.forEach { shelf ->
+                                add(
+                                    ShelfSwitcherMenuEntry(
+                                        key = "shelf_$shelf",
+                                        label = shelf,
+                                        icon = Icons.Rounded.FolderOpen,
+                                        selected = selectedShelf == shelf,
+                                        accentColor = accentOnGlass,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectShelf(shelf)
+                                            onDismissShelfMenu()
+                                        },
+                                    ),
                                 )
                             }
-                            ShelfSwitcherMorphRow(
-                                label = "新建书架",
-                                icon = Icons.Rounded.Add,
-                                selected = false,
-                                palette = palette,
-                                accentColor = accentOnGlass,
-                                tintOverride = accentOnGlass,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showRenameShelfDialog = false
-                                    onShowCreateShelfDialogChange(true)
-                                },
+                            var firstActionAdded = false
+                            if (selectedShelf != DEFAULT_SHELF_NAME && selectedShelf in customShelves) {
+                                add(
+                                    ShelfSwitcherMenuEntry(
+                                        key = "rename",
+                                        label = "修改书架名",
+                                        icon = Icons.Rounded.Edit,
+                                        selected = false,
+                                        accentColor = accentOnGlass,
+                                        dividerBefore = true,
+                                        onClick = {
+                                            deleteShelfArmedInMenu = false
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            showRenameShelfDialog = true
+                                        },
+                                    ),
+                                )
+                                firstActionAdded = true
+                                add(
+                                    ShelfSwitcherMenuEntry(
+                                        key = "delete",
+                                        label = if (deleteShelfArmedInMenu) "确认删除「$selectedShelf」" else "删除「$selectedShelf」",
+                                        icon = Icons.Rounded.DeleteOutline,
+                                        selected = deleteShelfArmedInMenu,
+                                        accentColor = Color(0xFFEF4444),
+                                        tintOverride = Color(0xFFEF4444),
+                                        onClick = {
+                                            if (!deleteShelfArmedInMenu) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                deleteShelfArmedInMenu = true
+                                            } else {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                deleteShelfArmedInMenu = false
+                                                onDismissShelfMenu()
+                                                onRequestDeleteShelf(selectedShelf)
+                                            }
+                                        },
+                                    ),
+                                )
+                            }
+                            add(
+                                ShelfSwitcherMenuEntry(
+                                    key = "create",
+                                    label = "新建书架",
+                                    icon = Icons.Rounded.Add,
+                                    selected = false,
+                                    accentColor = accentOnGlass,
+                                    tintOverride = accentOnGlass,
+                                    dividerBefore = !firstActionAdded,
+                                    onClick = {
+                                        deleteShelfArmedInMenu = false
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showRenameShelfDialog = false
+                                        onShowCreateShelfDialogChange(true)
+                                    },
+                                ),
                             )
                         }
+                        ShelfSwitcherDraggableList(
+                            rows = shelfMenuRows,
+                            palette = palette,
+                            visible = panelActive,
+                        )
                     } else {
                         val accent = if (isLight) lerpColor(palette.accentText, Color.Black, 0.14f) else palette.accentText
                         val selectionColors = remember(accent) {
@@ -2895,28 +3033,6 @@ internal fun ShelfHeaderMenus(
                             },
                         ),
                     )
-                    if (selectedShelf in customShelves) {
-                        val armed = deleteShelfArmed
-                        add(
-                            VitroGlassPopoverItem(
-                                label = if (armed) "确认删除「$selectedShelf」" else "删除「$selectedShelf」",
-                                icon = Icons.Rounded.DeleteOutline,
-                                tint = Color(0xFFEF4444),
-                                dismissOnClick = armed,
-                                armedHighlight = armed,
-                                onClick = {
-                                    if (!armed) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        deleteShelfArmed = true
-                                    } else {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        deleteShelfArmed = false
-                                        onRequestDeleteShelf(selectedShelf)
-                                    }
-                                },
-                            ),
-                        )
-                    }
                 }
             }
             VitroGlassPopoverMenu(
@@ -2935,6 +3051,204 @@ internal fun ShelfHeaderMenus(
             )
 }
 
+private data class ShelfSwitcherMenuEntry(
+    val key: String,
+    val label: String,
+    val icon: ImageVector,
+    val selected: Boolean,
+    val accentColor: Color,
+    val tintOverride: Color = Color.Unspecified,
+    val dividerBefore: Boolean = false,
+    val onClick: () -> Unit,
+)
+
+/**
+ * Matches `VitroGlassPopoverMenu`'s finger-tracking highlight pill 1:1 (vertical drag across rows
+ * smoothly glides the rounded selection pill with clock-tick haptics and activates on release),
+ * while staying inside `VitroGlassMorphingPanel` so "新建书架 / 修改书架名" can morph in-place.
+ */
+@Composable
+private fun ShelfSwitcherDraggableList(
+    rows: List<ShelfSwitcherMenuEntry>,
+    palette: AppPalette,
+    visible: Boolean,
+) {
+    val isLight = palette.isLight
+    val view = androidx.compose.ui.platform.LocalView.current
+    val latestRows by rememberUpdatedState(rows)
+    val rowRootBoundsMap = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    var boxTopInRootPx by remember { mutableFloatStateOf(0f) }
+    var isTouching by remember { mutableStateOf(false) }
+    var hoveredIndex by remember { mutableStateOf<Int?>(null) }
+    val highlightAlphaAnim = remember { Animatable(0f) }
+    val highlightTopAnim = remember { Animatable(0f) }
+    val highlightHeightAnim = remember { Animatable(0f) }
+
+    fun localRowBounds(idx: Int): Pair<Float, Float>? {
+        val (rootTop, h) = rowRootBoundsMap[idx] ?: return null
+        if (h <= 1f) return null
+        return (rootTop - boxTopInRootPx) to h
+    }
+
+    LaunchedEffect(visible, rows.size) {
+        if (!visible) {
+            isTouching = false
+            hoveredIndex = null
+            highlightAlphaAnim.animateTo(0f, tween(durationMillis = 75))
+        }
+    }
+    LaunchedEffect(hoveredIndex, isTouching, rows.size, boxTopInRootPx) {
+        val idx = hoveredIndex
+        val bounds = idx?.let { localRowBounds(it) }
+        if (isTouching && bounds != null) {
+            val (targetTop, targetH) = bounds
+            val jumpImmediate = highlightAlphaAnim.value < 0.06f
+            if (jumpImmediate) {
+                highlightTopAnim.snapTo(targetTop)
+                highlightHeightAnim.snapTo(targetH)
+            } else {
+                launch {
+                    highlightTopAnim.animateTo(targetTop, spring(dampingRatio = 0.80f, stiffness = 680f))
+                }
+                launch {
+                    highlightHeightAnim.animateTo(targetH, spring(dampingRatio = 0.80f, stiffness = 680f))
+                }
+            }
+            highlightAlphaAnim.animateTo(1f, tween(durationMillis = 65))
+        } else {
+            highlightAlphaAnim.animateTo(0f, tween(durationMillis = 155))
+        }
+    }
+
+    fun resolveRowAt(pos: Offset, widthPx: Float): Int? {
+        if (pos.x < -12f || pos.x > widthPx + 12f) return null
+        val y = pos.y
+        var minTop = Float.POSITIVE_INFINITY
+        var maxBottom = Float.NEGATIVE_INFINITY
+        var nearestIdx: Int? = null
+        var nearestDist = Float.POSITIVE_INFINITY
+        for (i in latestRows.indices) {
+            val (top, h) = localRowBounds(i) ?: continue
+            val bottom = top + h
+            if (top < minTop) minTop = top
+            if (bottom > maxBottom) maxBottom = bottom
+            if (y >= top && y <= bottom) return i
+            val dist = abs(y - (top + h * 0.5f))
+            if (dist < nearestDist) {
+                nearestDist = dist
+                nearestIdx = i
+            }
+        }
+        // When finger slides across the divider gap inside the menu's vertical span, snap smoothly
+        // to the nearest row instead of returning null and flashing the static top row!
+        return if (nearestIdx != null && y >= minTop - 8f && y <= maxBottom + 8f) nearestIdx else null
+    }
+
+    var containerWidthPx by remember { mutableIntStateOf(0) }
+    val hoveredEntry = hoveredIndex?.let { rows.getOrNull(it) }
+    val highlightTint = when {
+        hoveredEntry?.tintOverride == Color(0xFFEF4444) -> Color(0xFFEF4444).copy(alpha = if (isLight) 0.12f else 0.22f)
+        isLight -> Color.Black.copy(alpha = 0.075f)
+        else -> Color.White.copy(alpha = 0.13f)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onPlaced { coords ->
+                boxTopInRootPx = coords.positionInRoot().y
+                containerWidthPx = coords.size.width
+            }
+            .onSizeChanged { containerWidthPx = it.width }
+            .pointerInput(visible) {
+                if (!visible) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    isTouching = true
+                    var activeIdx = resolveRowAt(down.position, containerWidthPx.toFloat())
+                    hoveredIndex = activeIdx
+                    if (activeIdx != null) {
+                        view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                        if (change == null) break
+                        if (!change.pressed) {
+                            val releaseIdx = resolveRowAt(change.position, containerWidthPx.toFloat()) ?: activeIdx
+                            isTouching = false
+                            hoveredIndex = null
+                            if (releaseIdx != null) {
+                                change.consume()
+                                latestRows.getOrNull(releaseIdx)?.onClick?.invoke()
+                            }
+                            break
+                        }
+                        val nextIdx = resolveRowAt(change.position, containerWidthPx.toFloat())
+                        if (nextIdx != activeIdx) {
+                            activeIdx = nextIdx
+                            hoveredIndex = nextIdx
+                            if (nextIdx != null) {
+                                view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            }
+                        }
+                        if (change.position != change.previousPosition) {
+                            change.consume()
+                        }
+                    }
+                    isTouching = false
+                    hoveredIndex = null
+                }
+            }
+            .drawBehind {
+                val a = highlightAlphaAnim.value
+                val h = highlightHeightAnim.value
+                if (a > 0.005f && h > 4f) {
+                    val insetX = 6.dp.toPx()
+                    val r = 14.dp.toPx()
+                    drawRoundRect(
+                        color = highlightTint.copy(alpha = highlightTint.alpha * a),
+                        topLeft = Offset(insetX, highlightTopAnim.value),
+                        size = Size((size.width - insetX * 2f).coerceAtLeast(1f), h),
+                        cornerRadius = CornerRadius(r, r),
+                    )
+                }
+            },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+        ) {
+            rows.forEachIndexed { idx, entry ->
+                if (entry.dividerBefore) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .height(0.6.dp)
+                            .background(palette.text.copy(alpha = if (isLight) 0.08f else 0.12f)),
+                    )
+                }
+                ShelfSwitcherMorphRow(
+                    label = entry.label,
+                    icon = entry.icon,
+                    selected = entry.selected,
+                    isDragHovered = isTouching && hoveredIndex == idx,
+                    suppressStaticSelectedBg = isTouching,
+                    palette = palette,
+                    accentColor = entry.accentColor,
+                    tintOverride = entry.tintOverride,
+                    onClick = entry.onClick,
+                    onPillPlacedInRoot = { rootTop, height ->
+                        rowRootBoundsMap[idx] = rootTop to height
+                    },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun ShelfSwitcherMorphRow(
     label: String,
@@ -2943,6 +3257,10 @@ private fun ShelfSwitcherMorphRow(
     palette: AppPalette,
     accentColor: Color,
     tintOverride: Color = Color.Unspecified,
+    isDragHovered: Boolean = false,
+    suppressStaticSelectedBg: Boolean = false,
+    onPillPlacedInRoot: ((Float, Float) -> Unit)? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val isLight = palette.isLight
@@ -2951,22 +3269,34 @@ private fun ShelfSwitcherMorphRow(
         selected -> accentColor
         else -> palette.text.copy(alpha = if (isLight) 0.88f else 0.92f)
     }
-    val rowBg = if (selected) {
+    val rowBg = if (selected && !suppressStaticSelectedBg) {
         palette.primary.copy(alpha = if (isLight) 0.09f else 0.16f)
     } else {
         Color.Transparent
     }
+    val hoverScale by animateFloatAsState(
+        targetValue = if (isDragHovered) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 700f),
+        label = "shelfRowHoverScale",
+    )
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 1.dp)
+            .onPlaced { coords ->
+                onPillPlacedInRoot?.invoke(coords.positionInRoot().y, coords.size.height.toFloat())
+            }
             .defaultMinSize(minHeight = 42.dp)
-            .glassPressable(
-                onClick = onClick,
-                shape = RoundedCornerShape(14.dp),
-                tier = GlassPressTier.CapsuleItem,
-                isDarkSurface = !isLight,
-            )
+            .graphicsLayer {
+                scaleX = hoverScale
+                scaleY = hoverScale
+            }
+            .semantics {
+                onClick(label = label) {
+                    onClick()
+                    true
+                }
+            }
             .clip(RoundedCornerShape(14.dp))
             .background(rowBg, RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 9.dp),

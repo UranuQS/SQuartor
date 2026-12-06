@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
@@ -257,16 +258,21 @@ internal class HeroDynamicCoverRectShape(
 @Stable
 internal class HeroSeamlessCoverFlightState(
     initialTarget: HeroCoverTarget?,
+    private val seamlessSupported: Boolean = true,
 ) {
-    var liveCoverTargetSrc by mutableStateOf(initialTarget?.imageSrc)
-    var liveCoverTargetRect by mutableStateOf(initialTarget?.rect)
-    var seamlessOpenAllowed by mutableStateOf(initialTarget != null)
-    val seamlessBlendAnim = Animatable(if (initialTarget != null) 1f else 0f)
+    var liveCoverTargetSrc by mutableStateOf(if (seamlessSupported) initialTarget?.imageSrc else null)
+    var liveCoverTargetRect by mutableStateOf(if (seamlessSupported) initialTarget?.rect else null)
+    var seamlessOpenAllowed by mutableStateOf(seamlessSupported && initialTarget != null)
+    val seamlessBlendAnim = Animatable(if (seamlessSupported && initialTarget != null) 1f else 0f)
     val seamlessBlendReadyState = derivedStateOf { seamlessBlendAnim.value >= 0.995f }
     var liveCoverBitmapState by mutableStateOf<ImageBitmap?>(
-        initialTarget?.imageSrc
-            ?.takeIf { it != PREDICTED_COVER_TARGET_SENTINEL }
-            ?.let { ReaderImageCache.getBitmap(it) },
+        if (!seamlessSupported) {
+            null
+        } else {
+            initialTarget?.imageSrc
+                ?.takeIf { it != PREDICTED_COVER_TARGET_SENTINEL }
+                ?.let { ReaderImageCache.getBitmap(it) }
+        },
     )
     var seamlessHandedOff by mutableStateOf(false)
     var seamlessOverlayDismissed by mutableStateOf(false)
@@ -275,6 +281,7 @@ internal class HeroSeamlessCoverFlightState(
         get() = seamlessBlendReadyState.value
 
     fun isSeamlessActive(isOpen: Boolean): Boolean {
+        if (!seamlessSupported) return false
         val hasTarget = liveCoverTargetSrc != null && liveCoverTargetRect != null
         return if (isOpen) {
             hasTarget && seamlessOpenAllowed
@@ -300,6 +307,12 @@ internal class HeroSeamlessCoverFlightState(
         isOpen: Boolean,
         tAvgNow: Float,
     ) {
+        if (!seamlessSupported) {
+            liveCoverTargetSrc = null
+            liveCoverTargetRect = null
+            seamlessOpenAllowed = false
+            return
+        }
         if (isPage0Target && src != null && rect != null && isOpen && !seamlessOpenAllowed && tAvgNow <= 0.10f) {
             seamlessOpenAllowed = true
         } else if (src == null && isOpen && seamlessOpenAllowed) {
@@ -441,6 +454,9 @@ internal fun rememberHeroSeamlessCoverFlightState(
                     contentWidthPx = metrics.contentWidthPx,
                     contentHeightPx = metrics.contentHeightPx,
                     fallbackCoverAspect = coverAspect,
+                    isMangaScrollMode = com.squartor.reader.data.BookMangaDetector.isMangaBook(readerBook) &&
+                        !effectiveReaderStyle.readingFlow.isPaged,
+                    screenWidthPx = screenW.roundToInt(),
                 )
             } else {
                 predictInitialCoverTargetForPage0(
@@ -456,8 +472,61 @@ internal fun rememberHeroSeamlessCoverFlightState(
             null
         }
     }
-    val state = remember(readerBook.id) {
-        HeroSeamlessCoverFlightState(preloadedCoverTarget)
+    // For online web comics: if Detail Page prefetched Chapter Page 1 into RAM, enable seamless Hero zoom
+    // straight into crisp Page 1 (zero blurry low-res thumbnail showcase!), with exact Frame-0 scroll target!
+    val prefetchedWebComicPage1 = remember(readerBook.id, readerBook.currentChapterIndex) {
+        if (readerBook.format == BookFormat.webComic) {
+            val meta = readerBook.remoteComicMeta
+            val targetCh = readerBook.currentChapterIndex.coerceIn(0, (readerBook.chapters.size - 1).coerceAtLeast(0))
+            val epId = readerBook.chapters.getOrNull(targetCh)?.href
+            if (meta != null) {
+                com.squartor.reader.comic.WebComicStreamEngine
+                    .getPrefetchedFirstPageBitmap(meta.sourceKey, meta.comicId, epId)
+                    ?.asImageBitmap()
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+    }
+    val webComicScrollFrame0Target = remember(
+        readerBook.id,
+        prefetchedWebComicPage1,
+        effectiveReaderStyle.readingFlow.isPaged,
+        screenW,
+    ) {
+        if (readerBook.format == BookFormat.webComic &&
+            prefetchedWebComicPage1 != null &&
+            !effectiveReaderStyle.readingFlow.isPaged
+        ) {
+            val page1Aspect = if (prefetchedWebComicPage1.height > 0) {
+                (prefetchedWebComicPage1.width.toFloat() / prefetchedWebComicPage1.height.toFloat()).coerceIn(0.20f, 4.0f)
+            } else {
+                coverAspect.coerceIn(0.25f, 4.0f)
+            }
+            val fullW = screenW.coerceAtLeast(1f)
+            val fullH = (fullW / page1Aspect).coerceAtLeast(1f)
+            HeroCoverTarget(
+                imageSrc = PREDICTED_COVER_TARGET_SENTINEL,
+                rect = Rect(0f, 0f, fullW, fullH),
+                cornerRadiusDp = 0f,
+            )
+        } else {
+            null
+        }
+    }
+    val effectiveInitialCoverTarget = preloadedCoverTarget ?: webComicScrollFrame0Target
+    val seamlessSupported = readerBook.format != BookFormat.webComic || prefetchedWebComicPage1 != null
+    val state = remember(readerBook.id, seamlessSupported) {
+        HeroSeamlessCoverFlightState(
+            initialTarget = if (seamlessSupported) effectiveInitialCoverTarget else null,
+            seamlessSupported = seamlessSupported,
+        ).also { s ->
+            if (prefetchedWebComicPage1 != null) {
+                s.liveCoverBitmapState = prefetchedWebComicPage1
+            }
+        }
     }
 
     LaunchedEffect(readerBook.id, isClosingNow, state.seamlessOpenAllowed) {
@@ -484,7 +553,17 @@ internal fun rememberHeroSeamlessCoverFlightState(
                 return@LaunchedEffect
             }
             val decoded = withContext(Dispatchers.IO) {
-                decodeReaderImageBitmap(rawSrc) { s -> EpubStreamEngine.readEpubImageBytes(s) }
+                decodeReaderImageBitmap(rawSrc) { s ->
+                    when {
+                        s.startsWith("sq-webcomic://", ignoreCase = true) ->
+                            com.squartor.reader.comic.WebComicStreamEngine.readWebComicImageBytes(s)
+                        s.startsWith("sq-cbz://", ignoreCase = true) ->
+                            com.squartor.reader.data.CbzStreamEngine.readCbzImageBytes(s)
+                        s.startsWith("sq-mobi://", ignoreCase = true) ->
+                            com.squartor.reader.data.MobiStreamEngine.readMobiImageBytes(s)
+                        else -> EpubStreamEngine.readEpubImageBytes(s)
+                    }
+                }
             }
             if (decoded != null) {
                 state.liveCoverBitmapState = decoded
@@ -513,7 +592,17 @@ internal fun rememberHeroSeamlessCoverFlightState(
                     state.liveCoverBitmapState = cachedBmp
                 } else {
                     val decoded = withContext(Dispatchers.IO) {
-                        decodeReaderImageBitmap(resolvedSrc) { s -> EpubStreamEngine.readEpubImageBytes(s) }
+                        decodeReaderImageBitmap(resolvedSrc) { s ->
+                            when {
+                                s.startsWith("sq-webcomic://", ignoreCase = true) ->
+                                    com.squartor.reader.comic.WebComicStreamEngine.readWebComicImageBytes(s)
+                                s.startsWith("sq-cbz://", ignoreCase = true) ->
+                                    com.squartor.reader.data.CbzStreamEngine.readCbzImageBytes(s)
+                                s.startsWith("sq-mobi://", ignoreCase = true) ->
+                                    com.squartor.reader.data.MobiStreamEngine.readMobiImageBytes(s)
+                                else -> EpubStreamEngine.readEpubImageBytes(s)
+                            }
+                        }
                     }
                     if (decoded != null) {
                         state.liveCoverBitmapState = decoded
@@ -1014,10 +1103,23 @@ internal fun HeroAnnotationCardMorphLayer(
                         val cardLeft = scratch[HeroGeo.CARD_LEFT]
                         val cardTop = scratch[HeroGeo.CARD_TOP]
                         val cardW = scratch[HeroGeo.CARD_W]
-                        val scale = (cardW / startW).coerceAtLeast(0.05f)
+                        val cardH = scratch[HeroGeo.CARD_H]
+                        val scale = if (spec.centerContentVertically) {
+                            minOf(cardW / startW, cardH / startH).coerceAtLeast(0.05f)
+                        } else {
+                            (cardW / startW).coerceAtLeast(0.05f)
+                        }
                         transformOrigin = TransformOrigin(0f, 0f)
-                        translationX = cardLeft
-                        translationY = cardTop
+                        translationX = if (spec.centerContentVertically) {
+                            cardLeft + (cardW - startW * scale) * 0.5f
+                        } else {
+                            cardLeft
+                        }
+                        translationY = if (spec.centerContentVertically) {
+                            cardTop + (cardH - startH * scale) * 0.5f
+                        } else {
+                            cardTop
+                        }
                         scaleX = scale
                         scaleY = scale
                         alpha = cardAlpha
@@ -1313,7 +1415,7 @@ internal fun HeroFallbackReaderTransitionLayer(
                 val tx = heroExpandX.value.coerceIn(0f, 1f)
                 val ty = heroExpandY.value.coerceIn(0f, 1f)
                 val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
-                alpha = heroFlightSmoothstep01(tAvg / 0.14f)
+                alpha = heroFlightSmoothstep01((tAvg - 0.04f) / 0.44f)
                 if (tx < HeroMotionSpec.FULLY_EXPANDED_THRESHOLD || ty < HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) {
                     shape = dynamicBoundsShape
                     clip = true
@@ -1352,7 +1454,7 @@ internal fun HeroFallbackReaderTransitionLayer(
                         scaleY = readerScale
                         translationX = curCx - screenW * 0.5f
                         translationY = curCy - screenH * 0.5f
-                        alpha = heroFlightSmoothstep01(revealT.coerceAtLeast((tAvg - 0.04f) / 0.30f))
+                        alpha = 1f
                     }
                 },
         ) {

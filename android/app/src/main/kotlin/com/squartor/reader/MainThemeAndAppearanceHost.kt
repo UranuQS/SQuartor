@@ -2,7 +2,10 @@ package com.squartor.reader
 
 import android.app.Activity
 import android.graphics.Bitmap
+import android.graphics.LinearGradient as AndroidLinearGradient
+import android.graphics.Paint as AndroidPaint
 import android.graphics.Rect as AndroidRect
+import android.graphics.Shader as AndroidShader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -54,7 +57,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -149,7 +155,8 @@ internal fun rememberMainFrozenTabSnapshot(
                 a.author != b.author ||
                 a.seriesOverride != b.seriesOverride ||
                 a.seriesOrder != b.seriesOrder ||
-                a.shelfName != b.shelfName
+                a.shelfName != b.shelfName ||
+                a.extraShelfNames != b.extraShelfNames
         }
     } else {
         var orderMismatch = false
@@ -165,7 +172,8 @@ internal fun rememberMainFrozenTabSnapshot(
                 a.author != b.author ||
                 a.seriesOverride != b.seriesOverride ||
                 a.seriesOrder != b.seriesOrder ||
-                a.shelfName != b.shelfName
+                a.shelfName != b.shelfName ||
+                a.extraShelfNames != b.extraShelfNames
             ) {
                 metaMismatch = true
                 break
@@ -185,7 +193,8 @@ internal fun rememberMainFrozenTabSnapshot(
                     a.author != b.author ||
                     a.seriesOverride != b.seriesOverride ||
                     a.seriesOrder != b.seriesOrder ||
-                    a.shelfName != b.shelfName
+                    a.shelfName != b.shelfName ||
+                    a.extraShelfNames != b.extraShelfNames
             }
         }
     }
@@ -276,7 +285,6 @@ internal fun rememberMainStartupPreload(
                     com.squartor.reader.ui.screens.prewarmSettingsColdStartAssets(
                         context = context,
                         palette = preloadPalette,
-                        usesRealtimeBackdrop = style.surfaceMaterialMode.usesRealtimeBackdrop,
                     )
                 }
             }
@@ -299,7 +307,7 @@ internal fun rememberMainStartupPreload(
     var homeCoverBurstGen by remember { mutableIntStateOf(0) }
     var shelfCoverBurstGen by remember { mutableIntStateOf(0) }
     val displayBooksCoverKey = remember(displayTabBooks) {
-        val waterfallIds = selectWaterfallBookIds(displayTabBooks, maxCount = 24).toSet()
+        val waterfallIds = selectWaterfallBookIds(displayTabBooks, maxCount = 48).toSet()
         val waterfallKeyEntries = displayTabBooks
             .asSequence()
             .filter { it.id in waterfallIds && !it.coverPath.isNullOrBlank() }
@@ -313,8 +321,8 @@ internal fun rememberMainStartupPreload(
             .toList()
     }
     LaunchedEffect(displayBooksCoverKey) {
-        val waterfallIds = selectWaterfallBookIds(displayTabBooks, maxCount = 24).toSet()
-        val extendedTargets = ArrayList<BookEntry>(32)
+        val waterfallIds = selectWaterfallBookIds(displayTabBooks, maxCount = 48).toSet()
+        val extendedTargets = ArrayList<BookEntry>(56)
         val thumbOnlyTargets = ArrayList<BookEntry>(140)
         val byRecency = displayTabBooks
             .asSequence()
@@ -323,7 +331,7 @@ internal fun rememberMainStartupPreload(
             .take(160)
             .toList()
         val waterfallBooks = displayTabBooks.filter { it.id in waterfallIds && !it.coverPath.isNullOrBlank() }
-        val addedExtendedIds = HashSet<String>(32)
+        val addedExtendedIds = HashSet<String>(56)
         for (book in waterfallBooks) {
             if (addedExtendedIds.add(book.id)) extendedTargets.add(book)
         }
@@ -340,7 +348,9 @@ internal fun rememberMainStartupPreload(
         }
         if (extendedTargets.isNotEmpty()) {
             val missingExtended = extendedTargets.filter { book ->
-                CoverAssetCache.getThumb(book.id) == null || CoverAssetCache.getExtractedCoverColor(book) == null
+                CoverAssetCache.getThumb(book.id) == null ||
+                    CoverAssetCache.getExtractedCoverColor(book) == null ||
+                    CoverAssetCache.getWaterfallSharpTile(book.id) == null
             }
             if (missingExtended.isNotEmpty()) {
                 CoverAssetCache.preloadBooks(
@@ -1026,6 +1036,15 @@ internal fun rememberMainThemeAndAppearance(
             onReclaimRedundantCopies = viewModel::reclaimRedundantManagedCopies,
             onPickBookFiles = onPickBookFiles,
             onPickBookFolder = onPickBookFolder,
+            onEnsureCustomShelves = viewModel::ensureCustomShelves,
+            onUpdateBookCustomShelves = viewModel::updateBookCustomShelves,
+            onUpsertWebComicBook = { details, shelfNames ->
+                viewModel.upsertWebComicBook(
+                    details,
+                    customShelfNames = shelfNames,
+                    mergeWithExistingCustomShelves = true,
+                )
+            },
         )
     }
 
@@ -1070,7 +1089,7 @@ internal fun MainUnifiedStatusBarEdgeVeilHost(
     modifier: Modifier = Modifier,
 ) {
     val topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
-    val shelfBg = if (isLight) Color(0xFFF5F5F7) else Color(0xFF0A0B0F)
+    val shelfBg = palette.unifiedCanvasBackground
     val settingsBg = iosSettingsCanvasBackground(palette)
 
     fun specForTab(tab: Int): TabStatusScrimSpec = when (tab) {
@@ -1087,12 +1106,13 @@ internal fun MainUnifiedStatusBarEdgeVeilHost(
         2 -> {
             val flipP = statsAdaptiveChromeHost.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
             val annAlpha = if (isLight) 0.78f else 0.72f
+            val annBg = if (isLight) palette.background else palette.unifiedDarkCanvas
             val posterActive = statsAdaptiveChromeHost.statusBarIsLightOverrideState.value == false ||
                 statsAdaptiveChromeHost.dockZoneLuminanceState.floatValue >= 0f
-            val posterColor = if (posterActive) Color.Black else palette.background
+            val posterColor = if (posterActive) Color.Black else annBg
             val posterAlpha = if (posterActive) 0.45f else annAlpha
             TabStatusScrimSpec(
-                color = lerpColor(posterColor, palette.background, flipP),
+                color = lerpColor(posterColor, annBg, flipP),
                 peakAlpha = lerp(posterAlpha, annAlpha, flipP),
                 extraFadeDp = lerp(24f, 16f, flipP),
             )
@@ -1172,17 +1192,20 @@ internal fun MainListBottomScrollEdgeFadeHost(
     modifier: Modifier = Modifier,
 ) {
     val bottomInset = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-    val shelfBg = if (isLight) Color(0xFFF5F5F7) else Color(0xFF0A0B0F)
+    val shelfBg = palette.unifiedCanvasBackground
     val settingsBg = iosSettingsCanvasBackground(palette)
 
     fun specForTab(tab: Int): Pair<Color, Float> = when (tab) {
-        0 -> (if (isLight) Color.White else palette.background) to (if (isLight) 0.68f else 0.66f)
-        1 -> shelfBg to (if (isLight) 0.74f else 0.72f)
+        // Tab 0, Tab 1, and Tab 2 AnnotationsWall Dark all share theme-harmonized unifiedDarkCanvas;
+        // keep Dark unobstructed (matching Tab 3 Settings) so blending semi-transparent dark over
+        // dark in 8-bit RGBA8 never introduces horizontal quantization banding lines above the Dock.
+        0 -> (if (isLight) Color.White else shelfBg) to (if (isLight) 0.68f else 0f)
+        1 -> shelfBg to (if (isLight) 0.74f else 0f)
         2 -> {
             val flipP = statsAdaptiveChromeHost.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
             val landT = ((flipP - 0.72f) / 0.28f).coerceIn(0f, 1f)
             val smoothLand = landT * landT * (3f - 2f * landT)
-            palette.background to lerp(0f, if (isLight) 0.68f else 0.66f, smoothLand)
+            (if (isLight) palette.background else shelfBg) to lerp(0f, if (isLight) 0.68f else 0f, smoothLand)
         }
         // Tab 3 Settings is a static single-screen Bento layout with theme atmosphere glow;
         // keep bottom unobstructed so the floating liquid glass Dock refracts the ambient glow cleanly.
@@ -1190,12 +1213,18 @@ internal fun MainListBottomScrollEdgeFadeHost(
         else -> palette.background to 0f
     }
 
-    val brushCache = remember {
+    val ditherPaintCache = remember {
         object {
             var color: Color = Color.Unspecified
             var peak: Float = -1f
             var heightPx: Float = -1f
-            var brush: Brush? = null
+            val paint: AndroidPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
+                isDither = true
+                style = AndroidPaint.Style.FILL
+            }
+            val positions: FloatArray = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
+            val weights: FloatArray = floatArrayOf(0.00f, 0.045f, 0.135f, 0.275f, 0.455f, 0.655f, 0.835f, 0.955f, 1.00f)
+            val colors: IntArray = IntArray(9)
         }
     }
 
@@ -1230,29 +1259,30 @@ internal fun MainListBottomScrollEdgeFadeHost(
                     specForTab(tabCoord.settledTabState.intValue)
                 }
                 if (peak <= 0.004f || size.height <= 1f) return@drawBehind
-                val brush = if (brushCache.brush != null &&
-                    brushCache.color == color &&
-                    kotlin.math.abs(brushCache.peak - peak) < 0.002f &&
-                    kotlin.math.abs(brushCache.heightPx - size.height) < 0.5f
+                if (ditherPaintCache.paint.shader == null ||
+                    ditherPaintCache.color != color ||
+                    kotlin.math.abs(ditherPaintCache.peak - peak) >= 0.002f ||
+                    kotlin.math.abs(ditherPaintCache.heightPx - size.height) >= 0.5f
                 ) {
-                    brushCache.brush!!
-                } else {
-                    Brush.verticalGradient(
-                        0.00f to color.copy(alpha = 0f),
-                        0.24f to color.copy(alpha = peak * 0.14f),
-                        0.50f to color.copy(alpha = peak * 0.44f),
-                        0.78f to color.copy(alpha = peak * 0.80f),
-                        1.00f to color.copy(alpha = peak),
-                        startY = 0f,
-                        endY = size.height,
-                    ).also {
-                        brushCache.color = color
-                        brushCache.peak = peak
-                        brushCache.heightPx = size.height
-                        brushCache.brush = it
+                    for (i in ditherPaintCache.colors.indices) {
+                        ditherPaintCache.colors[i] = color.copy(alpha = peak * ditherPaintCache.weights[i]).toArgb()
                     }
+                    ditherPaintCache.paint.shader = AndroidLinearGradient(
+                        0f,
+                        0f,
+                        0f,
+                        size.height,
+                        ditherPaintCache.colors,
+                        ditherPaintCache.positions,
+                        AndroidShader.TileMode.CLAMP,
+                    )
+                    ditherPaintCache.color = color
+                    ditherPaintCache.peak = peak
+                    ditherPaintCache.heightPx = size.height
                 }
-                drawRect(brush = brush)
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, ditherPaintCache.paint)
+                }
             },
     )
 }
@@ -1278,6 +1308,7 @@ internal fun resolveEffectiveStatusBarPolarity(
     statsDockOverride: Boolean?,
     isMainOverlayClear: Boolean,
     settingsSubPageOpen: Boolean = false,
+    homeSearchFaceActive: Boolean = false,
 ): Pair<Boolean, Boolean> {
     if (!isMainOverlayClear) {
         return isLight to isLight
@@ -1296,7 +1327,9 @@ internal fun resolveEffectiveStatusBarPolarity(
     val topLight = when {
         statsAnnotationsActive -> isLight
         statsActive -> statsStatusBarOverride ?: isLight
-        // Tab 0 (Color-Wash waterfall) keeps crisp white status icons; Tab 3 Scheme A sits on pure canvas
+        // Tab 0 Online Search face sits on pure unified canvas (dark icons in light mode);
+        // Tab 0 Color-Wash waterfall keeps crisp white status icons.
+        homeActive && homeSearchFaceActive -> isLight
         homeActive -> false
         else -> isLight
     }
@@ -1318,6 +1351,7 @@ internal fun MainSystemBarsSyncEffects(
     view: View,
     isLight: Boolean,
     statsAdaptiveChromeHost: StatsAdaptiveChromeHost,
+    homeSearchFlipHost: com.squartor.reader.ui.screens.HomeSearchFlipHost? = null,
     tabTransitionCoordinator: TabTransitionCoordinator,
     selectedTabState: MutableIntState,
     activeReaderBookIdState: State<String?>,
@@ -1333,20 +1367,25 @@ internal fun MainSystemBarsSyncEffects(
 ) {
     val isTabPagerTransitioningState = tabTransitionCoordinator.isTransitioningState
     // Switch WindowInsetsController light/dark bar polarity cleanly ONCE at the 0.48f slide midpoint
-    // (and 0.50f Stats 3D flip crossing), avoiding both Frame-0 IPC spikes and post-slide flashes.
-    LaunchedEffect(view, isLight, statsAdaptiveChromeHost, tabTransitionCoordinator) {
+    // (and 0.50f Stats / Home 3D flip crossing), avoiding both Frame-0 IPC spikes and post-slide flashes.
+    LaunchedEffect(view, isLight, statsAdaptiveChromeHost, homeSearchFlipHost, tabTransitionCoordinator) {
         var appliedTop: Boolean? = null
         var appliedBot: Boolean? = null
         snapshotFlow {
             val isTrans = isTabPagerTransitioningState.value
+            // 最近阅读全屏页位于纯画布之上（无封面瀑布墙），状态栏图标必须跟随主题极性（浅色模式深色图标）
             val isMainOverlayClear = activeReaderBookIdState.value == null &&
                 !showStatsDetailState.value &&
-                !showImportPageState.value
+                !showImportPageState.value &&
+                homeSearchFlipHost?.showRecentReadingPageState?.value != true
             val transProgress = if (tabTransitionCoordinator.preparingState.value) {
                 0f
             } else {
                 tabTransitionCoordinator.progress.value
             }
+            val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
+            val homeSearchActive = homeSearchFlipHost != null &&
+                (homeFlipT >= 0.5f || (homeSearchFlipHost.isSearchFaceState.value && homeFlipT >= 0.5f))
             resolveEffectiveStatusBarPolarity(
                 settledTab = tabTransitionCoordinator.settledTabState.intValue,
                 selectedTab = selectedTabState.intValue,
@@ -1361,15 +1400,17 @@ internal fun MainSystemBarsSyncEffects(
                 statsDockOverride = statsAdaptiveChromeHost.dockIsLightOverrideState.value,
                 isMainOverlayClear = isMainOverlayClear,
                 settingsSubPageOpen = settingsSubPageOpenState.value,
+                homeSearchFaceActive = homeSearchActive,
             )
         }.distinctUntilChanged().collectLatest { (topLight, botLight) ->
             if (appliedTop == topLight && appliedBot == botLight) return@collectLatest
-            // Wait cleanly until active tab slide or Stats 3D wall flip settles before invoking
+            // Wait cleanly until active tab slide or 3D wall flip settles before invoking
             // WindowInsetsController IPC (prevents mid-flight relayoutWindow + dispatchApplyInsets
             // stalls AND guarantees the final settled polarity is NEVER dropped!).
             val isAnimBusyNow = {
                 isTabPagerTransitioningState.value ||
-                    (statsAdaptiveChromeHost.wallFlipProgressState.floatValue in 0.005f..0.995f)
+                    (statsAdaptiveChromeHost.wallFlipProgressState.floatValue in 0.005f..0.995f) ||
+                    ((homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f) in 0.005f..0.995f)
             }
             if (isAnimBusyNow()) {
                 delay(180L)

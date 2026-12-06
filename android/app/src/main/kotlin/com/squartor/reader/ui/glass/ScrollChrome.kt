@@ -1,5 +1,8 @@
 package com.squartor.reader.ui.glass
 
+import android.graphics.LinearGradient as AndroidLinearGradient
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Shader as AndroidShader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,8 +16,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -180,6 +186,20 @@ fun UnifiedStatusBarEdgeVeil(
     modifier: Modifier = Modifier,
 ) {
     val maxHeight = topInset + maxExtraFadeDp
+    val ditherCache = remember {
+        object {
+            var color: Color = Color.Unspecified
+            var peak: Float = -1f
+            var totalPx: Float = -1f
+            val paint: AndroidPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
+                isDither = true
+                style = AndroidPaint.Style.FILL
+            }
+            val positions: FloatArray = floatArrayOf(0.00f, 0.22f, 0.42f, 0.60f, 0.76f, 0.90f, 1.00f)
+            val weights: FloatArray = floatArrayOf(1.00f, 0.86f, 0.62f, 0.36f, 0.16f, 0.045f, 0.00f)
+            val colors: IntArray = IntArray(7)
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -191,20 +211,30 @@ fun UnifiedStatusBarEdgeVeil(
                 val topInsetPx = topInset.toPx().coerceAtLeast(0f)
                 val extraPx = extraFadeDpProvider().toPx().coerceAtLeast(0f)
                 val totalPx = (topInsetPx + extraPx).coerceAtLeast(1f).coerceAtMost(size.height)
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0.00f to baseColor.copy(alpha = peakAlpha),
-                        0.22f to baseColor.copy(alpha = peakAlpha * 0.86f),
-                        0.42f to baseColor.copy(alpha = peakAlpha * 0.62f),
-                        0.60f to baseColor.copy(alpha = peakAlpha * 0.36f),
-                        0.76f to baseColor.copy(alpha = peakAlpha * 0.16f),
-                        0.90f to baseColor.copy(alpha = peakAlpha * 0.045f),
-                        1.00f to Color.Transparent,
-                        startY = 0f,
-                        endY = totalPx,
-                    ),
-                    size = Size(size.width, totalPx),
-                )
+                if (ditherCache.paint.shader == null ||
+                    ditherCache.color != baseColor ||
+                    kotlin.math.abs(ditherCache.peak - peakAlpha) >= 0.002f ||
+                    kotlin.math.abs(ditherCache.totalPx - totalPx) >= 0.5f
+                ) {
+                    for (i in ditherCache.colors.indices) {
+                        ditherCache.colors[i] = baseColor.copy(alpha = peakAlpha * ditherCache.weights[i]).toArgb()
+                    }
+                    ditherCache.paint.shader = AndroidLinearGradient(
+                        0f,
+                        0f,
+                        0f,
+                        totalPx,
+                        ditherCache.colors,
+                        ditherCache.positions,
+                        AndroidShader.TileMode.CLAMP,
+                    )
+                    ditherCache.color = baseColor
+                    ditherCache.peak = peakAlpha
+                    ditherCache.totalPx = totalPx
+                }
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRect(0f, 0f, size.width, totalPx, ditherCache.paint)
+                }
             },
     )
 }

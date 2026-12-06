@@ -1107,7 +1107,7 @@ internal fun ContinueHeroCard(
                 animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
                 label = "heroProgress",
             )
-            val progressPercent = (animatedProgress * 100f).roundToInt().coerceIn(0, 100)
+            val progressPercent = com.squartor.reader.model.formatReadingProgressPercent(animatedProgress, displayBook.isFinished)
             val heroCoverShadowConfig = remember(isLight, ambientColor) {
                 resolveHeroSlotShadowConfig(
                     slotKind = HeroLandingSlotKind.ReadingNowHero,
@@ -1264,7 +1264,9 @@ internal fun ContinueHeroCard(
                             }
                             Spacer(modifier = Modifier.height((2.5f * scale).dp))
                             Text(
-                                text = cleanBookTitle(displayBook.title),
+                                text = with(com.squartor.reader.ui.glass.LocalReadingStyle.current) {
+                                    com.squartor.reader.ui.glass.displayAppZh(cleanBookTitle(displayBook.title), convertAppTraditionalToSimplified)
+                                },
                                 color = primaryText,
                                 fontSize = (17f * scale).coerceIn(14.5f, 18.5f).sp,
                                 lineHeight = (20.5f * scale).sp,
