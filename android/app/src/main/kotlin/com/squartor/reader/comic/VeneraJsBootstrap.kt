@@ -203,13 +203,6 @@ internal object VeneraJsBootstrap {
                 await new Promise((resolve) => setTimeout(resolve, 1200));
                 res = await doReq();
             }
-            if (res && res.status === 200 && /\/(promote|album|search|categories|chapter|latest)\b/i.test(String(url || ""))) {
-                const bodyStr = String(res.body || "");
-                if (bodyStr.length > 0 && bodyStr.indexOf('"data":"') < 0 && bodyStr.indexOf('"data": "') < 0) {
-                    globalThis.__sqLastJmDiag = url + " => " + bodyStr.slice(0, 160);
-                    console.warn("JM_DIAG " + globalThis.__sqLastJmDiag);
-                }
-            }
             return {
                 status: res.status || 0,
                 headers: res.headers || {},
@@ -655,10 +648,12 @@ internal object VeneraJsBootstrap {
     };
 
     const _JM_LIVE_FALLBACK_DOMAINS = [
-        "www.cdnhjk.net",
-        "www.cdngwc.cc",
         "www.cdngwc.net",
         "www.cdngwc.club",
+        "www.cdnutc.cc",
+        "www.cdnutc.club",
+        "www.cdnhjk.net",
+        "www.cdngwc.cc",
     ];
     const _JM_DEAD_DOMAINS = new Set([
         "www.cdntwice.org",
@@ -734,6 +729,54 @@ internal object VeneraJsBootstrap {
                 try { await src.refreshApiDomains(false); } catch (_) {}
             }
             _mergeJmLiveDomains(ctor);
+        }
+    };
+
+    // Guard JM fire-and-forget async side effects (`init() -> refreshImgUrl(false)` and
+    // `getApiHeaders() -> dailyCheckIn(true)`) so background HTTP 500 / check-in errors never leak
+    // unhandled Promise rejections that abort subsequent QuickJS-kt evaluations (e.g. explore/category).
+    globalThis.__sqPrepareSourceInstance = function(src) {
+        if (!src || !_isJmSource(src)) return;
+        const ctor = src.constructor;
+        if (ctor) {
+            if (!ctor.jmVersion || _compareSemver(ctor.jmVersion, "2.0.16") < 0) {
+                ctor.jmVersion = "2.0.16";
+            }
+            _mergeJmLiveDomains(ctor);
+        }
+        if (typeof src.overwriteApiDomains === "function" && !src.__sqPatchedOverwriteDomains) {
+            const origOverwrite = src.overwriteApiDomains.bind(src);
+            src.overwriteApiDomains = function(domains) {
+                origOverwrite(domains);
+                if (src.constructor) _mergeJmLiveDomains(src.constructor);
+            };
+            src.__sqPatchedOverwriteDomains = true;
+        }
+        if (typeof src.refreshImgUrl === "function" && !src.__sqPatchedRefreshImgUrl) {
+            const origRefreshImg = src.refreshImgUrl.bind(src);
+            src.refreshImgUrl = async function(showMessage) {
+                try {
+                    return await origRefreshImg(showMessage);
+                } catch (err) {
+                    if (showMessage) throw err;
+                    return null;
+                }
+            };
+            src.__sqPatchedRefreshImgUrl = true;
+        }
+        if (typeof src.dailyCheckIn === "function" && !src.__sqPatchedDailyCheckIn) {
+            const origDailyCheckIn = src.dailyCheckIn.bind(src);
+            src.dailyCheckIn = async function(isTask) {
+                if (!isTask) {
+                    return await origDailyCheckIn(isTask);
+                }
+                try {
+                    return await origDailyCheckIn(true);
+                } catch (_) {
+                    return null;
+                }
+            };
+            src.__sqPatchedDailyCheckIn = true;
         }
     };
 
@@ -836,9 +879,6 @@ internal object VeneraJsBootstrap {
                 }
                 if (lastVal != null) return lastVal;
             } catch (_) {}
-        }
-        if (lastErr && String(lastErr.message || lastErr).includes("Invalid Data") && globalThis.__sqLastJmDiag) {
-            throw new Error("Invalid Data [" + globalThis.__sqLastJmDiag + "]");
         }
         throw lastErr || new Error("JM API failed across all domains");
     };

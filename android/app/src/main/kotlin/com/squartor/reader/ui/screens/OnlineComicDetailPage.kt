@@ -1301,10 +1301,6 @@ private fun OnlineComicDetailFullScreenContent(
             annotationSpecRegistrar?.invoke(null)
             null
         }
-        android.util.Log.w(
-            "SQ_CHAPTER",
-            "Detail.startReading comic=${d.id} chIdx=$chapterIndex chTitle=${d.chapters.getOrNull(chapterIndex)?.title} fromTile=$lastLaunchedFromChapterTile",
-        )
         scope.launch {
             runCatching { onOpenChapterInReader(d, chapterIndex, originRect) }
             actionBusy = false
@@ -3026,10 +3022,6 @@ private fun OnlineComicDetailFullScreenContent(
                                                                             )
                                                                         }
                                                                     },
-                                                                )
-                                                                android.util.Log.w(
-                                                                    "SQ_CHAPTER",
-                                                                    "TileClick group=$targetGroupIdx(safe=$safeGroupIdx) ch.id=${ch.id} ch.title=${ch.title} ch.index=${ch.index} resolved=$resolvedChIdx",
                                                                 )
                                                                 startReading(
                                                                     chapterIndex = resolvedChIdx,

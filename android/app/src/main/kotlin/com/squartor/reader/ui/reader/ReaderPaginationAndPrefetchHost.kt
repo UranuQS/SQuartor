@@ -580,12 +580,6 @@ internal fun rememberReaderBookContentState(
     val chapterCount = book.chapters.size.coerceAtLeast(1)
     val currentChapterIndexState = remember(book.id) {
         val initCh = book.currentChapterIndex.coerceIn(0, chapterCount - 1)
-        if (book.format == com.squartor.reader.model.BookFormat.webComic) {
-            android.util.Log.w(
-                "SQ_CHAPTER",
-                "Reader.init book=${book.id} ch=$initCh raw=${book.currentChapterIndex} total=$chapterCount title=${book.chapters.getOrNull(initCh)?.title}",
-            )
-        }
         mutableIntStateOf(initCh)
     }
     val pendingTargetPageState = remember(book.id) {

@@ -164,7 +164,7 @@ internal class VeneraQuickJsRuntime(
                     val level = payload.optString("level", "info")
                     val content = payload.optString("content", "")
                     if (content.isNotBlank() && (level == "warn" || level == "error")) {
-                        android.util.Log.w("VeneraJS", content.take(400))
+                        runCatching { android.util.Log.w("VeneraJS", content.take(400)) }
                     }
                     wrapOk(null)
                 }
@@ -357,10 +357,13 @@ internal class VeneraQuickJsRuntime(
                             throw new Error("书源缺少必填字段 key 或 name");
                         }
                         ComicSource.sources[__inst.key] = __inst;
+                        if (typeof __sqPrepareSourceInstance === "function") {
+                            try { __sqPrepareSourceInstance(__inst); } catch (_) {}
+                        }
                         if (typeof __inst.init === "function") {
                             try {
                                 await Promise.race([
-                                    Promise.resolve(__inst.init()),
+                                    Promise.resolve().then(() => __inst.init()).catch(() => {}),
                                     _async({ method: "delay", time: 3500 }),
                                 ]);
                             } catch (_) {}

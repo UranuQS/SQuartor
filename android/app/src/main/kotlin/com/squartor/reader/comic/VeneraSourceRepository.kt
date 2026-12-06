@@ -14,6 +14,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -56,6 +58,7 @@ class VeneraSourceRepository internal constructor(
     val cachedRepoEntries: StateFlow<List<VeneraRepoIndexEntry>> = _cachedRepoEntries.asStateFlow()
 
     private val loadedIntoRuntime = ConcurrentHashMap.newKeySet<String>()
+    private val sourceLoadMutex = kotlinx.coroutines.sync.Mutex()
     private val coverBitmapCache = ConcurrentHashMap<String, Bitmap>()
     private val exploreCache = ConcurrentHashMap<String, VeneraSearchResult>()
 
@@ -165,22 +168,27 @@ class VeneraSourceRepository internal constructor(
         val rec = _sources.value.firstOrNull { it.key == sourceKey }
             ?: throw IllegalStateException("未找到书源: $sourceKey")
         if (loadedIntoRuntime.contains(sourceKey)) return rec
-        val scriptFile = File(scriptsDir, rec.scriptFileName)
-        if (!scriptFile.exists()) throw IllegalStateException("书源脚本文件缺失: ${rec.name}")
-        val script = withContext(Dispatchers.IO) { scriptFile.readText(Charsets.UTF_8) }
-        val refreshed = runtime.registerSourceScript(
-            scriptText = script,
-            scriptFileName = rec.scriptFileName,
-            repoUrl = rec.repoUrl,
-            description = rec.description,
-            enabled = rec.enabled,
-        ).copy(
-            installedAtMillis = rec.installedAtMillis,
-            updatedAtMillis = rec.updatedAtMillis,
-        )
-        loadedIntoRuntime.add(sourceKey)
-        updateRecordInList(refreshed)
-        return refreshed
+        return sourceLoadMutex.withLock {
+            val latestRec = _sources.value.firstOrNull { it.key == sourceKey }
+                ?: throw IllegalStateException("未找到书源: $sourceKey")
+            if (loadedIntoRuntime.contains(sourceKey)) return@withLock latestRec
+            val scriptFile = File(scriptsDir, latestRec.scriptFileName)
+            if (!scriptFile.exists()) throw IllegalStateException("书源脚本文件缺失: ${latestRec.name}")
+            val script = withContext(Dispatchers.IO) { scriptFile.readText(Charsets.UTF_8) }
+            val refreshed = runtime.registerSourceScript(
+                scriptText = script,
+                scriptFileName = latestRec.scriptFileName,
+                repoUrl = latestRec.repoUrl,
+                description = latestRec.description,
+                enabled = latestRec.enabled,
+            ).copy(
+                installedAtMillis = latestRec.installedAtMillis,
+                updatedAtMillis = latestRec.updatedAtMillis,
+            )
+            loadedIntoRuntime.add(sourceKey)
+            updateRecordInList(refreshed)
+            refreshed
+        }
     }
 
     private fun updateRecordInList(record: VeneraSourceRecord) {

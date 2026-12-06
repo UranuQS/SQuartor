@@ -331,4 +331,113 @@ class VeneraComicEngineTest {
             tmpCache.deleteRecursively()
         }
     }
+
+    @Test
+    fun jmFireAndForgetInitAndDailyCheckInRejectionsDoNotPoisonRuntime() = runBlocking {
+        val tmpRoot = Files.createTempDirectory("squartor-venera-jm-guard-").toFile()
+        val tmpCache = Files.createTempDirectory("squartor-venera-jm-guard-cache-").toFile()
+        try {
+            val jmLikeScript = """
+                class JM extends ComicSource {
+                    name = "禁漫天堂"
+                    key = "jm"
+                    version = "1.4.0"
+                    minAppVersion = "1.5.0"
+                    static jmVersion = "1.7.5"
+                    static fallbackServers = ["www.cdntwice.org", "www.cdnsha.org"]
+                    get baseUrl() {
+                        let idx = parseInt(this.loadSetting("apiDomain")) - 1;
+                        return "https://" + JM.apiDomains[idx];
+                    }
+                    overwriteApiDomains(domains) {
+                        if (domains.length !== 0) JM.apiDomains = domains;
+                    }
+                    async refreshApiDomains(showDialog) {
+                        this.overwriteApiDomains(["www.cdnutc.club", "www.cdnutc.cc", "www.cdngwc.net", "www.cdngwc.club"]);
+                    }
+                    async refreshImgUrl(showMessage) {
+                        const res = await Network.get(this.baseUrl + "/setting?app_img_shunt=1", {});
+                        if (res.status !== 200) throw "Invalid Status Code: " + res.status;
+                    }
+                    async dailyCheckIn(isTask = false) {
+                        const res = await Network.get(this.baseUrl + "/daily?user_id=1", {});
+                        if (res.status !== 200) throw "Invalid Status Code: " + res.status;
+                    }
+                    async init() {
+                        await this.refreshApiDomains(false);
+                        this.refreshImgUrl(false); // unawaited fire-and-forget like upstream jm.js!
+                    }
+                    getApiHeaders() {
+                        if (this.loadSetting("dailyCheckInTask")) {
+                            this.dailyCheckIn(true); // unawaited fire-and-forget like upstream jm.js!
+                        }
+                        return { "tokenparam": "1," + JM.jmVersion };
+                    }
+                    explore = [{
+                        title: "禁漫天堂",
+                        type: "multiPartPage",
+                        load: async (page) => {
+                            const res = await Network.get(this.baseUrl + "/promote?page=0", this.getApiHeaders());
+                            if (res.status !== 200) throw "Invalid Status Code: " + res.status;
+                            const arr = JSON.parse(res.body);
+                            return [{ title: "推荐", comics: arr.map(c => new Comic(c)) }];
+                        }
+                    }]
+                    category = {
+                        title: "禁漫天堂",
+                        parts: [{
+                            name: "成人A漫",
+                            type: "fixed",
+                            categories: ["最新A漫", "同人"],
+                            itemType: "category",
+                            categoryParams: ["0", "doujin"]
+                        }]
+                    }
+                    categoryComics = {
+                        load: async (category, param, options, page) => ({ comics: [], maxPage: 1 })
+                    }
+                    settings = {
+                        apiDomain: { title: "Api Domain", type: "select", options: [{ value: "1" }, { value: "2" }], default: "1" },
+                        dailyCheckInTask: { title: "Daily Check-in Task", type: "switch", default: true }
+                    }
+                }
+            """.trimIndent()
+
+            val mockHttp: (String, String, Map<String, String>, ByteArray?) -> VeneraHttpResponse = { _, url, headers, _ ->
+                when {
+                    // Simulate background setting/daily returning HTTP 500 (previously caused unhandled rejection poisoning!)
+                    url.contains("/setting") || url.contains("/daily") ->
+                        VeneraHttpResponse(500, emptyMap(), ByteArray(0))
+                    // Simulate first domain returning HTTP 500 on /promote, second domain returning HTTP 200!
+                    url.contains("www.cdngwc.net/promote") ->
+                        VeneraHttpResponse(500, emptyMap(), ByteArray(0))
+                    url.contains("www.cdngwc.club/promote") -> {
+                        assertTrue(headers["tokenparam"]?.endsWith(",2.0.16") == true)
+                        val body = """[{"id":"422866","title":"测试漫画","subtitle":"作者","cover":"https://img/1.jpg"}]"""
+                        VeneraHttpResponse(200, emptyMap(), body.toByteArray(Charsets.UTF_8))
+                    }
+                    else -> VeneraHttpResponse(500, emptyMap(), ByteArray(0))
+                }
+            }
+
+            val repo = VeneraSourceRepository(tmpRoot, tmpCache, customHttpExecutor = mockHttp)
+            val rec = repo.installFromScript(jmLikeScript)
+            assertEquals("jm", rec.key)
+
+            val schema = repo.getCategorySchema("jm")
+            assertTrue("JM category schema must not be poisoned by init refreshImgUrl 500", schema.supportsCategory)
+            assertEquals(1, schema.parts.size)
+            assertEquals(2, schema.parts[0].items.size)
+
+            val explore = repo.loadExplore("jm", 0, page = 1)
+            assertEquals("JM explore must survive dailyCheckIn(true) 500 and failover to live domain", null, explore.error)
+            assertEquals(1, explore.comics.size)
+            assertEquals("测试漫画", explore.comics[0].title)
+
+            repo.close()
+        } finally {
+            tmpRoot.deleteRecursively()
+            tmpCache.deleteRecursively()
+        }
+    }
 }

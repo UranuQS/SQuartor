@@ -1373,11 +1373,12 @@ internal fun MainSystemBarsSyncEffects(
         var appliedBot: Boolean? = null
         snapshotFlow {
             val isTrans = isTabPagerTransitioningState.value
-            // 最近阅读全屏页位于纯画布之上（无封面瀑布墙），状态栏图标必须跟随主题极性（浅色模式深色图标）
+            // 最近阅读 / 追更更新全屏页位于纯画布之上（无封面瀑布墙），状态栏图标必须跟随主题极性（浅色模式深色图标）
             val isMainOverlayClear = activeReaderBookIdState.value == null &&
                 !showStatsDetailState.value &&
                 !showImportPageState.value &&
-                homeSearchFlipHost?.showRecentReadingPageState?.value != true
+                homeSearchFlipHost?.showRecentReadingPageState?.value != true &&
+                homeSearchFlipHost?.showComicUpdatesPageState?.value != true
             val transProgress = if (tabTransitionCoordinator.preparingState.value) {
                 0f
             } else {

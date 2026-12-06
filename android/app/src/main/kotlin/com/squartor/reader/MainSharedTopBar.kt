@@ -985,10 +985,15 @@ internal fun BoxScope.SharedTopChromeBar(
             if (updatesPillFactor > 0.01f && topBarFlipHost != null) {
                 val updatesCount = topBarFlipHost.comicUpdatesCountState.intValue
                 val hasUpdates = updatesCount > 0
+                val usesUpdatesGlass = com.squartor.reader.ui.glass.LocalSurfaceMaterialMode.current.usesRealtimeBackdrop && !powerSave
+                val useTab0WashInk = isLight && usesUpdatesGlass &&
+                    com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
+                    com.squartor.reader.ui.glass.LabWaterfallMode.Off
+                val tab0Wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
                 val updatesTextColor = if (hasUpdates) {
-                    if (isLight) palette.primary else palette.primarySoft
+                    if (useTab0WashInk) palette.primarySoft else if (isLight) palette.primary else palette.primarySoft
                 } else {
-                    palette.text.copy(alpha = 0.92f)
+                    if (useTab0WashInk) Color.White.copy(alpha = 0.96f) else palette.text.copy(alpha = 0.92f)
                 }
                 val isolatedUpdatesBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(chromeBackdrop)
                 val pillClickable = updatesPillFactor > 0.85f && !isTabPagerTransitioningState.value
@@ -1035,6 +1040,25 @@ internal fun BoxScope.SharedTopChromeBar(
                                 }
                             },
                         )
+                        .drawWithContent {
+                            if (useTab0WashInk && size.height > 2f) {
+                                val r = size.height * 0.5f
+                                val washTint = tab0Wash.glassTintForBlur(
+                                    readingStyle.glassBlurLevel.coerceIn(0f, 1f),
+                                    readingStyle.activeWaterfallFilter(isLight),
+                                )
+                                val veilA = washTint.alpha.coerceIn(0f, 0.72f)
+                                if (veilA > 0.004f) {
+                                    drawRoundRect(
+                                        color = washTint.copy(alpha = veilA),
+                                        topLeft = Offset.Zero,
+                                        size = size,
+                                        cornerRadius = CornerRadius(r, r),
+                                    )
+                                }
+                            }
+                            drawContent()
+                        }
                         .padding(horizontal = 18.dp),
                 ) {
                     Text(
@@ -1044,6 +1068,7 @@ internal fun BoxScope.SharedTopChromeBar(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         style = androidx.compose.ui.text.TextStyle(
+                            shadow = if (useTab0WashInk) washLegibleTextShadow(tab0Wash, subtle = true) else null,
                             platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
                         ),
                     )

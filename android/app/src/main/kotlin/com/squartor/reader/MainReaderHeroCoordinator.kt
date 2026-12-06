@@ -774,7 +774,6 @@ internal fun rememberMainReaderHeroCoordinator(
             null
         }
         openSessionNonceState.intValue += 1
-        android.util.Log.w("SQ_CHAPTER", "Hero.openBookFromTracker book=${book.id} ch=${book.currentChapterIndex} nonce=${openSessionNonceState.intValue}")
         launchOriginTabState.intValue = selectedTabState.intValue
         launchedFromSeriesSheetState.value = selectedTabState.intValue == 1 && shelfSeriesSheetOpenState.value
         lastTrackedBookIdRef[0] = book.id
