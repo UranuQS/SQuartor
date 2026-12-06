@@ -107,7 +107,7 @@ internal fun ShelfUnifiedTrayBookCell(
     val coverColorBook = remember(block.books) {
         block.books.firstOrNull { !it.coverPath.isNullOrBlank() } ?: leadBook
     }
-    val coverColorTick = CoverAssetCache.versionTick + CoverAssetCache.homeVersionTick
+    val coverColorTick = CoverAssetCache.observeBookVersion(coverColorBook.id)
     val rawCoverColor = remember(coverColorBook.id, coverColorBook.coverPath, coverColorTick) {
         CoverAssetCache.getExtractedCoverColor(coverColorBook)
     }

@@ -24,7 +24,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -1106,15 +1108,31 @@ private fun RecentReadingGridCard(
         selectionAccent.copy(alpha = 0.92f),
         selectProgress.coerceIn(0f, 1f),
     )
-    var coverBounds by remember { mutableStateOf<Rect?>(null) }
+    val coverBoundsRef = remember(book.id) { arrayOfNulls<Rect>(1) }
 
     val interaction = remember(book.id) { MutableInteractionSource() }
-    val isPressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.965f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
-        label = "recentGridPress",
-    )
+    val pressScaleAnim = remember(book.id) { Animatable(1f) }
+    LaunchedEffect(interaction) {
+        var pressCount = 0
+        interaction.interactions.collect { ev ->
+            val wasPressed = pressCount > 0
+            when (ev) {
+                is PressInteraction.Press -> pressCount++
+                is PressInteraction.Release,
+                is PressInteraction.Cancel,
+                -> pressCount = (pressCount - 1).coerceAtLeast(0)
+            }
+            val nowPressed = pressCount > 0
+            if (nowPressed != wasPressed) {
+                launch {
+                    pressScaleAnim.animateTo(
+                        targetValue = if (nowPressed) 0.965f else 1f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
+                    )
+                }
+            }
+        }
+    }
 
     val pct = (book.progress.coerceIn(0.0, 1.0) * 100.0).roundToInt()
     val barTrackColor = palette.text.copy(alpha = if (isLight) 0.10f else 0.14f)
@@ -1131,8 +1149,8 @@ private fun RecentReadingGridCard(
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = { onClick(coverBounds) },
-                onLongClick = { onLongPress(coverBounds) },
+                onClick = { onClick(coverBoundsRef[0]) },
+                onLongClick = { onLongPress(coverBoundsRef[0]) },
             ),
     ) {
         Box(
@@ -1140,11 +1158,12 @@ private fun RecentReadingGridCard(
                 .fillMaxWidth()
                 .aspectRatio(0.72f)
                 .graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
+                    val s = pressScaleAnim.value
+                    scaleX = s
+                    scaleY = s
                 }
                 .onGloballyPositioned { coords ->
-                    if (coords.isAttached) coverBounds = coords.boundsInRoot()
+                    if (coords.isAttached) coverBoundsRef[0] = coords.boundsInRoot()
                 }
                 .clip(coverShape)
                 .border((0.6f + 1.1f * selectProgress).dp, coverRimColor, coverShape),
@@ -1259,7 +1278,7 @@ private fun RecentReadingListRow(
     )
     val barTrackColor = palette.text.copy(alpha = if (isLight) 0.10f else 0.14f)
     val continueBg = accentText.copy(alpha = if (isDark) 0.20f else 0.12f)
-    var coverBounds by remember { mutableStateOf<Rect?>(null) }
+    val coverBoundsRef = remember(book.id) { arrayOfNulls<Rect>(1) }
 
     val pct = (book.progress.coerceIn(0.0, 1.0) * 100.0).roundToInt()
     val relativeTime = remember(model.timestampMillis) { formatRecentRelativeTime(model.timestampMillis) }
@@ -1281,8 +1300,8 @@ private fun RecentReadingListRow(
                 .combinedClickable(
                     interactionSource = remember(book.id) { MutableInteractionSource() },
                     indication = null,
-                    onClick = { onClick(coverBounds) },
-                    onLongClick = { onLongPress(coverBounds) },
+                    onClick = { onClick(coverBoundsRef[0]) },
+                    onLongClick = { onLongPress(coverBoundsRef[0]) },
                 )
                 .padding(vertical = 10.dp),
         ) {
@@ -1290,7 +1309,7 @@ private fun RecentReadingListRow(
                 modifier = Modifier
                     .size(width = 58.dp, height = 78.dp)
                     .onGloballyPositioned { coords ->
-                        if (coords.isAttached) coverBounds = coords.boundsInRoot()
+                        if (coords.isAttached) coverBoundsRef[0] = coords.boundsInRoot()
                     }
                     .clip(coverShape)
                     .border((0.6f + 1.1f * selectProgress).dp, coverRimColor, coverShape),
@@ -1426,7 +1445,7 @@ private fun RecentReadingListRow(
                             .clip(CircleShape)
                             .background(continueBg)
                             .glassPressable(
-                                onClick = { onClick(coverBounds) },
+                                onClick = { onClick(coverBoundsRef[0]) },
                                 shape = CircleShape,
                                 tier = GlassPressTier.CapsuleItem,
                                 isDarkSurface = isDark,

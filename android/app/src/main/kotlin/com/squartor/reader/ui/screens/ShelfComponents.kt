@@ -150,6 +150,7 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.glass.toHardwareBitmapOrSelf
 import com.squartor.reader.ui.glass.DARK_FALLBACK_COVER_BRUSH
 import com.squartor.reader.ui.glass.LIGHT_FALLBACK_COVER_BRUSH
 import com.squartor.reader.ui.glass.OklabSpace
@@ -370,7 +371,7 @@ fun BookCover(
         CoverAssetCache.getThumb(book.id) ?: coverPath?.let { CoverBitmapCache.get(it) }
     }
     val upgradeTick = if (coverPath != null && (fastCached == null || fastCached.width < 360)) {
-        CoverAssetCache.versionTick
+        CoverAssetCache.observeBookVersion(book.id)
     } else {
         0
     }
@@ -556,7 +557,8 @@ internal fun AsyncBookCoverContent(
                 } else {
                     rawDecoded
                 }
-                boundedBmp.asImageBitmap().also {
+                val finalThumb = boundedBmp.toHardwareBitmapOrSelf(recycleOriginal = true)
+                finalThumb.asImageBitmap().also {
                     CoverBitmapCache.put(coverPath, it)
                     CoverAssetCache.putThumbIfAbsent(book.id, coverPath, it)
                 }
@@ -1838,7 +1840,7 @@ internal fun ShelfListRowItem(
     val coverColorBook = remember(block.books) {
         block.books.firstOrNull { !it.coverPath.isNullOrBlank() } ?: leadBook
     }
-    val coverColorTick = CoverAssetCache.versionTick + CoverAssetCache.homeVersionTick
+    val coverColorTick = CoverAssetCache.observeBookVersion(coverColorBook.id)
     val rawCoverColor = remember(coverColorBook.id, coverColorBook.coverPath, coverColorTick) {
         CoverAssetCache.getExtractedCoverColor(coverColorBook)
     }

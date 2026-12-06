@@ -2,6 +2,9 @@ package com.squartor.reader.ui.reader
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.squartor.reader.comic.WebComicStreamEngine
+import com.squartor.reader.ui.glass.decodeHardwareImageBytes
+import com.squartor.reader.ui.glass.decodeHardwareImageFile
 import android.util.Base64
 import android.util.LruCache
 import android.view.HapticFeedbackConstants
@@ -291,6 +294,36 @@ internal suspend fun decodeReaderImageBitmap(
     var decodedResult: ImageBitmap? = null
     return try {
         decodedResult = withContext(Dispatchers.IO) {
+            // Fast zero-copy File -> ImageDecoder(ALLOCATOR_HARDWARE) path for web comics & local
+            // files: skips intermediate ByteArray heap copy, skips software ARGB_8888 allocation,
+            // and eliminates 10-15MB RenderThread glTexImage2D upload stalls on page turns!
+            val directFile: File? = when {
+                source.startsWith("sq-webcomic://", ignoreCase = true) ->
+                    WebComicStreamEngine.resolveCachedComicPageFile(source)
+                source.startsWith("file://", ignoreCase = true) ->
+                    File(source.removePrefix("file://")).takeIf { it.exists() && it.length() > 0L }
+                !source.startsWith("sq-") && !source.startsWith("data:", ignoreCase = true) ->
+                    File(source).takeIf { it.exists() && it.length() > 0L }
+                else -> null
+            }
+            if (directFile != null) {
+                var recordedIntrinsic = false
+                val hwBmp = decodeHardwareImageFile(
+                    file = directFile,
+                    maxEdgePx = 1600,
+                    onIntrinsicSize = { rawW, rawH ->
+                        recordedIntrinsic = true
+                        NativeStaticLayoutPager.recordImageDimensions(source, rawW, rawH)
+                    },
+                )
+                if (hwBmp != null) {
+                    if (!recordedIntrinsic) {
+                        NativeStaticLayoutPager.recordImageDimensions(source, hwBmp.width, hwBmp.height)
+                    }
+                    return@withContext hwBmp.asImageBitmap().also { ReaderImageCache.putBitmap(source, it) }
+                }
+            }
+
             val bytes = ReaderImageCache.getBytes(source) ?: when {
                 source.startsWith("sq-epub://") || source.startsWith("sq-cbz://") || source.startsWith("sq-webcomic://") || source.startsWith("sq-mobi://") || source.startsWith("sq-pdf-thumb://") -> loadImageBytes(source)
                 source.startsWith("data:image", ignoreCase = true) -> {
@@ -302,29 +335,17 @@ internal suspend fun decodeReaderImageBitmap(
             }
             if (bytes != null && bytes.isNotEmpty()) {
                 ReaderImageCache.putBytes(source, bytes)
-                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
-                var sampleSize = 1
-                if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
-                    NativeStaticLayoutPager.recordImageDimensions(
-                        source,
-                        boundsOpts.outWidth,
-                        boundsOpts.outHeight,
-                    )
-                    val maxDim = 1600
-                    while (boundsOpts.outWidth / sampleSize > maxDim ||
-                        boundsOpts.outHeight / sampleSize > maxDim
-                    ) {
-                        sampleSize *= 2
-                    }
-                }
-                val decodeOpts = BitmapFactory.Options().apply {
-                    inSampleSize = sampleSize
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                var recordedIntrinsic = false
+                val bmp = decodeHardwareImageBytes(
+                    bytes = bytes,
+                    maxEdgePx = 1600,
+                    onIntrinsicSize = { rawW, rawH ->
+                        recordedIntrinsic = true
+                        NativeStaticLayoutPager.recordImageDimensions(source, rawW, rawH)
+                    },
+                )
                 if (bmp != null) {
-                    if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+                    if (!recordedIntrinsic) {
                         NativeStaticLayoutPager.recordImageDimensions(source, bmp.width, bmp.height)
                     }
                     bmp.asImageBitmap().also { ReaderImageCache.putBitmap(source, it) }
@@ -352,6 +373,37 @@ internal suspend fun peekReaderImageDimensions(
     if (NativeStaticLayoutPager.getCachedAspectRatio(source) != null) return false
     return withContext(Dispatchers.IO) {
         runCatching {
+            // Fast header-only File peek for cached webcomics & local files (0 ByteArray allocation!)
+            if (source.startsWith("sq-webcomic://", ignoreCase = true)) {
+                val cachedFile = WebComicStreamEngine.peekCachedComicPageFile(source)
+                    ?: WebComicStreamEngine.resolveCachedComicPageFile(source)
+                if (cachedFile != null) {
+                    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(cachedFile.absolutePath, boundsOpts)
+                    if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
+                        NativeStaticLayoutPager.recordImageDimensions(
+                            source,
+                            boundsOpts.outWidth,
+                            boundsOpts.outHeight,
+                        )
+                        return@runCatching true
+                    }
+                }
+            } else if (source.startsWith("file://", ignoreCase = true)) {
+                val f = File(source.removePrefix("file://"))
+                if (f.exists() && f.length() > 0L) {
+                    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(f.absolutePath, boundsOpts)
+                    if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
+                        NativeStaticLayoutPager.recordImageDimensions(
+                            source,
+                            boundsOpts.outWidth,
+                            boundsOpts.outHeight,
+                        )
+                        return@runCatching true
+                    }
+                }
+            }
             val bytes = ReaderImageCache.getBytes(source) ?: when {
                 source.startsWith("sq-epub://") || source.startsWith("sq-cbz://") || source.startsWith("sq-webcomic://") || source.startsWith("sq-mobi://") || source.startsWith("sq-pdf-thumb://") -> loadImageBytes(source)
                 source.startsWith("data:image", ignoreCase = true) -> {

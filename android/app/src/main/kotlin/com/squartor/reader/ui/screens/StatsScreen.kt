@@ -1799,7 +1799,7 @@ fun StatsScreen(
                 width = Dp.Unspecified,
                 horizontalMarginDp = 20.dp,
                 anchorCornerDp = 22.dp,
-                panelCornerDp = 22.dp,
+                panelCornerDp = 26.dp,
                 tintOverride = scopedPanelGlassTint,
                 onPresentingChanged = { leftSheetRawPresentingState.value = it },
                 onOrbVisibilityChanged = { leftSheetRawOrbVisState.floatValue = it },

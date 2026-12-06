@@ -932,7 +932,7 @@ internal fun BoxScope.SharedTopChromeBar(
         // 用 Box(CenterEnd) 把「追更」胶囊直接锚定在距右边缘 `topPillHeight + 8.dp` 处，紧挨右上角昼夜圆钮！
         val topBarFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
         val topBarHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-        val updatesPillFactor by remember(
+        val updatesPillFactorState = remember(
             topBarFlipHost,
             activeChromeTabState,
             isTabPagerTransitioningState,
@@ -960,6 +960,11 @@ internal fun BoxScope.SharedTopChromeBar(
                 (tabFactor * flipAlpha).coerceIn(0f, 1f)
             }
         }
+        // Boolean composition gate: prevents continuous 144Hz recomposition of SharedTopChromeBar
+        // while updatesPillFactor animates 1f <-> 0f during 3D Flip & Tab Slide!
+        val showUpdatesPill by remember(updatesPillFactorState) {
+            derivedStateOf { updatesPillFactorState.value > 0.01f }
+        }
         Box(
             contentAlignment = Alignment.CenterEnd,
         ) {
@@ -982,7 +987,7 @@ internal fun BoxScope.SharedTopChromeBar(
                 springDriver = springDriver,
             )
 
-            if (updatesPillFactor > 0.01f && topBarFlipHost != null) {
+            if (showUpdatesPill && topBarFlipHost != null) {
                 val updatesCount = topBarFlipHost.comicUpdatesCountState.intValue
                 val hasUpdates = updatesCount > 0
                 val usesUpdatesGlass = com.squartor.reader.ui.glass.LocalSurfaceMaterialMode.current.usesRealtimeBackdrop && !powerSave
@@ -990,22 +995,30 @@ internal fun BoxScope.SharedTopChromeBar(
                     com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
                     com.squartor.reader.ui.glass.LabWaterfallMode.Off
                 val tab0Wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
-                val updatesTextColor = if (hasUpdates) {
-                    if (useTab0WashInk) palette.primarySoft else if (isLight) palette.primary else palette.primarySoft
+                val shelfThreeIconCapsuleWidthDp = (3 * 40 + 2 * 2 + 8).dp // 132.dp, matches Shelf [ 🔍  ☰  ··· ]
+                val updatesGapDp = 8.dp
+                val updatesPillWidthDp = (shelfThreeIconCapsuleWidthDp - topPillHeight - updatesGapDp).coerceAtLeast(76.dp)
+                val updatesAccentColor = if (isLight) {
+                    if (useTab0WashInk) com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette) else palette.primary
                 } else {
-                    if (useTab0WashInk) Color.White.copy(alpha = 0.96f) else palette.text.copy(alpha = 0.92f)
+                    lerpColor(palette.primarySoft, Color.White, 0.10f)
                 }
+                val updatesNormalColor = if (useTab0WashInk) Color.White.copy(alpha = 0.96f) else palette.text.copy(alpha = 0.92f)
+                val updatesContentColor by animateColorAsState(
+                    targetValue = if (hasUpdates) updatesAccentColor else updatesNormalColor,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    label = "updatesPillContentColor",
+                )
                 val isolatedUpdatesBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(chromeBackdrop)
-                val pillClickable = updatesPillFactor > 0.85f && !isTabPagerTransitioningState.value
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = topPillHeight + 8.dp)
+                        .padding(end = topPillHeight + updatesGapDp)
+                        .width(updatesPillWidthDp)
                         .height(topPillHeight)
-                        .widthIn(min = 72.dp)
                         .graphicsLayer {
-                            val t = updatesPillFactor.coerceIn(0f, 1f)
+                            val t = updatesPillFactorState.value.coerceIn(0f, 1f)
                             val s = lerp(0.84f, 1f, t)
                             alpha = t
                             scaleX = s
@@ -1034,7 +1047,7 @@ internal fun BoxScope.SharedTopChromeBar(
                             pressScaleTarget = 1.06f,
                             showFingerHighlight = true,
                             onClick = {
-                                if (pillClickable) {
+                                if (updatesPillFactorState.value > 0.85f && !isTabPagerTransitioningState.value) {
                                     topBarHaptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                     topBarFlipHost.showComicUpdatesPageState.value = true
                                 }
@@ -1058,20 +1071,45 @@ internal fun BoxScope.SharedTopChromeBar(
                                 }
                             }
                             drawContent()
-                        }
-                        .padding(horizontal = 18.dp),
+                        },
                 ) {
-                    Text(
-                        text = if (hasUpdates) "追更 $updatesCount" else "追更",
-                        color = updatesTextColor,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        style = androidx.compose.ui.text.TextStyle(
-                            shadow = if (useTab0WashInk) washLegibleTextShadow(tab0Wash, subtle = true) else null,
-                            platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.5.dp),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(19.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Update,
+                                contentDescription = null,
+                                tint = updatesContentColor,
+                                modifier = Modifier.size(17.5.dp),
+                            )
+                            if (hasUpdates) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 1.5.dp, y = (-0.5).dp)
+                                        .size(5.5.dp)
+                                        .clip(CircleShape)
+                                        .background(updatesAccentColor),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "追更",
+                            color = updatesContentColor,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            style = androidx.compose.ui.text.TextStyle(
+                                shadow = if (useTab0WashInk && !hasUpdates) washLegibleTextShadow(tab0Wash, subtle = true) else null,
+                                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -1190,13 +1228,29 @@ private fun SharedSecondaryMorphCapsule(
                 false
             } else {
                 val (w0, w1, _) = resolveWeights()
-                (w0 + w1) > 0.005f
+                // Pre-mount the Comic pagination capsule at flip takeoff (t = 0) and keep it
+                // mounted until settled (t <= 0.0015f) while alpha stays 0f below t=0.50f,
+                // eliminating the heavy t=0.50f mid-flight layout + AGSL RenderEffect creation spike!
+                val flipInvolvingComic = activeChromeTabState.value == 0 &&
+                    homeSearchFlipHost != null &&
+                    host.tab0ComicSecondaryBarVisible &&
+                    host.tab0ComicSecondaryBarContent != null &&
+                    (homeSearchFlipHost.isSearchFaceState.value || homeSearchFlipHost.flipProgressState.floatValue > 0.0015f)
+                (w0 + w1) > 0.005f || flipInvolvingComic
             }
         }
     }
     val mountTab0Layer by remember(host, activeChromeTabState, isHomeShelfMorph, homeSearchFlipHost) {
         derivedStateOf {
-            !isHomeShelfMorph && resolveWeights().first > 0.005f && host.tab0ComicSecondaryBarContent != null
+            if (isHomeShelfMorph || host.tab0ComicSecondaryBarContent == null) {
+                false
+            } else {
+                val flipInvolvingComic = activeChromeTabState.value == 0 &&
+                    homeSearchFlipHost != null &&
+                    host.tab0ComicSecondaryBarVisible &&
+                    (homeSearchFlipHost.isSearchFaceState.value || homeSearchFlipHost.flipProgressState.floatValue > 0.0015f)
+                resolveWeights().first > 0.005f || flipInvolvingComic
+            }
         }
     }
     val mountTab1Layer by remember(host, activeChromeTabState, isHomeShelfMorph, homeSearchFlipHost) {

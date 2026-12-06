@@ -104,7 +104,7 @@ fun ReaderScreen(
     onHeroCoverTargetChanged: (imageSrc: String?, targetRect: Rect?) -> Unit = { _, _ -> },
     importedFonts: List<ImportedFont> = emptyList(),
     onImportFontClick: (() -> Unit)? = null,
-    onEnableBookOverride: (() -> Unit)? = null,
+    onEnableBookOverride: ((ReadingStyle?) -> Unit)? = null,
     onUpdateBookOverride: (((BookReadingOverride) -> BookReadingOverride) -> Unit)? = null,
     onResetBookOverride: (() -> Unit)? = null,
     onPromoteBookOverrideToGlobal: (() -> Unit)? = null,
@@ -136,6 +136,15 @@ fun ReaderScreen(
 
     val globalStyle = style
     val bookOverride = book.readingOverride
+    // Option A (Session Global Baseline Rollback): capture global default when opening this book
+    // so tweaking layout (e.g. Scroll mode) BEFORE enabling「独立版式」saves the tweaked settings
+    // as this book's override and restores global default cleanly to its pre-session value.
+    var sessionGlobalBaseline by remember(book.id) { mutableStateOf(globalStyle) }
+    LaunchedEffect(book.id, bookOverride != null, globalStyle) {
+        if (bookOverride != null) {
+            sessionGlobalBaseline = globalStyle
+        }
+    }
     val baseEffectiveStyle = remember(globalStyle, bookOverride) {
         globalStyle.applyOverride(bookOverride)
     }
@@ -1393,10 +1402,22 @@ fun ReaderScreen(
                 onRenameBookmark = onRenameBookmark,
                 onUpdateStyle = onUpdateStyle,
                 onImportFontClick = onImportFontClick,
-                onEnableBookOverride = onEnableBookOverride,
+                onEnableBookOverride = onEnableBookOverride?.let { cb ->
+                    { cb(sessionGlobalBaseline) }
+                },
                 onUpdateBookOverride = onUpdateBookOverride,
-                onResetBookOverride = onResetBookOverride,
-                onPromoteBookOverrideToGlobal = onPromoteBookOverrideToGlobal,
+                onResetBookOverride = onResetBookOverride?.let { cb ->
+                    {
+                        sessionGlobalBaseline = globalStyle
+                        cb()
+                    }
+                },
+                onPromoteBookOverrideToGlobal = onPromoteBookOverrideToGlobal?.let { cb ->
+                    {
+                        sessionGlobalBaseline = baseEffectiveStyle
+                        cb()
+                    }
+                },
                 onJumpToSearchHit = { hit, idx, close -> jumpToSearchHit(hit, idx, close) },
                 onStepSearchHit = { delta -> stepSearchHit(delta) },
                 onLocateImageInText = { item -> locateImageInText(item) },

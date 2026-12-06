@@ -251,19 +251,21 @@ internal fun RecentVerticalBookRow(
         for (col in 0 until 3) {
             val book = books.getOrNull(col)
             if (book != null) {
-                RecentVerticalBookCard(
-                    book = book,
-                    index = baseIndex + col + 1,
-                    palette = palette,
-                    slotWidth = slotWidth,
-                    maxCardHeight = maxCardHeight,
-                    coverVersionTick = coverVersionTick,
-                    rowTranslationYProvider = rowTranslationYProvider,
-                    rowBaseTopInRootProvider = rowBaseTopInRootProvider,
-                    plateauYProvider = plateauYProvider,
-                    registerMorphAnchor = registerMorphAnchor,
-                    onLaunchBook = onLaunchBook,
-                )
+                androidx.compose.runtime.key(book.id) {
+                    RecentVerticalBookCard(
+                        book = book,
+                        index = baseIndex + col + 1,
+                        palette = palette,
+                        slotWidth = slotWidth,
+                        maxCardHeight = maxCardHeight,
+                        coverVersionTick = coverVersionTick,
+                        rowTranslationYProvider = rowTranslationYProvider,
+                        rowBaseTopInRootProvider = rowBaseTopInRootProvider,
+                        plateauYProvider = plateauYProvider,
+                        registerMorphAnchor = registerMorphAnchor,
+                        onLaunchBook = onLaunchBook,
+                    )
+                }
             } else {
                 Spacer(modifier = Modifier.width(coverW))
             }
@@ -278,7 +280,7 @@ internal fun RecentVerticalBookCard(
     palette: AppPalette,
     slotWidth: Dp,
     maxCardHeight: Dp,
-    coverVersionTick: Int = CoverAssetCache.versionTick,
+    coverVersionTick: Int = CoverAssetCache.observeBookVersion(book.id),
     rowTranslationYProvider: () -> Float = { 0f },
     rowBaseTopInRootProvider: () -> Float = { 0f },
     plateauYProvider: () -> Float = { 0f },

@@ -110,6 +110,7 @@ import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.glass.toSoftwareReadableOrSelf
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
@@ -922,20 +923,27 @@ private fun renderQuoteCardBitmap(
     canvas.drawLine(marginX, footerY - 44f, marginX + 68f, footerY - 44f, linePaint)
 
     var textStartX = marginX
-    val thumbBmp = CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
-    if (thumbBmp != null && !thumbBmp.isRecycled) {
-        val thumbH = 112f
-        val aspect = (thumbBmp.width.toFloat() / thumbBmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.55f, 0.85f)
-        val thumbW = thumbH * aspect
-        val dst = RectF(marginX, footerY, marginX + thumbW, footerY + thumbH)
-        val clipPath = android.graphics.Path().apply {
-            addRoundRect(dst, 14f, 14f, android.graphics.Path.Direction.CW)
+    val rawThumbBmp = CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
+    if (rawThumbBmp != null && !rawThumbBmp.isRecycled) {
+        val (thumbBmp, recycleThumbCopy) = rawThumbBmp.toSoftwareReadableOrSelf()
+        try {
+            val thumbH = 112f
+            val aspect = (thumbBmp.width.toFloat() / thumbBmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.55f, 0.85f)
+            val thumbW = thumbH * aspect
+            val dst = RectF(marginX, footerY, marginX + thumbW, footerY + thumbH)
+            val clipPath = android.graphics.Path().apply {
+                addRoundRect(dst, 14f, 14f, android.graphics.Path.Direction.CW)
+            }
+            canvas.save()
+            canvas.clipPath(clipPath)
+            canvas.drawBitmap(thumbBmp, null, dst, AndroidPaint(AndroidPaint.FILTER_BITMAP_FLAG))
+            canvas.restore()
+            textStartX = marginX + thumbW + 28f
+        } finally {
+            if (recycleThumbCopy && !thumbBmp.isRecycled) {
+                thumbBmp.recycle()
+            }
         }
-        canvas.save()
-        canvas.clipPath(clipPath)
-        canvas.drawBitmap(thumbBmp, null, dst, AndroidPaint(AndroidPaint.FILTER_BITMAP_FLAG))
-        canvas.restore()
-        textStartX = marginX + thumbW + 28f
     }
 
     val titlePaint = TextPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {

@@ -242,7 +242,21 @@ internal fun ReaderFixedPageTypographyPreviewCanvas(
                             imageAspect = aspect,
                         )
                         scratchRect.set(fitted.left, fitted.top, fitted.right, fitted.bottom)
-                        nc.drawBitmap(bmp, null, scratchRect, imagePaint)
+                        if (!nc.isHardwareAccelerated &&
+                            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                            bmp.config == android.graphics.Bitmap.Config.HARDWARE
+                        ) {
+                            val swCopy = runCatching { bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                            if (swCopy != null) {
+                                try {
+                                    nc.drawBitmap(swCopy, null, scratchRect, imagePaint)
+                                } finally {
+                                    if (!swCopy.isRecycled) swCopy.recycle()
+                                }
+                            }
+                        } else {
+                            nc.drawBitmap(bmp, null, scratchRect, imagePaint)
+                        }
                     }
                 }
             }

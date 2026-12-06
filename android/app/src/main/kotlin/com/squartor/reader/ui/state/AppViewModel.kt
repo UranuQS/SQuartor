@@ -374,6 +374,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 _loading.value = false
             }
+            val startupStyle = _style.value
             val heroTarget = selectHeroBook(initialBooks)
             val recentCovers = sortRecentBooks(initialBooks)
                 .asSequence()
@@ -382,9 +383,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .toList()
             val visibleRecentTargets = recentCovers.take(6)
             val booksByIdForPrewarm = initialBooks.associateBy { it.id }
-            val waterfallIds = selectWaterfallBookIds(initialBooks, maxCount = 48)
+            val waterfallIds = selectWaterfallBookIds(
+                initialBooks,
+                maxCount = 48,
+                hideR18 = startupStyle.hideR18InWaterfall,
+            )
             val waterfallTargets = buildList {
-                val seen = HashSet<String>(32)
+                val seen = HashSet<String>(56)
                 if (heroTarget != null && !heroTarget.coverPath.isNullOrBlank() && seen.add(heroTarget.id)) {
                     add(heroTarget)
                 }
@@ -398,35 +403,40 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (waterfallTargets.isEmpty() && visibleRecentTargets.isEmpty()) {
                 _startupPrewarmReady.value = true
             } else {
-                withTimeoutOrNull(1100L) {
+                val sysDark = (getApplication<Application>().resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                val initLight = startupStyle.isEffectiveLight(sysDark)
+                val initFilter = startupStyle.activeWaterfallFilter(initLight)
+                var armedPrimary = Color.Unspecified
+                withTimeoutOrNull(1800L) {
                     runCatching {
                         CoverAssetCache.preloadStartupStage1(
                             heroBook = heroTarget,
                             visibleRecentBooks = visibleRecentTargets,
                             waterfallBooks = waterfallTargets,
+                            onHeroLoaded = {
+                                val initSeed = when (startupStyle.themeColorSource) {
+                                    ThemeColorSource.bookCover ->
+                                        CoverAssetCache.getExtractedCoverColor(heroTarget) ?: AppThemeId.wallpaper.seedColor
+                                    ThemeColorSource.custom ->
+                                        startupStyle.customThemeColorValue?.let { Color(it) } ?: AppThemeId.wine.seedColor
+                                    ThemeColorSource.wallpaper -> AppThemeId.wallpaper.seedColor
+                                }
+                                armedPrimary = buildPaletteFromSeed(
+                                    seed = initSeed,
+                                    isLight = initLight,
+                                    label = startupStyle.themeColorSource.label,
+                                    id = if (startupStyle.themeColorSource == ThemeColorSource.custom) AppThemeId.wine else AppThemeId.wallpaper,
+                                ).primary
+                                CoverAssetCache.setActiveWaterfallGradientTarget(armedPrimary, initFilter, initLight)
+                            },
                         )
-                        val startupStyle = _style.value
-                        val sysDark = (getApplication<Application>().resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-                        val initLight = startupStyle.isEffectiveLight(sysDark)
-                        val initFilter = startupStyle.activeWaterfallFilter(initLight)
-                        val initSeed = when (startupStyle.themeColorSource) {
-                            ThemeColorSource.bookCover ->
-                                CoverAssetCache.getExtractedCoverColor(heroTarget) ?: AppThemeId.wallpaper.seedColor
-                            ThemeColorSource.custom ->
-                                startupStyle.customThemeColorValue?.let { Color(it) } ?: AppThemeId.wine.seedColor
-                            ThemeColorSource.wallpaper -> AppThemeId.wallpaper.seedColor
-                        }
-                        val initPrimary = buildPaletteFromSeed(
-                            seed = initSeed,
-                            isLight = initLight,
-                            label = startupStyle.themeColorSource.label,
-                            id = if (startupStyle.themeColorSource == ThemeColorSource.custom) AppThemeId.wine else AppThemeId.wallpaper,
-                        ).primary
-                        CoverAssetCache.setActiveWaterfallGradientTarget(initPrimary, initFilter, initLight)
-                        if (initFilter == LightWaterfallFilter.duotone || initFilter == LightWaterfallFilter.tritone) {
+                        if (armedPrimary != Color.Unspecified &&
+                            (initFilter == LightWaterfallFilter.duotone || initFilter == LightWaterfallFilter.tritone)
+                        ) {
+                            // Top up any tiles baked before onHeroLoaded (e.g. heroTarget itself) in parallel.
                             CoverAssetCache.prewarmWaterfallGradientTiles(
                                 bookIds = waterfallIds,
-                                washSeedColor = initPrimary,
+                                washSeedColor = armedPrimary,
                                 filterMode = initFilter,
                                 isLight = initLight,
                             )
@@ -434,19 +444,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 _startupPrewarmReady.value = true
-                val remainingExtended = recentCovers.take(23)
-                if (remainingExtended.isNotEmpty()) {
+                val remainingRecent = recentCovers.drop(6)
+                if (remainingRecent.isNotEmpty()) {
                     viewModelScope.launch(Dispatchers.IO) {
+                        delay(260L)
                         runCatching {
                             CoverAssetCache.preloadBooks(
-                                books = remainingExtended,
-                                includeExtendedAssets = true,
+                                books = remainingRecent,
+                                includeExtendedAssets = false,
                                 coalesceBatchUpdates = true,
-                                isHomeRelevant = true,
+                                isHomeRelevant = false,
                             )
                         }
                     }
                 }
+            }
+            // Warm in-memory online comic history & updates caches off the UI thread so Frame 0 of
+            // Detail and Updates pages performs zero synchronous SharedPreferences / JSON I/O!
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { OnlineComicHistoryCache.warm(getApplication()) }
+                runCatching { com.squartor.reader.ui.screens.OnlineComicUpdateStore.warm(getApplication()) }
             }
             runStartupBookRepairAndMigrationV2Impl(
                 initialBooks = initialBooks,
@@ -510,7 +527,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun enableBookLayoutOverride(bookId: String) = enableBookLayoutOverrideImpl(bookId)
+    fun enableBookLayoutOverride(
+        bookId: String,
+        restoreGlobalBaseline: ReadingStyle? = null,
+    ) = enableBookLayoutOverrideImpl(bookId, restoreGlobalBaseline)
 
     fun updateBookLayoutOverride(
         bookId: String,
@@ -985,22 +1005,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         coverFile: File? = null,
     ) = updateBookMetaImpl(bookId, title, author, coverFile)
 
-    private fun onlineComicHistoryPrefs() =
-        getApplication<Application>().getSharedPreferences("squartor_online_comic_history", android.content.Context.MODE_PRIVATE)
-
-    internal fun loadTransientComicProgress(sourceKey: String, comicId: String): Pair<Int, Int>? {
-        val raw = onlineComicHistoryPrefs().getString("${sourceKey}::${comicId}", null) ?: return null
-        val parts = raw.split(':')
-        if (parts.size < 2) return null
-        val ch = parts[0].toIntOrNull() ?: return null
-        val pg = parts[1].toIntOrNull() ?: 0
-        return ch to pg
-    }
+    internal fun loadTransientComicProgress(sourceKey: String, comicId: String): Pair<Int, Int>? =
+        OnlineComicHistoryCache.loadProgress(getApplication(), sourceKey, comicId)
 
     internal fun saveTransientComicProgress(sourceKey: String, comicId: String, chapterIndex: Int, page: Int) {
-        onlineComicHistoryPrefs().edit()
-            .putString("${sourceKey}::${comicId}", "$chapterIndex:$page")
-            .apply()
+        OnlineComicHistoryCache.saveProgress(getApplication(), sourceKey, comicId, chapterIndex, page)
     }
 
     /**
@@ -1026,6 +1035,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val sessionRoot = File(getApplication<Application>().cacheDir, "web_comic_sessions").apply { mkdirs() }
         val prevTransient = _transientOnlineBook.value?.takeIf {
+            it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+        } ?: _recentTransientBooks.value.firstOrNull {
             it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
         }
         val savedProg = loadTransientComicProgress(details.sourceKey, details.id)
@@ -1221,6 +1232,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val existing = _books.value.firstOrNull {
             it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
         }
+        val inheritedTransientOverride = if (existing == null) {
+            (_transientOnlineBook.value?.takeIf {
+                it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+            } ?: _recentTransientBooks.value.firstOrNull {
+                it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+            })?.readingOverride
+        } else {
+            null
+        }
         val savedTransient = if (existing == null) loadTransientComicProgress(details.sourceKey, details.id) else null
         val resolvedInitCh = if (existing == null && initialChapterIndex == 0 && savedTransient != null) {
             savedTransient.first
@@ -1235,12 +1255,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             initialChapterIndex = resolvedInitCh,
             forceInitialChapter = forceInitialChapter,
         ).let { b ->
-            if (existing == null && savedTransient != null && b.currentChapterIndex == savedTransient.first) {
+            val withPage = if (existing == null && savedTransient != null && b.currentChapterIndex == savedTransient.first) {
                 b.copy(currentPage = savedTransient.second.coerceAtLeast(0))
             } else if (forceInitialChapter && existing != null && existing.currentChapterIndex != b.currentChapterIndex) {
                 b.copy(currentPage = 0)
             } else {
                 b
+            }
+            if (existing == null && inheritedTransientOverride != null && withPage.readingOverride == null) {
+                withPage.copy(readingOverride = inheritedTransientOverride)
+            } else {
+                withPage
             }
         }
         val entry = if (customShelfNames != null) {
@@ -1599,5 +1624,48 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 pageCount = pageCount,
             )
         }
+    }
+}
+
+/**
+ * In-memory cache over `squartor_online_comic_history` SharedPreferences, warmed off-thread during
+ * app startup so Frame 0 of opening Online Comic Detail performs zero synchronous disk/XML I/O.
+ */
+internal object OnlineComicHistoryCache {
+    private const val PREFS_NAME = "squartor_online_comic_history"
+    private val map = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
+    @Volatile
+    private var warmed = false
+
+    fun warm(context: android.content.Context) {
+        if (warmed) return
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        for ((k, v) in prefs.all) {
+            val raw = v as? String ?: continue
+            val colon = raw.indexOf(':')
+            val ch = (if (colon >= 0) raw.substring(0, colon) else raw).toIntOrNull() ?: continue
+            val pg = if (colon >= 0) raw.substring(colon + 1).toIntOrNull() ?: 0 else 0
+            map[k] = ch to pg
+        }
+        warmed = true
+    }
+
+    fun isWarmed(): Boolean = warmed
+
+    fun peekChapterIndex(summaryKey: String): Int? = map[summaryKey]?.first
+
+    fun loadProgress(context: android.content.Context, sourceKey: String, comicId: String): Pair<Int, Int>? {
+        val key = "$sourceKey::$comicId"
+        if (!warmed) warm(context)
+        return map[key]
+    }
+
+    fun saveProgress(context: android.content.Context, sourceKey: String, comicId: String, chapterIndex: Int, page: Int) {
+        val key = "$sourceKey::$comicId"
+        map[key] = chapterIndex to page
+        context.applicationContext.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString(key, "$chapterIndex:$page")
+            .apply()
     }
 }

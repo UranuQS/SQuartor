@@ -42,8 +42,13 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -51,8 +56,9 @@ import kotlinx.coroutines.withContext
  * 由 [CoverAssetCache] 对外门面直接委托调用，严格保留零逐帧 CPU 模糊与 56 槽位冷暖双主题命中策略。
  */
 internal object AmbientWaterfallRenderer {
-    // Holds 24 Light + 24 Dark tiles simultaneously with headroom so Light<->Dark toggles hit 100% cache on Frame 1.
-    private val waterfallGradientTileCache = LruCache<String, Bitmap>(56)
+    // Holds 48 Light + 48 Dark tiles simultaneously with headroom so opposite-mode prewarm NEVER
+    // evicts active-mode tiles or forces UI-thread synchronous LUT bakes!
+    private val waterfallGradientTileCache = LruCache<String, Bitmap>(112)
     private val waterfallGradientLutCache = ConcurrentHashMap<String, WaterfallGradientLutEntry>()
     @Volatile
     private var activeWaterfallGradientLut: WaterfallGradientLutEntry? = null
@@ -283,6 +289,7 @@ internal object AmbientWaterfallRenderer {
         }
         withContext(Dispatchers.Default) {
             val entry = resolveWaterfallGradientLutEntry(washSeedColor, filterMode, isLight)
+            val missing = ArrayList<Pair<String, Bitmap>>(bookIds.size)
             for (id in bookIds) {
                 currentCoroutineContext().ensureActive()
                 val sharp = CoverAssetCache.getWaterfallSharpTile(id) ?: continue
@@ -290,8 +297,34 @@ internal object AmbientWaterfallRenderer {
                 val cacheKey = waterfallGradientTileKey(entry, id, sharp)
                 val existing = waterfallGradientTileCache.get(cacheKey)
                 if (existing != null && !existing.isRecycled) continue
-                val baked = applyWaterfallGradientMapLutToBitmap(sharp, entry.lutRgb)
-                waterfallGradientTileCache.put(cacheKey, baked)
+                missing.add(id to sharp)
+            }
+            if (missing.isEmpty()) return@withContext
+            if (missing.size <= 4) {
+                for ((id, sharp) in missing) {
+                    currentCoroutineContext().ensureActive()
+                    val cacheKey = waterfallGradientTileKey(entry, id, sharp)
+                    val baked = applyWaterfallGradientMapLutToBitmap(sharp, entry.lutRgb)
+                    waterfallGradientTileCache.put(cacheKey, baked)
+                }
+            } else {
+                val gate = Semaphore(4)
+                coroutineScope {
+                    missing.map { (id, sharp) ->
+                        async(Dispatchers.Default) {
+                            currentCoroutineContext().ensureActive()
+                            gate.withPermit {
+                                currentCoroutineContext().ensureActive()
+                                val cacheKey = waterfallGradientTileKey(entry, id, sharp)
+                                val existing = waterfallGradientTileCache.get(cacheKey)
+                                if (existing == null || existing.isRecycled) {
+                                    val baked = applyWaterfallGradientMapLutToBitmap(sharp, entry.lutRgb)
+                                    waterfallGradientTileCache.put(cacheKey, baked)
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
             }
         }
     }

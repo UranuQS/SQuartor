@@ -113,6 +113,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -662,33 +663,44 @@ fun ReadingNowScreen(
             }
         }
         val snapFlipToSearchFace = homeSearchFlipHost?.snapNextFlipToSearchFaceState?.value == true && isSearchFace
-        val homeFlipProgressState = animateFloatAsState(
-            targetValue = if (isSearchFace) 1f else 0f,
-            animationSpec = when {
-                snapFlipToSearchFace -> androidx.compose.animation.core.snap(0)
-                powerSave -> tween(durationMillis = 160, easing = FastOutSlowInEasing)
-                else -> spring(dampingRatio = 0.84f, stiffness = 360f, visibilityThreshold = 0.0015f)
-            },
-            label = "homeSearch3DCardFlip",
-        )
-        LaunchedEffect(homeSearchFlipHost) {
-            if (homeSearchFlipHost != null) {
-                var lastSettledFace = isSearchFace
-                snapshotFlow { homeFlipProgressState.value }.collect { p ->
-                    if (homeSearchFlipHost.flipProgressState.floatValue != p) {
-                        homeSearchFlipHost.flipProgressState.floatValue = p
-                    }
-                    val settledFront = p <= 0.0015f
-                    val settledBack = p >= 0.9985f
-                    if (settledBack && homeSearchFlipHost.snapNextFlipToSearchFaceState.value) {
-                        homeSearchFlipHost.snapNextFlipToSearchFaceState.value = false
-                    }
-                    if ((settledFront && lastSettledFace) || (settledBack && !lastSettledFace)) {
-                        lastSettledFace = settledBack
-                        onVisualStateChanged()
-                    }
-                }
+        // Share ONE MutableFloatState (`homeSearchFlipHost.flipProgressState`) synchronously across
+        // ReadingNowScreen, MainAppShell (`showSharedTopWaterfallState` & `rootPreBlur`), and TopBar
+        // capsules so landing at t=0.0f switches off `frontFlipCacheLayer` and switches on the live
+        // root waterfall on the EXACT SAME FRAME (eliminates the 1-frame waterfall blank flash!).
+        val fallbackFlipProgressState = remember { mutableFloatStateOf(if (isSearchFace) 1f else 0f) }
+        val homeFlipProgressState = homeSearchFlipHost?.flipProgressState ?: fallbackFlipProgressState
+        val homeFlipAnim = remember { FloatAnimatable(homeFlipProgressState.floatValue) }
+        LaunchedEffect(isSearchFace, snapFlipToSearchFace, powerSave) {
+            val target = if (isSearchFace) 1f else 0f
+            if (snapFlipToSearchFace) {
+                homeFlipAnim.snapTo(target)
+                homeFlipProgressState.floatValue = target
+                homeSearchFlipHost?.snapNextFlipToSearchFaceState?.value = false
+                onVisualStateChanged()
+                return@LaunchedEffect
             }
+            if (abs(homeFlipAnim.value - target) <= 0.0005f) {
+                homeFlipAnim.snapTo(target)
+                if (homeFlipProgressState.floatValue != target) {
+                    homeFlipProgressState.floatValue = target
+                }
+                return@LaunchedEffect
+            }
+            homeFlipAnim.animateTo(
+                targetValue = target,
+                animationSpec = if (powerSave) {
+                    tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                } else {
+                    spring(dampingRatio = 0.84f, stiffness = 360f, visibilityThreshold = 0.0015f)
+                },
+            ) {
+                homeFlipProgressState.floatValue = value
+            }
+            homeFlipProgressState.floatValue = target
+            if (target >= 0.9985f && homeSearchFlipHost?.snapNextFlipToSearchFaceState?.value == true) {
+                homeSearchFlipHost.snapNextFlipToSearchFaceState.value = false
+            }
+            onVisualStateChanged()
         }
         var hasEverMountedSearchBackFace by remember { mutableStateOf(isSearchFace) }
         // Library cards can request Comic Detail without the user ever opening the online-search
@@ -698,6 +710,16 @@ fun ReadingNowScreen(
             (homeSearchFlipHost?.pendingOpenDetailTokenState?.intValue ?: 0) > 0
         if (!hasEverMountedSearchBackFace && (isSearchFace || hasPendingComicDetailRequest)) {
             hasEverMountedSearchBackFace = true
+        }
+        // Silently pre-mount the Back face container once cold-start Tab 0 settles idle so the very
+        // first 3D flip tap never stalls Frame 0 cold-composing the 5,800-line comic screen.
+        LaunchedEffect(Unit) {
+            if (!hasEverMountedSearchBackFace) {
+                kotlinx.coroutines.delay(950L)
+                if (!hasEverMountedSearchBackFace) {
+                    hasEverMountedSearchBackFace = true
+                }
+            }
         }
         val flipDensityVal = density.density
         val flipStageShadowBrush = remember(isLightTheme) {
@@ -724,31 +746,73 @@ fun ReadingNowScreen(
         }
         val frontFlipCacheLayer = rememberGraphicsLayer()
         val backFlipCacheLayer = rememberGraphicsLayer()
+        val frontFlipContentSig = remember(books, heroBook?.id, heroBook?.progress, tick, isLightTheme, palette.primary) {
+            ((((System.identityHashCode(books) * 31 + (heroBook?.id?.hashCode() ?: 0)) * 31 +
+                ((heroBook?.progress ?: 0.0) * 1000.0).toInt()) * 31 + tick) * 31 +
+                (if (isLightTheme) 1 else 0)) * 31 + palette.primary.hashCode()
+        }
         val flipCacheState = remember {
             object {
                 var frontRecorded = false
+                var frontDirty = true
                 var frontSize = IntSize.Zero
+                var frontRecSize = IntSize.Zero
+                var frontSig = 0
                 var backRecorded = false
+                var backDirty = true
                 var backSize = IntSize.Zero
+                var backRecSize = IntSize.Zero
+                var backIsLight = false
                 fun releaseAll() {
                     if (frontRecorded) {
                         frontRecorded = false
                         frontSize = IntSize.Zero
+                        frontRecSize = IntSize.Zero
                         frontFlipCacheLayer.compositingStrategy = LayerCompositingStrategy.Auto
                     }
+                    frontDirty = true
                     if (backRecorded) {
                         backRecorded = false
                         backSize = IntSize.Zero
+                        backRecSize = IntSize.Zero
                         backFlipCacheLayer.compositingStrategy = LayerCompositingStrategy.Auto
                     }
+                    backDirty = true
+                }
+            }
+        }
+        LaunchedEffect(isLightTheme) {
+            if (flipCacheState.backRecorded && flipCacheState.backIsLight != isLightTheme) {
+                flipCacheState.releaseAll()
+            }
+        }
+        LaunchedEffect(resolvedIsActiveState) {
+            snapshotFlow { resolvedIsActiveState.value }.collect { active ->
+                if (!active) {
+                    flipCacheState.releaseAll()
                 }
             }
         }
         DisposableEffect(frontFlipCacheLayer, backFlipCacheLayer) {
             onDispose { flipCacheState.releaseAll() }
         }
-        val frontFaceInLayoutState = remember { derivedStateOf { homeFlipProgressState.value < 0.5f } }
-        val backFaceInLayoutState = remember { derivedStateOf { homeFlipProgressState.value >= 0.5f } }
+        val latestDirectLaunchTracker = rememberUpdatedState(directLaunchTracker)
+        val latestOnOpenBookForSearch = rememberUpdatedState(onOpenBook)
+        val stableSearchFaceOpenBook: (BookEntry, Rect?) -> Unit = remember {
+            { book, originRect ->
+                val tracker = latestDirectLaunchTracker.value
+                if (tracker != null) {
+                    tracker(book, originRect, HeroLandingSlotKind.Other)
+                } else {
+                    latestOnOpenBookForSearch.value(book)
+                }
+            }
+        }
+        // Keep BOTH faces placed at (0, 0) throughout the 3D flip (`t in 0.0015f..0.9985f`),
+        // parking the inactive face at (-10000, -10000) ONLY when settled. Eliminates the heavy
+        // t=0.50f mid-flight full-tree re-layout & 12x onGloballyPositioned storm!
+        val frontFaceInLayoutState = remember { derivedStateOf { homeFlipProgressState.value < 0.9985f } }
+        val backFaceInLayoutState = remember { derivedStateOf { homeFlipProgressState.value > 0.0015f } }
 
         CompositionLocalProvider(
             LocalVitroBackdrop provides effectiveHomeBackdrop,
@@ -783,8 +847,14 @@ fun ReadingNowScreen(
                                     alpha = lift,
                                 )
                             }
+                        } else if (t <= 0.0015f) {
+                            // Settled on Front: mark Front dirty for next departure while keeping
+                            // Back's warm Offscreen texture ready for a 0.05ms mid-flight blit!
+                            flipCacheState.frontDirty = true
                         } else {
-                            flipCacheState.releaseAll()
+                            // Settled on Back: mark Back dirty for next departure while keeping
+                            // Front's warm Offscreen texture ready for a 0.05ms mid-flight blit!
+                            flipCacheState.backDirty = true
                         }
                     },
             ) {
@@ -840,25 +910,55 @@ fun ReadingNowScreen(
                             .fillMaxSize()
                             .drawWithContent {
                                 val t = homeFlipProgressState.value.coerceIn(0f, 1f)
+                                // Front face is already placed at (-10000,-10000) with alpha=0f when t>=0.5f;
+                                // skip drawing it so invisible waterfallPreBlur/glass cards never burn HWUI frames.
+                                if (t >= 0.5f) return@drawWithContent
                                 if (t in 0.0015f..0.9985f) {
                                     val wPx = size.width.roundToInt()
                                     val hPx = size.height.roundToInt()
                                     if (wPx > 0 && hPx > 0) {
                                         val sz = IntSize(wPx, hPx)
-                                        if (!flipCacheState.frontRecorded || flipCacheState.frontSize != sz) {
+                                        if (!flipCacheState.frontRecorded ||
+                                            flipCacheState.frontDirty ||
+                                            flipCacheState.frontSize != sz ||
+                                            flipCacheState.frontSig != frontFlipContentSig
+                                        ) {
+                                            // 0.75x resolution during fast 3D spin (44% fewer pixels to rasterize
+                                            // and sample; visually indistinguishable since the card scales to 0.875x).
+                                            val recW = ((wPx * 3) / 4).coerceAtLeast(1)
+                                            val recH = ((hPx * 3) / 4).coerceAtLeast(1)
+                                            val recSz = IntSize(recW, recH)
+                                            val sx = recW.toFloat() / wPx.toFloat()
+                                            val sy = recH.toFloat() / hPx.toFloat()
                                             frontFlipCacheLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                                            frontFlipCacheLayer.record(size = sz) {
-                                                drawRect(readingCanvasBg)
-                                                val wfLayer = homeSearchFlipHost?.sharpWaterfallLayerProvider?.invoke()
-                                                if (wfLayer != null && wfLayer.size.width > 0 && wfLayer.size.height > 0) {
-                                                    drawLayer(wfLayer)
+                                            frontFlipCacheLayer.record(size = recSz) {
+                                                scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
+                                                    drawRect(readingCanvasBg)
+                                                    val wfLayer = homeSearchFlipHost?.sharpWaterfallLayerProvider?.invoke()
+                                                    if (wfLayer != null && wfLayer.size.width > 0 && wfLayer.size.height > 0) {
+                                                        drawLayer(wfLayer)
+                                                    }
+                                                    this@drawWithContent.drawContent()
                                                 }
-                                                this@drawWithContent.drawContent()
                                             }
                                             flipCacheState.frontRecorded = true
+                                            flipCacheState.frontDirty = false
                                             flipCacheState.frontSize = sz
+                                            flipCacheState.frontRecSize = recSz
+                                            flipCacheState.frontSig = frontFlipContentSig
                                         }
-                                        drawLayer(frontFlipCacheLayer)
+                                        val recSz = flipCacheState.frontRecSize
+                                        if (recSz.width > 0 && recSz.height > 0 && recSz != sz) {
+                                            scale(
+                                                scaleX = wPx.toFloat() / recSz.width.toFloat(),
+                                                scaleY = hPx.toFloat() / recSz.height.toFloat(),
+                                                pivot = Offset.Zero,
+                                            ) {
+                                                drawLayer(frontFlipCacheLayer)
+                                            }
+                                        } else {
+                                            drawLayer(frontFlipCacheLayer)
+                                        }
                                         return@drawWithContent
                                     }
                                 }
@@ -1516,7 +1616,7 @@ fun ReadingNowScreen(
                                         ReadingNowTopWaterfallAmbient(
                                             bookIds = waterfallBookIds,
                                             palette = palette,
-                                            versionTick = tick,
+                                            versionTick = CoverAssetCache.waterfallVersionTick,
                                             heroGlow = heroGlow,
                                             secondaryGlow = secondaryGlow,
                                             flowTimeProvider = { flowSecondsState.floatValue },
@@ -1992,21 +2092,49 @@ fun ReadingNowScreen(
                                 .fillMaxSize()
                                 .drawWithContent {
                                     val t = homeFlipProgressState.value.coerceIn(0f, 1f)
+                                    // Back face is already placed at (-10000,-10000) with alpha=0f when t<0.5f;
+                                    // skip drawing invisible search face while Home front face is visible.
+                                    if (t < 0.5f) return@drawWithContent
                                     if (t in 0.0015f..0.9985f) {
                                         val wPx = size.width.roundToInt()
                                         val hPx = size.height.roundToInt()
                                         if (wPx > 0 && hPx > 0) {
                                             val sz = IntSize(wPx, hPx)
-                                            if (!flipCacheState.backRecorded || flipCacheState.backSize != sz) {
+                                            if (!flipCacheState.backRecorded ||
+                                                flipCacheState.backDirty ||
+                                                flipCacheState.backSize != sz ||
+                                                flipCacheState.backIsLight != isLightTheme
+                                            ) {
+                                                val recW = ((wPx * 3) / 4).coerceAtLeast(1)
+                                                val recH = ((hPx * 3) / 4).coerceAtLeast(1)
+                                                val recSz = IntSize(recW, recH)
+                                                val sx = recW.toFloat() / wPx.toFloat()
+                                                val sy = recH.toFloat() / hPx.toFloat()
                                                 backFlipCacheLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                                                backFlipCacheLayer.record(size = sz) {
-                                                    drawRect(stageBackdropBaseColor)
-                                                    this@drawWithContent.drawContent()
+                                                backFlipCacheLayer.record(size = recSz) {
+                                                    scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
+                                                        drawRect(stageBackdropBaseColor)
+                                                        this@drawWithContent.drawContent()
+                                                    }
                                                 }
                                                 flipCacheState.backRecorded = true
+                                                flipCacheState.backDirty = false
                                                 flipCacheState.backSize = sz
+                                                flipCacheState.backRecSize = recSz
+                                                flipCacheState.backIsLight = isLightTheme
                                             }
-                                            drawLayer(backFlipCacheLayer)
+                                            val recSz = flipCacheState.backRecSize
+                                            if (recSz.width > 0 && recSz.height > 0 && recSz != sz) {
+                                                scale(
+                                                    scaleX = wPx.toFloat() / recSz.width.toFloat(),
+                                                    scaleY = hPx.toFloat() / recSz.height.toFloat(),
+                                                    pivot = Offset.Zero,
+                                                ) {
+                                                    drawLayer(backFlipCacheLayer)
+                                                }
+                                            } else {
+                                                drawLayer(backFlipCacheLayer)
+                                            }
                                             return@drawWithContent
                                         }
                                     }
@@ -2016,16 +2144,7 @@ fun ReadingNowScreen(
                             ReadingNowOnlineComicSearchFace(
                                 palette = palette,
                                 libraryBooks = books,
-                                onOpenBook = { book, originRect ->
-                                    // The user explicitly tapped a chapter inside Detail, so this is the
-                                    // only online-comic path that may bypass Detail and enter Reader.
-                                    val tracker = directLaunchTracker
-                                    if (tracker != null) {
-                                        tracker(book, originRect, HeroLandingSlotKind.Other)
-                                    } else {
-                                        onOpenBook(book)
-                                    }
-                                },
+                                onOpenBook = stableSearchFaceOpenBook,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }

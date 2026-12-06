@@ -9,6 +9,7 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.BookStorageMode
 import com.squartor.reader.model.ReaderChapter
+import com.squartor.reader.ui.glass.decodeHardwareImageFile
 import java.io.File
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -23,6 +24,7 @@ import kotlinx.coroutines.runBlocking
 object WebComicStreamEngine {
 
     private const val SCHEME = "sq-webcomic://"
+    private val SAFE_SEGMENT_REGEX = Regex("[^a-zA-Z0-9._-]")
     private val episodeUrlsCache = ConcurrentHashMap<String, List<String>>()
     private val prefetchedFirstPageBitmaps = ConcurrentHashMap<String, Bitmap>()
 
@@ -70,16 +72,7 @@ object WebComicStreamEngine {
             )
         }.getOrNull() ?: return null
         val decoded = runCatching {
-            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
-            val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
-            var sample = 1
-            while (maxDim / sample > 1600) sample *= 2
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+            decodeHardwareImageFile(file = file, maxEdgePx = 1600)
         }.getOrNull() ?: return null
         if (prefetchedFirstPageBitmaps.size >= 8) {
             prefetchedFirstPageBitmaps.keys.firstOrNull()?.let { prefetchedFirstPageBitmaps.remove(it) }
@@ -176,6 +169,41 @@ object WebComicStreamEngine {
         }
     }
 
+    /**
+     * Pure suspend disk-file resolver for `sq-webcomic://` pages (zero `runBlocking`, zero
+     * intermediate `file.readBytes()` heap copy so Reader can decode directly from File via
+     * `ImageDecoder` into GPU-resident `Bitmap.Config.HARDWARE`).
+     */
+    suspend fun resolveCachedComicPageFile(imageUri: String, context: Context? = null): File? {
+        val parsed = parseImageUri(imageUri) ?: return null
+        val repo = resolveRepo(context) ?: return null
+        return runCatching {
+            repo.fetchAndCacheComicPage(
+                sourceKey = parsed.sourceKey,
+                comicId = parsed.comicId,
+                epId = parsed.epId,
+                pageIndex = parsed.pageIndex,
+                imageUrl = parsed.imageUrl,
+            )
+        }.getOrNull()
+    }
+
+    fun peekCachedComicPageFile(imageUri: String, context: Context? = null): File? {
+        val parsed = parseImageUri(imageUri) ?: return null
+        val ctx = context ?: AppContentResolverHolder.contextOrNull() ?: return null
+        val safeKey = parsed.sourceKey.replace(SAFE_SEGMENT_REGEX, "_").take(64).ifBlank { "x" }
+        val safeComic = parsed.comicId.replace(SAFE_SEGMENT_REGEX, "_").take(64).ifBlank { "x" }
+        val safeEp = parsed.epId.replace(SAFE_SEGMENT_REGEX, "_").take(64).ifBlank { "x" }
+        val hash = VeneraCryptoBridge.hexEncode(
+            VeneraCryptoBridge.digest("SHA-1", parsed.imageUrl.toByteArray(Charsets.UTF_8)),
+        ).take(10)
+        val cachedFile = File(
+            File(ctx.cacheDir, "web_comics/$safeKey/$safeComic/$safeEp"),
+            "p_${parsed.pageIndex}_$hash.img",
+        )
+        return cachedFile.takeIf { it.exists() && it.length() > 64L }
+    }
+
     fun readWebComicImageBytes(imageUri: String, context: Context? = null): ByteArray? {
         val parsed = parseImageUri(imageUri) ?: return null
         val repo = resolveRepo(context) ?: return null
@@ -194,19 +222,7 @@ object WebComicStreamEngine {
     }
 
     fun readWebComicImageBounds(imageUri: String, context: Context? = null): Pair<Int, Int>? {
-        val parsed = parseImageUri(imageUri) ?: return null
-        val ctx = context ?: AppContentResolverHolder.contextOrNull() ?: return null
-        val safeKey = parsed.sourceKey.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(64).ifBlank { "x" }
-        val safeComic = parsed.comicId.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(64).ifBlank { "x" }
-        val safeEp = parsed.epId.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(64).ifBlank { "x" }
-        val hash = VeneraCryptoBridge.hexEncode(
-            VeneraCryptoBridge.digest("SHA-1", parsed.imageUrl.toByteArray(Charsets.UTF_8)),
-        ).take(10)
-        val cachedFile = File(
-            File(ctx.cacheDir, "web_comics/$safeKey/$safeComic/$safeEp"),
-            "p_${parsed.pageIndex}_$hash.img",
-        )
-        if (!cachedFile.exists() || cachedFile.length() <= 64L) return null
+        val cachedFile = peekCachedComicPageFile(imageUri, context) ?: return null
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(cachedFile.absolutePath, opts)
         return if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null

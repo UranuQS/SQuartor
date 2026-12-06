@@ -1,6 +1,7 @@
 package com.squartor.reader
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
 import android.view.View
@@ -40,10 +41,15 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -72,6 +78,7 @@ import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -82,6 +89,26 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Converts a software-backed [ImageBitmap] (returned by `GraphicsLayer.toImageBitmap()`) into a
+ * GPU-resident `Bitmap.Config.HARDWARE` texture off the UI thread while idle (API 28+), so Close
+ * Frame 0 binds the texture with 0ms CPU->GPU upload and 0ms mipmap allocation.
+ */
+internal suspend fun ImageBitmap.toPreUploadedHardwareOrSelf(): ImageBitmap {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return this
+    return withContext(Dispatchers.Default) {
+        runCatching {
+            val src = this@toPreUploadedHardwareOrSelf.asAndroidBitmap()
+            if (src.config == Bitmap.Config.HARDWARE) {
+                this@toPreUploadedHardwareOrSelf
+            } else {
+                src.copy(Bitmap.Config.HARDWARE, false)?.asImageBitmap()
+                    ?: this@toPreUploadedHardwareOrSelf
+            }
+        }.getOrElse { this@toPreUploadedHardwareOrSelf }
+    }
+}
 
 @Stable
 internal class RetiringHeroFlight(
@@ -864,7 +891,9 @@ internal fun rememberMainReaderHeroCoordinator(
                 isCoverHeroFlight
             val hiddenByRetiring = retiringHeroFlights.any { it.book.id == bookId }
             val detailHost = chromeState.homeSearchFlipHost
-            val hiddenByDetailHero = detailHost.detailHeroBookIdState.value == bookId ||
+            val hasActiveDetailOverlay = detailHost.detailPageOverlayContentState.value != null ||
+                detailHost.standaloneDetailLaunchState.value != null
+            val hiddenByDetailHero = (hasActiveDetailOverlay && detailHost.detailHeroBookIdState.value == bookId) ||
                 detailHost.retiringDetailFlights.any { it.sourceBookId == bookId }
             when {
                 hiddenByPrimary || hiddenByRetiring -> 0f
@@ -1124,14 +1153,27 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
             var bakedL2 = false
             var bakedL3 = false
             var bookId: String? = null
+            var recordedWithRetiring: Boolean = false
             var seriesOpen: Boolean = false
             var isLight: Boolean = false
             var tab: Int = 0
             var size: IntSize = IntSize.Zero
             var dsWidth: Int = 1
             var dsHeight: Int = 1
+            var bakeGen: Int = 0
+            var l1Bitmap: ImageBitmap? = null
+            var l2Bitmap: ImageBitmap? = null
+            var l3Bitmap: ImageBitmap? = null
+            val recordedGenState = mutableIntStateOf(0)
+
+            fun clearBitmaps() {
+                l1Bitmap = null
+                l2Bitmap = null
+                l3Bitmap = null
+            }
         }
     }
+    val heroLayoutDirection = LocalLayoutDirection.current
     val heroBlurPyramidEffects = remember(rootDensity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val radiiDp = floatArrayOf(3.5f, 10f, HeroMotionSpec.BACKDROP_MAX_BLUR_DP)
@@ -1145,6 +1187,125 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
             }
         } else {
             null
+        }
+    }
+    val foregroundOpaqueForIdleBakeState = remember(heroState, chromeState, readerFullyOpaqueState) {
+        derivedStateOf {
+            val readerOpaque = readerFullyOpaqueState?.value ?: false
+            val hasOpenDetail = chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
+                chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value != null
+            val detailOpaque = hasOpenDetail &&
+                chromeState.homeSearchFlipHost.detailHeroBackdropDepthState.floatValue >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
+            val heroBookOpaque = heroState.activeReaderBookIdState.value != null &&
+                heroState.retainedReaderBookIdState.value != null &&
+                heroState.launchSourceRectState.value?.let { it.width >= 8f && it.height >= 8f } == true &&
+                heroState.heroExpandX.value >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD &&
+                heroState.heroExpandY.value >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
+            readerOpaque || detailOpaque || heroBookOpaque
+        }
+    }
+    // Strictly idle-only (AFTER foreground Detail/Reader is 100% opaque & settled for 420ms)
+    // detachment of the already 1/4-res (270x600) L3/L2/L1 pyramid layers into static ImageBitmaps:
+    // - ZERO work during Open flight (preserves 100% original takeoff cadence).
+    // - ZERO sharpness compromise on Close landing (tAvg < 0.18f keeps full 1.0x heroUnifiedSharpLayer).
+    // - Eliminates per-frame HWUI RenderNode cascade flushes during Close (tAvg 1.0 -> 0.18).
+    LaunchedEffect(
+        heroUnifiedFreezeState,
+        heroBlurPyramidEffects,
+        isPowerSave,
+        isThemeRevealing,
+        rootDensity,
+        heroLayoutDirection,
+    ) {
+        if (isPowerSave || isThemeRevealing) return@LaunchedEffect
+        val effects = heroBlurPyramidEffects ?: return@LaunchedEffect
+        snapshotFlow {
+            foregroundOpaqueForIdleBakeState.value to heroUnifiedFreezeState.recordedGenState.intValue
+        }.collectLatest { (opaque, _) ->
+            if (!opaque || !heroUnifiedFreezeState.recorded || heroUnifiedFreezeState.recordedWithRetiring) {
+                return@collectLatest
+            }
+            val targetGen = heroUnifiedFreezeState.bakeGen
+            if (heroUnifiedFreezeState.l3Bitmap != null &&
+                heroUnifiedFreezeState.l2Bitmap != null &&
+                heroUnifiedFreezeState.l1Bitmap != null
+            ) {
+                return@collectLatest
+            }
+            delay(420L)
+            if (!foregroundOpaqueForIdleBakeState.value ||
+                !heroUnifiedFreezeState.recorded ||
+                heroUnifiedFreezeState.bakeGen != targetGen
+            ) {
+                return@collectLatest
+            }
+            val dsSize = IntSize(heroUnifiedFreezeState.dsWidth, heroUnifiedFreezeState.dsHeight)
+            val qBmp = runCatching { heroUnifiedSharpQuarterLayer.toImageBitmap() }.getOrNull()
+                ?: return@collectLatest
+            if (!foregroundOpaqueForIdleBakeState.value ||
+                !heroUnifiedFreezeState.recorded ||
+                heroUnifiedFreezeState.bakeGen != targetGen
+            ) {
+                return@collectLatest
+            }
+
+            suspend fun bakeDetachedLevel(
+                scratch: GraphicsLayer,
+                layer: GraphicsLayer,
+                effect: androidx.compose.ui.graphics.RenderEffect,
+            ): ImageBitmap? {
+                scratch.compositingStrategy = LayerCompositingStrategy.Auto
+                scratch.clip = true
+                scratch.renderEffect = effect
+                scratch.record(density = rootDensity, layoutDirection = heroLayoutDirection, size = dsSize) {
+                    drawImage(image = qBmp, dstSize = dsSize, filterQuality = FilterQuality.Low)
+                }
+                layer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                layer.clip = true
+                layer.renderEffect = null
+                layer.alpha = 1f
+                layer.record(density = rootDensity, layoutDirection = heroLayoutDirection, size = dsSize) {
+                    drawLayer(scratch)
+                }
+                val rawBmp = runCatching { layer.toImageBitmap() }.getOrNull() ?: return null
+                val bmp = rawBmp.toPreUploadedHardwareOrSelf()
+                scratch.renderEffect = null
+                layer.compositingStrategy = LayerCompositingStrategy.Auto
+                return bmp
+            }
+
+            // Bake in Close order: L3 -> L2 -> L1 so even early Back presses hit detached L3 first.
+            val l3 = bakeDetachedLevel(heroBlurScratchL3, heroUnifiedBlurL3Layer, effects[2])
+            if (l3 != null && heroUnifiedFreezeState.recorded && heroUnifiedFreezeState.bakeGen == targetGen) {
+                heroUnifiedFreezeState.l3Bitmap = l3
+                heroUnifiedFreezeState.bakedL3 = true
+            }
+            androidx.compose.runtime.withFrameNanos { }
+            if (!foregroundOpaqueForIdleBakeState.value ||
+                !heroUnifiedFreezeState.recorded ||
+                heroUnifiedFreezeState.bakeGen != targetGen
+            ) {
+                return@collectLatest
+            }
+
+            val l2 = bakeDetachedLevel(heroBlurScratchL2, heroUnifiedBlurL2Layer, effects[1])
+            if (l2 != null && heroUnifiedFreezeState.recorded && heroUnifiedFreezeState.bakeGen == targetGen) {
+                heroUnifiedFreezeState.l2Bitmap = l2
+                heroUnifiedFreezeState.bakedL2 = true
+            }
+            androidx.compose.runtime.withFrameNanos { }
+            if (!foregroundOpaqueForIdleBakeState.value ||
+                !heroUnifiedFreezeState.recorded ||
+                heroUnifiedFreezeState.bakeGen != targetGen
+            ) {
+                return@collectLatest
+            }
+
+            val l1 = bakeDetachedLevel(heroBlurScratchL1, heroUnifiedBlurL1Layer, effects[0])
+            if (l1 != null && heroUnifiedFreezeState.recorded && heroUnifiedFreezeState.bakeGen == targetGen) {
+                heroUnifiedFreezeState.l1Bitmap = l1
+                heroUnifiedFreezeState.bakedL1 = true
+            }
         }
     }
     val heroBgFreezeLayer = rememberGraphicsLayer()
@@ -1270,9 +1431,22 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                         val sizeInt = IntSize(wPx, hPx)
                         val dsW = (wPx / 4).coerceAtLeast(1)
                         val dsH = (hPx / 4).coerceAtLeast(1)
-                        // Reuse already-baked sharp + 3-level blur pyramid across parallel retiring -> next book
-                        // opens on the same (size, isLight, tab, seriesOpen) so rapid Book A -> Book B switches incur 0 re-record!
+                        // Reuse already-baked sharp + 3-level blur pyramid ONLY for the SAME book/comic
+                        // session & retiring state so switching Book A -> Book B NEVER reuses Book A's
+                        // frozen snapshot where Book A's resting cover was hidden (alpha = 0f)!
+                        val activeHeroFreezeKey = when {
+                            currentBookId != null -> "book:$currentBookId:${heroState.openSessionNonceState.intValue}"
+                            hasOpenDetail -> {
+                                val detailId = chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value?.launchId
+                                    ?: chromeState.homeSearchFlipHost.activeDetailLaunchIdState.longValue
+                                "detail:$detailId"
+                            }
+                            else -> heroUnifiedFreezeState.bookId
+                        }
+                        val hasAnyRetiringNow = retiringList.isNotEmpty() || retiringDetailList.isNotEmpty()
                         val canReuse = heroUnifiedFreezeState.recorded &&
+                            heroUnifiedFreezeState.bookId == activeHeroFreezeKey &&
+                            (!heroUnifiedFreezeState.recordedWithRetiring || hasAnyRetiringNow) &&
                             heroUnifiedFreezeState.seriesOpen == seriesOpenNow &&
                             heroUnifiedFreezeState.isLight == isLight &&
                             heroUnifiedFreezeState.tab == curTab &&
@@ -1301,19 +1475,23 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             heroUnifiedFreezeState.bakedL1 = false
                             heroUnifiedFreezeState.bakedL2 = false
                             heroUnifiedFreezeState.bakedL3 = false
+                            heroUnifiedFreezeState.clearBitmaps()
+                            heroUnifiedFreezeState.bakeGen++
                             if (effects == null || isPowerSave) {
                                 heroUnifiedBlurL1Layer.renderEffect = null
                                 heroUnifiedBlurL2Layer.renderEffect = null
                                 heroUnifiedBlurL3Layer.renderEffect = null
                             }
                             heroUnifiedFreezeState.recorded = true
-                            heroUnifiedFreezeState.bookId = currentBookId
+                            heroUnifiedFreezeState.bookId = activeHeroFreezeKey
+                            heroUnifiedFreezeState.recordedWithRetiring = hasAnyRetiringNow
                             heroUnifiedFreezeState.seriesOpen = seriesOpenNow
                             heroUnifiedFreezeState.isLight = isLight
                             heroUnifiedFreezeState.tab = curTab
                             heroUnifiedFreezeState.size = sizeInt
                             heroUnifiedFreezeState.dsWidth = dsW
                             heroUnifiedFreezeState.dsHeight = dsH
+                            heroUnifiedFreezeState.recordedGenState.intValue++
                         }
                         if (effects != null && !isPowerSave && tAvg > 0.004f) {
                             val dsSizeNow = IntSize(heroUnifiedFreezeState.dsWidth, heroUnifiedFreezeState.dsHeight)
@@ -1345,9 +1523,10 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             val needL1 = tAvg < 0.52f
                             val needL2 = tAvg in 0.14f..0.90f
                             val needL3 = tAvg >= 0.45f
-                            // Cap lazy pyramid bakes to at most ONE Gaussian level per frame so a fast
-                            // spring step crossing 0.45f never stacks L2 + L3 blurs in the same VSync!
-                            var bakedLevelThisFrame = false
+                            // Cap lazy pyramid bakes to at most ONE Gaussian level per frame, AND
+                            // never stack L1 Gaussian blur onto the same VSync that just recorded
+                            // the full 1080x2400 sharp + 270x600 quarter textures on an opening Hero!
+                            var bakedLevelThisFrame = !canReuse && tAvg < 0.18f
                             if (needL3 && !heroUnifiedFreezeState.bakedL3 && tAvg >= 0.52f) {
                                 bakeLevel(heroBlurScratchL3, heroUnifiedBlurL3Layer, effects[2])
                                 heroUnifiedFreezeState.bakedL3 = true
@@ -1388,40 +1567,101 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                                 },
                             )
                             scale(scaleX = sinkScale, scaleY = sinkScale, pivot = sinkPivot) {
+                                val l1BmpNow = heroUnifiedFreezeState.l1Bitmap
+                                val l2BmpNow = heroUnifiedFreezeState.l2Bitmap
+                                val l3BmpNow = heroUnifiedFreezeState.l3Bitmap
                                 val drawBlurredLayers: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
                                     when {
                                         tAvg < 0.18f -> {
                                             val u = smooth01((tAvg - 0.004f) / 0.176f)
                                             drawLayer(heroUnifiedSharpLayer)
-                                            heroUnifiedBlurL1Layer.alpha = u
-                                            scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
-                                                drawLayer(heroUnifiedBlurL1Layer)
+                                            if (l1BmpNow != null) {
+                                                drawImage(
+                                                    image = l1BmpNow,
+                                                    dstSize = sizeInt,
+                                                    alpha = u,
+                                                    filterQuality = FilterQuality.Low,
+                                                )
+                                            } else if (heroUnifiedFreezeState.bakedL1) {
+                                                heroUnifiedBlurL1Layer.alpha = u
+                                                scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
+                                                    drawLayer(heroUnifiedBlurL1Layer)
+                                                }
                                             }
                                         }
                                         tAvg < 0.52f -> {
                                             val u = smooth01((tAvg - 0.18f) / 0.34f)
-                                            heroUnifiedBlurL1Layer.alpha = 1f
-                                            heroUnifiedBlurL2Layer.alpha = u
-                                            scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
-                                                drawLayer(heroUnifiedBlurL1Layer)
-                                                drawLayer(heroUnifiedBlurL2Layer)
+                                            if (l1BmpNow != null) {
+                                                drawImage(
+                                                    image = l1BmpNow,
+                                                    dstSize = sizeInt,
+                                                    alpha = 1f,
+                                                    filterQuality = FilterQuality.Low,
+                                                )
+                                            } else {
+                                                heroUnifiedBlurL1Layer.alpha = 1f
+                                                scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
+                                                    drawLayer(heroUnifiedBlurL1Layer)
+                                                }
+                                            }
+                                            if (l2BmpNow != null) {
+                                                drawImage(
+                                                    image = l2BmpNow,
+                                                    dstSize = sizeInt,
+                                                    alpha = u,
+                                                    filterQuality = FilterQuality.Low,
+                                                )
+                                            } else {
+                                                heroUnifiedBlurL2Layer.alpha = u
+                                                scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
+                                                    drawLayer(heroUnifiedBlurL2Layer)
+                                                }
                                             }
                                         }
                                         else -> {
                                             val u = smooth01((tAvg - 0.52f) / 0.48f)
                                             // Above u >= 0.90 (tAvg >= 0.88), L3 is already effectively opaque:
                                             // skip drawing L2 underneath to save a full 1080x2400 upscaled GPU pass!
-                                            if (heroUnifiedFreezeState.bakedL2 && u < 0.90f) {
-                                                heroUnifiedBlurL2Layer.alpha = 1f
-                                                heroUnifiedBlurL3Layer.alpha = u
-                                                scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
-                                                    drawLayer(heroUnifiedBlurL2Layer)
-                                                    drawLayer(heroUnifiedBlurL3Layer)
+                                            if ((l2BmpNow != null || heroUnifiedFreezeState.bakedL2) && u < 0.90f) {
+                                                if (l2BmpNow != null) {
+                                                    drawImage(
+                                                        image = l2BmpNow,
+                                                        dstSize = sizeInt,
+                                                        alpha = 1f,
+                                                        filterQuality = FilterQuality.Low,
+                                                    )
+                                                } else {
+                                                    heroUnifiedBlurL2Layer.alpha = 1f
+                                                    scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
+                                                        drawLayer(heroUnifiedBlurL2Layer)
+                                                    }
+                                                }
+                                                if (l3BmpNow != null) {
+                                                    drawImage(
+                                                        image = l3BmpNow,
+                                                        dstSize = sizeInt,
+                                                        alpha = u,
+                                                        filterQuality = FilterQuality.Low,
+                                                    )
+                                                } else {
+                                                    heroUnifiedBlurL3Layer.alpha = u
+                                                    scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
+                                                        drawLayer(heroUnifiedBlurL3Layer)
+                                                    }
                                                 }
                                             } else {
-                                                heroUnifiedBlurL3Layer.alpha = 1f
-                                                scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
-                                                    drawLayer(heroUnifiedBlurL3Layer)
+                                                if (l3BmpNow != null) {
+                                                    drawImage(
+                                                        image = l3BmpNow,
+                                                        dstSize = sizeInt,
+                                                        alpha = 1f,
+                                                        filterQuality = FilterQuality.Low,
+                                                    )
+                                                } else {
+                                                    heroUnifiedBlurL3Layer.alpha = 1f
+                                                    scale(scaleX = upX, scaleY = upY, pivot = Offset.Zero) {
+                                                        drawLayer(heroUnifiedBlurL3Layer)
+                                                    }
                                                 }
                                             }
                                         }
@@ -1478,9 +1718,13 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 }
                 if (heroUnifiedFreezeState.recorded) {
                     heroUnifiedFreezeState.recorded = false
+                    heroUnifiedFreezeState.bookId = null
+                    heroUnifiedFreezeState.recordedWithRetiring = false
                     heroUnifiedFreezeState.bakedL1 = false
                     heroUnifiedFreezeState.bakedL2 = false
                     heroUnifiedFreezeState.bakedL3 = false
+                    heroUnifiedFreezeState.clearBitmaps()
+                    heroUnifiedFreezeState.bakeGen++
                     heroUnifiedSharpLayer.compositingStrategy = LayerCompositingStrategy.Auto
                     heroUnifiedSharpQuarterLayer.compositingStrategy = LayerCompositingStrategy.Auto
                     for (sc in arrayOf(heroBlurScratchL1, heroBlurScratchL2, heroBlurScratchL3)) {

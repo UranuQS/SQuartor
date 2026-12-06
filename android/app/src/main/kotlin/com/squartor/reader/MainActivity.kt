@@ -414,7 +414,7 @@ class MainActivity : ComponentActivity() {
                 contentView.viewTreeObserver.addOnPreDrawListener(
                     object : ViewTreeObserver.OnPreDrawListener {
                         override fun onPreDraw(): Boolean {
-                            val timedOut = SystemClock.uptimeMillis() - createUptimeMs >= 1350L
+                            val timedOut = SystemClock.uptimeMillis() - createUptimeMs >= 2000L
                             val ready = firstLoadedUiComposed.get() &&
                                 !viewModel.loading.value &&
                                 viewModel.startupPrewarmReady.value

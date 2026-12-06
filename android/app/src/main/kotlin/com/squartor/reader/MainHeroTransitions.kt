@@ -80,7 +80,7 @@ private class HeroReaderSessionCallbacks(
     val onRemoveBookmark: (String) -> Unit,
     val onBack: () -> Unit,
     val onFirstContentReady: () -> Unit,
-    val onEnableBookOverride: () -> Unit,
+    val onEnableBookOverride: (ReadingStyle?) -> Unit,
     val onUpdateBookOverride: ((BookReadingOverride) -> BookReadingOverride) -> Unit,
     val onResetBookOverride: () -> Unit,
     val onPromoteBookOverrideToGlobal: () -> Unit,
@@ -173,7 +173,7 @@ private fun rememberHeroReaderSessionCallbacks(
                 activeReaderBookIdState.value = null
             },
             onFirstContentReady = { readerFirstContentReadyState.value = true },
-            onEnableBookOverride = { viewModel.enableBookLayoutOverride(bookId) },
+            onEnableBookOverride = { baseline -> viewModel.enableBookLayoutOverride(bookId, baseline) },
             onUpdateBookOverride = { transform -> viewModel.updateBookLayoutOverride(bookId, transform) },
             onResetBookOverride = { viewModel.resetBookLayoutOverrideToGlobal(bookId) },
             onPromoteBookOverrideToGlobal = { viewModel.promoteBookLayoutOverrideToGlobal(bookId) },

@@ -24,18 +24,64 @@ internal data class OnlineComicAccentTokens(
  * with the app-wide book-cover theme pipeline via [CoverAssetCache.extractVibrantColorPair], so a
  * comic opened from Explore, a library card, or Detail resolves the same raw seed for the same cover.
  */
-private object OnlineComicCoverAccentCache {
+internal object OnlineComicCoverAccentCache {
     private val cache = LruCache<String, Color>(256)
+    // Identity-keyed secondary cache populated off-thread by VeneraSourceRepository while the cover
+    // is still software ARGB_8888 (BEFORE converting to Bitmap.Config.HARDWARE), giving every grid,
+    // list, and detail card an instant 0ms accent hit with zero GPU->CPU pixel readback!
+    private val byBitmapIdentity = LruCache<Int, Color>(320)
 
-    fun peek(key: String): Color? = cache.get(key)
+    fun peek(key: String): Color? = synchronized(cache) { cache.get(key) }
+
+    fun seedByBitmap(bitmap: Bitmap?, color: Color?) {
+        if (bitmap == null || color == null) return
+        val id = System.identityHashCode(bitmap)
+        synchronized(byBitmapIdentity) {
+            byBitmapIdentity.put(id, color)
+        }
+    }
+
+    fun peekByBitmap(bitmap: Bitmap?): Color? {
+        if (bitmap == null) return null
+        val id = System.identityHashCode(bitmap)
+        return synchronized(byBitmapIdentity) { byBitmapIdentity.get(id) }
+    }
+
+    fun seed(key: String, color: Color?) {
+        if (color == null) return
+        synchronized(cache) {
+            if (cache.get(key) == null) {
+                cache.put(key, color)
+            }
+        }
+    }
+
+    fun peekOrSeed(key: String, seedColor: Color?, bitmap: Bitmap? = null): Color? {
+        peek(key)?.let { return it }
+        val resolvedSeed = seedColor ?: peekByBitmap(bitmap)
+        if (resolvedSeed != null) {
+            synchronized(cache) {
+                cache.put(key, resolvedSeed)
+            }
+            return resolvedSeed
+        }
+        return null
+    }
 
     suspend fun resolve(key: String, bitmap: Bitmap): Color? {
-        cache.get(key)?.let { return it }
+        peek(key)?.let { return it }
+        peekByBitmap(bitmap)?.let { preSeeded ->
+            seed(key, preSeeded)
+            return preSeeded
+        }
         val extracted = withContext(Dispatchers.Default) {
             CoverAssetCache.extractVibrantColorPair(bitmap)?.first
         }
         if (extracted != null) {
-            cache.put(key, extracted)
+            synchronized(cache) {
+                cache.put(key, extracted)
+            }
+            seedByBitmap(bitmap, extracted)
         }
         return extracted
     }
@@ -46,12 +92,21 @@ internal fun rememberOnlineComicAccentTokens(
     bitmap: Bitmap?,
     cacheKey: String,
     palette: AppPalette,
+    seedColor: Color? = null,
+    deferExtraction: Boolean = false,
 ): OnlineComicAccentTokens {
     val rawCoverColor by produceState<Color?>(
-        initialValue = OnlineComicCoverAccentCache.peek(cacheKey),
+        initialValue = OnlineComicCoverAccentCache.peekOrSeed(cacheKey, seedColor, bitmap),
         key1 = cacheKey,
         key2 = bitmap,
+        key3 = deferExtraction,
     ) {
+        val existing = OnlineComicCoverAccentCache.peekOrSeed(cacheKey, seedColor, bitmap)
+        if (existing != null) {
+            value = existing
+            return@produceState
+        }
+        if (deferExtraction) return@produceState
         value = bitmap
             ?.takeIf { !it.isRecycled }
             ?.let { OnlineComicCoverAccentCache.resolve(cacheKey, it) }

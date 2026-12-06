@@ -1676,14 +1676,16 @@ internal fun <T> SettingsPickerRow(
     var expanded by remember { mutableStateOf(false) }
     var anchorBounds by remember { mutableStateOf<Rect?>(null) }
     var anchorVisibility by remember { mutableFloatStateOf(1f) }
-    // Authentic iOS 2D directional momentum settle: subtle scale (0.95 -> 1.0) paired with a gentle
-    // 2D directional nudge along the popover's real collapse vector (X & Y matched to quadrant).
+    // C1-continuous kinetic momentum settle (zero snapTo teleport!):
+    // Trigger immediately on handoff (`>= 0.15f`) while the closing popover still carries real velocity;
+    // spring launches smoothly from resting `(scale = 1f, offset = 0dp)` via initial velocity impulse
+    // along the popover's collapse vector, avoiding any sudden frame-0 jump or subpixel stutter.
     val windowSizePx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     val anchorLandScale = remember { Animatable(1f) }
     val anchorLandOffsetX = remember { Animatable(0f) }
     val anchorLandOffsetY = remember { Animatable(0f) }
     var anchorWasHidden by remember { mutableStateOf(false) }
-    val anchorLanded = anchorVisibility >= 0.90f
+    val anchorLanded = anchorVisibility >= 0.15f
 
     LaunchedEffect(anchorLanded, powerSave) {
         if (anchorLanded) {
@@ -1691,31 +1693,33 @@ internal fun <T> SettingsPickerRow(
                 val rect = anchorBounds
                 val screenW = windowSizePx.width.toFloat().coerceAtLeast(1f)
                 val screenH = windowSizePx.height.toFloat().coerceAtLeast(1f)
-                // Right-side anchor expands left -> collapses rightward (+X); left-side collapses leftward (-X).
-                val nudgeX = if (rect != null && rect.center.x > screenW * 0.5f) 1.6f else -1.6f
-                // Lower-screen anchor expands upward -> collapses downward (+Y); upper-screen collapses upward (-Y).
-                val nudgeY = if (rect != null && rect.center.y > screenH * 0.62f) 1.6f else -1.8f
+                // Right-side anchor collapses rightward (+X); left-side collapses leftward (-X).
+                val impulseX = if (rect != null && rect.center.x > screenW * 0.5f) 72f else -72f
+                // Lower-screen anchor collapses downward (+Y); upper-screen collapses upward (-Y).
+                val impulseY = if (rect != null && rect.center.y > screenH * 0.62f) 72f else -80f
                 kotlinx.coroutines.coroutineScope {
                     launch {
-                        anchorLandScale.snapTo(0.95f)
+                        anchorLandScale.snapTo(1f)
                         anchorLandScale.animateTo(
                             targetValue = 1f,
-                            animationSpec = spring(dampingRatio = 0.64f, stiffness = 460f),
-                            initialVelocity = 0.45f,
+                            animationSpec = spring(dampingRatio = 0.56f, stiffness = 460f),
+                            initialVelocity = -1.35f,
                         )
                     }
                     launch {
-                        anchorLandOffsetX.snapTo(nudgeX)
+                        anchorLandOffsetX.snapTo(0f)
                         anchorLandOffsetX.animateTo(
                             targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.66f, stiffness = 460f),
+                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+                            initialVelocity = impulseX,
                         )
                     }
                     launch {
-                        anchorLandOffsetY.snapTo(nudgeY)
+                        anchorLandOffsetY.snapTo(0f)
                         anchorLandOffsetY.animateTo(
                             targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.66f, stiffness = 460f),
+                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+                            initialVelocity = impulseY,
                         )
                     }
                 }

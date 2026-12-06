@@ -1244,7 +1244,6 @@ fun ShelfScreen(
                 surfaceMaterial.usesDynamicDropletShaders &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             val shelfCanvasBackground = palette.unifiedCanvasBackground
-            val waterfallVersionTick = CoverAssetCache.homeVersionTick + CoverAssetCache.versionTick
             // 方案 2 精装画廊纯净画布：彻底移除全屏模糊书封底图，仅在顶部状态栏至筛选栏区间铺一缕极淡的抽象天光渐变，
             // 让每本书自身的封面微光、精装书脊与物理叠册成为视觉焦点。
             val shelfHeroCoverBook = remember(books) {
@@ -1254,7 +1253,8 @@ fun ShelfScreen(
                     .sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
                     .firstOrNull()
             }
-            val topSkylightAccent = remember(shelfHeroCoverBook?.id, shelfHeroCoverBook?.coverPath, waterfallVersionTick, palette.primary) {
+            val heroCoverVersion = shelfHeroCoverBook?.id?.let { CoverAssetCache.observeBookVersion(it) } ?: 0
+            val topSkylightAccent = remember(shelfHeroCoverBook?.id, shelfHeroCoverBook?.coverPath, heroCoverVersion, palette.primary) {
                 val cover = CoverAssetCache.getExtractedCoverColor(shelfHeroCoverBook)
                 if (cover != null) androidx.compose.ui.graphics.lerp(palette.primary, cover, 0.35f) else palette.primary
             }
@@ -1466,7 +1466,7 @@ fun ShelfScreen(
                 }
             }
             val shelfPagerTransitioningState = LocalPagerTransitioningState.current
-            val shelfGridContentBaseSig = ((shelfSwitchKey.hashCode() * 31 + waterfallVersionTick) * 31 +
+            val shelfGridContentBaseSig = (shelfSwitchKey.hashCode() * 31 +
                 System.identityHashCode(books)) * 31 + currentPagerHandle.settledPage
             shelfSwitchTransition.AnimatedContent(
                 transitionSpec = {
@@ -1524,7 +1524,7 @@ fun ShelfScreen(
                             if (clampedT <= 0.30f) return@drawWithContent
                             val wPx = size.width.roundToInt()
                             val hPx = size.height.roundToInt()
-                            val sig = shelfGridContentBaseSig
+                            val sig = shelfGridContentBaseSig * 31 + CoverAssetCache.versionTick
                             if (wPx > 0 && hPx > 0) {
                                 if (!shelfGridCacheState.valid ||
                                     shelfGridCacheState.w != wPx ||

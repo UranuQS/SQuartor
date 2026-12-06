@@ -99,6 +99,7 @@ import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.glass.toSoftwareReadableOrSelf
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.glassPressable
@@ -216,15 +217,27 @@ private object AudiobookPreBlurredAmbientCache {
     private fun bakeSoftAmbientBitmap(source: ImageBitmap): ImageBitmap? {
         val raw = runCatching { source.asAndroidBitmap() }.getOrNull() ?: return null
         if (raw.isRecycled || raw.width <= 0 || raw.height <= 0) return null
-        val scaled = runCatching {
-            Bitmap.createScaledBitmap(raw, TARGET_W, TARGET_H, true)
-        }.getOrNull() ?: return null
-        val working = if (scaled.config == Bitmap.Config.ARGB_8888 && scaled.isMutable) {
-            scaled
-        } else {
-            val copied = scaled.copy(Bitmap.Config.ARGB_8888, true)
-            if (scaled !== raw) scaled.recycle()
-            copied ?: return null
+        val (readable, recycleReadable) = raw.toSoftwareReadableOrSelf()
+        if (readable.isRecycled || readable.width <= 0 || readable.height <= 0) return null
+        val working = try {
+            val scaled = runCatching {
+                Bitmap.createScaledBitmap(readable, TARGET_W, TARGET_H, true)
+            }.getOrNull() ?: return null
+            if (scaled.config == Bitmap.Config.ARGB_8888 && scaled.isMutable) {
+                if (scaled === readable && recycleReadable) {
+                    scaled.copy(Bitmap.Config.ARGB_8888, true) ?: return null
+                } else {
+                    scaled
+                }
+            } else {
+                val copied = scaled.copy(Bitmap.Config.ARGB_8888, true)
+                if (scaled !== readable && scaled !== copied && !scaled.isRecycled) scaled.recycle()
+                copied ?: return null
+            }
+        } finally {
+            if (recycleReadable && !readable.isRecycled) {
+                readable.recycle()
+            }
         }
         val pixels = IntArray(TARGET_W * TARGET_H)
         val scratch = IntArray(TARGET_W * TARGET_H)

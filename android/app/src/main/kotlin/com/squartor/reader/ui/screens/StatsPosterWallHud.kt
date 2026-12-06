@@ -279,7 +279,7 @@ internal fun FocusedTileOnCoverHud(
                     )
                 }
 
-                val coverTick = CoverAssetCache.versionTick
+                val coverTick = CoverAssetCache.observeBookVersion(unit.leadBook.id)
                 val coverButtonColorTarget = remember(unit.leadBook.id, unit.leadBook.coverPath, coverTick, palette.primary) {
                     val raw = CoverAssetCache.getAmbientColor(unit.leadBook, palette.primary)
                     val hsl = FloatArray(3)

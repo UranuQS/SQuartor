@@ -152,6 +152,7 @@ internal fun MainTabLayerPrewarmEffects(
                             pageLayers[t].compositingStrategy = LayerCompositingStrategy.Auto
                         }
                         tabLayerCaches[t].hasRecorded = false
+                        tabLayerCaches[t].bitmap = null
                         tabLayerCaches[t].dirtyRevision++
                     }
                     releasedWhileReading = true
@@ -187,16 +188,19 @@ internal fun MainTabLayerPrewarmEffects(
                     ) {
                         continue
                     }
-                    prewarmTabTargetState.intValue = t
-                    prewarmPassState.intValue = 0
-                    withFrameNanos { }
-                    prewarmPassState.intValue = 1
-                    withFrameNanos { }
-                    if (t == 3) {
-                        prewarmPassState.intValue = 2
+                    try {
+                        prewarmTabTargetState.intValue = t
+                        prewarmPassState.intValue = 0
                         withFrameNanos { }
+                        prewarmPassState.intValue = 1
+                        withFrameNanos { }
+                        if (t == 3) {
+                            prewarmPassState.intValue = 2
+                            withFrameNanos { }
+                        }
+                    } finally {
+                        prewarmTabTargetState.intValue = -1
                     }
-                    prewarmTabTargetState.intValue = -1
                     delay(if (t == 1) 40L else 28L)
                 }
             }
@@ -229,16 +233,19 @@ internal fun MainTabLayerPrewarmEffects(
             cache.recordedEpoch != epoch ||
             cache.recordedRevision != cache.dirtyRevision
         ) {
-            prewarmTabTargetState.intValue = 3
-            prewarmPassState.intValue = 0
-            withFrameNanos { }
-            prewarmPassState.intValue = 1
-            withFrameNanos { }
-            // Complete Hero crystal card's 2nd Vitro backdrop pass during idle cold-start prewarm
-            // so first visit & landing on Tab 3 incur 0ms live Vitro shader recording.
-            prewarmPassState.intValue = 2
-            withFrameNanos { }
-            prewarmTabTargetState.intValue = -1
+            try {
+                prewarmTabTargetState.intValue = 3
+                prewarmPassState.intValue = 0
+                withFrameNanos { }
+                prewarmPassState.intValue = 1
+                withFrameNanos { }
+                // Complete Hero crystal card's 2nd Vitro backdrop pass during idle cold-start prewarm
+                // so first visit & landing on Tab 3 incur 0ms live Vitro shader recording.
+                prewarmPassState.intValue = 2
+                withFrameNanos { }
+            } finally {
+                prewarmTabTargetState.intValue = -1
+            }
         }
     }
     // Keep all 4 tab Offscreen layers warmly retained outside Reader so >1.5s real-human dwells
@@ -281,16 +288,19 @@ internal fun MainTabLayerPrewarmEffects(
                 ) {
                     continue
                 }
-                prewarmTabTargetState.intValue = t
-                prewarmPassState.intValue = 0
-                withFrameNanos { }
-                prewarmPassState.intValue = 1
-                withFrameNanos { }
-                if (t == 3) {
-                    prewarmPassState.intValue = 2
+                try {
+                    prewarmTabTargetState.intValue = t
+                    prewarmPassState.intValue = 0
                     withFrameNanos { }
+                    prewarmPassState.intValue = 1
+                    withFrameNanos { }
+                    if (t == 3) {
+                        prewarmPassState.intValue = 2
+                        withFrameNanos { }
+                    }
+                } finally {
+                    prewarmTabTargetState.intValue = -1
                 }
-                prewarmTabTargetState.intValue = -1
                 delay(if (t == 1) 36L else 24L)
             }
         }
@@ -316,12 +326,15 @@ internal fun MainTabLayerPrewarmEffects(
             cache.recordedEpoch != epoch ||
             cache.recordedRevision != cache.dirtyRevision
         ) {
-            prewarmTabTargetState.intValue = 1
-            prewarmPassState.intValue = 0
-            withFrameNanos { }
-            prewarmPassState.intValue = 1
-            withFrameNanos { }
-            prewarmTabTargetState.intValue = -1
+            try {
+                prewarmTabTargetState.intValue = 1
+                prewarmPassState.intValue = 0
+                withFrameNanos { }
+                prewarmPassState.intValue = 1
+                withFrameNanos { }
+            } finally {
+                prewarmTabTargetState.intValue = -1
+            }
         }
     }
     LaunchedEffect(selectedTabState) {
@@ -339,6 +352,9 @@ internal fun MainTabLayerPrewarmEffects(
                     (tab == 0 && isRecentRowInteractingState.value),
             )
         }.collectLatest { (tab, _, blocked) ->
+            if (captureSnapshotTabTargetState.intValue != -1) {
+                captureSnapshotTabTargetState.intValue = -1
+            }
             if (blocked || tab !in 0..3) return@collectLatest
             val cache = tabLayerCaches[tab]
             val curLiveEpoch = tabEpochProviderRef[0](tab)
@@ -362,9 +378,12 @@ internal fun MainTabLayerPrewarmEffects(
                 cache.recordedRevision != cache.dirtyRevision ||
                 cache.recordedEpoch != curEpoch
             ) {
-                captureSnapshotTabTargetState.intValue = tab
-                withFrameNanos { }
-                captureSnapshotTabTargetState.intValue = -1
+                try {
+                    captureSnapshotTabTargetState.intValue = tab
+                    withFrameNanos { }
+                } finally {
+                    captureSnapshotTabTargetState.intValue = -1
+                }
             }
         }
     }
@@ -1405,12 +1424,18 @@ private fun MainTabsPagerHost(
                                         layerCache.dirtyRevision++
                                         layerCache.bitmap = null
                                     }
-                                    // Tab 1..3 首屏及闲置均捕获快照；Tab 0 仅在闲置 450ms 后按需捕获（零冷启动首帧额外开销）
+                                    // Tab 1..3 首屏及闲置均捕获快照；Tab 0 仅在闲置按需捕获且严格检查 needsFreshLayer，
+                                    // 避免任何状态下连续重复录制 pageLayer 导致 Android 16 HWUI 嵌套离屏层异常。
+                                    val needsFreshLayer = !layerCache.hasRecorded ||
+                                        layerCache.recordedSize != sizeInt ||
+                                        layerCache.recordedEpoch != epoch ||
+                                        layerCache.recordedRevision != layerCache.dirtyRevision
                                     val shouldCaptureLayer = !isThemeReveal && (
-                                        isCapturingSnapshot ||
+                                        (isCapturingSnapshot && needsFreshLayer) ||
                                             (tab in 1..3 && (!layerCache.hasRecorded || layerCache.recordedSize != sizeInt))
                                         )
                                     if (shouldCaptureLayer) {
+                                        pageLayer.alpha = 1f
                                         pageLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
                                         pageLayer.record(size = sizeInt) {
                                             this@drawWithContent.drawContent()
@@ -1422,7 +1447,7 @@ private fun MainTabsPagerHost(
                                         onTabRecorded(tab)
                                         drawLayer(pageLayer)
                                     } else {
-                                        // 落位帧不立即把 pageLayer 切回 Auto 销毁 FBO（由 MainTabLayerPrewarmEffects 300ms 静置防抖与进阅读器时统一释放），
+                                        // 落位帧不立即把 pageLayer 切回 Auto 销毁 FBO（由 MainTabLayerPrewarmEffects 进阅读器 2s 后统一释放），
                                         // 杜绝 180ms 高频连续切页反复销毁/重栅格化全屏 GPU FBO 纹理。
                                         this@drawWithContent.drawContent()
                                     }

@@ -320,10 +320,11 @@ internal fun rememberMainStartupPreload(
             .map { "${it.id}:${it.coverPath}" }
             .toList()
     }
-    LaunchedEffect(displayBooksCoverKey, style.hideR18InWaterfall) {
+    LaunchedEffect(isStartupPrewarmReady, displayBooksCoverKey, style.hideR18InWaterfall) {
+        // Wait until cold-start Stage 1 finishes so background extended/shelf preloads NEVER compete
+        // with Splash's parallel 48-tile waterfall decode over disk I/O and CPU cores!
+        if (!isStartupPrewarmReady) return@LaunchedEffect
         val waterfallIds = selectWaterfallBookIds(displayTabBooks, maxCount = 48, hideR18 = style.hideR18InWaterfall).toSet()
-        val extendedTargets = ArrayList<BookEntry>(56)
-        val thumbOnlyTargets = ArrayList<BookEntry>(140)
         val byRecency = displayTabBooks
             .asSequence()
             .filter { !it.coverPath.isNullOrBlank() }
@@ -331,38 +332,34 @@ internal fun rememberMainStartupPreload(
             .take(160)
             .toList()
         val waterfallBooks = displayTabBooks.filter { it.id in waterfallIds && !it.coverPath.isNullOrBlank() }
-        val addedExtendedIds = HashSet<String>(56)
-        for (book in waterfallBooks) {
-            if (addedExtendedIds.add(book.id)) extendedTargets.add(book)
+        // 1) Top up any waterfall tiles missing after live hideR18 toggle or new book import as ONE
+        //    atomic batch (zero 1-by-1 or 6-by-6 wave flashing!).
+        val missingWaterfallTiles = waterfallBooks.filter { book ->
+            CoverAssetCache.getWaterfallSharpTile(book.id) == null
         }
-        var extraRecent = 0
-        for (book in byRecency) {
-            if (book.id in addedExtendedIds) continue
-            if (extraRecent < 8) {
-                addedExtendedIds.add(book.id)
-                extendedTargets.add(book)
-                extraRecent++
-            } else {
-                thumbOnlyTargets.add(book)
-            }
+        if (missingWaterfallTiles.isNotEmpty()) {
+            CoverAssetCache.preloadWaterfallTiles(missingWaterfallTiles)
         }
-        if (extendedTargets.isNotEmpty()) {
-            val missingExtended = extendedTargets.filter { book ->
-                CoverAssetCache.getThumb(book.id) == null ||
-                    CoverAssetCache.getExtractedCoverColor(book) == null ||
-                    CoverAssetCache.getWaterfallSharpTile(book.id) == null
-            }
-            if (missingExtended.isNotEmpty()) {
-                CoverAssetCache.preloadBooks(
-                    missingExtended,
-                    includeExtendedAssets = true,
-                    coalesceBatchUpdates = true,
-                    isHomeRelevant = true,
-                )
-                homeCoverBurstGen++
-            } else if (homeCoverBurstGen == 0) {
-                homeCoverBurstGen = 1
-            }
+        // 2) Only hero + top 8 recent books need immediate sharp thumbs + extracted colors;
+        //    the other 40 waterfall-only books already have waterfallSharpTile cached from Stage 1
+        //    and load their shelf thumbs lazily in the idle queue below without flashing Home!
+        val homePriorityTargets = byRecency.take(8)
+        val homePriorityIds = homePriorityTargets.mapTo(HashSet(16)) { it.id }
+        val thumbOnlyTargets = byRecency.filter { it.id !in homePriorityIds }
+        val missingHomeExtended = homePriorityTargets.filter { book ->
+            CoverAssetCache.getThumb(book.id) == null ||
+                CoverAssetCache.getExtractedCoverColor(book) == null
+        }
+        if (missingHomeExtended.isNotEmpty()) {
+            CoverAssetCache.preloadBooks(
+                missingHomeExtended,
+                includeExtendedAssets = true,
+                coalesceBatchUpdates = true,
+                isHomeRelevant = true,
+            )
+            homeCoverBurstGen++
+        } else if (missingWaterfallTiles.isNotEmpty() || homeCoverBurstGen == 0) {
+            homeCoverBurstGen = maxOf(homeCoverBurstGen + 1, 1)
         }
         if (thumbOnlyTargets.isNotEmpty()) {
             delay(560L)

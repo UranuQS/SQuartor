@@ -470,3 +470,203 @@ internal fun Modifier.heroSeriesModalEdgeBlurFade(
         }
     }
 }
+
+@Language("AGSL")
+private const val AGSL_HORIZONTAL_SCROLL_EDGE_VEIL = """
+uniform shader uContent;
+uniform float uWidth;
+uniform float uLeftEnabled;
+uniform float uLeftStart;
+uniform float uLeftEnd;
+uniform float uRightEnabled;
+uniform float uRightStart;
+uniform float uRightEnd;
+uniform float uMaxBlurPx;
+uniform float uLeftStrength;
+uniform float uRightStrength;
+
+half4 sampleClampedX(float2 pt) {
+    float maxX = max(uWidth - 1.0, 0.0);
+    return uContent.eval(float2(clamp(pt.x, 0.0, maxX), pt.y));
+}
+
+half4 sampleRadialBlurX(float2 fragCoord, float r) {
+    half4 acc = sampleClampedX(fragCoord) * half(0.24);
+    float r1 = 0.55 * r;
+    acc += (
+        sampleClampedX(fragCoord + float2(1.0, 0.0) * r1) +
+        sampleClampedX(fragCoord + float2(-1.0, 0.0) * r1) +
+        sampleClampedX(fragCoord + float2(0.0, 1.0) * r1) +
+        sampleClampedX(fragCoord + float2(0.0, -1.0) * r1)
+    ) * half(0.11);
+    acc += (
+        sampleClampedX(fragCoord + float2(0.707, 0.707) * r) +
+        sampleClampedX(fragCoord + float2(-0.707, 0.707) * r) +
+        sampleClampedX(fragCoord + float2(-0.707, -0.707) * r) +
+        sampleClampedX(fragCoord + float2(0.707, -0.707) * r)
+    ) * half(0.08);
+    return acc;
+}
+
+half4 main(float2 fragCoord) {
+    float x = fragCoord.x;
+    if (uLeftEnabled > 0.5 && x < uLeftEnd) {
+        if (x <= uLeftStart) {
+            if (uLeftStrength >= 0.999) {
+                return half4(0.0);
+            }
+            return uContent.eval(fragCoord) * half(1.0 - uLeftStrength);
+        }
+        float t = clamp((x - uLeftStart) / max(uLeftEnd - uLeftStart, 1.0), 0.0, 1.0);
+        float blurFactor = (1.0 - t) * (1.0 - t) * uLeftStrength;
+        half4 acc = sampleRadialBlurX(fragCoord, blurFactor * uMaxBlurPx);
+        float s = t * t * (3.0 - 2.0 * t);
+        float fadeAlpha = mix(1.0, s * mix(0.65, 1.0, s), uLeftStrength);
+        return acc * half(fadeAlpha);
+    }
+    if (uRightEnabled > 0.5 && x > uRightStart) {
+        if (x >= uRightEnd) {
+            if (uRightStrength >= 0.999) {
+                return half4(0.0);
+            }
+            return uContent.eval(fragCoord) * half(1.0 - uRightStrength);
+        }
+        float t = clamp((uRightEnd - x) / max(uRightEnd - uRightStart, 1.0), 0.0, 1.0);
+        float blurFactor = (1.0 - t) * (1.0 - t) * uRightStrength;
+        half4 acc = sampleRadialBlurX(fragCoord, blurFactor * uMaxBlurPx);
+        float s = t * t * (3.0 - 2.0 * t);
+        float fadeAlpha = mix(1.0, s * mix(0.65, 1.0, s), uRightStrength);
+        return acc * half(fadeAlpha);
+    }
+    return uContent.eval(fragCoord);
+}
+"""
+
+private class HorizontalScrollEdgeEffectCache {
+    var width = -1f
+    var leftEnabled = -1f
+    var leftStart = -1f
+    var leftEnd = -1f
+    var rightEnabled = -1f
+    var rightStart = -1f
+    var rightEnd = -1f
+    var maxBlur = -1f
+    var leftStrengthQuant = -1
+    var rightStrengthQuant = -1
+    var effect: RenderEffect? = null
+
+    fun getOrCreate(
+        shader: RuntimeShader,
+        width: Float,
+        leftEnabled: Float,
+        leftStart: Float,
+        leftEnd: Float,
+        rightEnabled: Float,
+        rightStart: Float,
+        rightEnd: Float,
+        maxBlur: Float,
+        leftStrengthQuant: Int,
+        quantLeftStrength: Float,
+        rightStrengthQuant: Int,
+        quantRightStrength: Float,
+    ): RenderEffect? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        val same = effect != null &&
+            abs(this.width - width) <= 0.5f &&
+            this.leftEnabled == leftEnabled &&
+            abs(this.leftStart - leftStart) <= 0.5f &&
+            abs(this.leftEnd - leftEnd) <= 0.5f &&
+            this.rightEnabled == rightEnabled &&
+            abs(this.rightStart - rightStart) <= 0.5f &&
+            abs(this.rightEnd - rightEnd) <= 0.5f &&
+            abs(this.maxBlur - maxBlur) <= 0.25f &&
+            this.leftStrengthQuant == leftStrengthQuant &&
+            this.rightStrengthQuant == rightStrengthQuant
+        if (same) return effect
+
+        shader.setFloatUniform("uWidth", width)
+        shader.setFloatUniform("uLeftEnabled", leftEnabled)
+        shader.setFloatUniform("uLeftStart", leftStart)
+        shader.setFloatUniform("uLeftEnd", leftEnd)
+        shader.setFloatUniform("uRightEnabled", rightEnabled)
+        shader.setFloatUniform("uRightStart", rightStart)
+        shader.setFloatUniform("uRightEnd", rightEnd)
+        shader.setFloatUniform("uMaxBlurPx", maxBlur)
+        shader.setFloatUniform("uLeftStrength", quantLeftStrength)
+        shader.setFloatUniform("uRightStrength", quantRightStrength)
+        val created = AndroidRenderEffect
+            .createRuntimeShaderEffect(shader, "uContent")
+            .asComposeRenderEffect()
+        this.width = width
+        this.leftEnabled = leftEnabled
+        this.leftStart = leftStart
+        this.leftEnd = leftEnd
+        this.rightEnabled = rightEnabled
+        this.rightStart = rightStart
+        this.rightEnd = rightEnd
+        this.maxBlur = maxBlur
+        this.leftStrengthQuant = leftStrengthQuant
+        this.rightStrengthQuant = rightStrengthQuant
+        this.effect = created
+        return created
+    }
+}
+
+/**
+ * Horizontal AGSL progressive blur + S-curve alpha edge veil safe inside Vitro Liquid Glass
+ * containers (`CompositingStrategy.Auto`, zero `BlendMode.DstIn` holes on Android 16 HWUI).
+ */
+internal fun Modifier.horizontalScrollEdgeBlurFade(
+    enableLeft: Boolean,
+    enableRight: Boolean,
+    leftInset: Dp = 2.dp,
+    leftSpan: Dp = 26.dp,
+    rightInset: Dp = 2.dp,
+    rightSpan: Dp = 30.dp,
+    maxBlur: Dp = 6.dp,
+    leftStrengthProvider: (() -> Float)? = null,
+    rightStrengthProvider: (() -> Float)? = null,
+    keepEffectMounted: Boolean = false,
+): Modifier = composed {
+    val powerSave = LocalPowerSaveMode.current
+    val useShader = !powerSave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val shader = remember(useShader) {
+        if (useShader) RuntimeShader(AGSL_HORIZONTAL_SCROLL_EDGE_VEIL) else null
+    }
+    val effectCache = remember { HorizontalScrollEdgeEffectCache() }
+
+    this.graphicsLayer {
+        val lStr = if (enableLeft) (leftStrengthProvider?.invoke() ?: 1f).coerceIn(0f, 1f) else 0f
+        val rStr = if (enableRight) (rightStrengthProvider?.invoke() ?: 1f).coerceIn(0f, 1f) else 0f
+        val active = (lStr > 0.01f || rStr > 0.01f) || (keepEffectMounted && shader != null)
+        if (!active || shader == null || size.width <= 4f || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            renderEffect = null
+            compositingStrategy = CompositingStrategy.Auto
+        } else {
+            val w = size.width
+            val rawLeftStart = leftInset.toPx().coerceIn(0f, w * 0.15f)
+            val rawLeftEnd = (rawLeftStart + leftSpan.toPx()).coerceAtMost(w * 0.35f).coerceAtLeast(rawLeftStart + 1f)
+            val rawRightEnd = (w - rightInset.toPx()).coerceAtLeast(rawLeftEnd + 2f)
+            val rawRightStart = (rawRightEnd - rightSpan.toPx()).coerceAtLeast(w * 0.60f).coerceAtMost(rawRightEnd - 1f)
+            val blurPx = maxBlur.toPx().coerceAtLeast(0f)
+            val lQuant = (lStr * 40f).roundToInt().coerceIn(0, 40)
+            val rQuant = (rStr * 40f).roundToInt().coerceIn(0, 40)
+            renderEffect = effectCache.getOrCreate(
+                shader = shader,
+                width = w,
+                leftEnabled = if (enableLeft) 1f else 0f,
+                leftStart = rawLeftStart,
+                leftEnd = rawLeftEnd,
+                rightEnabled = if (enableRight) 1f else 0f,
+                rightStart = rawRightStart,
+                rightEnd = rawRightEnd,
+                maxBlur = blurPx,
+                leftStrengthQuant = lQuant,
+                quantLeftStrength = lQuant / 40f,
+                rightStrengthQuant = rQuant,
+                quantRightStrength = rQuant / 40f,
+            )
+            compositingStrategy = CompositingStrategy.Auto
+        }
+    }
+}

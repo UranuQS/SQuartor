@@ -717,7 +717,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                                 drawImage(
                                     image = directBmp,
                                     dstSize = directSz,
-                                    filterQuality = FilterQuality.Medium,
+                                    filterQuality = FilterQuality.Low,
                                 )
                             } else {
                                 drawLayer(h.outputLayer)

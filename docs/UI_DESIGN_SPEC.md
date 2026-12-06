@@ -79,13 +79,18 @@ SQuartor 的视觉语言严格遵循 **Apple iOS 26 悬浮液态玻璃（Liquid 
 
 1. **全应用列表/网格统一 `tanh` 阻尼拉动回弹（严禁使用 Android 原生拉伸）**：
    - 书架页、漫画探索/搜索页等主滚动列表与网格，统一使用与书架页一致的 `tanh` 阻尼位移回弹（`maxPullDp = 36.dp`，松手以 `spring(dampingRatio = 0.62f, stiffness = 420f)` 回弹归位），**禁止**使用系统默认的 `rememberPlatformOverscrollFactory()` 拉伸形变。
-2. **文本触发型下拉菜单统一落位回弹惯性（iOS 方向微位移 + 克制阻尼）**：
-   - 凡点击文字/胶囊锚点展开 `VitroGlassPopoverMenu` 或 `VitroGlassMorphingPanel`（如设置页下拉选项、漫画页「分类 ⌄ / 第 X 页 ⌄」等），菜单关闭归位时文字须沿收口方向执行带方向性的轻量惯性回吸：轻微缩放（`0.95f → 1.0f`，`spring(dampingRatio = 0.64f, stiffness = 460f, initialVelocity = 0.45f)`）叠加沿收口方向的 `~2.dp` 微位移回弹（如向下展开的面板缩回左上角时 `translationX: -2.dp → 0dp`、`translationY: -2.2.dp → 0dp`，`dampingRatio = 0.66f, stiffness = 460f`），杜绝原地夸张放大缩小。
+2. **文本触发型下拉菜单统一落位回弹惯性（`C¹` 连续动量冲击，严禁 `snapTo` 瞬移与迟滞触发）**：
+   - 凡点击文字/胶囊锚点展开 `VitroGlassPopoverMenu` 或 `VitroGlassMorphingPanel`（如设置页下拉选项、漫画页「分类 ⌄ / 第 X 页 ⌄」等），菜单关闭交接时必须与按钮回弹一致在 **`anchorVisibility >= 0.15f`** 瞬间立即接棒（严禁等到 `>= 0.90f` 文字已在原位停稳后再触发）；
+   - 位移与微缩放必须采用 **`C¹` 连续初速度冲击**（从静止原位 `scale = 1.0f / offset = 0dp` 出发，通过 `initialVelocity` 沿收口方向自然冲过头再回吸归零：缩放 `initialVelocity = -1.35f`、`spring(dampingRatio = 0.56f, stiffness = 460f)` 柔和下压 `~3.2%`；位移 `initialVelocity = ±72~92 dp/s`、`spring(dampingRatio = 0.62f, stiffness = 460f)` 沿收口方向自然过冲 `~1.8–2.1dp` 后回吸归零），**严禁**使用 `snapTo(0.95f) / snapTo(±2dp)` 制造零初速阶跃瞬移跳变。
 3. **顶栏二级胶囊纯净玻璃一致性**：
    - `SharedSecondaryMorphCapsule`（漫画翻页栏 / 书架状态筛选栏）与顶栏左右胶囊统一采用无额外灰底的纯净 `Ios27GlassVariant.Chrome` 液态玻璃，不在深/浅色下叠加浑浊灰底 `tintOverride`。
-4. **横向分段轨与章节区间轨统一滑行指示条与方向切换动效（严禁静态硬切）**：
-   - 应用内所有横向分段轨与区间标签轨（包括漫画详情页章节区间轨、阅读器章节目录弹窗区间轨 `01–49 / 50–98 / …` 及所有同类分段标签），**严禁**使用静态布尔显隐下划线或无动画硬切内容；
-   - **必须**统一实现：共享弹簧滑行指示条（记录各分段标签实际水平坐标与宽度，以 `spring(dampingRatio = 0.76f, stiffness = 440f)` 平滑位移并自动居中滚动轨）、标签字色平滑过渡（`animateColorAsState`），以及下方列表/网格按左右方向执行轻柔滑动淡入淡出（`AnimatedContent` + `slideInHorizontally` / `fadeIn`）。
+4. **开放画布无框分类条 / 横向分段轨与章节区间轨统一规范（严禁静态硬切与胶囊套框）**：
+   - 应用内所有开放画布分类条、双页签栏与横向分段/区间标签轨（包括漫画详情页「章节目录 / 吐槽」双页签与章节区间轨、追更更新页书源分类条「全部 / Komiic / 禁漫天堂 / …」、阅读器章节目录弹窗区间轨 `01–49 / 50–98 / …` 及所有同类分类标签），**严禁**外包圆角灰底大框、使用静态布尔显隐下划线或无动画硬切内容；
+   - **视觉与动效基准**（以漫画详情页 `章节目录 108  吐槽` 为唯一视觉模板）：
+     - 直接铺陈在开放画布上，底部贯穿一条 `0.8.dp` 柔和发丝分隔线（与正文左右 `20.dp` 对齐）；
+     - 标签项排布采用 `15.5.sp ~ 16.sp`（选中 Bold `palette.text`、未选中 Medium `palette.muted`）+ 紧随其后的 `12.sp` SemiBold 等宽数字计数（选中主题强调色，未选中柔和灰），若某分类含待处理新更可在计数右侧附加一颗 `5.dp` 主题色微点；
+     - **共享弹簧滑行下划线**：记录各标签 `onPlaced` 实际水平坐标与宽度，在底部发丝线上绘制高 `2.6.dp` 全圆角主题色指示条（宽约标签宽的 `66%`、居中对齐），以 `spring(dampingRatio = 0.76f, stiffness = 440f)` 平滑滑移并在超宽横向滚动时自动居中活跃项；
+     - **平滑过渡**：标签字色/数字色走 `animateColorAsState`，下方内容区按目标索引方向执行轻柔水平滑动 + 淡入淡出（`AnimatedContent` + `slideInHorizontally` + `fadeIn`），滚动列表顶部叠加 §7 AGSL 边缘渐隐遮罩使其在发丝线下方柔和消隐。
 5. **严禁在 `glassBackdrop` 录制子树内再次采样祖先 `LocalVitroBackdrop`，且严禁在 Vitro 玻璃容器上/内使用 `CompositingStrategy.Offscreen + BlendMode.DstIn/DstOut`**：
    - 凡位于 `.glassBackdrop(...)` 录制容器内部的子组件（如阅读画布内的上下话切换提示胶囊），严禁读取 `LocalVitroBackdrop.current` 传给 `ios27GlassSurface(backdrop = ...)`，避免形成 `RenderNode` 自引用环引发 `libhwui.so` 栈溢出闪退；
    - 在 `InWindowVitroBottomSheet`、`VitroGlassMorphingPanel`、`VitroGlassPopoverMenu` 等 Vitro 实时液态玻璃容器或其内部子树上，**严禁**使用 `CompositingStrategy.Offscreen` 配合 `BlendMode.DstIn` / `BlendMode.DstOut` 遮罩（Android 16 HWUI 下会导致模糊挖穿或整块内容清空变白板）；边缘渐隐必须改用普通 `SrcOver` 同色微渐变。
@@ -150,3 +155,30 @@ SQuartor 的视觉语言严格遵循 **Apple iOS 26 悬浮液态玻璃（Liquid 
 - **复用统一几何与投影管线**：直接复用 `HeroFrameGeometry` + `computeHeroCoverBoxFrameState`、零分配 `HeroDynamicCoverRectShape`、预烘焙 9-patch 外投影 `HeroBackdropPrebakedShadowLayer`，以及底层 `MainHeroUnifiedBlurFreezeContainer` 的 1/4 分辨率 3 级预烘焙高斯模糊 + `5.5%` 景深退后缩放 + 物理 R 角。
 - **等比封面展示与独立溶出曲线**：封面按原始宽高比居中放大（禁止非等比拉伸变形），复用 `computeNonSeamlessLoadingAwareCoverAlpha` / `computeNonSeamlessHeroCoverAlpha`；内容层使用 `minOf(cardW / w, cardH / h)` 居中缩放并走独立 `revealAnim`（打开 `24ms` 延迟挂载 + `28ms` 保持 + `180ms` 溶入；关闭复用 `computeNonSeamlessReaderContentAlpha` 在 `0.88 → 0.48` 先溶出内容，再由等比封面在 `0.72 → 0.36` 溶回缩槽）。
 - **动画期性能优化红线**：开合动画期间暂停实时 Vitro 离屏玻璃重录，网络/解析延后到弹簧接近落位后执行，禁止在形变卡片外缘叠加白色线框描边。
+
+---
+
+## 9. 全屏内容列表页与数据概览浮层统一规范（严禁大框套小框与 MD 表格堆叠）
+
+以「最近阅读」（`RecentReadingFullScreenPage.kt`）、「追更更新」（`OnlineComicUpdatesPage.kt`）与统计页「本周阅读总览」（`StatsDashboardOverlay.kt`）为视觉基准，全应用所有**全屏内容列表页**与**液态玻璃数据概览浮岛**统一遵守以下规范：
+
+### 9.1 全屏内容列表页（最近阅读 / 追更更新 / 同类书单页）
+- **开放画布与顶部天幕**：直接铺陈在统一纯净画布（`palette.unifiedCanvasBackground`，浅色纯白 / 深色 OLED 纯黑）之上，顶部叠加 `220.dp` 柔和主题色天幕渐变与 `StatusBarEdgeVeil`。
+- **纯净液态玻璃顶栏**：顶部左右悬浮胶囊统一使用 `44.dp` 高纯净 `Ios27GlassVariant.Chrome` 液态玻璃（配合 `rememberIsolatedVitroBackdrop` 与 `syncVitroBackdropCoordinates`），**禁止**在深/浅色下叠加浑浊灰底 `tintOverride`。
+- **严禁状态横幅灰框与逐行卡片套框**：
+  - 状态提示（如检查时间、检查进度）直接融入首段分组标题右端，检查中仅在标题下方呈现 `2.dp` 主题色细进度线，**禁止**在列表顶部套灰色圆角横幅框；
+  - 列表项直接铺陈在开放画布上，**严禁**逐行包裹圆角灰底边框卡片；
+  - 左侧 `58×78.dp`（`8.dp` 圆角）海报封面附带轻投影与深色微光，按压仅执行封面微缩（`0.968f`，`spring(0.72f, 540f)`），无 Material 灰块水波纹；
+  - 行间采用**严格对齐文本列起点**（`start = coverWidth + gap`，如 `72.dp`）的 `0.6.dp` 缩进发丝分隔线，不贯穿封面下方；
+  - 右侧仅对高优先动作/新状态（如 `+N 话` / `继续`）使用轻量半透明强调胶囊，常态项仅保留克制右箭头 `›` 或留白；
+  - 若列表页支持来源/状态横向分类（如追更更新页书源分类条 `全部 | Komiic | 禁漫天堂 | …`），**必须**直接复用 6.4 条的开放画布无框下划线分类条（`0.8.dp` 发丝线 + `2.6.dp` 弹簧滑行下划线 + 方向切换 `AnimatedContent` + §7 顶部滚动渐隐遮罩）；
+  - 统一接入 `Modifier.shelfTanhVerticalOverscroll`（见 6.1 条）与封面 Hero 过渡。
+
+### 9.2 液态玻璃数据概览浮层（统计总览及同类浮岛）
+- **浮岛内部绝对零嵌套小框（严禁大框套小框）**：
+  - 外层 `VitroGlassMorphingPanel`（`26.dp` 圆角）作为唯一玻璃容器；浮岛内部**严禁**再嵌套圆角胶囊分段槽、灰色圆底按钮框、数字徽章框或灰底进度条轨道；
+  - 顶栏翻期箭头（`‹` `›`）与关闭（`×`）采用无底框裸轻触图标；底部周期切换采用纯文字时间轴（从左到右按时间递增，如 `11/9 · 11/16 · 上周 · 本周`）配合选中项下方一颗 `4.dp` 弹簧滑行发光微点（`spring(dampingRatio = 0.76f, stiffness = 440f)`）。
+- **去 Material Design 表格化与零重复信息**：
+  - **禁止**使用 3 列竖线分割的 MD KPI 表格、重复堆叠同一指标，或使用居中手风琴折叠条（`展开排行 v`）堆叠长表格；
+  - 推荐采用一屏空间分栏（方案 B）：上半区左列纤细大字号主指标（`FontWeight.Light` 等宽数字）+ 精炼无重复两行辅助读数，右列紧凑交互式丝绸贝塞尔光波图（峰值直接标注在波峰上方，支持划动实时联动主指标）；
+  - 下半区直接以**横向真实书封画廊带**（`LazyRow` + `horizontalScrollEdgeBlurFade` 安全 AGSL 横向边缘渐隐，封面下方仅留 `2.dp` 书脊色悬浮占比细线、无灰槽）替代垂直 MD 表格，点击封面直达海报墙定位。

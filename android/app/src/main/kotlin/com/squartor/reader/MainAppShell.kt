@@ -266,6 +266,9 @@ internal fun SQuartorRootApp(
                 chromeState.showStatsDetailState.value ||
                 chromeState.showImportPageState.value ||
                 chromeState.homeSearchFlipHost.showRecentReadingPageState.value ||
+                chromeState.homeSearchFlipHost.showComicUpdatesPageState.value ||
+                chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
+                chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value != null ||
                 (selectedTabState.intValue == 1 &&
                     (chromeState.shelfSeriesSheetOpenState.value || chromeState.shelfSeriesSheetRenderedState.value))
         }
@@ -616,7 +619,14 @@ internal fun SQuartorRootApp(
                 )
         }
         chromeState.homeSearchFlipHost.sharpWaterfallLayerProvider = {
-            if (useRealtimeBackdrop) sharedWaterfallLayer else null
+            if (useRealtimeBackdrop &&
+                waterfallSlideCache.sharedRecorded &&
+                waterfallSlideCache.sharedLight == isLight
+            ) {
+                sharedWaterfallLayer
+            } else {
+                null
+            }
         }
     }
 
@@ -835,8 +845,12 @@ internal fun SQuartorRootApp(
                                 val isEnteringHome = isTrans &&
                                     tabCoord.toTabState.value == 0 &&
                                     (tabCoord.preparingState.value || tabCoord.isSlidingState.value)
+                                // Once t > 0.0015f, ReadingNowScreen covers the stage with an opaque
+                                // stageBackdropBaseColor rect and draws sharedWaterfallLayer inside the
+                                // 3D spinning Front card, so skipping the occluded root waterfall eliminates
+                                // wasted 1080x1620 waterfall + preBlur work AND the t=0.50f toggle spike!
                                 val homeSearchActiveOrFlipping =
-                                    chromeState.homeSearchFlipHost.flipProgressState.floatValue >= 0.5f
+                                    chromeState.homeSearchFlipHost.flipProgressState.floatValue > 0.0015f
                                 com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
                                     com.squartor.reader.ui.glass.LabWaterfallMode.Off &&
                                     !homeSearchActiveOrFlipping &&
@@ -997,7 +1011,11 @@ internal fun SQuartorRootApp(
                                                     heroState.activeReaderBookIdState.value == null &&
                                                     heroState.launchedFromSeriesSheetState.value &&
                                                     !chromeState.shelfSeriesSheetOpenState.value
-                                                val heroFreezeCapturing = heroState.retainedReaderBookIdState.value != null &&
+                                                val heroFreezeCapturing = (
+                                                    heroState.retainedReaderBookIdState.value != null ||
+                                                        chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
+                                                        chromeState.homeSearchFlipHost.retiringDetailFlights.isNotEmpty()
+                                                    ) &&
                                                     !isTabPagerTransitioningState.value &&
                                                     !isDoubleBackSeriesClosing
                                                 if (useSharedPreBlur && needRootBackdrop && !(heroFreezeCapturing && rootPreBlur.hasBaked)) {
@@ -1147,8 +1165,8 @@ internal fun SQuartorRootApp(
                                                                 sourceCoords = rootCoords,
                                                                 skipBlurForFastSlide = false,
                                                                 minBakeIntervalMs = when {
-                                                                    statsFlipActive || homeFlipActive -> 16L
-                                                                    isTabTransitioning -> 48L
+                                                                    homeFlipActive || isTabTransitioning -> 48L
+                                                                    statsFlipActive -> 32L
                                                                     else -> 28L
                                                                 },
                                                             )

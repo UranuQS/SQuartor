@@ -155,7 +155,9 @@ internal class VitroPopoverMorphSprings(
     fun iconAlignT(): Float = if (visibleState.value) {
         0f
     } else {
-        val rawAlign = ((0.28f - collapseMetric()) / 0.15f).coerceIn(0f, 1f)
+        // Keep the returning anchor copy gliding smoothly right into handoff (collapseMetric = 0.08f)
+        // instead of stalling dead at 0.13f during the closing spring's exponential tail.
+        val rawAlign = ((0.26f - collapseMetric()) / 0.18f).coerceIn(0f, 1f)
         rawAlign * rawAlign * (3f - 2f * rawAlign)
     }
 
@@ -170,7 +172,7 @@ internal class VitroPopoverMorphSprings(
         when {
             hasBorderlessAnchor -> {
                 val fadeIn = (1f - ((bT - 0.24f).coerceAtLeast(0f) / 0.26f)).coerceIn(0f, 1f)
-                val fadeOutRaw = ((cM - 0.02f) / 0.045f).coerceIn(0f, 1f)
+                val fadeOutRaw = ((cM - 0.075f) / 0.055f).coerceIn(0f, 1f)
                 val fadeOut = fadeOutRaw * fadeOutRaw * (3f - 2f * fadeOutRaw)
                 fadeIn * fadeOut
             }
@@ -212,7 +214,10 @@ internal class VitroPopoverMorphSprings(
         arrivedAtStart -> 1f
         isFromLargeOrb -> if (collapseMetric() <= 0.015f) 1f else 0f
         hasBorderlessAnchor -> {
-            val dockRampRaw = ((0.10f - collapseMetric()) / 0.06f).coerceIn(0f, 1f)
+            // Hand off while the closing spring still carries real kinetic velocity (0.13 -> 0.075),
+            // strictly matching `popoverIconAlpha` fade-out so resting text receives momentum without
+            // an ~80ms dead-stop stall.
+            val dockRampRaw = ((0.13f - collapseMetric()) / 0.055f).coerceIn(0f, 1f)
             dockRampRaw * dockRampRaw * (3f - 2f * dockRampRaw)
         }
         else -> {

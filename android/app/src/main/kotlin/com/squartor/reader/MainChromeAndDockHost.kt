@@ -315,6 +315,7 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                 selectedTabState.intValue == 0 &&
                 tabTransitionCoordinator.settledTabState.intValue == 0 &&
                 !chromeState.homeSearchFlipHost.isSearchFaceState.value &&
+                chromeState.homeSearchFlipHost.flipProgressState.floatValue <= 0.0015f &&
                 waterfallFlowCoolDownReadyState.value &&
                 !chromeState.showStatsDetailState.value &&
                 !chromeState.showImportPageState.value &&
@@ -399,7 +400,7 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                     toTab = toTab,
                     liveEpochProvider = liveTabEpochProviderRef[0],
                 )
-                val frozenTick = CoverAssetCache.homeVersionTick + CoverAssetCache.versionTick
+                val frozenTick = CoverAssetCache.waterfallVersionTick
                 waterfallSlideCache.frozenTickForTransition = frozenTick
                 if (fromTab == 0 || toTab == 0) {
                     val curFlow = sharedFlowSecondsState.floatValue
@@ -515,7 +516,7 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
         snapshotFlow {
             val isTrans = isTabPagerTransitioningState.value
             val curLight = latestIsLightForTabTransState.value
-            val liveTick = CoverAssetCache.homeVersionTick + CoverAssetCache.versionTick
+            val liveTick = CoverAssetCache.waterfallVersionTick
             val coverChanged = waterfallSlideCache.recorded &&
                 waterfallSlideCache.tick >= 0 &&
                 waterfallSlideCache.tick != liveTick
@@ -866,7 +867,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                 if (isTabPagerTransitioningState.value && waterfallSlideCache.frozenTickForTransition >= 0) {
                     waterfallSlideCache.frozenTickForTransition
                 } else {
-                    CoverAssetCache.homeVersionTick + CoverAssetCache.versionTick
+                    CoverAssetCache.waterfallVersionTick
                 }
             }
         }
@@ -917,7 +918,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                         }
                         val expectedTick = waterfallSlideCache.frozenTickForTransition
                             .takeIf { it >= 0 }
-                            ?: (CoverAssetCache.homeVersionTick + CoverAssetCache.versionTick)
+                            ?: CoverAssetCache.waterfallVersionTick
                         val curFlow = sharedFlowSecondsState.floatValue
                         val isLeavingHome = tabCoord.fromTabState.value == 0
                         val canReuse = waterfallSlideCache.recorded &&
@@ -1009,7 +1010,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                         waterfallSlideCache.sharedFilterOrd =
                             style.activeWaterfallFilter(palette.isLight).ordinal * 16 +
                             style.activeWaterfallTransitionStyle(palette.isLight).ordinal
-                        waterfallSlideCache.sharedTick = CoverAssetCache.homeVersionTick + CoverAssetCache.versionTick
+                        waterfallSlideCache.sharedTick = CoverAssetCache.waterfallVersionTick
                         val curSettledFlow = sharedFlowSecondsState.floatValue
                         waterfallSlideCache.sharedFlowSec = curSettledFlow
                         val flowNeedsImmediateSync = materialReentryTracker.lastBakedFlowSec.isNaN() ||

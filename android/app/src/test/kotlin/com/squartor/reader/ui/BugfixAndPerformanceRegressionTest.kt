@@ -2406,4 +2406,71 @@ class BugfixAndPerformanceRegressionTest {
         assertEquals("Series B must immediately replace retained Series A", blockB.key, retainedSeriesBlockState.value?.key)
         assertEquals("Series B must own activeOverlayKeyState so Series A slot restores to alpha=1", blockB.key, seriesLiveState.activeOverlayKeyState.value)
     }
+
+    @Test
+    fun bookLayoutOverride_supportsTransientOnlineComicsAndOptionABaselineRollback() {
+        val app = RuntimeEnvironment.getApplication()
+        val repo = com.squartor.reader.data.BookRepository(app)
+        repo.saveStyle(ReadingStyle(readingFlow = ReadingFlowMode.slide, fontSize = 18f))
+        repo.saveBooksSync(emptyList())
+        val vm = com.squartor.reader.ui.state.AppViewModel(app)
+        try {
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (vm.loading.value && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            val baselineGlobal = vm.style.value
+            assertEquals(ReadingFlowMode.slide, baselineGlobal.readingFlow)
+            assertEquals(18f, baselineGlobal.fontSize, 0.001f)
+
+            // 1. Transient online comic NOT in Shelf `_books` (like ELDEN RING opened from Explore/Recent)
+            val transientBook = BookEntry(
+                id = "webcomic_komiic_elden_ring_test",
+                title = "ELDEN RING 黄金树之路",
+                author = "飞田ニキイチ",
+                format = BookFormat.webComic,
+                bookDir = "",
+                sourcePath = "sq-webcomic-book://komiic/elden",
+                importedAtMillis = 1000L,
+                chapters = listOf(ReaderChapter(title = "第1话", href = "ep1", filePath = "")),
+            )
+            vm._transientOnlineBook.value = transientBook
+            vm._recentTransientBooks.value = listOf(transientBook)
+
+            // User tweaks to Scroll BEFORE turning on「独立版式」, mutating global style first
+            vm.updateStyle(vm.style.value.copy(readingFlow = ReadingFlowMode.scroll, fontSize = 22f))
+            assertEquals(ReadingFlowMode.scroll, vm.style.value.readingFlow)
+
+            // User now enables「独立版式」with Option A session global baseline:
+            // -> Transient comic gets Scroll+22f override, AND global default rolls back to Slide+18f!
+            vm.enableBookLayoutOverride(transientBook.id, restoreGlobalBaseline = baselineGlobal)
+            val enabledTransient = vm.transientOnlineBook.value
+            assertNotNull("Transient online comic must support enabling 独立版式", enabledTransient?.readingOverride)
+            assertEquals(ReadingFlowMode.scroll, enabledTransient?.readingOverride?.readingFlow)
+            assertEquals(22f, enabledTransient?.readingOverride?.fontSize ?: 0f, 0.001f)
+            assertEquals(
+                "Recent transient list must also mirror updated readingOverride",
+                ReadingFlowMode.scroll,
+                vm.recentTransientBooks.value.firstOrNull { it.id == transientBook.id }?.readingOverride?.readingFlow,
+            )
+            assertEquals(
+                "Option A must roll global default readingFlow back to pre-session baseline (slide) so other books stay unaffected",
+                ReadingFlowMode.slide,
+                vm.style.value.readingFlow,
+            )
+            assertEquals(18f, vm.style.value.fontSize, 0.001f)
+
+            // Updating override on transient comic updates ONLY the comic, leaving global untouched
+            vm.updateBookLayoutOverride(transientBook.id) { it.copy(fontSize = 24f) }
+            assertEquals(24f, vm.transientOnlineBook.value?.readingOverride?.fontSize ?: 0f, 0.001f)
+            assertEquals(18f, vm.style.value.fontSize, 0.001f)
+
+            // Resetting override clears it cleanly on both transient flow & recent transient list
+            vm.resetBookLayoutOverrideToGlobal(transientBook.id)
+            assertEquals(null, vm.transientOnlineBook.value?.readingOverride)
+            assertEquals(null, vm.recentTransientBooks.value.firstOrNull { it.id == transientBook.id }?.readingOverride)
+        } finally {
+            vm.shutdownForTest()
+        }
+    }
 }

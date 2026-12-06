@@ -951,7 +951,7 @@ internal fun ContinueHeroCard(
     cardHeight: Dp = Dp.Unspecified,
     scale: Float = 1f,
     modifier: Modifier = Modifier,
-    coverVersionTick: Int = CoverAssetCache.versionTick,
+    coverVersionTick: Int = CoverAssetCache.observeBookVersion(book.id),
     bookStats: Map<String, Map<String, Int>> = emptyMap(),
     isGlassHidden: Boolean = false,
     suppressBookSwitchAnimation: Boolean = false,

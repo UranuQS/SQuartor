@@ -1,6 +1,7 @@
 package com.squartor.reader.ui.reader
 
 import android.graphics.BitmapFactory
+import com.squartor.reader.ui.glass.toHardwareBitmapOrSelf
 import android.util.Base64
 import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
@@ -177,7 +178,9 @@ internal object ReaderGalleryThumbCache {
                 }
             }
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                ?.toHardwareBitmapOrSelf(recycleOriginal = true)
+                ?.asImageBitmap()
             if (bmp != null) {
                 cache.put(src, bmp)
             }

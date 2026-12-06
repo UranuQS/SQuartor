@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 internal fun AppViewModel.hasAllFilesAccessForRecovery(): Boolean {
     val app = getApplication<android.app.Application>()
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
+        runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
     } else {
         ContextCompat.checkSelfPermission(app, android.Manifest.permission.READ_EXTERNAL_STORAGE) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED

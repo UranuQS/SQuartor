@@ -110,7 +110,8 @@ internal fun SeriesHullRimAndFlyingCoversLayer(
     val coverColorBook = remember(drawerBlock.books) {
         drawerBlock.books.firstOrNull { !it.coverPath.isNullOrBlank() } ?: leadBookForGlow
     }
-    val rawCoverColor = remember(coverColorBook?.id, coverColorBook?.coverPath, CoverAssetCache.versionTick) {
+    val coverBookVersion = coverColorBook?.id?.let { CoverAssetCache.observeBookVersion(it) } ?: 0
+    val rawCoverColor = remember(coverColorBook?.id, coverColorBook?.coverPath, coverBookVersion) {
         CoverAssetCache.getExtractedCoverColor(coverColorBook)
     }
     val chromaticCoverAccent = remember(rawCoverColor, isLightTheme) {

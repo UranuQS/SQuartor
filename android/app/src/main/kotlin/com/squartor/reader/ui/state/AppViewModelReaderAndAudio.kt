@@ -224,18 +224,95 @@ internal fun AppViewModel.setCustomThemeColorImpl(argb: Int) {
     )
 }
 
-internal fun AppViewModel.enableBookLayoutOverrideImpl(bookId: String) {
+private fun AppViewModel.findTransientBookById(bookId: String): BookEntry? =
+    _transientOnlineBook.value?.takeIf { it.id == bookId }
+        ?: _recentTransientBooks.value.firstOrNull { it.id == bookId }
+        ?: synchronized(patchLock) { pendingTransientRecentBooks[bookId] }
+
+private fun AppViewModel.applyTransientBookOverrideUpdate(
+    bookId: String,
+    updatedBook: BookEntry,
+) {
+    if (_transientOnlineBook.value?.id == bookId) {
+        _transientOnlineBook.value = updatedBook
+    }
+    val curRecent = _recentTransientBooks.value
+    val recentIdx = curRecent.indexOfFirst { it.id == bookId }
+    val nextRecent = if (recentIdx >= 0) {
+        curRecent.toMutableList().apply { this[recentIdx] = updatedBook }
+    } else {
+        (listOf(updatedBook) + curRecent).take(40)
+    }
+    _recentTransientBooks.value = nextRecent
+    synchronized(patchLock) {
+        if (pendingTransientRecentBooks.containsKey(bookId)) {
+            pendingTransientRecentBooks[bookId] = updatedBook
+        }
+    }
+    persistRecentTransientBooks(nextRecent)
+}
+
+internal fun AppViewModel.enableBookLayoutOverrideImpl(
+    bookId: String,
+    restoreGlobalBaseline: ReadingStyle? = null,
+) {
     if (bookId.isBlank()) return
-    val nextBooks = synchronized(patchLock) {
+    val currentGlobal = _style.value
+    val newOverride = BookReadingOverride.fromGlobal(currentGlobal)
+    // Option A (Session Global Baseline Rollback): if the user adjusted layout settings (e.g.,
+    // switched to Scroll mode) BEFORE toggling「独立版式」ON, snapshot those adjusted settings
+    // into this book's override and restore ONLY the overridable layout fields of global default
+    // back to the pre-session baseline so other books cleanly keep the global default!
+    val restoredGlobal = restoreGlobalBaseline
+        ?.let { baseline -> currentGlobal.applyOverride(BookReadingOverride.fromGlobal(baseline)) }
+        ?.takeIf { it != currentGlobal }
+    val paginationChangedOnGlobalRestore = restoredGlobal != null && stylePaginationDiffers(currentGlobal, restoredGlobal)
+
+    var updatedShelfBooks: List<BookEntry>? = null
+    var matchedTransient: BookEntry? = null
+    synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
         val index = currentBooks.indexOfFirst { it.id == bookId }
-        if (index < 0) return
-        val stored = currentBooks[index]
-        if (stored.readingOverride != null) return
-        val updatedBook = stored.copy(readingOverride = BookReadingOverride.fromGlobal(_style.value))
-        currentBooks.toMutableList().apply { this[index] = updatedBook }.also { _books.value = it }
+        if (index >= 0) {
+            val stored = currentBooks[index]
+            if (stored.readingOverride != null) return
+            val updatedBook = stored.copy(readingOverride = newOverride)
+            updatedShelfBooks = currentBooks.mapIndexed { i, book ->
+                when {
+                    i == index -> updatedBook
+                    paginationChangedOnGlobalRestore && book.readingOverride == null ->
+                        book.copy(chapters = book.chapters.map { ch -> ch.copy(cachedPageCount = null) })
+                    else -> book
+                }
+            }.also { _books.value = it }
+        } else {
+            val transientStored = findTransientBookById(bookId) ?: return
+            if (transientStored.readingOverride != null) return
+            matchedTransient = transientStored.copy(readingOverride = newOverride)
+            if (paginationChangedOnGlobalRestore) {
+                updatedShelfBooks = currentBooks.map { book ->
+                    if (book.readingOverride == null) {
+                        book.copy(chapters = book.chapters.map { ch -> ch.copy(cachedPageCount = null) })
+                    } else {
+                        book
+                    }
+                }.also { _books.value = it }
+            }
+        }
     }
-    persistBooksAsync(nextBooks)
+    if (restoredGlobal != null) {
+        _style.value = restoredGlobal
+        pendingStyleToSave = restoredGlobal
+        styleSaveJob?.cancel()
+        styleSaveJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(150L)
+            val snapshot = pendingStyleToSave ?: return@launch
+            pendingStyleToSave = null
+            repository.saveStyle(snapshot)
+        }
+    }
+    matchedTransient?.let { applyTransientBookOverrideUpdate(bookId, it) }
+    updatedShelfBooks?.let { persistBooksAsync(it) }
 }
 
 internal fun AppViewModel.updateBookLayoutOverrideImpl(
@@ -243,77 +320,137 @@ internal fun AppViewModel.updateBookLayoutOverrideImpl(
     transform: (BookReadingOverride) -> BookReadingOverride,
 ) {
     if (bookId.isBlank()) return
-    val nextBooks = synchronized(patchLock) {
+    val global = _style.value
+    var updatedShelfBooks: List<BookEntry>? = null
+    var updatedTransient: BookEntry? = null
+    synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
         val index = currentBooks.indexOfFirst { it.id == bookId }
-        if (index < 0) return
-        val stored = currentBooks[index]
-        val global = _style.value
-        val prevOverride = stored.readingOverride
-        val baseOverride = prevOverride ?: BookReadingOverride.fromGlobal(global)
-        val nextOverride = transform(baseOverride)
-        if (prevOverride == nextOverride) return
-        val paginationChanged = stylePaginationDiffers(
-            global.applyOverride(prevOverride),
-            global.applyOverride(nextOverride),
-        )
-        val nextChapters = if (paginationChanged) {
-            stored.chapters.map { ch -> ch.copy(cachedPageCount = null) }
+        if (index >= 0) {
+            val stored = currentBooks[index]
+            val prevOverride = stored.readingOverride
+            val baseOverride = prevOverride ?: BookReadingOverride.fromGlobal(global)
+            val nextOverride = transform(baseOverride)
+            if (prevOverride == nextOverride) return
+            val paginationChanged = stylePaginationDiffers(
+                global.applyOverride(prevOverride),
+                global.applyOverride(nextOverride),
+            )
+            val nextChapters = if (paginationChanged) {
+                stored.chapters.map { ch -> ch.copy(cachedPageCount = null) }
+            } else {
+                stored.chapters
+            }
+            val updatedBook = stored.copy(
+                readingOverride = nextOverride,
+                chapters = nextChapters,
+            )
+            updatedShelfBooks = currentBooks.toMutableList().apply { this[index] = updatedBook }.also { _books.value = it }
         } else {
-            stored.chapters
+            val stored = findTransientBookById(bookId) ?: return
+            val prevOverride = stored.readingOverride
+            val baseOverride = prevOverride ?: BookReadingOverride.fromGlobal(global)
+            val nextOverride = transform(baseOverride)
+            if (prevOverride == nextOverride) return
+            val paginationChanged = stylePaginationDiffers(
+                global.applyOverride(prevOverride),
+                global.applyOverride(nextOverride),
+            )
+            val nextChapters = if (paginationChanged) {
+                stored.chapters.map { ch -> ch.copy(cachedPageCount = null) }
+            } else {
+                stored.chapters
+            }
+            updatedTransient = stored.copy(
+                readingOverride = nextOverride,
+                chapters = nextChapters,
+            )
         }
-        val updatedBook = stored.copy(
-            readingOverride = nextOverride,
-            chapters = nextChapters,
-        )
-        currentBooks.toMutableList().apply { this[index] = updatedBook }.also { _books.value = it }
     }
-    persistBooksDebounced(nextBooks, delayMs = 200L)
+    updatedTransient?.let { applyTransientBookOverrideUpdate(bookId, it) }
+    updatedShelfBooks?.let { persistBooksDebounced(it, delayMs = 200L) }
 }
 
 internal fun AppViewModel.resetBookLayoutOverrideToGlobalImpl(bookId: String) {
     if (bookId.isBlank()) return
-    val nextBooks = synchronized(patchLock) {
+    val global = _style.value
+    var updatedShelfBooks: List<BookEntry>? = null
+    var updatedTransient: BookEntry? = null
+    synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
         val index = currentBooks.indexOfFirst { it.id == bookId }
-        if (index < 0) return
-        val stored = currentBooks[index]
-        val prevOverride = stored.readingOverride ?: return
-        val global = _style.value
-        val paginationChanged = stylePaginationDiffers(global.applyOverride(prevOverride), global)
-        val nextChapters = if (paginationChanged) {
-            stored.chapters.map { ch -> ch.copy(cachedPageCount = null) }
+        if (index >= 0) {
+            val stored = currentBooks[index]
+            val prevOverride = stored.readingOverride ?: return
+            val paginationChanged = stylePaginationDiffers(global.applyOverride(prevOverride), global)
+            val nextChapters = if (paginationChanged) {
+                stored.chapters.map { ch -> ch.copy(cachedPageCount = null) }
+            } else {
+                stored.chapters
+            }
+            val updatedBook = stored.copy(
+                readingOverride = null,
+                chapters = nextChapters,
+            )
+            updatedShelfBooks = currentBooks.toMutableList().apply { this[index] = updatedBook }.also { _books.value = it }
         } else {
-            stored.chapters
+            val stored = findTransientBookById(bookId) ?: return
+            val prevOverride = stored.readingOverride ?: return
+            val paginationChanged = stylePaginationDiffers(global.applyOverride(prevOverride), global)
+            val nextChapters = if (paginationChanged) {
+                stored.chapters.map { ch -> ch.copy(cachedPageCount = null) }
+            } else {
+                stored.chapters
+            }
+            updatedTransient = stored.copy(
+                readingOverride = null,
+                chapters = nextChapters,
+            )
         }
-        val updatedBook = stored.copy(
-            readingOverride = null,
-            chapters = nextChapters,
-        )
-        currentBooks.toMutableList().apply { this[index] = updatedBook }.also { _books.value = it }
     }
-    persistBooksAsync(nextBooks)
+    updatedTransient?.let { applyTransientBookOverrideUpdate(bookId, it) }
+    updatedShelfBooks?.let { persistBooksAsync(it) }
 }
 
 internal fun AppViewModel.promoteBookLayoutOverrideToGlobalImpl(bookId: String) {
     if (bookId.isBlank()) return
     val prevGlobal = _style.value
     var targetOverride: BookReadingOverride? = null
-    val nextBooks = synchronized(patchLock) {
+    var updatedShelfBooks: List<BookEntry>? = null
+    var updatedTransient: BookEntry? = null
+    synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
-        val stored = currentBooks.firstOrNull { it.id == bookId } ?: return
-        val override = stored.readingOverride ?: return
-        targetOverride = override
-        val nextGlobal = prevGlobal.applyOverride(override)
-        val paginationChanged = stylePaginationDiffers(prevGlobal, nextGlobal)
-        currentBooks.map { book ->
-            when {
-                book.id == bookId -> book.copy(readingOverride = null)
-                book.readingOverride == null && paginationChanged ->
-                    book.copy(chapters = book.chapters.map { ch -> ch.copy(cachedPageCount = null) })
-                else -> book
+        val storedShelf = currentBooks.firstOrNull { it.id == bookId }
+        if (storedShelf != null) {
+            val override = storedShelf.readingOverride ?: return
+            targetOverride = override
+            val nextGlobal = prevGlobal.applyOverride(override)
+            val paginationChanged = stylePaginationDiffers(prevGlobal, nextGlobal)
+            updatedShelfBooks = currentBooks.map { book ->
+                when {
+                    book.id == bookId -> book.copy(readingOverride = null)
+                    book.readingOverride == null && paginationChanged ->
+                        book.copy(chapters = book.chapters.map { ch -> ch.copy(cachedPageCount = null) })
+                    else -> book
+                }
+            }.also { _books.value = it }
+        } else {
+            val storedTransient = findTransientBookById(bookId) ?: return
+            val override = storedTransient.readingOverride ?: return
+            targetOverride = override
+            val nextGlobal = prevGlobal.applyOverride(override)
+            val paginationChanged = stylePaginationDiffers(prevGlobal, nextGlobal)
+            updatedTransient = storedTransient.copy(readingOverride = null)
+            if (paginationChanged) {
+                updatedShelfBooks = currentBooks.map { book ->
+                    if (book.readingOverride == null) {
+                        book.copy(chapters = book.chapters.map { ch -> ch.copy(cachedPageCount = null) })
+                    } else {
+                        book
+                    }
+                }.also { _books.value = it }
             }
-        }.also { _books.value = it }
+        }
     }
     val override = targetOverride ?: return
     val nextGlobal = prevGlobal.applyOverride(override)
@@ -328,7 +465,8 @@ internal fun AppViewModel.promoteBookLayoutOverrideToGlobalImpl(bookId: String) 
             repository.saveStyle(snapshot)
         }
     }
-    persistBooksAsync(nextBooks)
+    updatedTransient?.let { applyTransientBookOverrideUpdate(bookId, it) }
+    updatedShelfBooks?.let { persistBooksAsync(it) }
 }
 
 internal fun stylePaginationDiffers(a: ReadingStyle, b: ReadingStyle): Boolean =

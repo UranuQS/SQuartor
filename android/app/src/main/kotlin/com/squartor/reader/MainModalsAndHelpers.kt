@@ -1486,6 +1486,7 @@ internal fun MainOnlineComicDetailSlot(
     // (1:1 mirror of RetiringHeroFlightOverlayLayer below MainReaderHeroOverlay).
     com.squartor.reader.ui.screens.RetiringOnlineComicDetailOverlayLayer(
         retiringFlights = homeSearchFlipHost.retiringDetailFlights,
+        liveRectResolver = { key -> homeSearchFlipHost.liveComicCoverRectResolver?.invoke(key) },
     )
     if (content != null) {
         // Rendered in tree order directly above MainHeroUnifiedBlurFreezeContainer and strictly

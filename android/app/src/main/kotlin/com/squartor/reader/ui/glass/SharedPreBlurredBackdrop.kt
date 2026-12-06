@@ -599,7 +599,7 @@ internal class SharedPreBlurredVitroBackdrop(
                 drawImage(
                     image = bitmap,
                     dstSize = fullSize,
-                    filterQuality = FilterQuality.Medium,
+                    filterQuality = FilterQuality.Low,
                 )
             }
         }
@@ -1112,14 +1112,14 @@ internal class SharedPreBlurredVitroBackdrop(
                     clipRect(left = 0f, top = 0f, right = wPx.toFloat(), bottom = topH.toFloat())
                     scale(scaleX = invSx, scaleY = invSyTop, pivot = Offset.Zero)
                 }) {
-                    drawImage(image = atlasBmp, filterQuality = FilterQuality.Medium)
+                    drawImage(image = atlasBmp, filterQuality = FilterQuality.Low)
                 }
                 withTransform({
                     clipRect(left = 0f, top = bottomTop, right = wPx.toFloat(), bottom = hPx.toFloat())
                     translate(left = 0f, top = bottomTop - botAtlasY * invSyBot)
                     scale(scaleX = invSx, scaleY = invSyBot, pivot = Offset.Zero)
                 }) {
-                    drawImage(image = atlasBmp, filterQuality = FilterQuality.Medium)
+                    drawImage(image = atlasBmp, filterQuality = FilterQuality.Low)
                 }
             }
         } else {
@@ -1150,13 +1150,13 @@ internal class SharedPreBlurredVitroBackdrop(
                 withTransform({
                     scale(scaleX = invSx, scaleY = invSyTop, pivot = Offset.Zero)
                 }) {
-                    drawImage(image = topBmp, filterQuality = FilterQuality.Medium)
+                    drawImage(image = topBmp, filterQuality = FilterQuality.Low)
                 }
                 withTransform({
                     translate(left = 0f, top = bottomTop)
                     scale(scaleX = invSx, scaleY = invSyBot, pivot = Offset.Zero)
                 }) {
-                    drawImage(image = botBmp, filterQuality = FilterQuality.Medium)
+                    drawImage(image = botBmp, filterQuality = FilterQuality.Low)
                 }
             }
         }
@@ -1379,7 +1379,7 @@ internal fun Modifier.nativePreBlurredFrostedSurface(
                                 drawImage(
                                     image = directBmp,
                                     dstSize = directSz,
-                                    filterQuality = FilterQuality.Medium,
+                                    filterQuality = FilterQuality.Low,
                                 )
                             } else {
                                 drawLayer(h.outputLayer)

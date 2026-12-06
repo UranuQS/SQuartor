@@ -75,12 +75,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -136,6 +138,7 @@ import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -925,6 +928,8 @@ internal fun ComicSourcesSubPage(
                 var menuLastSource by remember { mutableStateOf<VeneraSourceRecord?>(null) }
                 if (menuTargetSource != null) menuLastSource = menuTargetSource
                 var menuAnchorRect by remember { mutableStateOf(Rect.Zero) }
+                var menuOrbVisibility by remember { mutableFloatStateOf(1f) }
+                val activeMenuOwnerKey = (menuTargetSource ?: menuLastSource)?.key
                 val activeBackdrop = resolvedSheetBackdrop ?: LocalVitroBackdrop.current
 
                 SubPageScaffold(
@@ -1040,12 +1045,41 @@ internal fun ComicSourcesSubPage(
                                             }
                                         }
                                     }
+                                    val isMenuOwner = activeMenuOwnerKey == src.key
+                                    val rowOrbVisibility by rememberUpdatedState(if (isMenuOwner) menuOrbVisibility else 1f)
+                                    val rowOrbLandScale = remember(src.key) { Animatable(1f) }
+                                    LaunchedEffect(src.key, powerSave) {
+                                        var armed = false
+                                        snapshotFlow { rowOrbVisibility < 0.15f }
+                                            .distinctUntilChanged()
+                                            .collect { hidden ->
+                                                if (hidden) {
+                                                    armed = true
+                                                } else if (armed) {
+                                                    armed = false
+                                                    if (!powerSave) {
+                                                        rowOrbLandScale.snapTo(0.84f)
+                                                        rowOrbLandScale.animateTo(
+                                                            targetValue = 1f,
+                                                            animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
+                                                            initialVelocity = 1.6f,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                    }
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .size(30.dp)
                                             .onGloballyPositioned { coords ->
                                                 if (coords.isAttached) rowMoreAnchor = coords.boundsInRoot()
+                                            }
+                                            .graphicsLayer {
+                                                alpha = rowOrbVisibility.coerceIn(0f, 1f)
+                                                val s = rowOrbLandScale.value
+                                                scaleX = s
+                                                scaleY = s
                                             }
                                             .glassPressable(
                                                 onClick = {
@@ -1153,6 +1187,7 @@ internal fun ComicSourcesSubPage(
                     anchorCornerDp = 15.dp,
                     anchorIcon = Icons.Rounded.MoreHoriz,
                     anchorIconSize = 17.dp,
+                    onOrbVisibilityChanged = { menuOrbVisibility = it },
                 )
             }
 
