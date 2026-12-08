@@ -620,46 +620,19 @@ internal fun OnlineComicCommentsPageContent(
                         }
                         if (page < maxPage) {
                             item(key = "load_more_comments") {
-                                LaunchedEffect(page, loadingMore, loadMoreError) {
-                                    if (!loadingMore && loadMoreError == null && page < maxPage) {
-                                        fetchPage(page + 1, append = true)
-                                    }
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 16.dp),
-                                ) {
-                                    if (loadMoreError != null && !loadingMore) {
-                                        Text(
-                                            text = "加载失败，轻点重试",
-                                            color = if (palette.isLight) palette.accentText else palette.primarySoft,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            modifier = Modifier
-                                                .clickable { fetchPage(page + 1, append = true) }
-                                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                                        )
-                                    } else {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            CircularProgressIndicator(
-                                                color = accent,
-                                                strokeWidth = 1.8.dp,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Text(
-                                                text = "正在加载更多…",
-                                                color = palette.muted,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            )
-                                        }
-                                    }
-                                }
+                                OnlineComicCommentsLoadMoreFooter(
+                                    loadingMore = loadingMore,
+                                    loadMoreError = loadMoreError,
+                                    palette = palette,
+                                    accent = accent,
+                                    accentOnGlass = if (palette.isLight) palette.accentText else palette.primarySoft,
+                                    isDark = isDark,
+                                    triggerKey = page,
+                                    horizontalPadding = 0.dp,
+                                    topPadding = 16.dp,
+                                    bottomPadding = 16.dp,
+                                    onLoadMore = { fetchPage(page + 1, append = true) },
+                                )
                             }
                         }
                     }
@@ -974,6 +947,7 @@ internal fun OnlineComicCommentRowItem(
     isDark: Boolean,
     dividerColor: Color,
     onJumpToParent: ((Int) -> Unit)?,
+    rowModifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
     val quoteBoxBg = if (isDark) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.042f)
@@ -988,6 +962,7 @@ internal fun OnlineComicCommentRowItem(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(rowModifier)
                 .background(rowHighlightBg)
                 .padding(horizontal = 20.dp, vertical = 13.dp),
         ) {
@@ -1201,10 +1176,14 @@ internal fun OnlineComicCommentsLoadMoreFooter(
     accent: Color,
     accentOnGlass: Color,
     isDark: Boolean,
+    triggerKey: Any? = Unit,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 20.dp,
+    topPadding: androidx.compose.ui.unit.Dp = 14.dp,
+    bottomPadding: androidx.compose.ui.unit.Dp = 16.dp,
     onLoadMore: () -> Unit,
 ) {
     val latestOnLoadMore = rememberUpdatedState(onLoadMore)
-    LaunchedEffect(loadingMore, loadMoreError) {
+    LaunchedEffect(triggerKey, loadingMore, loadMoreError) {
         if (!loadingMore && loadMoreError == null) {
             latestOnLoadMore.value()
         }
@@ -1214,7 +1193,7 @@ internal fun OnlineComicCommentsLoadMoreFooter(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 16.dp),
+            .padding(start = horizontalPadding, end = horizontalPadding, top = topPadding, bottom = bottomPadding),
     ) {
         if (loadMoreError != null && !loadingMore) {
             Text(
@@ -1271,404 +1250,79 @@ internal fun OnlineComicInlineCommentsSection(
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
 ) {
+    if (comments.isEmpty()) {
+        OnlineComicCommentsNonListState(
+            loading = loading,
+            errorMsg = errorMsg,
+            emptyLabel = emptyLabel,
+            palette = palette,
+            accent = accent,
+            accentOnGlass = accentOnGlass,
+            isDark = isDark,
+            powerSave = powerSave,
+            dividerColor = dividerColor,
+            onRetry = onRetry,
+        )
+        return
+    }
+
+    val commentScope = rememberCoroutineScope()
+    val analysis = rememberOnlineCommentThreadAnalysis(comments = comments, reverseComments = false)
+    val bringIntoViewRequesters = remember(comments.size) {
+        List(comments.size) { BringIntoViewRequester() }
+    }
+    var highlightedIdx by remember(comments.size) { mutableIntStateOf(-1) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 10.dp),
     ) {
-        when {
-            loading && comments.isEmpty() -> {
-                val baseBg = if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.055f)
-                val shimmerHi = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.72f)
-                val phaseState = if (powerSave) {
-                    null
+        comments.forEachIndexed { idx, cm ->
+            val parentMatch = analysis.parentMatches[idx]
+            val canJumpToParent = parentMatch != null && parentMatch.index in bringIntoViewRequesters.indices
+            OnlineComicCommentRowItem(
+                idx = idx,
+                cm = cm,
+                parsed = analysis.parsedBodies[idx],
+                parentMatch = parentMatch,
+                isHighlighted = highlightedIdx == idx,
+                showBottomDivider = idx < comments.lastIndex,
+                sourceKey = sourceKey,
+                repo = repo,
+                novelRepo = novelRepo,
+                novelSourceUrl = novelSourceUrl,
+                palette = palette,
+                accent = accent,
+                accentOnGlass = accentOnGlass,
+                isDark = isDark,
+                dividerColor = dividerColor,
+                rowModifier = Modifier.bringIntoViewRequester(bringIntoViewRequesters[idx]),
+                onJumpToParent = if (canJumpToParent) {
+                    { targetIdx ->
+                        if (targetIdx in bringIntoViewRequesters.indices) {
+                            commentScope.launch {
+                                highlightedIdx = targetIdx
+                                runCatching { bringIntoViewRequesters[targetIdx].bringIntoView() }
+                                kotlinx.coroutines.delay(1300L)
+                                if (highlightedIdx == targetIdx) highlightedIdx = -1
+                            }
+                        }
+                    }
                 } else {
-                    val infinite = rememberInfiniteTransition(label = "commentsShimmer")
-                    infinite.animateFloat(
-                        initialValue = -0.6f,
-                        targetValue = 1.6f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 1280, easing = LinearEasing),
-                            repeatMode = RepeatMode.Restart,
-                        ),
-                        label = "commentsShimmerPhase",
-                    )
-                }
-                repeat(3) { idx ->
-                    val rowStagger = idx * 0.10f
-                    val rowPhaseProvider: (() -> Float)? = phaseState?.let { st ->
-                        remember(st, rowStagger) { { st.value - rowStagger } }
-                    }
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            OnlineComicShimmerBlock(
-                                palette = palette,
-                                shape = CircleShape,
-                                sharedPhaseProvider = rowPhaseProvider,
-                                animate = !powerSave,
-                                baseColorOverride = baseBg,
-                                highlightColorOverride = shimmerHi,
-                                modifier = Modifier.size(28.dp),
-                            )
-                            OnlineComicShimmerBlock(
-                                palette = palette,
-                                shape = CircleShape,
-                                sharedPhaseProvider = rowPhaseProvider,
-                                animate = !powerSave,
-                                baseColorOverride = baseBg,
-                                highlightColorOverride = shimmerHi,
-                                modifier = Modifier
-                                    .width(96.dp)
-                                    .height(13.dp),
-                            )
-                        }
-                        OnlineComicShimmerBlock(
-                            palette = palette,
-                            shape = CircleShape,
-                            sharedPhaseProvider = rowPhaseProvider,
-                            animate = !powerSave,
-                            baseColorOverride = baseBg,
-                            highlightColorOverride = shimmerHi,
-                            modifier = Modifier
-                                .padding(start = 38.dp)
-                                .fillMaxWidth(0.92f)
-                                .height(13.dp),
-                        )
-                        OnlineComicShimmerBlock(
-                            palette = palette,
-                            shape = CircleShape,
-                            sharedPhaseProvider = rowPhaseProvider,
-                            animate = !powerSave,
-                            baseColorOverride = baseBg,
-                            highlightColorOverride = shimmerHi,
-                            modifier = Modifier
-                                .padding(start = 38.dp)
-                                .fillMaxWidth(0.64f)
-                                .height(13.dp),
-                        )
-                    }
-                    if (idx < 2) {
-                        HorizontalDivider(
-                            color = dividerColor,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
-                    }
-                }
-            }
-
-            errorMsg != null && comments.isEmpty() -> {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 32.dp),
-                ) {
-                    Text(
-                        text = errorMsg,
-                        color = palette.muted,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .height(34.dp)
-                            .glassPressable(
-                                onClick = onRetry,
-                                shape = CircleShape,
-                                tier = GlassPressTier.CapsuleItem,
-                                isDarkSurface = isDark,
-                            )
-                            .clip(CircleShape)
-                            .background(accent.copy(alpha = if (isDark) 0.22f else 0.14f))
-                            .padding(horizontal = 16.dp),
-                    ) {
-                        Text(
-                            text = "重试",
-                            color = accentOnGlass,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-            }
-
-            comments.isEmpty() -> {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 36.dp),
-                ) {
-                    Text(
-                        text = emptyLabel,
-                        color = palette.muted,
-                        fontSize = 13.5.sp,
-                    )
-                }
-            }
-
-            else -> {
-                val haptics = LocalHapticFeedback.current
-                val commentScope = rememberCoroutineScope()
-                val parsedBodies = remember(comments) {
-                    comments.map { parseQuotedCommentBody(it.content) }
-                }
-                val parentMatches = remember(comments, parsedBodies) {
-                    comments.indices.map { idx ->
-                        val q = parsedBodies[idx].quotedText
-                        if (q != null) findQuotedParentComment(comments, parsedBodies, idx, q) else null
-                    }
-                }
-                val bringIntoViewRequesters = remember(comments.size) {
-                    List(comments.size) { BringIntoViewRequester() }
-                }
-                var highlightedIdx by remember(comments.size) { mutableIntStateOf(-1) }
-                val quoteBoxBg = if (isDark) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.042f)
-                val quoteBarColor = accent.copy(alpha = if (isDark) 0.72f else 0.65f)
-                val highlightTargetBg = accent.copy(alpha = if (isDark) 0.14f else 0.09f)
-
-                comments.forEachIndexed { idx, cm ->
-                    val parsed = parsedBodies[idx]
-                    val parentMatch = parentMatches[idx]
-                    val rowHighlightBg by animateColorAsState(
-                        targetValue = if (highlightedIdx == idx) highlightTargetBg else Color.Transparent,
-                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-                        label = "commentJumpHighlight",
-                    )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .bringIntoViewRequester(bringIntoViewRequesters[idx])
-                            .background(rowHighlightBg)
-                            .padding(horizontal = 20.dp, vertical = 13.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            val avatarUrl = cm.avatar?.trim().orEmpty()
-                            val useNovelAvatarRepo = novelRepo != null && !novelSourceUrl.isNullOrBlank()
-                            val cachedAvatar = remember(sourceKey, novelSourceUrl, avatarUrl, useNovelAvatarRepo) {
-                                if (avatarUrl.isEmpty()) {
-                                    null
-                                } else if (useNovelAvatarRepo) {
-                                    novelRepo!!.getCachedCoverBitmap(novelSourceUrl!!, avatarUrl)
-                                } else {
-                                    repo.getCachedCoverBitmap(sourceKey, avatarUrl)
-                                }
-                            }
-                            var loadedAvatar by remember(sourceKey, novelSourceUrl, avatarUrl, useNovelAvatarRepo) {
-                                mutableStateOf(cachedAvatar)
-                            }
-                            LaunchedEffect(sourceKey, novelSourceUrl, avatarUrl, useNovelAvatarRepo) {
-                                if (avatarUrl.isNotEmpty() && loadedAvatar == null) {
-                                    loadedAvatar = if (useNovelAvatarRepo) {
-                                        novelRepo!!.loadCoverBitmap(novelSourceUrl!!, avatarUrl)
-                                    } else {
-                                        repo.loadCoverBitmap(sourceKey, avatarUrl)
-                                    }
-                                }
-                            }
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(accent.copy(alpha = if (isDark) 0.24f else 0.14f)),
-                            ) {
-                                val bmp = loadedAvatar
-                                if (bmp != null && !bmp.isRecycled) {
-                                    Image(
-                                        bitmap = bmp.asImageBitmap(),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    Text(
-                                        text = cm.userName.trim().take(1).ifEmpty { "读" },
-                                        color = accentOnGlass,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            }
-                            Text(
-                                text = cm.userName.displayAppZh(),
-                                color = palette.text,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (!cm.time.isNullOrBlank()) {
-                                Text(
-                                    text = formatComicCommentTime(cm.time),
-                                    color = palette.muted,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        if (!parsed.quotedText.isNullOrBlank()) {
-                            val canJumpToParent = parentMatch != null && parentMatch.index in bringIntoViewRequesters.indices
-                            var quoteExpanded by remember(cm.id, idx) { mutableStateOf(false) }
-                            var quoteHasOverflow by remember(cm.id, idx, parsed.quotedText) { mutableStateOf(false) }
-                            val jumpToParent: () -> Unit = {
-                                if (canJumpToParent && parentMatch != null) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val targetIdx = parentMatch.index
-                                    commentScope.launch {
-                                        highlightedIdx = targetIdx
-                                        runCatching { bringIntoViewRequesters[targetIdx].bringIntoView() }
-                                        kotlinx.coroutines.delay(1300L)
-                                        if (highlightedIdx == targetIdx) highlightedIdx = -1
-                                    }
-                                }
-                            }
-                            val canToggleQuote = quoteHasOverflow || quoteExpanded
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier = Modifier
-                                    .padding(start = 38.dp)
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(quoteBoxBg)
-                                    .then(
-                                        when {
-                                            canToggleQuote -> Modifier.clickable {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                quoteExpanded = !quoteExpanded
-                                            }
-                                            canJumpToParent -> Modifier.clickable { jumpToParent() }
-                                            else -> Modifier
-                                        },
-                                    )
-                                    .animateContentSize(
-                                        animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
-                                    )
-                                    .drawBehind {
-                                        val barW = 2.5.dp.toPx()
-                                        val padV = 7.dp.toPx()
-                                        val barH = (size.height - padV * 2f).coerceAtLeast(8.dp.toPx())
-                                        drawRoundRect(
-                                            color = quoteBarColor,
-                                            topLeft = Offset(7.dp.toPx(), (size.height - barH) * 0.5f),
-                                            size = Size(barW, barH),
-                                            cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f),
-                                        )
-                                    }
-                                    .padding(start = 16.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
-                            ) {
-                                if (parentMatch != null) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(
-                                            text = "回复 ${parentMatch.userName.displayAppZh()}",
-                                            color = accentOnGlass.copy(alpha = 0.88f),
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            text = "原评 ›",
-                                            color = palette.muted.copy(alpha = 0.76f),
-                                            fontSize = 10.5.sp,
-                                            maxLines = 1,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .then(
-                                                    if (canJumpToParent) {
-                                                        Modifier.clickable { jumpToParent() }
-                                                    } else {
-                                                        Modifier
-                                                    },
-                                                )
-                                                .padding(horizontal = 4.dp, vertical = 1.dp),
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = parsed.quotedText.displayAppZh(),
-                                    color = palette.muted,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 17.5.sp,
-                                    maxLines = if (quoteExpanded) Int.MAX_VALUE else 2,
-                                    overflow = if (quoteExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
-                                    onTextLayout = { layoutResult ->
-                                        if (!quoteExpanded && layoutResult.hasVisualOverflow && !quoteHasOverflow) {
-                                            quoteHasOverflow = true
-                                        }
-                                    },
-                                )
-                                if (canToggleQuote) {
-                                    Text(
-                                        text = if (quoteExpanded) "收起" else "展开全文",
-                                        color = accentOnGlass.copy(alpha = 0.78f),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.padding(top = 1.dp),
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                        }
-                        Text(
-                            text = parsed.replyBody.displayAppZh(),
-                            color = palette.text.copy(alpha = 0.90f),
-                            fontSize = 13.5.sp,
-                            lineHeight = 20.sp,
-                            modifier = Modifier.padding(start = 38.dp),
-                        )
-                        val footerMeta = buildList {
-                            if (cm.score != null && cm.score > 0) add("♥ ${cm.score}")
-                            if (cm.replyCount != null && cm.replyCount > 0) add("${cm.replyCount} 条回复")
-                        }.joinToString("  ·  ")
-                        if (footerMeta.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(5.dp))
-                            Text(
-                                text = footerMeta,
-                                color = palette.muted,
-                                fontSize = 11.sp,
-                                modifier = Modifier.padding(start = 38.dp),
-                            )
-                        }
-                    }
-                    if (idx < comments.lastIndex) {
-                        HorizontalDivider(
-                            color = dividerColor,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
-                    }
-                }
-                if (hasMore) {
-                    OnlineComicCommentsLoadMoreFooter(
-                        loadingMore = loadingMore,
-                        palette = palette,
-                        accent = accent,
-                        accentOnGlass = accentOnGlass,
-                        isDark = isDark,
-                        onLoadMore = onLoadMore,
-                    )
-                }
-            }
+                    null
+                },
+            )
+        }
+        if (hasMore) {
+            OnlineComicCommentsLoadMoreFooter(
+                loadingMore = loadingMore,
+                palette = palette,
+                accent = accent,
+                accentOnGlass = accentOnGlass,
+                isDark = isDark,
+                onLoadMore = onLoadMore,
+            )
         }
     }
 }

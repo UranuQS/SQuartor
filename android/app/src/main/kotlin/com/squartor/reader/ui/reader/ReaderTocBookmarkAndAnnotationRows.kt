@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -254,36 +255,28 @@ internal fun stripBookmarkEllipsis(raw: String): String =
         .trim()
 
 @Composable
-internal fun SwipeableBookmarkRow(
-    bookmark: BookBookmark,
-    chapterTitle: String,
-    bookFontFamily: FontFamily,
-    selectedAccent: Color,
+private fun TocSwipeableDeleteRowContainer(
+    itemKey: Any,
     glass: ReaderGlassColors,
     isInteractive: Boolean,
+    swipeEnabled: Boolean = isInteractive,
+    pressEnabled: Boolean = isInteractive,
     isRevealed: Boolean,
-    isRenaming: Boolean,
-    canRename: Boolean,
+    deleteContentDescription: String,
     onRevealChanged: (Boolean) -> Unit,
-    onStartRename: () -> Unit,
-    onCommitRename: (String?) -> Unit,
-    onCancelRename: () -> Unit,
     onSelect: () -> Unit,
     onDelete: () -> Unit,
-    totalChapters: Int = 0,
-    isMangaMode: Boolean = false,
-    mangaThumbKnownSrc: String? = null,
-    resolveMangaThumbSrc: (suspend (Int) -> String?)? = null,
+    onLongPressStart: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
     val surfaceMaterial = LocalSurfaceMaterialMode.current
     val rowShape = RoundedCornerShape(14.dp)
     val deleteWidthDp = 76.dp
     val deleteWidthPx = with(density) { deleteWidthDp.toPx() }
     val maxSwipePx = deleteWidthPx * 1.75f
-    val swipeOffsetX = remember(bookmark.id) { Animatable(0f) }
+    val swipeOffsetX = remember(itemKey) { Animatable(0f) }
 
     val latestOnDelete by rememberUpdatedState(onDelete)
     val latestOnRevealChanged by rememberUpdatedState(onRevealChanged)
@@ -298,49 +291,10 @@ internal fun SwipeableBookmarkRow(
         }
     }
 
-    val displayTitle = bookmark.customTitle?.takeIf { it.isNotBlank() } ?: chapterTitle
-    val cleanSnippet = remember(bookmark.snippet) { stripBookmarkEllipsis(bookmark.snippet) }
-    val progressPct = com.squartor.reader.model.formatReadingProgressPercent(bookmark.progress)
-    val relativeTime = remember(bookmark.createdAtMillis) { formatRelativeBookmarkTime(bookmark.createdAtMillis) }
     val cardBg = when {
         glass.dark -> glass.innerCard.copy(alpha = 0.055f)
         !surfaceMaterial.usesRealtimeBackdrop -> Color.Black.copy(alpha = 0.045f)
         else -> glass.innerCard.copy(alpha = 0.52f)
-    }
-
-    val resolvedMangaThumbSrc by produceState<String?>(
-        initialValue = if (isMangaMode) mangaThumbKnownSrc else null,
-        isMangaMode,
-        bookmark.chapterIndex,
-        mangaThumbKnownSrc,
-    ) {
-        if (!isMangaMode) {
-            value = null
-            return@produceState
-        }
-        if (!mangaThumbKnownSrc.isNullOrBlank()) {
-            value = mangaThumbKnownSrc
-        } else if (resolveMangaThumbSrc != null) {
-            value = resolveMangaThumbSrc.invoke(bookmark.chapterIndex)
-        }
-    }
-    val mangaThumbBmp by produceState<ImageBitmap?>(
-        initialValue = if (isMangaMode) {
-            resolvedMangaThumbSrc?.let { ReaderGalleryThumbCache.get(it) ?: ReaderImageCache.getBitmap(it) }
-        } else {
-            null
-        },
-        isMangaMode,
-        resolvedMangaThumbSrc,
-    ) {
-        if (!isMangaMode) {
-            value = null
-            return@produceState
-        }
-        val src = resolvedMangaThumbSrc ?: return@produceState
-        value = ReaderGalleryThumbCache.get(src)
-            ?: ReaderImageCache.getBitmap(src)
-            ?: ReaderGalleryThumbCache.load(src)
     }
 
     Box(
@@ -348,7 +302,6 @@ internal fun SwipeableBookmarkRow(
             .fillMaxWidth()
             .clip(rowShape),
     ) {
-        // Revealed liquid-red delete action behind the card
         val revealFraction = (-swipeOffsetX.value / deleteWidthPx).coerceIn(0f, 1.25f)
         if (revealFraction > 0.02f) {
             Box(
@@ -370,7 +323,7 @@ internal fun SwipeableBookmarkRow(
                             enabled = isInteractive,
                             haptic = null,
                             isDarkSurface = true,
-                            contentDescription = "删除书签",
+                            contentDescription = deleteContentDescription,
                         ),
                 ) {
                     Column(
@@ -400,15 +353,14 @@ internal fun SwipeableBookmarkRow(
             }
         }
 
-        // Foreground bookmark card (ribbon + title + progress·relativeTime + 2-line faded excerpt)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .offset { IntOffset(swipeOffsetX.value.roundToInt(), 0) }
                 .clip(rowShape)
                 .background(cardBg)
-                .pointerInput(bookmark.id, isInteractive, isRenaming) {
-                    if (!isInteractive || isRenaming) return@pointerInput
+                .pointerInput(itemKey, swipeEnabled) {
+                    if (!swipeEnabled) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             val cur = swipeOffsetX.value
@@ -456,21 +408,101 @@ internal fun SwipeableBookmarkRow(
                     onClick = onSelect,
                     shape = rowShape,
                     tier = GlassPressTier.Row,
-                    enabled = isInteractive && !isRenaming,
+                    enabled = pressEnabled,
                     haptic = HapticFeedbackType.TextHandleMove,
                     isDarkSurface = glass.dark,
-                    onLongPressStart = if (canRename && !isRenaming) {
-                        {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onStartRename()
-                        }
-                    } else {
-                        null
-                    },
+                    onLongPressStart = onLongPressStart,
                     longPressDelayMs = 380L,
                 )
                 .padding(horizontal = 12.dp, vertical = 10.dp),
-        ) {
+            content = content,
+        )
+    }
+}
+
+@Composable
+internal fun SwipeableBookmarkRow(
+    bookmark: BookBookmark,
+    chapterTitle: String,
+    bookFontFamily: FontFamily,
+    selectedAccent: Color,
+    glass: ReaderGlassColors,
+    isInteractive: Boolean,
+    isRevealed: Boolean,
+    isRenaming: Boolean,
+    canRename: Boolean,
+    onRevealChanged: (Boolean) -> Unit,
+    onStartRename: () -> Unit,
+    onCommitRename: (String?) -> Unit,
+    onCancelRename: () -> Unit,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit,
+    totalChapters: Int = 0,
+    isMangaMode: Boolean = false,
+    mangaThumbKnownSrc: String? = null,
+    resolveMangaThumbSrc: (suspend (Int) -> String?)? = null,
+) {
+    val haptic = LocalHapticFeedback.current
+    val displayTitle = bookmark.customTitle?.takeIf { it.isNotBlank() } ?: chapterTitle
+    val cleanSnippet = remember(bookmark.snippet) { stripBookmarkEllipsis(bookmark.snippet) }
+    val progressPct = com.squartor.reader.model.formatReadingProgressPercent(bookmark.progress)
+    val relativeTime = remember(bookmark.createdAtMillis) { formatRelativeBookmarkTime(bookmark.createdAtMillis) }
+
+    val resolvedMangaThumbSrc by produceState<String?>(
+        initialValue = if (isMangaMode) mangaThumbKnownSrc else null,
+        isMangaMode,
+        bookmark.chapterIndex,
+        mangaThumbKnownSrc,
+    ) {
+        if (!isMangaMode) {
+            value = null
+            return@produceState
+        }
+        if (!mangaThumbKnownSrc.isNullOrBlank()) {
+            value = mangaThumbKnownSrc
+        } else if (resolveMangaThumbSrc != null) {
+            value = resolveMangaThumbSrc.invoke(bookmark.chapterIndex)
+        }
+    }
+    val mangaThumbBmp by produceState<ImageBitmap?>(
+        initialValue = if (isMangaMode) {
+            resolvedMangaThumbSrc?.let { ReaderGalleryThumbCache.get(it) ?: ReaderImageCache.getBitmap(it) }
+        } else {
+            null
+        },
+        isMangaMode,
+        resolvedMangaThumbSrc,
+    ) {
+        if (!isMangaMode) {
+            value = null
+            return@produceState
+        }
+        val src = resolvedMangaThumbSrc ?: return@produceState
+        value = ReaderGalleryThumbCache.get(src)
+            ?: ReaderImageCache.getBitmap(src)
+            ?: ReaderGalleryThumbCache.load(src)
+    }
+
+    TocSwipeableDeleteRowContainer(
+        itemKey = bookmark.id,
+        glass = glass,
+        isInteractive = isInteractive,
+        swipeEnabled = isInteractive && !isRenaming,
+        pressEnabled = isInteractive && !isRenaming,
+        isRevealed = isRevealed,
+        deleteContentDescription = "删除书签",
+        onRevealChanged = onRevealChanged,
+        onSelect = onSelect,
+        onDelete = onDelete,
+        onLongPressStart = if (canRename && !isRenaming) {
+            {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onStartRename()
+            }
+        } else {
+            null
+        },
+    ) {
             Row(
                 verticalAlignment = if (isMangaMode) Alignment.CenterVertically else Alignment.Top,
                 modifier = Modifier
@@ -730,7 +762,6 @@ internal fun SwipeableBookmarkRow(
                     }
                 }
             }
-        }
     }
 }
 
@@ -747,155 +778,21 @@ internal fun SwipeableAnnotationRow(
     onSelect: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val rowShape = RoundedCornerShape(14.dp)
-    val deleteWidthDp = 76.dp
-    val deleteWidthPx = with(density) { deleteWidthDp.toPx() }
-    val maxSwipePx = deleteWidthPx * 1.75f
-    val swipeOffsetX = remember(annotation.id) { Animatable(0f) }
-
-    val latestOnDelete by rememberUpdatedState(onDelete)
-    val latestOnRevealChanged by rememberUpdatedState(onRevealChanged)
-
-    LaunchedEffect(isRevealed) {
-        val target = if (isRevealed) -deleteWidthPx else 0f
-        if (abs(swipeOffsetX.value - target) > 0.5f) {
-            swipeOffsetX.animateTo(
-                targetValue = target,
-                animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
-            )
-        }
-    }
-
     val swatchColor = remember(annotation.colorArgb) { Color(annotation.colorArgb) }
     val cleanQuote = remember(annotation.quoteText) { stripBookmarkEllipsis(annotation.quoteText) }
     val cleanNote = remember(annotation.noteText) { annotation.noteText?.trim().orEmpty() }
     val relativeTime = remember(annotation.updatedAtMillis) { formatRelativeBookmarkTime(annotation.updatedAtMillis) }
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val cardBg = when {
-        glass.dark -> glass.innerCard.copy(alpha = 0.055f)
-        !surfaceMaterial.usesRealtimeBackdrop -> Color.Black.copy(alpha = 0.045f)
-        else -> glass.innerCard.copy(alpha = 0.52f)
-    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(rowShape),
+    TocSwipeableDeleteRowContainer(
+        itemKey = annotation.id,
+        glass = glass,
+        isInteractive = isInteractive,
+        isRevealed = isRevealed,
+        deleteContentDescription = "删除标注",
+        onRevealChanged = onRevealChanged,
+        onSelect = onSelect,
+        onDelete = onDelete,
     ) {
-        val revealFraction = (-swipeOffsetX.value / deleteWidthPx).coerceIn(0f, 1.25f)
-        if (revealFraction > 0.02f) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(Color(0xFFEF4444).copy(alpha = (0.88f * revealFraction.coerceAtMost(1f)))),
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .width(deleteWidthDp)
-                        .fillMaxHeight()
-                        .glassPressable(
-                            onClick = latestOnDelete,
-                            shape = rowShape,
-                            tier = GlassPressTier.CapsuleItem,
-                            enabled = isInteractive,
-                            haptic = null,
-                            isDarkSurface = true,
-                            contentDescription = "删除标注",
-                        ),
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.graphicsLayer {
-                            val s = 0.78f + 0.22f * revealFraction.coerceAtMost(1f)
-                            scaleX = s
-                            scaleY = s
-                            alpha = revealFraction.coerceIn(0f, 1f)
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "删除",
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .offset { IntOffset(swipeOffsetX.value.roundToInt(), 0) }
-                .clip(rowShape)
-                .background(cardBg)
-                .pointerInput(annotation.id, isInteractive) {
-                    if (!isInteractive) return@pointerInput
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            val cur = swipeOffsetX.value
-                            if (cur < -deleteWidthPx * 1.45f) {
-                                latestOnDelete()
-                            } else if (cur < -deleteWidthPx * 0.45f) {
-                                latestOnRevealChanged(true)
-                                scope.launch {
-                                    swipeOffsetX.animateTo(
-                                        targetValue = -deleteWidthPx,
-                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
-                                    )
-                                }
-                            } else {
-                                latestOnRevealChanged(false)
-                                scope.launch {
-                                    swipeOffsetX.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 480f),
-                                    )
-                                }
-                            }
-                        },
-                        onDragCancel = {
-                            latestOnRevealChanged(false)
-                            scope.launch {
-                                swipeOffsetX.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 480f),
-                                )
-                            }
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            val next = (swipeOffsetX.value + dragAmount).coerceIn(-maxSwipePx, 0f)
-                            if (next != swipeOffsetX.value) {
-                                change.consume()
-                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                    swipeOffsetX.snapTo(next)
-                                }
-                            }
-                        },
-                    )
-                }
-                .glassPressable(
-                    onClick = onSelect,
-                    shape = rowShape,
-                    tier = GlassPressTier.Row,
-                    enabled = isInteractive,
-                    haptic = HapticFeedbackType.TextHandleMove,
-                    isDarkSurface = glass.dark,
-                )
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-        ) {
             Row(
                 verticalAlignment = Alignment.Top,
                 modifier = Modifier
@@ -1019,6 +916,5 @@ internal fun SwipeableAnnotationRow(
                     }
                 }
             }
-        }
     }
 }
