@@ -812,12 +812,12 @@ fun computeDarkColorWashPalette(seedColor: Color): LightColorWashPalette {
             inkSecondary = ink.copy(alpha = 0.82f),
             accentHighlight = Color(0xFFCBD5E1),
             ctaInk = ink,
-            duotoneShadow = Color(0xFF141821),
-            duotoneMid = Color(0xFF283040),
-            duotoneHighlight = Color(0xFF546074),
-            tritoneShadow = Color(0xFF121620),
-            tritoneMid = Color(0xFF2B3548),
-            tritoneHighlight = Color(0xFF5A6880),
+            duotoneShadow = Color(0xFF121824),
+            duotoneMid = Color(0xFF465A76),
+            duotoneHighlight = Color(0xFFD6C9B8),
+            tritoneShadow = Color(0xFF101622),
+            tritoneMid = Color(0xFF4A6484),
+            tritoneHighlight = Color(0xFFDDD2C4),
             cinemaVeil = Color(0xFF0B0E14),
             auroraOrb1 = Color(0xFF3E5573),
             auroraOrb2 = Color(0xFF6B5342),
@@ -842,16 +842,16 @@ fun computeDarkColorWashPalette(seedColor: Color): LightColorWashPalette {
     val glassTintBase = OklabSpace.oklchToColor(0.15, 0.014, refinedHue)
     val accentHighlight = OklabSpace.oklchToColor(0.84, 0.056, refinedHue)
 
-    // Method B (Apple Music-style Dark Silk Aurora Veil + Ultra-Low-Contrast Watermark Covers):
-    // compressed low-contrast dark-velvet cover range (no black zebra gaps, no bright patches behind
-    // white UI text), paired with wide smooth radial theme/aurora glow orbs drawn in ReadingNowBackdrop.
-    val duotoneShadow = OklabSpace.oklchToColor(0.12, (c0 * 0.24).coerceIn(0.010, 0.026), refinedHue)
-    val duotoneMid = OklabSpace.oklchToColor(0.26, (c0 * 0.30).coerceIn(0.014, 0.034), refinedHue)
-    val duotoneHighlight = OklabSpace.oklchToColor(0.46, (c0 * 0.28).coerceIn(0.014, 0.032), refinedHue)
+    // Per-cover Dark OLED Jewel Duotone & Tritone LUT anchors:
+    // deep midnight theme shadows (< 0.04 luminance) -> vivid saturated theme midtones -> warm champagne/ivory
+    // highlights, applied strictly to each individual cover tile over pure #000000 gaps (zero backdrop wash).
+    val duotoneShadow = OklabSpace.oklchToColor(0.14, (c0 * 0.52).coerceIn(0.032, 0.068), (refinedHue + 6.0) % 360.0)
+    val duotoneMid = OklabSpace.oklchToColor(0.44, (c0 * 0.96).coerceIn(0.082, 0.128), refinedHue)
+    val duotoneHighlight = OklabSpace.oklchToColor(0.78, 0.056, warmHighHue)
 
-    val tritoneShadow = OklabSpace.oklchToColor(0.11, (c0 * 0.26).coerceIn(0.012, 0.028), (refinedHue + 12.0) % 360.0)
-    val tritoneMid = OklabSpace.oklchToColor(0.28, (c0 * 0.32).coerceIn(0.016, 0.036), refinedHue)
-    val tritoneHighlight = OklabSpace.oklchToColor(0.48, (c0 * 0.28).coerceIn(0.014, 0.032), (refinedHue - 14.0 + 360.0) % 360.0)
+    val tritoneShadow = OklabSpace.oklchToColor(0.13, (c0 * 0.56).coerceIn(0.036, 0.074), (refinedHue + 14.0) % 360.0)
+    val tritoneMid = OklabSpace.oklchToColor(0.48, (c0 * 1.06).coerceIn(0.095, 0.142), (refinedHue - 12.0 + 360.0) % 360.0)
+    val tritoneHighlight = OklabSpace.oklchToColor(0.80, 0.048, 76.0)
 
     val cinemaVeil = OklabSpace.oklchToColor(0.10, (c0 * 0.48).coerceIn(0.024, 0.046), refinedHue)
     val auroraOrb1 = OklabSpace.oklchToColor(0.48, (c0 * 1.05).coerceIn(0.095, 0.145), refinedHue)

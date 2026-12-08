@@ -539,7 +539,7 @@ class SettingsAndStatsComposeTest {
             com.squartor.reader.model.LightWaterfallTransitionStyle.auroraWave,
             legacyDecoded.darkWaterfallTransitionStyle,
         )
-        // Independent Light vs Dark persistence & helper routing (Dark excludes duotone/tritone cleanly)
+        // Independent Light vs Dark persistence & helper routing (both Light & Dark support duotone/tritone)
         assertEquals(
             listOf(
                 com.squartor.reader.model.LightWaterfallFilter.duotone,
@@ -553,6 +553,8 @@ class SettingsAndStatsComposeTest {
         assertEquals(
             listOf(
                 com.squartor.reader.model.LightWaterfallFilter.cinema,
+                com.squartor.reader.model.LightWaterfallFilter.duotone,
+                com.squartor.reader.model.LightWaterfallFilter.tritone,
                 com.squartor.reader.model.LightWaterfallFilter.split,
                 com.squartor.reader.model.LightWaterfallFilter.tinted,
             ),
@@ -569,14 +571,14 @@ class SettingsAndStatsComposeTest {
         assertEquals(com.squartor.reader.model.LightWaterfallFilter.tinted, decodedDual.activeWaterfallFilter(isLight = false))
         assertEquals(com.squartor.reader.model.LightWaterfallTransitionStyle.auroraWave, decodedDual.activeWaterfallTransitionStyle(isLight = false))
 
-        // Legacy dark duotone/tritone/experimental filters migrate safely to cinema
-        val migratedLegacyDark = ReadingStyle.fromJson(
+        // Dark duotone/tritone persist cleanly; unknown legacy names migrate safely to cinema
+        val darkDuotoneTritone = ReadingStyle.fromJson(
             org.json.JSONObject()
                 .put("lightWaterfallFilter", "duotone")
                 .put("darkWaterfallFilter", "tritone"),
         )
-        assertEquals(com.squartor.reader.model.LightWaterfallFilter.duotone, migratedLegacyDark.activeWaterfallFilter(isLight = true))
-        assertEquals(com.squartor.reader.model.LightWaterfallFilter.cinema, migratedLegacyDark.activeWaterfallFilter(isLight = false))
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.duotone, darkDuotoneTritone.activeWaterfallFilter(isLight = true))
+        assertEquals(com.squartor.reader.model.LightWaterfallFilter.tritone, darkDuotoneTritone.activeWaterfallFilter(isLight = false))
         val migratedFilmstrip = ReadingStyle.fromJson(
             org.json.JSONObject().put("darkWaterfallFilter", "filmstrip"),
         )
