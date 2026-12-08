@@ -97,7 +97,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,7 +104,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
@@ -120,7 +118,6 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
@@ -130,11 +127,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -142,7 +136,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.node.ModifierNodeElement
@@ -193,6 +186,19 @@ import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.cleanBookTitle
+import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
+import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
+import com.squartor.reader.ui.glass.applyDualFace3DFlipTransform
+import com.squartor.reader.ui.glass.drawDualFaceFlipBottomGlow
+import com.squartor.reader.ui.glass.drawDualFaceFlipCachedFace
+import com.squartor.reader.ui.glass.drawDualFaceFlipStageBackdrop
+import com.squartor.reader.ui.glass.drawDualFaceFlipSubtleBevelLighting
+import com.squartor.reader.ui.glass.drawDualFaceFlipTopSkylight
+import com.squartor.reader.ui.glass.dualFace3DFlipAnimationSpec
+import com.squartor.reader.ui.glass.dualFaceFlipParkWhenHidden
+import com.squartor.reader.ui.glass.rememberDualFaceFlipCacheController
+import com.squartor.reader.ui.glass.rememberDualFaceFlipCardShape
+import com.squartor.reader.ui.glass.rememberDualFaceFlipVisuals
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
@@ -1057,11 +1063,7 @@ fun StatsScreen(
     // 0 heavy 4-layer shadow Canvas, 0 clunky thick side-slab bezel, 0 per-frame recomposition/relayout!).
     val wallFlipProgressState = animateFloatAsState(
         targetValue = if (isAnnotationsWall) 1f else 0f,
-        animationSpec = if (powerSave) {
-            tween(durationMillis = 160, easing = FastOutSlowInEasing)
-        } else {
-            spring(dampingRatio = 0.84f, stiffness = 360f, visibilityThreshold = 0.0015f)
-        },
+        animationSpec = dualFace3DFlipAnimationSpec(powerSave = powerSave),
         label = "statsDualWall3DCardFlip",
     )
     LaunchedEffect(adaptiveChromeHost) {
@@ -1106,106 +1108,26 @@ fun StatsScreen(
             latestOnTransitionRunningChangedState.value(running || isDualFaceFlipRunning)
         }
     }
-    val flipRimStroke = remember(density) { Stroke(width = 1.0f * density) }
-    val flipStageShadowBrush = remember(isDark) {
-        Brush.radialGradient(
-            0.00f to Color.Black.copy(alpha = if (isDark) 0.56f else 0.22f),
-            0.55f to Color.Black.copy(alpha = if (isDark) 0.24f else 0.09f),
-            1.00f to Color.Transparent,
-            center = Offset.Zero,
-            radius = 1f,
-        )
-    }
-    val flipBottomGlowColor = remember(palette.primary, palette.primarySoft) {
-        lerpColor(palette.primary, palette.primarySoft, 0.35f)
-    }
-    val flipBottomGlowPx = (mainDockBottom.value + 160f) * density
-    val flipTopSkylightPx = (topInset.value + 166f) * density
-    val flipBottomGlowBrush = remember(flipBottomGlowColor, isDark, flipBottomGlowPx) {
-        if (!isDark) {
-            null
-        } else {
-            Brush.verticalGradient(
-                0.00f to Color.Transparent,
-                0.56f to flipBottomGlowColor.copy(alpha = 0.085f * 0.34f),
-                1.00f to flipBottomGlowColor.copy(alpha = 0.085f),
-                startY = 0f,
-                endY = flipBottomGlowPx.coerceAtLeast(1f),
-            )
-        }
-    }
-    val flipTopSkylightBrush = remember(palette.primary, isDark, flipTopSkylightPx) {
-        val peak = if (!isDark) 0.085f else 0.095f
-        Brush.verticalGradient(
-            0.00f to palette.primary.copy(alpha = peak),
-            0.52f to palette.primary.copy(alpha = peak * 0.36f),
-            1.00f to Color.Transparent,
-            startY = 0f,
-            endY = flipTopSkylightPx.coerceAtLeast(1f),
-        )
-    }
-    val flipRimBrush = remember(isDark) {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = if (!isDark) 0.65f else 0.32f),
-                Color.White.copy(alpha = if (!isDark) 0.18f else 0.08f),
-                Color.White.copy(alpha = if (!isDark) 0.45f else 0.22f),
-            ),
-        )
-    }
-    val flipCardShape = remember(density) {
-        RoundedCornerShape(
-            corner = object : androidx.compose.foundation.shape.CornerSize {
-                override fun toPx(shapeSize: androidx.compose.ui.geometry.Size, density: androidx.compose.ui.unit.Density): Float {
-                    val t = wallFlipProgressState.value.coerceIn(0f, 1f)
-                    if (t <= 0.0015f || t >= 0.9985f) return 0f
-                    val lift = kotlin.math.sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
-                    return with(density) { (32f * lift).dp.toPx() }
-                }
-            },
-        )
-    }
-    val frontFlipCacheLayer = rememberGraphicsLayer()
-    val backFlipCacheLayer = rememberGraphicsLayer()
-    val flipCacheState = remember {
-        object {
-            var frontRecorded = false
-            var frontDirty = true
-            var frontSize = androidx.compose.ui.unit.IntSize.Zero
-            var frontRecSize = androidx.compose.ui.unit.IntSize.Zero
-            var backRecorded = false
-            var backDirty = true
-            var backSize = androidx.compose.ui.unit.IntSize.Zero
-            var backRecSize = androidx.compose.ui.unit.IntSize.Zero
-            fun releaseAll() {
-                if (frontRecorded) {
-                    frontRecorded = false
-                    frontSize = androidx.compose.ui.unit.IntSize.Zero
-                    frontRecSize = androidx.compose.ui.unit.IntSize.Zero
-                    frontFlipCacheLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
-                }
-                frontDirty = true
-                if (backRecorded) {
-                    backRecorded = false
-                    backSize = androidx.compose.ui.unit.IntSize.Zero
-                    backRecSize = androidx.compose.ui.unit.IntSize.Zero
-                    backFlipCacheLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
-                }
-                backDirty = true
-            }
-        }
-    }
+    val flipVisuals = rememberDualFaceFlipVisuals(
+        palette = palette,
+        isDark = isDark,
+        bottomGlowHeightPx = (mainDockBottom.value + 160f) * density,
+        topSkylightHeightPx = (topInset.value + 166f) * density,
+        densityVal = density,
+    )
+    val flipCardShape = rememberDualFaceFlipCardShape(
+        progressState = wallFlipProgressState,
+        densityVal = density,
+    )
+    val flipCache = rememberDualFaceFlipCacheController()
     LaunchedEffect(activeUnits, granularity, periodOffset, isDark, palette.primary) {
-        flipCacheState.frontDirty = true
-        flipCacheState.backDirty = true
+        flipCache.front.dirty = true
+        flipCache.back.dirty = true
     }
     LaunchedEffect(resolvedIsVisibleState) {
         snapshotFlow { resolvedIsVisibleState.value }.collect { vis ->
-            if (!vis) flipCacheState.releaseAll()
+            if (!vis) flipCache.releaseAll()
         }
-    }
-    DisposableEffect(frontFlipCacheLayer, backFlipCacheLayer) {
-        onDispose { flipCacheState.releaseAll() }
     }
     val frontFaceInLayoutState = remember { derivedStateOf { wallFlipProgressState.value < 0.9985f } }
     val backFaceInLayoutState = remember { derivedStateOf { wallFlipProgressState.value > 0.0015f } }
@@ -1419,34 +1341,20 @@ fun StatsScreen(
                         .fillMaxSize()
                         .drawBehind {
                             val t = wallFlipProgressState.value.coerceIn(0f, 1f)
-                            if (t in 0.0015f..0.9985f) {
-                                val theta = t * kotlin.math.PI
-                                val lift = kotlin.math.sin(theta).toFloat().coerceIn(0f, 1f)
-                                drawRect(statsCanvasBg)
-                                drawRect(Color.Black.copy(alpha = (if (isDark) 0.55f else 0.055f) * lift))
-                                val cosAbs = kotlin.math.abs(kotlin.math.cos(theta)).toFloat().coerceIn(0.16f, 1f)
-                                val cardScale = 1f - 0.125f * lift
-                                val shW = (size.width * cardScale * (0.20f + 0.44f * cosAbs)).coerceAtLeast(32f)
-                                val shH = (size.height * cardScale * 0.48f).coerceAtLeast(32f)
-                                val shiftX = (if (t < 0.5f) 1f else -1f) * (14f * density) * lift
-                                val shiftY = (20f * density) * lift
-                                withTransform({
-                                    translate(left = size.width * 0.5f + shiftX, top = size.height * 0.5f + shiftY)
-                                    scale(scaleX = shW, scaleY = shH, pivot = Offset.Zero)
-                                }) {
-                                    drawCircle(
-                                        brush = flipStageShadowBrush,
-                                        radius = 1f,
-                                        center = Offset.Zero,
-                                        alpha = lift,
-                                    )
-                                }
+                            if (t in DUAL_FACE_FLIP_REST_LOW..DUAL_FACE_FLIP_REST_HIGH) {
+                                drawDualFaceFlipStageBackdrop(
+                                    progress = t,
+                                    canvasBg = statsCanvasBg,
+                                    isDark = isDark,
+                                    densityVal = density,
+                                    stageShadowBrush = flipVisuals.stageShadowBrush,
+                                )
                             } else {
-                                flipCacheState.releaseAll()
+                                flipCache.releaseAll()
                             }
                         },
                 ) {
-                    // Front face (PosterWall): 2A Specular 3D Card Flip 0° -> -90° (0 FBOs, 0 per-frame relayout!)
+                    // Front face (PosterWall): 2A Specular 3D Card Flip 0° -> -90°
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1455,116 +1363,34 @@ fun StatsScreen(
                                     clearedState = frontFaceSemanticsClearedState,
                                 ),
                             )
-                            .layout { measurable, constraints ->
-                                val p = measurable.measure(constraints)
-                                layout(p.width, p.height) {
-                                    // Read active face state strictly in Placement (ZERO mid-flip re-measure!).
-                                    if (frontFaceInLayoutState.value) {
-                                        p.place(0, 0)
-                                    } else {
-                                        p.place(-10000, -10000)
-                                    }
-                                }
-                            }
+                            .dualFaceFlipParkWhenHidden(frontFaceInLayoutState)
                             .graphicsLayer {
-                                val t = wallFlipProgressState.value.coerceIn(0f, 1f)
-                                if (t >= 0.5f) {
-                                    alpha = 0f
-                                    rotationY = -90f
-                                    rotationX = 0f
-                                    scaleX = 0.875f
-                                    scaleY = 0.875f
-                                    clip = false
-                                    shape = RectangleShape
-                                } else if (t <= 0.0015f) {
-                                    alpha = 1f
-                                    rotationY = 0f
-                                    rotationX = 0f
-                                    scaleX = 1f
-                                    scaleY = 1f
-                                    cameraDistance = 15f * density
-                                    clip = false
-                                    shape = RectangleShape
-                                } else {
-                                    val lift = kotlin.math.sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
-                                    val s = 1f - 0.125f * lift
-                                    alpha = 1f
-                                    rotationY = -180f * t
-                                    rotationX = 2.5f * lift
-                                    scaleX = s
-                                    scaleY = s
-                                    cameraDistance = 15f * density
-                                    clip = true
-                                    shape = flipCardShape
-                                }
+                                applyDualFace3DFlipTransform(
+                                    progress = wallFlipProgressState.value,
+                                    isFrontFace = true,
+                                    densityVal = density,
+                                    flipCardShape = flipCardShape,
+                                )
                             },
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .drawWithContent {
-                                    val t = wallFlipProgressState.value.coerceIn(0f, 1f)
-                                    if (t >= 0.5f) return@drawWithContent
-                                    if (t in 0.0015f..0.9985f) {
-                                        val wPx = size.width.roundToInt()
-                                        val hPx = size.height.roundToInt()
-                                        if (wPx > 0 && hPx > 0) {
-                                            val sz = androidx.compose.ui.unit.IntSize(wPx, hPx)
-                                            if (!flipCacheState.frontRecorded || flipCacheState.frontDirty || flipCacheState.frontSize != sz) {
-                                                val recW = ((wPx * 3) / 4).coerceAtLeast(1)
-                                                val recH = ((hPx * 3) / 4).coerceAtLeast(1)
-                                                val recSz = androidx.compose.ui.unit.IntSize(recW, recH)
-                                                val sx = recW.toFloat() / wPx.toFloat()
-                                                val sy = recH.toFloat() / hPx.toFloat()
-                                                frontFlipCacheLayer.compositingStrategy =
-                                                    androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-                                                frontFlipCacheLayer.record(size = recSz) {
-                                                    scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
-                                                        this@drawWithContent.drawContent()
-                                                    }
-                                                }
-                                                flipCacheState.frontRecorded = true
-                                                flipCacheState.frontDirty = false
-                                                flipCacheState.frontSize = sz
-                                                flipCacheState.frontRecSize = recSz
-                                            }
-                                            val lift = kotlin.math.sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
-                                            val cornerPx = (32f * lift) * density
-                                            drawRect(statsCanvasBg)
-                                            if (activeUnits.isEmpty()) {
-                                                drawRect(brush = flipTopSkylightBrush, size = Size(size.width, flipTopSkylightPx))
-                                                flipBottomGlowBrush?.let { glowBrush ->
-                                                    val glowTop = (size.height - flipBottomGlowPx).coerceAtLeast(0f)
-                                                    withTransform({ translate(top = glowTop) }) {
-                                                        drawRect(brush = glowBrush, size = Size(size.width, flipBottomGlowPx))
-                                                    }
-                                                }
-                                            }
-                                            val recSz = flipCacheState.frontRecSize
-                                            if (recSz.width > 0 && recSz.height > 0 && recSz != sz) {
-                                                scale(
-                                                    scaleX = wPx.toFloat() / recSz.width.toFloat(),
-                                                    scaleY = hPx.toFloat() / recSz.height.toFloat(),
-                                                    pivot = Offset.Zero,
-                                                ) {
-                                                    drawLayer(frontFlipCacheLayer)
-                                                }
-                                            } else {
-                                                drawLayer(frontFlipCacheLayer)
-                                            }
-                                            val strokePx = flipRimStroke.width
-                                            drawRoundRect(
-                                                brush = flipRimBrush,
-                                                topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
-                                                size = Size(size.width - strokePx, size.height - strokePx),
-                                                cornerRadius = CornerRadius(cornerPx, cornerPx),
-                                                alpha = lift,
-                                                style = flipRimStroke,
-                                            )
-                                            return@drawWithContent
+                                    drawDualFaceFlipCachedFace(
+                                        progress = wallFlipProgressState.value,
+                                        isFrontFace = true,
+                                        slot = flipCache.front,
+                                        expectedSignature = 0,
+                                        densityVal = density,
+                                        visuals = flipVisuals,
+                                    ) {
+                                        drawRect(statsCanvasBg)
+                                        if (activeUnits.isEmpty()) {
+                                            drawDualFaceFlipTopSkylight(flipVisuals)
+                                            drawDualFaceFlipBottomGlow(flipVisuals)
                                         }
                                     }
-                                    drawContent()
                                 },
                         ) {
                             AnimatedContent(
@@ -1627,18 +1453,15 @@ fun StatsScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .drawBehind {
-                                    val t = wallFlipProgressState.value.coerceIn(0f, 1f)
-                                    if (t <= 0.0015f || t >= 0.5f) return@drawBehind
-                                    val angleFrac = (t * 2f).coerceIn(0f, 1f)
-                                    val bevelDark = 0.08f * angleFrac * angleFrac
-                                    if (bevelDark > 0.002f) {
-                                        drawRect(Color.Black.copy(alpha = bevelDark))
-                                    }
+                                    drawDualFaceFlipSubtleBevelLighting(
+                                        progress = wallFlipProgressState.value,
+                                        isFrontFace = true,
+                                    )
                                 },
                         )
                     }
 
-                    // Back face (AnnotationsWall): 2A Specular 3D Card Flip +90° -> 0° (0 mirroring, 0 FBOs!)
+                    // Back face (AnnotationsWall): 2A Specular 3D Card Flip +90° -> 0°
                     if (hasEverMountedBackFace) {
                         Box(
                             modifier = Modifier
@@ -1648,113 +1471,32 @@ fun StatsScreen(
                                         clearedState = backFaceSemanticsClearedState,
                                     ),
                                 )
-                                .layout { measurable, constraints ->
-                                    val p = measurable.measure(constraints)
-                                    layout(p.width, p.height) {
-                                        if (backFaceInLayoutState.value) {
-                                            p.place(0, 0)
-                                        } else {
-                                            p.place(-10000, -10000)
-                                        }
-                                    }
-                                }
+                                .dualFaceFlipParkWhenHidden(backFaceInLayoutState)
                                 .graphicsLayer {
-                                    val t = wallFlipProgressState.value.coerceIn(0f, 1f)
-                                    if (t < 0.5f) {
-                                        alpha = 0f
-                                        rotationY = 90f
-                                        rotationX = 0f
-                                        scaleX = 0.875f
-                                        scaleY = 0.875f
-                                        clip = false
-                                        shape = RectangleShape
-                                    } else if (t >= 0.9985f) {
-                                        alpha = 1f
-                                        rotationY = 0f
-                                        rotationX = 0f
-                                        scaleX = 1f
-                                        scaleY = 1f
-                                        cameraDistance = 15f * density
-                                        clip = false
-                                        shape = RectangleShape
-                                    } else {
-                                        val lift = kotlin.math.sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
-                                        val s = 1f - 0.125f * lift
-                                        alpha = 1f
-                                        rotationY = 180f * (1f - t)
-                                        rotationX = -2.5f * lift
-                                        scaleX = s
-                                        scaleY = s
-                                        cameraDistance = 15f * density
-                                        clip = true
-                                        shape = flipCardShape
-                                    }
+                                    applyDualFace3DFlipTransform(
+                                        progress = wallFlipProgressState.value,
+                                        isFrontFace = false,
+                                        densityVal = density,
+                                        flipCardShape = flipCardShape,
+                                    )
                                 },
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .drawWithContent {
-                                        val t = wallFlipProgressState.value.coerceIn(0f, 1f)
-                                        if (t < 0.5f) return@drawWithContent
-                                        if (t in 0.0015f..0.9985f) {
-                                            val wPx = size.width.roundToInt()
-                                            val hPx = size.height.roundToInt()
-                                            if (wPx > 0 && hPx > 0) {
-                                                val sz = androidx.compose.ui.unit.IntSize(wPx, hPx)
-                                                if (!flipCacheState.backRecorded || flipCacheState.backDirty || flipCacheState.backSize != sz) {
-                                                    val recW = ((wPx * 3) / 4).coerceAtLeast(1)
-                                                    val recH = ((hPx * 3) / 4).coerceAtLeast(1)
-                                                    val recSz = androidx.compose.ui.unit.IntSize(recW, recH)
-                                                    val sx = recW.toFloat() / wPx.toFloat()
-                                                    val sy = recH.toFloat() / hPx.toFloat()
-                                                    backFlipCacheLayer.compositingStrategy =
-                                                        androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-                                                    backFlipCacheLayer.record(size = recSz) {
-                                                        scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
-                                                            this@drawWithContent.drawContent()
-                                                        }
-                                                    }
-                                                    flipCacheState.backRecorded = true
-                                                    flipCacheState.backDirty = false
-                                                    flipCacheState.backSize = sz
-                                                    flipCacheState.backRecSize = recSz
-                                                }
-                                                val lift = kotlin.math.sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
-                                                val cornerPx = (32f * lift) * density
-                                                drawRect(statsCanvasBg)
-                                                drawRect(brush = flipTopSkylightBrush, size = Size(size.width, flipTopSkylightPx))
-                                                flipBottomGlowBrush?.let { glowBrush ->
-                                                    val glowTop = (size.height - flipBottomGlowPx).coerceAtLeast(0f)
-                                                    withTransform({ translate(top = glowTop) }) {
-                                                        drawRect(brush = glowBrush, size = Size(size.width, flipBottomGlowPx))
-                                                    }
-                                                }
-                                                val recSz = flipCacheState.backRecSize
-                                                if (recSz.width > 0 && recSz.height > 0 && recSz != sz) {
-                                                    scale(
-                                                        scaleX = wPx.toFloat() / recSz.width.toFloat(),
-                                                        scaleY = hPx.toFloat() / recSz.height.toFloat(),
-                                                        pivot = Offset.Zero,
-                                                    ) {
-                                                        drawLayer(backFlipCacheLayer)
-                                                    }
-                                                } else {
-                                                    drawLayer(backFlipCacheLayer)
-                                                }
-                                                val strokePx = flipRimStroke.width
-                                                drawRoundRect(
-                                                    brush = flipRimBrush,
-                                                    topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
-                                                    size = Size(size.width - strokePx, size.height - strokePx),
-                                                    cornerRadius = CornerRadius(cornerPx, cornerPx),
-                                                    alpha = lift,
-                                                    style = flipRimStroke,
-                                                )
-                                                return@drawWithContent
-                                            }
+                                        drawDualFaceFlipCachedFace(
+                                            progress = wallFlipProgressState.value,
+                                            isFrontFace = false,
+                                            slot = flipCache.back,
+                                            expectedSignature = 0,
+                                            densityVal = density,
+                                            visuals = flipVisuals,
+                                        ) {
+                                            drawRect(statsCanvasBg)
+                                            drawDualFaceFlipTopSkylight(flipVisuals)
+                                            drawDualFaceFlipBottomGlow(flipVisuals)
                                         }
-                                        drawContent()
                                     },
                             ) {
                                 // Freeze hidden back-face period props while viewing PosterWall so switching
@@ -1801,13 +1543,10 @@ fun StatsScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .drawBehind {
-                                        val t = wallFlipProgressState.value.coerceIn(0f, 1f)
-                                        if (t < 0.5f || t >= 0.9985f) return@drawBehind
-                                        val angleFrac = ((1f - t) * 2f).coerceIn(0f, 1f)
-                                        val bevelDark = 0.08f * angleFrac * angleFrac
-                                        if (bevelDark > 0.002f) {
-                                            drawRect(Color.Black.copy(alpha = bevelDark))
-                                        }
+                                        drawDualFaceFlipSubtleBevelLighting(
+                                            progress = wallFlipProgressState.value,
+                                            isFrontFace = false,
+                                        )
                                     },
                             )
                         }

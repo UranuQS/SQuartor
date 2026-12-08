@@ -5,16 +5,15 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
@@ -40,10 +39,12 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
+import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -56,17 +57,6 @@ internal fun ReaderPanelFastScrollbar(
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
-    val latestEnabled by rememberUpdatedState(enabled)
-    val latestTotalCount by rememberUpdatedState(totalCount)
-
-    var trackHeightPx by remember { mutableFloatStateOf(0f) }
-    var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
-    var lastHapticBucket by remember { mutableIntStateOf(-1) }
-
     val visibleInfo by remember(listState) {
         derivedStateOf {
             val info = listState.layoutInfo
@@ -96,101 +86,31 @@ internal fun ReaderPanelFastScrollbar(
     val (hasOverflow, thumbRatio, scrollProgress) = visibleInfo
     if (!hasOverflow || totalCount <= 1) return
 
-    val activeFraction = if (isDragging) dragFraction else scrollProgress
-    val isScrollingOrDragging = isDragging || listState.isScrollInProgress
-    val thumbWidthDp by animateDpAsState(
-        targetValue = if (isDragging) 7.dp else 4.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
-        label = "tocScrollbarWidth",
-    )
-    val thumbAlpha by animateFloatAsState(
-        targetValue = when {
-            isDragging -> 0.88f
-            isScrollingOrDragging -> 0.68f
-            else -> 0.36f
-        },
-        animationSpec = tween(durationMillis = if (isScrollingOrDragging) 90 else 280),
-        label = "tocScrollbarAlpha",
-    )
-
-    val minThumbPx = with(density) { 36.dp.toPx() }
-    val thumbHeightPx = if (trackHeightPx > 1f) {
-        (trackHeightPx * thumbRatio).coerceIn(minThumbPx.coerceAtMost(trackHeightPx * 0.45f), trackHeightPx * 0.50f)
-    } else {
-        minThumbPx
-    }
-    val travelPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0f)
-    val thumbOffsetPx = (activeFraction.coerceIn(0f, 1f) * travelPx).roundToInt()
-
-    val accentThumbColor = if (glass.dark) {
-        lerpColor(palette.primarySoft, Color.White, 0.25f)
-    } else {
-        palette.accentText
-    }
-    val thumbColor = if (isDragging) {
-        accentThumbColor.copy(alpha = thumbAlpha)
-    } else {
-        glass.text.copy(alpha = thumbAlpha)
-    }
-
-    fun jumpToPointerY(pointerY: Float) {
-        val count = latestTotalCount
-        if (count <= 1 || trackHeightPx <= thumbHeightPx + 1f) return
-        val usable = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
-        val frac = ((pointerY - thumbHeightPx * 0.5f) / usable).coerceIn(0f, 1f)
-        dragFraction = frac
-        val targetIdx = (frac * (count - 1)).roundToInt().coerceIn(0, count - 1)
-        val bucketCount = minOf(count - 1, 36).coerceAtLeast(1)
-        val bucket = (frac * bucketCount).roundToInt()
-        if (bucket != lastHapticBucket) {
-            lastHapticBucket = bucket
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        }
-        scope.launch {
+    ReaderPanelFastScrollbarCore(
+        pointerKey = listState,
+        thumbRatio = thumbRatio,
+        scrollProgress = scrollProgress,
+        isScrollInProgress = listState.isScrollInProgress,
+        totalCount = totalCount,
+        palette = palette,
+        glass = glass,
+        enabled = enabled,
+        trackWidthDp = 24.dp,
+        minThumbDp = 36.dp,
+        dragThumbWidthDp = 7.dp,
+        alphaDragging = 0.88f,
+        alphaScrolling = 0.68f,
+        alphaIdle = 0.36f,
+        animLabelPrefix = "tocScrollbar",
+        centerThumbInRightChannel = false,
+        showDragPageBadge = false,
+        hapticBucketCountForTotal = { count -> minOf(count - 1, 36).coerceAtLeast(1) },
+        onScrollToFraction = { frac, count ->
+            val targetIdx = (frac * (count - 1)).roundToInt().coerceIn(0, count - 1)
             listState.scrollToItem(targetIdx)
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .width(24.dp)
-            .onSizeChanged { trackHeightPx = it.height.toFloat().coerceAtLeast(0f) }
-            .pointerInput(listState) {
-                detectTapGestures { offset ->
-                    if (!latestEnabled) return@detectTapGestures
-                    lastHapticBucket = -1
-                    jumpToPointerY(offset.y)
-                }
-            }
-            .pointerInput(listState) {
-                detectDragGestures(
-                    onDragStart = { startOffset ->
-                        if (!latestEnabled) return@detectDragGestures
-                        isDragging = true
-                        lastHapticBucket = -1
-                        jumpToPointerY(startOffset.y)
-                    },
-                    onDrag = { change, _ ->
-                        if (!isDragging) return@detectDragGestures
-                        change.consume()
-                        jumpToPointerY(change.position.y)
-                    },
-                    onDragEnd = { isDragging = false },
-                    onDragCancel = { isDragging = false },
-                )
-            },
-    ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 2.dp)
-                .offset { IntOffset(x = 0, y = thumbOffsetPx) }
-                .width(thumbWidthDp)
-                .height(with(density) { thumbHeightPx.toDp() })
-                .clip(CircleShape)
-                .background(thumbColor),
-        )
-    }
+        },
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -203,19 +123,7 @@ internal fun ReaderPanelGridFastScrollbar(
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
-    val latestEnabled by rememberUpdatedState(enabled)
-    val latestTotalCount by rememberUpdatedState(totalCount)
     val safeCols = columns.coerceAtLeast(1)
-
-    var trackHeightPx by remember { mutableFloatStateOf(0f) }
-    var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
-    var dragPageNumber by remember { mutableIntStateOf(1) }
-    var lastHapticBucket by remember { mutableIntStateOf(-1) }
-
     val visibleInfo by remember(gridState, safeCols) {
         derivedStateOf {
             val info = gridState.layoutInfo
@@ -247,24 +155,93 @@ internal fun ReaderPanelGridFastScrollbar(
     val (hasOverflow, thumbRatio, scrollProgress) = visibleInfo
     if (!hasOverflow || totalCount <= safeCols) return
 
+    ReaderPanelFastScrollbarCore(
+        pointerKey = gridState,
+        thumbRatio = thumbRatio,
+        scrollProgress = scrollProgress,
+        isScrollInProgress = gridState.isScrollInProgress,
+        totalCount = totalCount,
+        palette = palette,
+        glass = glass,
+        enabled = enabled,
+        trackWidthDp = 28.dp,
+        minThumbDp = 40.dp,
+        dragThumbWidthDp = 6.dp,
+        alphaDragging = 0.90f,
+        alphaScrolling = 0.72f,
+        alphaIdle = 0.40f,
+        animLabelPrefix = "mangaTocScrollbar",
+        centerThumbInRightChannel = true,
+        showDragPageBadge = true,
+        hapticBucketCountForTotal = { count ->
+            val totalRows = ((count + safeCols - 1) / safeCols).coerceAtLeast(1)
+            minOf(totalRows - 1, 40).coerceAtLeast(1)
+        },
+        onScrollToFraction = { frac, count ->
+            val totalRows = ((count + safeCols - 1) / safeCols).coerceAtLeast(1)
+            val targetRow = (frac * (totalRows - 1)).roundToInt().coerceIn(0, totalRows - 1)
+            val targetIdx = (targetRow * safeCols).coerceIn(0, count - 1)
+            gridState.scrollToItem(targetIdx)
+        },
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun ReaderPanelFastScrollbarCore(
+    pointerKey: Any,
+    thumbRatio: Float,
+    scrollProgress: Float,
+    isScrollInProgress: Boolean,
+    totalCount: Int,
+    palette: AppPalette,
+    glass: ReaderGlassColors,
+    enabled: Boolean,
+    trackWidthDp: Dp,
+    minThumbDp: Dp,
+    dragThumbWidthDp: Dp,
+    alphaDragging: Float,
+    alphaScrolling: Float,
+    alphaIdle: Float,
+    animLabelPrefix: String,
+    centerThumbInRightChannel: Boolean,
+    showDragPageBadge: Boolean,
+    hapticBucketCountForTotal: (Int) -> Int,
+    onScrollToFraction: suspend (frac: Float, count: Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestTotalCount by rememberUpdatedState(totalCount)
+    val latestHapticBucketCount by rememberUpdatedState(hapticBucketCountForTotal)
+    val latestScrollToFraction by rememberUpdatedState(onScrollToFraction)
+
+    var trackHeightPx by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var dragPageNumber by remember { mutableIntStateOf(1) }
+    var lastHapticBucket by remember { mutableIntStateOf(-1) }
+
     val activeFraction = if (isDragging) dragFraction else scrollProgress
-    val isScrollingOrDragging = isDragging || gridState.isScrollInProgress
+    val isScrollingOrDragging = isDragging || isScrollInProgress
     val thumbWidthDp by animateDpAsState(
-        targetValue = if (isDragging) 6.dp else 4.dp,
+        targetValue = if (isDragging) dragThumbWidthDp else 4.dp,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
-        label = "mangaTocScrollbarWidth",
+        label = "${animLabelPrefix}Width",
     )
     val thumbAlpha by animateFloatAsState(
         targetValue = when {
-            isDragging -> 0.90f
-            isScrollingOrDragging -> 0.72f
-            else -> 0.40f
+            isDragging -> alphaDragging
+            isScrollingOrDragging -> alphaScrolling
+            else -> alphaIdle
         },
         animationSpec = tween(durationMillis = if (isScrollingOrDragging) 90 else 280),
-        label = "mangaTocScrollbarAlpha",
+        label = "${animLabelPrefix}Alpha",
     )
 
-    val minThumbPx = with(density) { 40.dp.toPx() }
+    val minThumbPx = with(density) { minThumbDp.toPx() }
     val thumbHeightPx = if (trackHeightPx > 1f) {
         (trackHeightPx * thumbRatio).coerceIn(minThumbPx.coerceAtMost(trackHeightPx * 0.45f), trackHeightPx * 0.50f)
     } else {
@@ -290,33 +267,32 @@ internal fun ReaderPanelGridFastScrollbar(
         val usable = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
         val frac = ((pointerY - thumbHeightPx * 0.5f) / usable).coerceIn(0f, 1f)
         dragFraction = frac
-        val totalRows = ((count + safeCols - 1) / safeCols).coerceAtLeast(1)
-        val targetRow = (frac * (totalRows - 1)).roundToInt().coerceIn(0, totalRows - 1)
-        val targetIdx = (targetRow * safeCols).coerceIn(0, count - 1)
-        dragPageNumber = (frac * (count - 1)).roundToInt().coerceIn(0, count - 1) + 1
-        val bucketCount = minOf(totalRows - 1, 40).coerceAtLeast(1)
+        if (showDragPageBadge) {
+            dragPageNumber = (frac * (count - 1)).roundToInt().coerceIn(0, count - 1) + 1
+        }
+        val bucketCount = latestHapticBucketCount(count)
         val bucket = (frac * bucketCount).roundToInt()
         if (bucket != lastHapticBucket) {
             lastHapticBucket = bucket
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
         scope.launch {
-            gridState.scrollToItem(targetIdx)
+            latestScrollToFraction(frac, count)
         }
     }
 
     Box(
         modifier = modifier
-            .width(28.dp)
+            .width(trackWidthDp)
             .onSizeChanged { trackHeightPx = it.height.toFloat().coerceAtLeast(0f) }
-            .pointerInput(gridState) {
+            .pointerInput(pointerKey) {
                 detectTapGestures { offset ->
                     if (!latestEnabled) return@detectTapGestures
                     lastHapticBucket = -1
                     jumpToPointerY(offset.y)
                 }
             }
-            .pointerInput(gridState) {
+            .pointerInput(pointerKey) {
                 detectDragGestures(
                     onDragStart = { startOffset ->
                         if (!latestEnabled) return@detectDragGestures
@@ -334,7 +310,7 @@ internal fun ReaderPanelGridFastScrollbar(
                 )
             },
     ) {
-        if (isDragging) {
+        if (showDragPageBadge && isDragging) {
             val badgeBg = if (glass.dark) Color(0xE61C1E22) else Color(0xEBFFFFFF)
             val badgeHeightPx = with(density) { 26.dp.toPx() }
             val badgeOffsetY = (thumbOffsetPx + ((thumbHeightPx - badgeHeightPx) * 0.5f).roundToInt())
@@ -363,22 +339,34 @@ internal fun ReaderPanelGridFastScrollbar(
                 Text(
                     text = "$dragPageNumber / $totalCount",
                     color = glass.text,
-                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(11.5.sp, FontWeight.SemiBold),
+                    style = opticalCenteredButtonTextStyle(11.5.sp, FontWeight.SemiBold),
                     maxLines = 1,
                     softWrap = false,
                 )
             }
         }
-        // 在右侧 12dp 留白通道正中渲染滑块：静止 4dp（左右各 4dp），拖动 6dp（左右各 3dp），绝不贴边或撞卡片
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .width(12.dp)
-                .offset { IntOffset(x = 0, y = thumbOffsetPx) },
-            contentAlignment = Alignment.TopCenter,
-        ) {
+        if (centerThumbInRightChannel) {
             Box(
                 modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .width(12.dp)
+                    .offset { IntOffset(x = 0, y = thumbOffsetPx) },
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(thumbWidthDp)
+                        .height(with(density) { thumbHeightPx.toDp() })
+                        .clip(CircleShape)
+                        .background(thumbColor),
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 2.dp)
+                    .offset { IntOffset(x = 0, y = thumbOffsetPx) }
                     .width(thumbWidthDp)
                     .height(with(density) { thumbHeightPx.toDp() })
                     .clip(CircleShape)
@@ -387,4 +375,3 @@ internal fun ReaderPanelGridFastScrollbar(
         }
     }
 }
-
