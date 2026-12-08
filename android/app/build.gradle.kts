@@ -48,9 +48,12 @@ android {
             all { test ->
                 test.maxHeapSize = "2048m"
                 test.jvmArgs("-XX:MaxMetaspaceSize=768m")
-                test.forkEvery = 3L
                 if (System.getenv("CI") == "true") {
                     test.maxParallelForks = 1
+                    test.forkEvery = 3L
+                } else {
+                    test.maxParallelForks = 2
+                    test.forkEvery = 12L
                 }
                 test.testLogging {
                     exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
@@ -68,13 +71,6 @@ android {
         targetSdk = 36
         versionCode = 7
         versionName = "1.1.2"
-        ndk {
-            if (fastDev) {
-                abiFilters += listOf("arm64-v8a")
-            } else {
-                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
-            }
-        }
     }
 
     signingConfigs {
@@ -92,6 +88,13 @@ android {
         release {
             isMinifyEnabled = !fastDev
             isShrinkResources = !fastDev
+            ndk {
+                if (fastDev) {
+                    abiFilters += listOf("arm64-v8a")
+                } else {
+                    abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+                }
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -102,6 +105,18 @@ android {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
+            }
+        }
+        // 本地快速真机迭代专用变体：保留正式签名与非调试运行态，跳过 R8/LintVital/ArtProfile 且仅打 arm64-v8a，
+        // 无需改动 gradle.properties 即可秒级覆装；正式发版与最终验收统一走 release。
+        create("devRelease") {
+            initWith(getByName("release"))
+            isMinifyEnabled = false
+            isShrinkResources = false
+            matchingFallbacks += listOf("release")
+            ndk {
+                abiFilters.clear()
+                abiFilters += listOf("arm64-v8a")
             }
         }
     }
@@ -147,11 +162,14 @@ tasks.matching { it.name.contains("AarMetadata") }.configureEach {
     enabled = false
 }
 
-if (fastDev) {
-    tasks.matching {
-        it.name.contains("lintVital", ignoreCase = true) ||
-            it.name.contains("ArtProfile", ignoreCase = true)
-    }.configureEach {
-        enabled = false
-    }
+tasks.matching {
+    val n = it.name
+    val isDevRelease = n.contains("DevRelease", ignoreCase = true)
+    val skipForFast = fastDev && n.contains("Release", ignoreCase = true)
+    (isDevRelease || skipForFast) && (
+        n.contains("lintVital", ignoreCase = true) ||
+            n.contains("ArtProfile", ignoreCase = true)
+        )
+}.configureEach {
+    enabled = false
 }

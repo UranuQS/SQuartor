@@ -87,8 +87,10 @@ SQuartor 的视觉语言严格遵循 **Apple iOS 26 悬浮液态玻璃（Liquid 
 2. **文本触发型下拉菜单统一落位回弹惯性（`C¹` 连续动量冲击，严禁 `snapTo` 瞬移与迟滞触发）**：
    - 凡点击文字/胶囊锚点展开 `VitroGlassPopoverMenu` 或 `VitroGlassMorphingPanel`（如设置页下拉选项、漫画页「分类 ⌄ / 第 X 页 ⌄」等），菜单关闭交接时必须与按钮回弹一致在 **`anchorVisibility >= 0.15f`** 瞬间立即接棒（严禁等到 `>= 0.90f` 文字已在原位停稳后再触发）；
    - 位移与微缩放必须采用 **`C¹` 连续初速度冲击**（从静止原位 `scale = 1.0f / offset = 0dp` 出发，通过 `initialVelocity` 沿收口方向自然冲过头再回吸归零：缩放 `initialVelocity = -1.35f`、`spring(dampingRatio = 0.56f, stiffness = 460f)` 柔和下压 `~3.2%`；位移 `initialVelocity = ±72~92 dp/s`、`spring(dampingRatio = 0.62f, stiffness = 460f)` 沿收口方向自然过冲 `~1.8–2.1dp` 后回吸归零），**严禁**使用 `snapTo(0.95f) / snapTo(±2dp)` 制造零初速阶跃瞬移跳变。
-3. **顶栏二级胶囊纯净玻璃一致性**：
+3. **顶栏二级胶囊纯净玻璃与投影完整一致性**：
    - `SharedSecondaryMorphCapsule`（漫画翻页栏 / 书架状态筛选栏）与顶栏左右胶囊统一采用无额外灰底的纯净 `Ios27GlassVariant.Chrome` 液态玻璃，不在深/浅色下叠加浑浊灰底 `tintOverride`。
+   - 切页与常态下必须保持 `CompositingStrategy.ModulateAlpha`，严禁因 `alpha < 1f` 触发 `Auto` 离屏裁剪把外圈投影切掉，且严禁在 3D 翻转途中置 `suspendVitroBlur = true`。
+   - **深色模式底部 Dock 氛围光一致性**：全站深色底部氛围光统一克制在 `peakAlpha = 0.085f`；设置页底部光必须跟随设置页自身 `accentColor`（樱花粉），禁止串用全局书封主色；Tab 0 切页滑动层 `waterfallSlideLayer` 在深色下裁切至 `0.68h`（瀑布流溶散线之上），防止实心黑底遮挡常驻底部氛围光引发落位骤亮。
 4. **开放画布无框分类条 / 横向分段轨与章节区间轨统一规范（严禁静态硬切与胶囊套框）**：
    - 应用内所有开放画布分类条、双页签栏与横向分段/区间标签轨（包括漫画详情页「章节目录 / 吐槽」双页签与章节区间轨、追更更新页书源分类条「全部 / Komiic / 禁漫天堂 / …」、阅读器章节目录弹窗区间轨 `01–49 / 50–98 / …` 及所有同类分类标签），**严禁**外包圆角灰底大框、使用静态布尔显隐下划线或无动画硬切内容；
    - **视觉与动效基准**（以漫画详情页 `章节目录 108  吐槽` 为唯一视觉模板）：
@@ -201,7 +203,8 @@ SQuartor 的视觉语言严格遵循 **Apple iOS 26 悬浮液态玻璃（Liquid 
   - **统一卡片与列表行组件**：三列网格统一复用 `OnlineComicGridCard`（统一封面高宽比、`10.dp` 圆角、`ShelfBookGlowBitmapCache` 封面光晕、`drawShelfLeadCoverRestingShadow`、`0.968f` 弹簧按压缩放、`liveCoverRects` 实时归位坐标），列表模式统一复用 3-row-flush 的 `OnlineComicListRow`（严禁另写灰底圆角卡片框）；
   - **统一翻页与过渡**：翻页复用同款水平弹簧滑切与末尾 `OnlineComicNextPageDeckCard`；加载态复用 `OnlineComicGridCardSkeleton` / `OnlineComicListRowSkeleton`；顶部复用 `topFadeOverlayBrush` 滚动渐隐遮罩；
   - **统一顶栏下拉与三槽胶囊**：左上角 `[ • 轻小说 | <当前源> ⌄ ]` 仅列出当前模式已启用书源（漫画/轻小说切换统一归右上角模式按钮）；第二行统一复用 `SharedSecondaryMorphCapsule` 三槽液态玻璃胶囊（`⊞ <分类> ⌄ | 第 N 页 ⌄ | 下一页 ›`），分类展开面板与漫画页 `OnlineComicCategoryMorphPanelContent` 1:1 对齐：顶行直接承接无框下划线分组标签（横向安全 AGSL `horizontalScrollEdgeBlurFade`，严禁 `Offscreen + DstIn`），下方采用自适应 `FlowRow` 纯文字无框 `CircleShape` 胶囊（仅选中态显示浅色胶囊底与 `0.9.dp` 主题描边，未选中态严禁堆叠深灰矩形方框）+ `shelfTanhVerticalOverscroll`（带手势取消安全回弹）+ §7 `unifiedScrollEdgeBlurFade`。
-  - **在读顶栏「追更」胶囊对称间距与字号规范**：`Tab 0` 顶栏中间的「追更」胶囊根据左右实测宽度弹性铺展，确保与左侧 `[ • 在读 | 背景滤镜 ⌄ ]` 胶囊及右侧 `44.dp` 昼夜圆球保持对称 `8.dp` 间距；图标统一为 `19.5.dp`（与昼夜圆球图标 1:1 对齐）、文字 `15.sp` Bold。
+  - **在读顶栏右上角合并胶囊规范**：`Tab 0` 正面右上角采用与书架 1:1 统一的纯图标液态玻璃胶囊，启用任一在线扩展时为 3 图标 `[ 追更 | WebDAV 同步 | 昼夜切换 ]`（未启用在线扩展时收敛为 2 图标 `[ WebDAV 同步 | 昼夜切换 ]`），追更有新更时在图标右上角叠加 `5.5.dp` 主题色微点，WebDAV 同步中平滑形变为 `17.dp` 圆头转圈进度条。
+  - **详情页实时书库同步红线**：在线详情页（`OnlineComicDetailPage.kt`）严禁仅读取被后台冻结的 Tab 0 快照，必须直接读取 `liveLibraryBooksState` 与未提交章节覆盖层 `pendingChapterIndexByBookId`，并同步最新拉取章节回 tracked `BookEntry`，保证「继续阅读」与章节高亮实时一致。
 
 ### 10.2 全屏详情页（唯一宿主：`OnlineComicDetailPage.kt`）
 - **严禁另写独立详情页文件**：在线轻小说与在线漫画必须共用同一个 `OnlineComicDetailFullScreenHost` / `OnlineComicDetailFullScreenContent`（挂载在根级 `MainOnlineComicDetailSlot`，`zIndex = 65f`，完全覆盖顶栏与底栏 Dock）：
