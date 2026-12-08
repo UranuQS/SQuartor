@@ -3,6 +3,7 @@ package com.squartor.reader.ui.screens
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.view.RoundedCorner
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.spring
@@ -29,20 +30,25 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -50,11 +56,13 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.squartor.reader.HeroMotionSpec
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.SurfaceMaterialMode
@@ -77,7 +85,10 @@ import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal val IOS_BADGE_APPEARANCE = Color(0xFF5856D6)
@@ -313,6 +324,405 @@ internal class SettingsRecordedLayerState {
         recordedSize = IntSize.Zero
         layer?.alpha = 1f
         layer?.compositingStrategy = LayerCompositingStrategy.Auto
+    }
+}
+
+@Composable
+internal fun rememberSettingsScreenCornerRadiusPx(
+    fallbackDp: Dp = 36.dp,
+): Float {
+    val hostView = LocalView.current
+    val density = LocalDensity.current
+    return remember(hostView, density, fallbackDp) {
+        val fallbackPx = with(density) { fallbackDp.toPx() }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            hostView.rootWindowInsets
+                ?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)
+                ?.radius
+                ?.toFloat()
+                ?.takeIf { it > 4f }
+                ?: fallbackPx
+        } else {
+            fallbackPx
+        }
+    }
+}
+
+/**
+ * Shared state machine and GraphicsLayer recorder host for nested Settings sub-pages
+ * (`AboutSubPage`, `ComicSourcesSubPage`) that launch full-screen child pages via
+ * [SettingsNestedCardTransformOverlay].
+ */
+internal class SettingsNestedChildMorphController<Child : Any, Slot : Any>(
+    private val scope: CoroutineScope,
+    private val slotForChild: (Child) -> Slot,
+    val isRobolectric: Boolean,
+    val cardOriginCornerPx: Float,
+    val screenCornerRadiusPx: Float,
+    val originShellLayer: GraphicsLayer,
+    val originContentLayer: GraphicsLayer,
+    val childFrozenLayer: GraphicsLayer,
+) {
+    private val originHostCoordsHolder = arrayOfNulls<LayoutCoordinates>(1)
+    private val originCardCoordsMap = HashMap<Slot, LayoutCoordinates>(4)
+    private var morphJob: Job? = null
+
+    var activeChild by mutableStateOf<Child?>(null)
+        private set
+    var retainedChild by mutableStateOf<Child?>(null)
+        private set
+    var activeOriginRect by mutableStateOf<Rect?>(null)
+        private set
+    val progressAnim = Animatable(0f)
+    var isOpeningPreparing by mutableStateOf(false)
+        private set
+    var isClosingCapturing by mutableStateOf(false)
+        private set
+    var captureOriginSlot by mutableStateOf<Slot?>(null)
+        private set
+
+    val originShellState = SettingsRecordedLayerState()
+    val originContentState = SettingsRecordedLayerState()
+    val childLayerState = SettingsRecordedLayerState()
+
+    val hiddenOriginSlot: Slot? by derivedStateOf {
+        if (
+            !isRobolectric &&
+            retainedChild != null &&
+            activeOriginRect != null &&
+            captureOriginSlot == null &&
+            !isOpeningPreparing &&
+            (progressAnim.value > 0.002f || activeChild != null)
+        ) {
+            retainedChild?.let(slotForChild)
+        } else {
+            null
+        }
+    }
+
+    fun setOriginHostCoords(coords: LayoutCoordinates) {
+        if (coords.isAttached) originHostCoordsHolder[0] = coords
+    }
+
+    fun setOriginCardCoords(slot: Slot, coords: LayoutCoordinates) {
+        if (coords.isAttached) originCardCoordsMap[slot] = coords
+    }
+
+    fun originHostModifier(): Modifier = Modifier.onGloballyPositioned { coords ->
+        setOriginHostCoords(coords)
+    }
+
+    fun originCardBoundsModifier(slot: Slot): Modifier = Modifier.onGloballyPositioned { coords ->
+        setOriginCardCoords(slot, coords)
+    }
+
+    fun originCardHiddenAlphaModifier(slot: Slot): Modifier = Modifier.graphicsLayer {
+        alpha = if (hiddenOriginSlot == slot) 0f else 1f
+    }
+
+    fun originCardSheetModifier(slot: Slot): Modifier = Modifier
+        .onGloballyPositioned { coords -> setOriginCardCoords(slot, coords) }
+        .graphicsLayer { alpha = if (hiddenOriginSlot == slot) 0f else 1f }
+
+    fun originCardContentCaptureModifier(slot: Slot): Modifier {
+        val target = retainedChild ?: return Modifier
+        if (captureOriginSlot != slot) return Modifier
+        return Modifier.drawWithContent {
+            val sizeInt = IntSize(size.width.roundToInt(), size.height.roundToInt())
+            if (sizeInt.width > 0 && sizeInt.height > 0 &&
+                (!originContentState.recorded ||
+                    originContentState.recordedKey != target ||
+                    originContentState.recordedSize != sizeInt)
+            ) {
+                originContentLayer.alpha = 1f
+                originContentLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                originContentLayer.record(size = sizeInt) {
+                    this@drawWithContent.drawContent()
+                }
+                originContentState.recorded = true
+                originContentState.recordedKey = target
+                originContentState.recordedSize = sizeInt
+            }
+            drawContent()
+        }
+    }
+
+    fun sinkScale(): Float {
+        val t = progressAnim.value.coerceIn(0f, 1f)
+        return if (retainedChild != null && t > 0.002f) {
+            1f - 0.055f * settingsMorphSmooth01(t)
+        } else {
+            1f
+        }
+    }
+
+    fun sinkCornerRadiusPx(): Float {
+        val t = progressAnim.value.coerceIn(0f, 1f)
+        return if (retainedChild != null && t > 0.002f) {
+            screenCornerRadiusPx * settingsMorphSmooth01((t / 0.30f).coerceIn(0f, 1f))
+        } else {
+            0f
+        }
+    }
+
+    private fun resolveOriginRect(target: Child?): Rect? {
+        val child = target ?: return null
+        val cardCoords = originCardCoordsMap[slotForChild(child)]?.takeIf { it.isAttached } ?: return null
+        val hostCoords = originHostCoordsHolder[0]?.takeIf { it.isAttached } ?: return null
+        return hostCoords.localBoundingBoxOf(cardCoords, clipBounds = false)
+            .takeIf { it.width >= 8f && it.height >= 8f }
+    }
+
+    fun open(target: Child) {
+        morphJob?.cancel()
+        val canReverseMidFlight = !isRobolectric &&
+            retainedChild == target &&
+            activeChild == null &&
+            progressAnim.value > 0.01f &&
+            childLayerState.recorded &&
+            childLayerState.recordedKey == target &&
+            activeOriginRect != null
+        if (canReverseMidFlight) {
+            isClosingCapturing = false
+            isOpeningPreparing = false
+            captureOriginSlot = null
+            activeChild = target
+            morphJob = scope.launch {
+                val startVel = maxOf(progressAnim.velocity, HeroMotionSpec.OPEN_X_INITIAL_VELOCITY)
+                progressAnim.animateTo(
+                    targetValue = 1f,
+                    initialVelocity = startVel,
+                    animationSpec = spring(
+                        dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
+                        stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
+                        visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                    ),
+                )
+                childLayerState.reset(childFrozenLayer)
+                originShellState.reset(originShellLayer)
+            }
+            return
+        }
+
+        isClosingCapturing = false
+        childLayerState.reset(childFrozenLayer)
+        originShellState.reset(originShellLayer)
+        originContentState.reset(originContentLayer)
+        activeOriginRect = resolveOriginRect(target)
+        retainedChild = target
+        activeChild = target
+        isOpeningPreparing = !isRobolectric && activeOriginRect != null
+        captureOriginSlot = if (isOpeningPreparing) slotForChild(target) else null
+        morphJob = scope.launch {
+            if (isRobolectric || activeOriginRect == null) {
+                isOpeningPreparing = false
+                captureOriginSlot = null
+                progressAnim.snapTo(1f)
+                return@launch
+            }
+            progressAnim.snapTo(0f)
+            var prepFrames = 0
+            while (prepFrames < 4) {
+                withFrameNanos { }
+                prepFrames++
+                val contentReady = originContentState.recorded &&
+                    originContentState.recordedKey == target
+                val shellReady = originShellState.recorded &&
+                    originShellState.recordedKey == target
+                val childReady = childLayerState.recorded &&
+                    childLayerState.recordedKey == target
+                if (contentReady && shellReady && childReady) break
+            }
+            captureOriginSlot = null
+            withFrameNanos { }
+            isOpeningPreparing = false
+            progressAnim.animateTo(
+                targetValue = 1f,
+                initialVelocity = HeroMotionSpec.OPEN_X_INITIAL_VELOCITY,
+                animationSpec = spring(
+                    dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
+                    stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
+                    visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                ),
+            )
+            childLayerState.reset(childFrozenLayer)
+            originShellState.reset(originShellLayer)
+        }
+    }
+
+    fun close() {
+        val closingTarget = activeChild ?: return
+        morphJob?.cancel()
+        isOpeningPreparing = false
+        resolveOriginRect(closingTarget)?.let { activeOriginRect = it }
+        if (isRobolectric || activeOriginRect == null) {
+            isClosingCapturing = false
+            captureOriginSlot = null
+            activeChild = null
+            retainedChild = null
+            activeOriginRect = null
+            childLayerState.reset(childFrozenLayer)
+            originShellState.reset(originShellLayer)
+            originContentState.reset(originContentLayer)
+            morphJob = scope.launch { progressAnim.snapTo(0f) }
+            return
+        }
+
+        isClosingCapturing = !childLayerState.recorded ||
+            childLayerState.recordedKey != closingTarget
+        originContentState.reset(originContentLayer)
+        originShellState.reset(originShellLayer)
+        captureOriginSlot = slotForChild(closingTarget)
+        activeChild = null
+        morphJob = scope.launch {
+            var captureFrames = 0
+            while (captureFrames < 4) {
+                withFrameNanos { }
+                captureFrames++
+                val contentReady = originContentState.recorded &&
+                    originContentState.recordedKey == closingTarget
+                val shellReady = originShellState.recorded &&
+                    originShellState.recordedKey == closingTarget
+                val childReady = !isClosingCapturing ||
+                    (childLayerState.recorded && childLayerState.recordedKey == closingTarget)
+                if (contentReady && shellReady && childReady) break
+            }
+            withFrameNanos { }
+            captureOriginSlot = null
+            isClosingCapturing = false
+            val startVel = minOf(progressAnim.velocity, HeroMotionSpec.CLOSE_X_INITIAL_VELOCITY)
+            progressAnim.animateTo(
+                targetValue = 0f,
+                initialVelocity = startVel,
+                animationSpec = spring(
+                    dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
+                    stiffness = HeroMotionSpec.CLOSE_X_STIFFNESS,
+                    visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                ),
+            )
+            if (activeChild == null) {
+                isClosingCapturing = false
+                retainedChild = null
+                activeOriginRect = null
+                captureOriginSlot = null
+                childLayerState.reset(childFrozenLayer)
+                originShellState.reset(originShellLayer)
+                originContentState.reset(originContentLayer)
+            }
+        }
+    }
+
+    fun releaseAll() {
+        morphJob?.cancel()
+        morphJob = null
+        childLayerState.reset(childFrozenLayer)
+        originShellState.reset(originShellLayer)
+        originContentState.reset(originContentLayer)
+    }
+}
+
+@Composable
+internal fun <Child : Any, Slot : Any> rememberSettingsNestedChildMorphController(
+    slotForChild: (Child) -> Slot,
+    cardOriginCornerDp: Dp = 22.dp,
+    fallbackScreenCornerDp: Dp = 32.dp,
+): SettingsNestedChildMorphController<Child, Slot> {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
+    val cardOriginCornerPx = with(density) { cardOriginCornerDp.toPx() }
+    val screenCornerRadiusPx = rememberSettingsScreenCornerRadiusPx(fallbackDp = fallbackScreenCornerDp)
+    val originShellLayer = rememberGraphicsLayer()
+    val originContentLayer = rememberGraphicsLayer()
+    val childFrozenLayer = rememberGraphicsLayer()
+    val controller = remember(
+        scope,
+        isRobolectric,
+        cardOriginCornerPx,
+        screenCornerRadiusPx,
+        originShellLayer,
+        originContentLayer,
+        childFrozenLayer,
+    ) {
+        SettingsNestedChildMorphController(
+            scope = scope,
+            slotForChild = slotForChild,
+            isRobolectric = isRobolectric,
+            cardOriginCornerPx = cardOriginCornerPx,
+            screenCornerRadiusPx = screenCornerRadiusPx,
+            originShellLayer = originShellLayer,
+            originContentLayer = originContentLayer,
+            childFrozenLayer = childFrozenLayer,
+        )
+    }
+    DisposableEffect(controller) {
+        onDispose { controller.releaseAll() }
+    }
+    return controller
+}
+
+@Composable
+internal fun <Child : Any, Slot : Any> SettingsNestedChildDimScrim(
+    controller: SettingsNestedChildMorphController<Child, Slot>,
+    isLight: Boolean,
+) {
+    if (controller.retainedChild != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val base = if (isLight) 0.14f else 0.42f
+                    val scrimAlpha = base * settingsMorphSmooth01(controller.progressAnim.value.coerceIn(0f, 1f))
+                    if (scrimAlpha > 0.002f) {
+                        drawRect(Color.Black.copy(alpha = scrimAlpha))
+                    }
+                },
+        )
+    }
+}
+
+@Composable
+internal fun <Child : Any, Slot : Any> SettingsNestedChildMorphOverlayHost(
+    controller: SettingsNestedChildMorphController<Child, Slot>,
+    palette: AppPalette,
+    style: ReadingStyle,
+    heroAccentColor: Color,
+    catalogGlassEnv: SettingsCatalogGlassEnv,
+    shellBackingColor: Color = iosSettingsCanvasBackground(palette),
+    childContent: @Composable (Child) -> Unit,
+) {
+    val overlayChild = controller.retainedChild ?: return
+    val originRect = controller.activeOriginRect
+    if (originRect != null) {
+        SettingsNestedCardTransformOverlay(
+            targetKey = overlayChild,
+            originRect = originRect,
+            progress = controller.progressAnim,
+            isActive = controller.activeChild == overlayChild,
+            isClosing = controller.activeChild == null,
+            isOpeningPreparing = controller.isOpeningPreparing,
+            isClosingCapturing = controller.isClosingCapturing,
+            isOriginCapturePending = controller.captureOriginSlot != null,
+            isRobolectric = controller.isRobolectric,
+            palette = palette,
+            style = style,
+            heroAccentColor = heroAccentColor,
+            backdrop = catalogGlassEnv.backdrop,
+            preBlurredBackdrops = catalogGlassEnv.preBlurredBackdrops,
+            preBlurredLayers = catalogGlassEnv.preBlurredLayers,
+            originShellLayer = controller.originShellLayer,
+            originContentLayer = controller.originContentLayer,
+            childFrozenLayer = controller.childFrozenLayer,
+            shellState = controller.originShellState,
+            contentState = controller.originContentState,
+            childState = controller.childLayerState,
+            cardOriginCornerPx = controller.cardOriginCornerPx,
+            screenCornerRadiusPx = controller.screenCornerRadiusPx,
+            shellBackingColor = shellBackingColor,
+            childContent = { childContent(overlayChild) },
+        )
+    } else if (controller.activeChild == overlayChild || controller.isRobolectric) {
+        childContent(overlayChild)
     }
 }
 

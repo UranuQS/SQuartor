@@ -1,7 +1,5 @@
 package com.squartor.reader.ui.screens
 
-import android.os.Build
-import android.view.RoundedCorner
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -52,7 +50,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -61,7 +58,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,27 +67,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.comic.VeneraBackupImporter
 import com.squartor.reader.comic.VeneraImportOptions
@@ -101,7 +90,6 @@ import com.squartor.reader.comic.VeneraImportSession
 import com.squartor.reader.comic.VeneraRepoIndexEntry
 import com.squartor.reader.comic.VeneraSourceRecord
 import com.squartor.reader.comic.VeneraSourceRepository
-import com.squartor.reader.HeroMotionSpec
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.novel.LegadoBookSource
@@ -510,200 +498,24 @@ internal fun ComicSourcesSubPage(
     }
 
     val density = LocalDensity.current
-    val hostView = LocalView.current
-    val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
-    val cardOriginCornerPx = with(density) { 22.dp.toPx() }
-    val screenCornerRadiusPx = remember(hostView, density) {
-        val fallback = with(density) { 36.dp.toPx() }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            hostView.rootWindowInsets
-                ?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)
-                ?.radius
-                ?.toFloat()
-                ?.takeIf { it > 4f }
-                ?: fallback
-        } else {
-            fallback
-        }
-    }
     val sinkCornerShapesPool = remember { Array(49) { cornerDp -> RoundedCornerShape(cornerDp.dp) } }
     val hubGlassEnv = remember { SettingsCatalogGlassEnv() }
-    val hubContentCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    val originCardCoordsMap = remember { HashMap<ComicSourcesOriginCard, LayoutCoordinates>(2) }
-
-    var activeChildPage by remember { mutableStateOf<ComicSourcesChildPage?>(null) }
-    var retainedChildPage by remember { mutableStateOf<ComicSourcesChildPage?>(null) }
-    var activeChildOriginRect by remember { mutableStateOf<Rect?>(null) }
-    val childMorphAnim = remember { Animatable(0f) }
-    var childMorphJob by remember { mutableStateOf<Job?>(null) }
-    var isChildOpeningPreparing by remember { mutableStateOf(false) }
-    var isChildClosingCapturing by remember { mutableStateOf(false) }
-    var captureOriginCard by remember { mutableStateOf<ComicSourcesOriginCard?>(null) }
-    val originCardShellLayer = rememberGraphicsLayer()
-    val originCardContentLayer = rememberGraphicsLayer()
-    val childFrozenLayer = rememberGraphicsLayer()
-    val originCardShellState = remember { SettingsRecordedLayerState() }
-    val originCardContentState = remember { SettingsRecordedLayerState() }
-    val childLayerState = remember { SettingsRecordedLayerState() }
+    val childMorph = rememberSettingsNestedChildMorphController<ComicSourcesChildPage, ComicSourcesOriginCard>(
+        slotForChild = { it.originCard() },
+        cardOriginCornerDp = 22.dp,
+        fallbackScreenCornerDp = 36.dp,
+    )
     var batchUpdateSummary by remember { mutableStateOf<String?>(null) }
 
-    fun smoothMorph01(value: Float): Float {
-        val clamped = value.coerceIn(0f, 1f)
-        return clamped * clamped * (3f - 2f * clamped)
-    }
-
-    fun resolveChildOriginRect(target: ComicSourcesChildPage?): Rect? {
-        val child = target ?: return null
-        val cardCoords = originCardCoordsMap[child.originCard()]?.takeIf { it.isAttached } ?: return null
-        val hubCoords = hubContentCoordsHolder[0]?.takeIf { it.isAttached } ?: return null
-        return hubCoords.localBoundingBoxOf(cardCoords, clipBounds = false)
-            .takeIf { it.width >= 8f && it.height >= 8f }
-    }
-
-    fun openChildPage(target: ComicSourcesChildPage) {
-        childMorphJob?.cancel()
-        val canReverseMidFlight = !isRobolectric &&
-            retainedChildPage == target &&
-            activeChildPage == null &&
-            childMorphAnim.value > 0.01f &&
-            childLayerState.recorded &&
-            childLayerState.recordedKey == target &&
-            activeChildOriginRect != null
-        if (canReverseMidFlight) {
-            isChildClosingCapturing = false
-            isChildOpeningPreparing = false
-            captureOriginCard = null
-            activeChildPage = target
-            childMorphJob = scope.launch {
-                childMorphAnim.animateTo(
-                    targetValue = 1f,
-                    initialVelocity = maxOf(childMorphAnim.velocity, HeroMotionSpec.OPEN_X_INITIAL_VELOCITY),
-                    animationSpec = spring(
-                        dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
-                        stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
-                        visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
-                    ),
-                )
-                childLayerState.reset(childFrozenLayer)
-                originCardShellState.reset(originCardShellLayer)
-            }
-            return
-        }
-
-        isChildClosingCapturing = false
-        childLayerState.reset(childFrozenLayer)
-        originCardShellState.reset(originCardShellLayer)
-        originCardContentState.reset(originCardContentLayer)
-        activeChildOriginRect = resolveChildOriginRect(target)
-        retainedChildPage = target
-        activeChildPage = target
-        isChildOpeningPreparing = !isRobolectric && activeChildOriginRect != null
-        captureOriginCard = if (isChildOpeningPreparing) target.originCard() else null
-        childMorphJob = scope.launch {
-            if (isRobolectric || activeChildOriginRect == null) {
-                isChildOpeningPreparing = false
-                captureOriginCard = null
-                childMorphAnim.snapTo(1f)
-                return@launch
-            }
-            childMorphAnim.snapTo(0f)
-            var prepFrames = 0
-            while (prepFrames < 4) {
-                withFrameNanos { }
-                prepFrames++
-                val contentReady = originCardContentState.recorded &&
-                    originCardContentState.recordedKey == target
-                val shellReady = originCardShellState.recorded &&
-                    originCardShellState.recordedKey == target
-                val childReady = childLayerState.recorded &&
-                    childLayerState.recordedKey == target
-                if (contentReady && shellReady && childReady) break
-            }
-            captureOriginCard = null
-            withFrameNanos { }
-            isChildOpeningPreparing = false
-            childMorphAnim.animateTo(
-                targetValue = 1f,
-                initialVelocity = HeroMotionSpec.OPEN_X_INITIAL_VELOCITY,
-                animationSpec = spring(
-                    dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
-                    stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
-                    visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
-                ),
-            )
-            childLayerState.reset(childFrozenLayer)
-            originCardShellState.reset(originCardShellLayer)
-        }
-    }
-
-    fun closeChildPage() {
-        val closingTarget = activeChildPage ?: retainedChildPage ?: return
-        if (activeChildPage == null) return
-        childMorphJob?.cancel()
-        isChildOpeningPreparing = false
-        resolveChildOriginRect(closingTarget)?.let { activeChildOriginRect = it }
-        if (isRobolectric || activeChildOriginRect == null) {
-            isChildClosingCapturing = false
-            captureOriginCard = null
-            activeChildPage = null
-            retainedChildPage = null
-            activeChildOriginRect = null
-            childLayerState.reset(childFrozenLayer)
-            originCardShellState.reset(originCardShellLayer)
-            originCardContentState.reset(originCardContentLayer)
-            childMorphJob = scope.launch { childMorphAnim.snapTo(0f) }
-            return
-        }
-
-        isChildClosingCapturing = !childLayerState.recorded ||
-            childLayerState.recordedKey != closingTarget
-        captureOriginCard = closingTarget.originCard()
-        activeChildPage = null
-        childMorphJob = scope.launch {
-            var captureFrames = 0
-            while (captureFrames < 4) {
-                withFrameNanos { }
-                captureFrames++
-                val contentReady = originCardContentState.recorded &&
-                    originCardContentState.recordedKey == closingTarget
-                val shellReady = originCardShellState.recorded &&
-                    originCardShellState.recordedKey == closingTarget
-                val childReady = !isChildClosingCapturing ||
-                    (childLayerState.recorded && childLayerState.recordedKey == closingTarget)
-                if (contentReady && shellReady && childReady) break
-            }
-            withFrameNanos { }
-            captureOriginCard = null
-            isChildClosingCapturing = false
-            childMorphAnim.animateTo(
-                targetValue = 0f,
-                initialVelocity = minOf(childMorphAnim.velocity, HeroMotionSpec.CLOSE_X_INITIAL_VELOCITY),
-                animationSpec = spring(
-                    dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
-                    stiffness = HeroMotionSpec.CLOSE_X_STIFFNESS,
-                    visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
-                ),
-            )
-            if (activeChildPage == null) {
-                retainedChildPage = null
-                activeChildOriginRect = null
-                captureOriginCard = null
-                childLayerState.reset(childFrozenLayer)
-                originCardShellState.reset(originCardShellLayer)
-                originCardContentState.reset(originCardContentLayer)
-            }
-        }
-    }
-
     BackHandler(
-        enabled = activeChildPage != null &&
+        enabled = childMorph.activeChild != null &&
             activeSettingsSource == null &&
             activeAuthSource == null &&
             activeWebviewAuthSource == null &&
             novelLoginTargetSource == null &&
             novelEditUrlTargetSource == null,
     ) {
-        closeChildPage()
+        childMorph.close()
     }
 
     val comicEnabledCount = remember(sources) { sources.count { it.enabled } }
@@ -767,54 +579,6 @@ internal fun ComicSourcesSubPage(
     val sheetPageBackdrop = rememberGlassBackdrop()
     val resolvedSheetBackdrop = if (useRealtimeBackdrop) sheetPageBackdrop else null
 
-    val hiddenOriginCard by remember {
-        derivedStateOf {
-            if (
-                !isRobolectric &&
-                retainedChildPage != null &&
-                activeChildOriginRect != null &&
-                captureOriginCard == null &&
-                !isChildOpeningPreparing &&
-                (childMorphAnim.value > 0.002f || activeChildPage != null)
-            ) {
-                retainedChildPage?.originCard()
-            } else {
-                null
-            }
-        }
-    }
-
-    fun originCardSheetModifier(slot: ComicSourcesOriginCard): Modifier = Modifier
-        .onGloballyPositioned { coords ->
-            if (coords.isAttached) originCardCoordsMap[slot] = coords
-        }
-        .graphicsLayer {
-            alpha = if (hiddenOriginCard == slot) 0f else 1f
-        }
-
-    fun originCardContentCaptureModifier(slot: ComicSourcesOriginCard): Modifier {
-        val target = retainedChildPage ?: return Modifier
-        if (captureOriginCard != slot) return Modifier
-        return Modifier.drawWithContent {
-            val sizeInt = IntSize(size.width.roundToInt(), size.height.roundToInt())
-            if (sizeInt.width > 0 && sizeInt.height > 0 &&
-                (!originCardContentState.recorded ||
-                    originCardContentState.recordedKey != target ||
-                    originCardContentState.recordedSize != sizeInt)
-            ) {
-                originCardContentLayer.alpha = 1f
-                originCardContentLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                originCardContentLayer.record(size = sizeInt) {
-                    this@drawWithContent.drawContent()
-                }
-                originCardContentState.recorded = true
-                originCardContentState.recordedKey = target
-                originCardContentState.recordedSize = sizeInt
-            }
-            drawContent()
-        }
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
     Box(
         modifier = Modifier
@@ -825,20 +589,10 @@ internal fun ComicSourcesSubPage(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val progress = childMorphAnim.value.coerceIn(0f, 1f)
-                    val depth = if (retainedChildPage != null && progress > 0.002f) {
-                        smoothMorph01(progress)
-                    } else {
-                        0f
-                    }
-                    val scale = 1f - 0.055f * depth
+                    val scale = childMorph.sinkScale()
                     scaleX = scale
                     scaleY = scale
-                    val sinkCornerPx = if (retainedChildPage != null && progress > 0.002f) {
-                        screenCornerRadiusPx * smoothMorph01((progress / 0.30f).coerceIn(0f, 1f))
-                    } else {
-                        0f
-                    }
+                    val sinkCornerPx = childMorph.sinkCornerRadiusPx()
                     val cornerDpInt = with(density) {
                         sinkCornerPx.toDp().value.roundToInt().coerceIn(0, 48)
                     }
@@ -849,9 +603,7 @@ internal fun ComicSourcesSubPage(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .onGloballyPositioned { coords ->
-                        if (coords.isAttached) hubContentCoordsHolder[0] = coords
-                    },
+                    .then(childMorph.originHostModifier()),
             ) {
                 // ── Plan A: Single-Screen Zero-Scroll Overview Hub ──
                 SubPageScaffold(
@@ -984,8 +736,8 @@ internal fun ComicSourcesSubPage(
                                 header = "书源管理",
                                 palette = palette,
                                 showFingerHighlight = false,
-                                sheetModifier = originCardSheetModifier(ComicSourcesOriginCard.SourceManagement),
-                                sheetContentDrawModifier = originCardContentCaptureModifier(
+                                sheetModifier = childMorph.originCardSheetModifier(ComicSourcesOriginCard.SourceManagement),
+                                sheetContentDrawModifier = childMorph.originCardContentCaptureModifier(
                                     ComicSourcesOriginCard.SourceManagement,
                                 ),
                             ) {
@@ -997,7 +749,7 @@ internal fun ComicSourcesSubPage(
                                     palette = palette,
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        openChildPage(ComicSourcesChildPage.Installed)
+                                        childMorph.open(ComicSourcesChildPage.Installed)
                                     },
                                 )
                                 SettingsRowDivider(palette)
@@ -1009,7 +761,7 @@ internal fun ComicSourcesSubPage(
                                     palette = palette,
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        openChildPage(ComicSourcesChildPage.Repositories)
+                                        childMorph.open(ComicSourcesChildPage.Repositories)
                                     },
                                 )
                             }
@@ -1081,21 +833,11 @@ internal fun ComicSourcesSubPage(
             }
         }
 
-        if (retainedChildPage != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawBehind {
-                        val base = if (palette.isLight) 0.14f else 0.42f
-                        val scrimAlpha = base * smoothMorph01(childMorphAnim.value.coerceIn(0f, 1f))
-                        if (scrimAlpha > 0.002f) {
-                            drawRect(Color.Black.copy(alpha = scrimAlpha))
-                        }
-                    },
-            )
-        }
+        SettingsNestedChildDimScrim(
+            controller = childMorph,
+            isLight = palette.isLight,
+        )
 
-        val overlayChild = retainedChildPage
         val childPageContent: @Composable (ComicSourcesChildPage) -> Unit = { childPage ->
             when (childPage) {
             ComicSourcesChildPage.Installed -> {
@@ -1115,7 +857,7 @@ internal fun ComicSourcesSubPage(
                 SubPageScaffold(
                     title = "已安装书源",
                     palette = palette,
-                    onBack = { closeChildPage() },
+                    onBack = { childMorph.close() },
                     sectionSpacing = 14.dp,
                 ) {
                     SettingsSourceTypeSegmentedPill(
@@ -1447,7 +1189,7 @@ internal fun ComicSourcesSubPage(
                 SubPageScaffold(
                     title = "书源仓库与获取",
                     palette = palette,
-                    onBack = { closeChildPage() },
+                    onBack = { childMorph.close() },
                     sectionSpacing = 14.dp,
                 ) {
                     SettingsSourceTypeSegmentedPill(
@@ -1841,39 +1583,14 @@ internal fun ComicSourcesSubPage(
         }
     }
 
-        if (overlayChild != null) {
-            val originRect = activeChildOriginRect
-            if (originRect != null) {
-                SettingsNestedCardTransformOverlay(
-                    targetKey = overlayChild,
-                    originRect = originRect,
-                    progress = childMorphAnim,
-                    isActive = activeChildPage == overlayChild,
-                    isClosing = activeChildPage == null,
-                    isOpeningPreparing = isChildOpeningPreparing,
-                    isClosingCapturing = isChildClosingCapturing,
-                    isOriginCapturePending = captureOriginCard != null,
-                    isRobolectric = isRobolectric,
-                    palette = palette,
-                    style = readingStyle,
-                    heroAccentColor = SettingsHeroTheme.primary,
-                    backdrop = hubGlassEnv.backdrop,
-                    preBlurredBackdrops = hubGlassEnv.preBlurredBackdrops,
-                    preBlurredLayers = hubGlassEnv.preBlurredLayers,
-                    originShellLayer = originCardShellLayer,
-                    originContentLayer = originCardContentLayer,
-                    childFrozenLayer = childFrozenLayer,
-                    shellState = originCardShellState,
-                    contentState = originCardContentState,
-                    childState = childLayerState,
-                    cardOriginCornerPx = cardOriginCornerPx,
-                    screenCornerRadiusPx = screenCornerRadiusPx,
-                    childContent = { childPageContent(overlayChild) },
-                )
-            } else if (activeChildPage == overlayChild || isRobolectric) {
-                childPageContent(overlayChild)
-            }
-        }
+        SettingsNestedChildMorphOverlayHost(
+            controller = childMorph,
+            palette = palette,
+            style = readingStyle,
+            heroAccentColor = SettingsHeroTheme.primary,
+            catalogGlassEnv = hubGlassEnv,
+            childContent = childPageContent,
+        )
     }
 
     // Apple iOS 26 Live Liquid Glass InWindowVitroBottomSheet: Per-source Settings / Account / WebView

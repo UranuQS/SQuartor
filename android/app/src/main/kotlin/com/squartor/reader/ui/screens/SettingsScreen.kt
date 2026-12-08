@@ -1,7 +1,6 @@
 package com.squartor.reader.ui.screens
 
 import android.os.Build
-import android.view.RoundedCorner
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
@@ -76,7 +75,6 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Constraints
@@ -216,15 +214,7 @@ fun SettingsScreen(
     var pushPopJob by remember { mutableStateOf<Job?>(null) }
 
     val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
-    val settingsView = LocalView.current
-    val screenCornerRadiusPx = remember(settingsView, density) {
-        val sysPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            settingsView.rootWindowInsets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat()
-        } else {
-            null
-        }
-        sysPx?.takeIf { it > 4f } ?: with(density) { 36.dp.toPx() }
-    }
+    val screenCornerRadiusPx = rememberSettingsScreenCornerRadiusPx(fallbackDp = 36.dp)
     val cardOriginCornerPx = with(density) { 22.dp.toPx() }
     val cardBorderStrokePx = with(density) { 0.75.dp.toPx().coerceAtLeast(1f) }
     val settingsRootCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
