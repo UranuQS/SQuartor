@@ -943,7 +943,11 @@ internal fun ReaderBookInfoSheet(
                                 .background(glass.pill)
                                 .glassPressable(
                                     onClick = {
-                                        val effectiveCoverRect = if (collapseT < 0.85f) {
+                                        // Only launch Cover Hero flight when the big cover is resting unscaled &
+                                        // 100% opaque at the top of the sheet (`collapseT <= 0.02f`); when scrolled
+                                        // under the sticky header bar, use clean fade so no opaque cover pops over
+                                        // the header or snaps to translucent on return.
+                                        val effectiveCoverRect = if (collapseT <= 0.02f) {
                                             coverBoundsInRoot
                                         } else {
                                             androidx.compose.ui.geometry.Rect.Zero

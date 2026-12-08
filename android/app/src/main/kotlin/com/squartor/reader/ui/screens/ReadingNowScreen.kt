@@ -166,11 +166,11 @@ import com.squartor.reader.ui.glass.BookCoverView
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
+import com.squartor.reader.ui.glass.DualFaceFlipLightingMode
 import com.squartor.reader.ui.glass.applyDualFace3DFlipTransform
 import com.squartor.reader.ui.glass.drawDualFaceFlipBottomGlow
 import com.squartor.reader.ui.glass.drawDualFaceFlipCachedFace
 import com.squartor.reader.ui.glass.drawDualFaceFlipStageBackdrop
-import com.squartor.reader.ui.glass.drawDualFaceFlipThickSpecularLighting
 import com.squartor.reader.ui.glass.drawDualFaceFlipTopSkylight
 import com.squartor.reader.ui.glass.dualFace3DFlipAnimationSpec
 import com.squartor.reader.ui.glass.dualFaceFlipParkWhenHidden
@@ -678,9 +678,11 @@ fun ReadingNowScreen(
         val fallbackFlipProgressState = remember { mutableFloatStateOf(if (isSearchFace) 1f else 0f) }
         val homeFlipProgressState = homeSearchFlipHost?.flipProgressState ?: fallbackFlipProgressState
         val homeFlipAnim = remember { FloatAnimatable(homeFlipProgressState.floatValue) }
+        var isFlipPreRecording by remember { mutableStateOf(false) }
         LaunchedEffect(isSearchFace, snapFlipToSearchFace, powerSave) {
             val target = if (isSearchFace) 1f else 0f
             if (snapFlipToSearchFace) {
+                isFlipPreRecording = false
                 homeFlipAnim.snapTo(target)
                 homeFlipProgressState.floatValue = target
                 homeSearchFlipHost.snapNextFlipToSearchFaceState.value = false
@@ -688,11 +690,24 @@ fun ReadingNowScreen(
                 return@LaunchedEffect
             }
             if (abs(homeFlipAnim.value - target) <= 0.0005f) {
+                isFlipPreRecording = false
                 homeFlipAnim.snapTo(target)
                 if (homeFlipProgressState.floatValue != target) {
                     homeFlipProgressState.floatValue = target
                 }
                 return@LaunchedEffect
+            }
+            // Pre-record the hidden incoming face on 1 single frame at t=0 BEFORE takeoff so crossing
+            // 90° mid-flight incurs 0ms offscreen recording hitch!
+            val startingFromRest = homeFlipAnim.value <= DUAL_FACE_FLIP_REST_LOW ||
+                homeFlipAnim.value >= DUAL_FACE_FLIP_REST_HIGH
+            if (!powerSave && startingFromRest) {
+                try {
+                    isFlipPreRecording = true
+                    androidx.compose.runtime.withFrameNanos { }
+                } finally {
+                    isFlipPreRecording = false
+                }
             }
             homeFlipAnim.animateTo(
                 targetValue = target,
@@ -785,8 +800,12 @@ fun ReadingNowScreen(
         // Keep BOTH faces placed at (0, 0) throughout the 3D flip (`t in 0.0015f..0.9985f`),
         // parking the inactive face at (-10000, -10000) ONLY when settled. Eliminates the heavy
         // t=0.50f mid-flight full-tree re-layout & 12x onGloballyPositioned storm!
-        val frontFaceInLayoutState = remember { derivedStateOf { homeFlipProgressState.value < 0.9985f } }
-        val backFaceInLayoutState = remember { derivedStateOf { homeFlipProgressState.value > 0.0015f } }
+        val frontFaceInLayoutState = remember {
+            derivedStateOf { isFlipPreRecording || homeFlipProgressState.value < DUAL_FACE_FLIP_REST_HIGH }
+        }
+        val backFaceInLayoutState = remember {
+            derivedStateOf { isFlipPreRecording || homeFlipProgressState.value > DUAL_FACE_FLIP_REST_LOW }
+        }
 
         CompositionLocalProvider(
             LocalVitroBackdrop provides effectiveHomeBackdrop,
@@ -842,6 +861,8 @@ fun ReadingNowScreen(
                                     expectedSignature = frontFlipContentSig,
                                     densityVal = flipDensityVal,
                                     visuals = flipVisuals,
+                                    lightingMode = DualFaceFlipLightingMode.ThickSpecular,
+                                    preRecordWhenHidden = isFlipPreRecording,
                                 ) {
                                     drawRect(readingCanvasBg)
                                     val wfLayerNow = homeSearchFlipHost?.sharpWaterfallLayerProvider?.invoke()
@@ -1873,19 +1894,6 @@ fun ReadingNowScreen(
                     }
                 }
                     } // close front drawWithContent Box
-                    // Scheme 1A: Rounded thick-card 3D lighting (bevel shading + sweeping specular sheen + 4.5dp rotating glass edge)
-                    Spacer(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .drawBehind {
-                                drawDualFaceFlipThickSpecularLighting(
-                                    progress = homeFlipProgressState.value,
-                                    isFrontFace = true,
-                                    isDark = !isLightTheme,
-                                    densityVal = flipDensityVal,
-                                )
-                            },
-                    )
                 } // close Front face Box
 
                 // Back face (`漫画 / 轻小说`): 1:1 StatsScreen 2A Specular 3D Card Flip +90° -> 0°
@@ -1914,6 +1922,8 @@ fun ReadingNowScreen(
                                         expectedSignature = backFlipThemeSig,
                                         densityVal = flipDensityVal,
                                         visuals = flipVisuals,
+                                        lightingMode = DualFaceFlipLightingMode.ThickSpecular,
+                                        preRecordWhenHidden = isFlipPreRecording,
                                     ) {
                                         drawRect(palette.unifiedCanvasBackground)
                                         drawDualFaceFlipTopSkylight(flipVisuals)
@@ -1928,18 +1938,6 @@ fun ReadingNowScreen(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        Spacer(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .drawBehind {
-                                    drawDualFaceFlipThickSpecularLighting(
-                                        progress = homeFlipProgressState.value,
-                                        isFrontFace = false,
-                                        isDark = !isLightTheme,
-                                        densityVal = flipDensityVal,
-                                    )
-                                },
-                        )
                     }
                 }
             }

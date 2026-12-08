@@ -617,7 +617,6 @@ internal fun SharedTopLeftTitlePill(
         val titleSlotW = maxOf(title0W, title1W, title2W, title3W)
         val titleSearchW = textMeasurer.measure(homeSearchTitle, style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
         val tab0SearchTitleW = maxOf(titleSlotW, titleSearchW)
-        val tab0TitleSlotW = if (isHomeSearchFace) tab0SearchTitleW else titleSlotW
         val tab0TrailPx = chevronClusterPx + endPadChevronPx
         val tab0SearchFixedPx = startPadPx + dotClusterPx + tab0SearchTitleW + dividerClusterPx + tab0TrailPx + 2f
         val maxSearchBadgeWidthPx = (maxTab0SearchLeftWidthPx - tab0SearchFixedPx)
@@ -731,7 +730,7 @@ internal fun SharedTopLeftTitlePill(
             titleSlotW,
             maxOf(tab0FrontW, tab0SearchW, tab1W, tab2PosterW, tab2AnnotW, tab3W),
             tab3W,
-            tab0TitleSlotW,
+            tab0SearchTitleW,
             tab0FrontW,
             tab0SearchW,
             tab2PosterW,
@@ -748,7 +747,7 @@ internal fun SharedTopLeftTitlePill(
     val titleSlotDp = with(density) { measuredLayout[5].toDp() }
     val maxBrowseWidthPxInt = measuredLayout[6].roundToInt()
     val tab3WidthPx = measuredLayout[7]
-    val tab0TitleSlotDp = with(density) { measuredLayout[8].toDp() }
+    val tab0SearchTitleSlotDp = with(density) { measuredLayout[8].toDp() }
     val tab0FrontWidthPx = measuredLayout[9]
     if (tab0FrontVisibleWidthPxState != null) {
         SideEffect {
@@ -827,6 +826,17 @@ internal fun SharedTopLeftTitlePill(
     val latestTab2PosterWidthPx = rememberUpdatedState(tab2PosterWidthPx)
     val latestTab2AnnotWidthPx = rememberUpdatedState(tab2AnnotWidthPx)
 
+    fun resolveFlipWidthProgress(t: Float, fromW: Float, toW: Float): Float {
+        // Keep the wider face at full width throughout its visible opacity range (`<= 0.48` or `>= 0.52`),
+        // animating the width smoothly while the narrower face is on screen -> 0 truncation & 0 chevron clipping.
+        val mapped = if (toW >= fromW) {
+            (t / 0.54f).coerceIn(0f, 1f)
+        } else {
+            ((t - 0.46f) / 0.54f).coerceIn(0f, 1f)
+        }
+        return mapped * mapped * (3f - 2f * mapped)
+    }
+
     fun resolveLeftWidthPx(): Float {
         if (isLeftPagerChromeMorph()) {
             val p = (transitionProgressState?.value ?: 1f).coerceIn(0f, 1f)
@@ -840,15 +850,17 @@ internal fun SharedTopLeftTitlePill(
         if (!powerSave && curTab == 0) {
             val t = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
             if (t in 0.0015f..0.9985f) {
-                val smooth = t * t * (3f - 2f * t)
-                return lerp(latestTab0FrontWidthPx.value, latestTab0SearchWidthPx.value, smooth)
+                val fromW = latestTab0FrontWidthPx.value
+                val toW = latestTab0SearchWidthPx.value
+                return lerp(fromW, toW, resolveFlipWidthProgress(t, fromW, toW))
             }
         }
         if (!powerSave && curTab == 2 && !latestIsStatsSeriesMode.value) {
             val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
             if (t in 0.0015f..0.9985f) {
-                val smooth = t * t * (3f - 2f * t)
-                return lerp(latestTab2PosterWidthPx.value, latestTab2AnnotWidthPx.value, smooth)
+                val fromW = latestTab2PosterWidthPx.value
+                val toW = latestTab2AnnotWidthPx.value
+                return lerp(fromW, toW, resolveFlipWidthProgress(t, fromW, toW))
             }
         }
         return springDriver.leftWidthPx.value
@@ -1430,8 +1442,15 @@ internal fun SharedTopLeftTitlePill(
                 )
                 Spacer(modifier = Modifier.width(7.5.dp))
 
-                val activeTitleSlotDp = if (isHomeSearchFace && activeChromeTabState.value == 0) {
-                    tab0TitleSlotDp
+                // Switch the title slot width strictly at the invisible midpoint `t = 0.50f` (where BOTH
+                // Front and Back labels are at `alpha = 0f`), never on Frame 0 when `isHomeSearchFace` flips.
+                val isTab0BackVisualActive by remember(homeSearchFlipHost, isHomeSearchFace) {
+                    derivedStateOf {
+                        (homeSearchFlipHost?.flipProgressState?.floatValue ?: if (isHomeSearchFace) 1f else 0f) >= 0.50f
+                    }
+                }
+                val activeTitleSlotDp = if (isTab0BackVisualActive && activeChromeTabState.value == 0) {
+                    tab0SearchTitleSlotDp
                 } else {
                     titleSlotDp
                 }
@@ -1478,7 +1497,7 @@ internal fun SharedTopLeftTitlePill(
                             modifier = Modifier.graphicsLayer {
                                 val t = homeSearchFlipHost?.flipProgressState?.floatValue
                                     ?: if (isHomeSearchFace) 1f else 0f
-                                val a = (1f - ((t - 0.38f) / 0.16f)).coerceIn(0f, 1f)
+                                val a = ((0.48f - t) / 0.16f).coerceIn(0f, 1f)
                                 alpha = a
                                 val sc = 0.96f + 0.04f * a
                                 scaleX = sc
@@ -1494,7 +1513,7 @@ internal fun SharedTopLeftTitlePill(
                             modifier = Modifier.graphicsLayer {
                                 val t = homeSearchFlipHost?.flipProgressState?.floatValue
                                     ?: if (isHomeSearchFace) 1f else 0f
-                                val a = ((t - 0.46f) / 0.16f).coerceIn(0f, 1f)
+                                val a = ((t - 0.52f) / 0.16f).coerceIn(0f, 1f)
                                 alpha = a
                                 val sc = 0.96f + 0.04f * a
                                 scaleX = sc
@@ -1818,7 +1837,7 @@ internal fun SharedTopLeftTitlePill(
                                                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                                     val t = homeSearchFlipHost?.flipProgressState?.floatValue
                                                         ?: if (isHomeSearchFace) 1f else 0f
-                                                    val a = (1f - ((t - 0.38f) / 0.16f)).coerceIn(0f, 1f)
+                                                    val a = ((0.48f - t) / 0.16f).coerceIn(0f, 1f)
                                                     alpha = a
                                                     val sc = 0.96f + 0.04f * a
                                                     scaleX = sc
@@ -1850,7 +1869,7 @@ internal fun SharedTopLeftTitlePill(
                                                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                                     val t = homeSearchFlipHost?.flipProgressState?.floatValue
                                                         ?: if (isHomeSearchFace) 1f else 0f
-                                                    val a = ((t - 0.46f) / 0.16f).coerceIn(0f, 1f)
+                                                    val a = ((t - 0.52f) / 0.16f).coerceIn(0f, 1f)
                                                     alpha = a
                                                     val sc = 0.96f + 0.04f * a
                                                     scaleX = sc
