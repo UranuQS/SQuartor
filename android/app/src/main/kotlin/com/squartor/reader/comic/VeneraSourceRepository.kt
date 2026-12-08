@@ -438,18 +438,15 @@ class VeneraSourceRepository internal constructor(
     ): VeneraSearchResult {
         return try {
             val rec = ensureSourceLoaded(sourceKey)
-            val resolvedOpts = if (options.isNotEmpty()) {
-                options
-            } else {
-                rec.searchOptions.map { grp ->
-                    grp.defaultValue ?: grp.options.firstOrNull()?.value
-                }
-            }
+            // When caller passes empty options, delegate default option resolution to `__sqSearch`
+            // so live `src.search.optionList` (including `multi-select` JSON arrays, `dropdown`
+            // nulls, and empty-value `"-Label"` prefixes) is always respected even for previously
+            // installed sources with older cached metadata.
             val res = runtime.search(
                 sourceKey = rec.key,
                 sourceName = rec.name,
                 keyword = keyword,
-                options = resolvedOpts,
+                options = options,
                 page = page,
                 nextToken = nextToken,
             )
@@ -481,6 +478,7 @@ class VeneraSourceRepository internal constructor(
             }
             res
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             VeneraSearchResult(
                 sourceKey = sourceKey,
                 comics = emptyList(),
@@ -536,6 +534,7 @@ class VeneraSourceRepository internal constructor(
             }
             enriched
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             VeneraSearchResult(
                 sourceKey = sourceKey,
                 comics = emptyList(),
@@ -650,6 +649,7 @@ class VeneraSourceRepository internal constructor(
             }
             enriched
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             VeneraSearchResult(
                 sourceKey = sourceKey,
                 comics = emptyList(),
@@ -673,6 +673,7 @@ class VeneraSourceRepository internal constructor(
             )
             res.copy(comics = enrichCachedTags(res.comics))
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             VeneraSearchResult(
                 sourceKey = sourceKey,
                 comics = emptyList(),
@@ -753,6 +754,7 @@ class VeneraSourceRepository internal constructor(
             ensureSourceLoaded(sourceKey)
             runtime.loadComments(sourceKey, comicId, subId, page)
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             VeneraCommentsResult(
                 comments = emptyList(),
                 error = t.message ?: t.javaClass.simpleName,

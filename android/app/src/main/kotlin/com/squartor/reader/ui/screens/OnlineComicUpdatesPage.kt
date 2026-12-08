@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -61,7 +63,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -104,16 +108,26 @@ import com.squartor.reader.comic.VeneraSourceRepository
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
+import com.squartor.reader.novel.LegadoSourceRepository
+import com.squartor.reader.novel.OnlineNovelSummary
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.LocalBookLaunchTracker
 import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
+import com.squartor.reader.ui.glass.LocalVitroPopoverHost
 import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.StatusBarEdgeVeil
+import com.squartor.reader.ui.glass.VitroGlassPopoverItem
+import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
+import com.squartor.reader.ui.glass.VitroPopoverOverlayHost
+import com.squartor.reader.ui.glass.VitroPopoverPlacement
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
+import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.glass.unifiedScrollEdgeBlurFade
 import com.squartor.reader.ui.glass.vitroInteractiveCard
@@ -121,6 +135,9 @@ import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -212,8 +229,12 @@ internal fun classifyComicFollowProgress(
 
 internal object OnlineComicUpdateStore {
     private const val PREFS_NAME = "squartor_comic_updates_v1"
+    private val cacheLock = Any()
     @Volatile
     private var cachedRecords: Map<String, OnlineComicUpdateRecord>? = null
+
+    private val _recordsVersion = MutableStateFlow(0)
+    val recordsVersion: StateFlow<Int> = _recordsVersion.asStateFlow()
 
     fun peekCached(): Map<String, OnlineComicUpdateRecord>? = cachedRecords
 
@@ -240,7 +261,9 @@ internal object OnlineComicUpdateStore {
             }
         }
         val snapshot = out.toMap()
-        cachedRecords = snapshot
+        synchronized(cacheLock) {
+            cachedRecords = snapshot
+        }
         return snapshot
     }
 
@@ -252,11 +275,14 @@ internal object OnlineComicUpdateStore {
             put("checkedAt", rec.checkedAtMillis)
             put("syncedCount", rec.syncedChapterCount)
         }
-        cachedRecords = (cachedRecords ?: emptyMap()) + (rec.bookId to rec)
+        synchronized(cacheLock) {
+            cachedRecords = (cachedRecords ?: emptyMap()) + (rec.bookId to rec)
+        }
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(rec.bookId, obj.toString())
             .apply()
+        _recordsVersion.value += 1
     }
 
     fun markBookSynced(context: Context, bookId: String, syncedChapterCount: Int, latestTitle: String) {
@@ -273,92 +299,47 @@ internal object OnlineComicUpdateStore {
         )
     }
 
-    fun countPendingUpdates(context: Context, shelfBooks: List<BookEntry>): Int {
+    fun countPendingUpdates(
+        context: Context,
+        shelfBooks: List<BookEntry>,
+        comicEnabled: Boolean = true,
+        novelEnabled: Boolean = true,
+    ): Int {
+        if (!comicEnabled && !novelEnabled) return 0
         val records = loadAll(context)
         return shelfBooks.count { book ->
-            book.format == BookFormat.webComic && (records[book.id]?.newChapters ?: 0) > 0
+            val eligible = (comicEnabled && book.format == BookFormat.webComic) ||
+                (novelEnabled && book.format == BookFormat.webNovel)
+            eligible && (records[book.id]?.newChapters ?: 0) > 0
         }
     }
-}
 
-private data class ComicUpdateSourceTab(
-    val sourceKey: String?,
-    val label: String,
-    val count: Int,
-    val updatedCount: Int,
-)
-
-/**
- * Full-screen open-canvas「追更更新」page (1:1 aligned with UI_DESIGN_SPEC §5.5, §6.4, §7 & §9):
- * - Pure unified canvas + 220dp top skylight atmosphere + [StatusBarEdgeVeil];
- * - Floating pure [Ios27GlassVariant.Chrome] Liquid Glass top bar (`← 追更更新` + `↻ 检查`);
- * - Borderless horizontal source category underline rail (`全部 | Komiic | 禁漫天堂 | …`) with
- *   shared spring-gliding `2.6.dp` underline (`spring(0.76f, 440f)`), `0.8.dp` hairline,
- *   `animateColorAsState`, and directional `AnimatedContent` transitions (identical to Detail §6.4);
- * - Accurate 4-state follow classification (`有新章节 / 追更中 / 已追平 / 未开始`) with zero
- *   nested boxes, inset hairline dividers, AGSL top scroll edge veil, and Hero flight into Detail.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun OnlineComicUpdatesFullScreenPage(
-    shelfBooks: List<BookEntry>,
-    palette: AppPalette,
-    flipHost: HomeSearchFlipHost,
-    onBack: () -> Unit,
-) {
-    val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
-    val readingStyle = LocalReadingStyle.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val powerSave = LocalPowerSaveMode.current
-    val isDark = !palette.isLight
-    val isLight = palette.isLight
-    val canvasBg = palette.unifiedCanvasBackground
-    val accent = if (isLight) palette.primary else palette.primarySoft
-    val accentText = if (isLight) palette.accentText else lerpColor(palette.primarySoft, Color.White, 0.20f)
-    val dividerColor = palette.text.copy(alpha = if (isLight) 0.08f else 0.09f)
-
-    val topInset = maxOf(
-        WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(),
-        WindowInsets.displayCutout.asPaddingValues().calculateTopPadding(),
-    )
-    val navBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-
-    val collectedComics = remember(shelfBooks) {
-        shelfBooks.filter { it.format == BookFormat.webComic && it.remoteComicMeta != null }
-            .sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
-    }
-
-    var records by remember { mutableStateOf(OnlineComicUpdateStore.peekCached() ?: emptyMap()) }
-    LaunchedEffect(context) {
-        if (OnlineComicUpdateStore.peekCached() == null) {
-            records = withContext(Dispatchers.IO) { OnlineComicUpdateStore.loadAll(context) }
+    suspend fun refreshCollectedUpdates(
+        context: Context,
+        shelfBooks: List<BookEntry>,
+        comicEnabled: Boolean = true,
+        novelEnabled: Boolean = true,
+        onProgress: (suspend (checked: Int, total: Int, records: Map<String, OnlineComicUpdateRecord>) -> Unit)? = null,
+    ): Map<String, OnlineComicUpdateRecord> {
+        val targets = shelfBooks.filter { book ->
+            (comicEnabled && book.format == BookFormat.webComic && book.remoteComicMeta != null) ||
+                (novelEnabled && book.format == BookFormat.webNovel && book.remoteNovelMeta != null)
         }
-    }
-    var isChecking by remember { mutableStateOf(false) }
-    var checkedProgress by remember { mutableIntStateOf(0) }
-    var checkedTotal by remember { mutableIntStateOf(0) }
-    var selectedSourceKey by remember { mutableStateOf<String?>(null) }
+        val nextMap = withContext(Dispatchers.IO) { loadAll(context).toMutableMap() }
+        if (targets.isEmpty()) return nextMap.toMap()
 
-    fun syncBadgeCount(map: Map<String, OnlineComicUpdateRecord>) {
-        flipHost.comicUpdatesCountState.intValue = collectedComics.count { (map[it.id]?.newChapters ?: 0) > 0 }
-    }
+        val comicRepo by lazy { VeneraSourceRepository.getInstance(context) }
+        val novelRepo by lazy { LegadoSourceRepository.getInstance(context) }
+        var checked = 0
+        val total = targets.size
 
-    fun runCheckTargets(targets: List<BookEntry>) {
-        if (isChecking || targets.isEmpty()) return
-        isChecking = true
-        checkedProgress = 0
-        checkedTotal = targets.size
-        scope.launch {
-            val repo = VeneraSourceRepository.getInstance(context)
-            val nextMap = records.toMutableMap()
-            try {
-                for (book in targets) {
-                    val meta = book.remoteComicMeta ?: continue
+        for (book in targets) {
+            when {
+                book.format == BookFormat.webComic && book.remoteComicMeta != null -> {
+                    val meta = book.remoteComicMeta
                     val details = withContext(Dispatchers.IO) {
                         withTimeoutOrNull(10_000L) {
-                            runCatching { repo.loadComicDetails(meta.sourceKey, meta.comicId) }.getOrNull()
+                            runCatching { comicRepo.loadComicDetails(meta.sourceKey, meta.comicId) }.getOrNull()
                         }
                     }
                     if (details != null && details.chapters.isNotEmpty()) {
@@ -375,80 +356,255 @@ internal fun OnlineComicUpdatesFullScreenPage(
                             checkedAtMillis = System.currentTimeMillis(),
                             syncedChapterCount = prevSynced,
                         )
-                        OnlineComicUpdateStore.saveRecord(context, rec)
+                        saveRecord(context, rec)
                         nextMap[book.id] = rec
-                        records = nextMap.toMap()
-                        syncBadgeCount(nextMap)
                     }
-                    checkedProgress += 1
                 }
+                book.format == BookFormat.webNovel && book.remoteNovelMeta != null -> {
+                    val meta = book.remoteNovelMeta
+                    val fallbackSummary = OnlineNovelSummary(
+                        sourceUrl = meta.sourceUrl,
+                        sourceName = meta.sourceName,
+                        bookUrl = meta.bookUrl,
+                        title = book.title,
+                        author = book.author,
+                        coverUrl = meta.coverUrl,
+                        intro = meta.description,
+                        tags = meta.tags,
+                        lastChapter = meta.lastChapter,
+                    )
+                    val details = withContext(Dispatchers.IO) {
+                        withTimeoutOrNull(12_000L) {
+                            runCatching {
+                                novelRepo.loadNovelDetails(
+                                    sourceUrl = meta.sourceUrl,
+                                    bookUrl = meta.bookUrl,
+                                    fallbackSummary = fallbackSummary,
+                                    forceRefresh = true,
+                                )
+                            }.getOrNull()
+                        }
+                    }
+                    if (details != null) {
+                        val remoteCount = details.chapters.count { !it.isVolume }
+                        if (remoteCount > 0) {
+                            val prevSynced = nextMap[book.id]?.syncedChapterCount ?: 0
+                            val baselineCount = maxOf(book.chapters.size, prevSynced)
+                            val delta = (remoteCount - baselineCount).coerceAtLeast(0)
+                            val latestTitle = details.chapters.lastOrNull { !it.isVolume }?.title
+                                ?.takeIf { it.isNotBlank() }
+                                ?: details.lastChapter
+                            val rec = OnlineComicUpdateRecord(
+                                bookId = book.id,
+                                newChapters = delta,
+                                remoteChapterCount = remoteCount,
+                                latestChapterTitle = latestTitle,
+                                checkedAtMillis = System.currentTimeMillis(),
+                                syncedChapterCount = prevSynced,
+                            )
+                            saveRecord(context, rec)
+                            nextMap[book.id] = rec
+                        }
+                    }
+                }
+            }
+            checked += 1
+            onProgress?.invoke(checked, total, nextMap.toMap())
+        }
+        return nextMap.toMap()
+    }
+}
+
+private enum class UpdatesMediaTab(val label: String) {
+    All("全部"),
+    Comic("漫画"),
+    Novel("轻小说"),
+}
+
+private data class UpdatesSourceOption(
+    val sourceKey: String,
+    val label: String,
+    val count: Int,
+    val updatedCount: Int,
+)
+
+private fun BookEntry.updatesCompositeSourceKey(): String? = when {
+    format == BookFormat.webComic && remoteComicMeta != null ->
+        "comic::${remoteComicMeta.sourceKey}"
+    format == BookFormat.webNovel && remoteNovelMeta != null ->
+        "novel::${remoteNovelMeta.sourceUrl}"
+    else -> null
+}
+
+private fun BookEntry.updatesSourceDisplayName(): String = when {
+    format == BookFormat.webComic && remoteComicMeta != null ->
+        remoteComicMeta.sourceName.ifBlank { remoteComicMeta.sourceKey }
+    format == BookFormat.webNovel && remoteNovelMeta != null ->
+        remoteNovelMeta.sourceName.ifBlank { remoteNovelMeta.sourceUrl }
+    else -> ""
+}
+
+/**
+ * Full-screen open-canvas「追更更新」page (1:1 aligned with UI_DESIGN_SPEC §5.5, §6.2, §6.4, §6.5, §6.6, §7, §9.1 & §11):
+ * - Pure unified canvas + 220dp top skylight atmosphere + [StatusBarEdgeVeil];
+ * - Floating pure [Ios27GlassVariant.Chrome] Liquid Glass top bar (`← 追更更新` + `↻ 检查`);
+ * - Scheme 1 open-canvas underline bar: fixed 3 media tabs (`全部 · 漫画 · 轻小说`) with
+ *   shared spring-gliding `2.6.dp` underline (`spring(0.76f, 440f)`), `0.8.dp` hairline,
+ *   and right-aligned `全部书源 ⌄` / `<书源名> ⌄` live Liquid Glass [VitroGlassPopoverMenu]
+ *   with §11 continuous 180° chevron rotation and §6.2 C¹ kinetic landing rebound;
+ * - Accurate 4-state follow classification (`有新章节 / 追更中 / 已追平 / 未开始`) for both
+ *   online comics (`+N 话`) and online light novels (`+N 章`), with Hero flight into unified Detail.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun OnlineComicUpdatesFullScreenPage(
+    shelfBooks: List<BookEntry>,
+    palette: AppPalette,
+    flipHost: HomeSearchFlipHost,
+    onBack: () -> Unit,
+    onOpenBook: ((BookEntry, Rect?) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val readingStyle = LocalReadingStyle.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val powerSave = LocalPowerSaveMode.current
+    val fallbackLaunchTracker = LocalBookLaunchTracker.current
+    val isDark = !palette.isLight
+    val isLight = palette.isLight
+    val canvasBg = palette.unifiedCanvasBackground
+    val accent = if (isLight) palette.primary else palette.primarySoft
+    val accentText = if (isLight) palette.accentText else lerpColor(palette.primarySoft, Color.White, 0.20f)
+    val dividerColor = palette.text.copy(alpha = if (isLight) 0.08f else 0.09f)
+
+    val topInset = maxOf(
+        WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(),
+        WindowInsets.displayCutout.asPaddingValues().calculateTopPadding(),
+    )
+    val navBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
+
+    val comicEnabled = flipHost.onlineComicEnabledState.value
+    val novelEnabled = flipHost.onlineNovelEnabledState.value
+
+    val collectedBooks = remember(shelfBooks, comicEnabled, novelEnabled) {
+        shelfBooks.filter { book ->
+            (comicEnabled && book.format == BookFormat.webComic && book.remoteComicMeta != null) ||
+                (novelEnabled && book.format == BookFormat.webNovel && book.remoteNovelMeta != null)
+        }.sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
+    }
+
+    val comicBooks = remember(collectedBooks) {
+        collectedBooks.filter { it.format == BookFormat.webComic }
+    }
+    val novelBooks = remember(collectedBooks) {
+        collectedBooks.filter { it.format == BookFormat.webNovel }
+    }
+
+    var records by remember { mutableStateOf(OnlineComicUpdateStore.peekCached() ?: emptyMap()) }
+    val storeVersion by OnlineComicUpdateStore.recordsVersion.collectAsState()
+    LaunchedEffect(context, storeVersion) {
+        val loaded = OnlineComicUpdateStore.peekCached()
+            ?: withContext(Dispatchers.IO) { OnlineComicUpdateStore.loadAll(context) }
+        records = loaded
+    }
+
+    var isChecking by remember { mutableStateOf(false) }
+    var checkedProgress by remember { mutableIntStateOf(0) }
+    var checkedTotal by remember { mutableIntStateOf(0) }
+    var selectedMediaTab by remember { mutableStateOf(UpdatesMediaTab.All) }
+    var selectedSourceKey by remember { mutableStateOf<String?>(null) }
+    var showSourceMenu by remember { mutableStateOf(false) }
+    var activeNovelDetailLaunch by remember { mutableStateOf<ActiveOnlineComicLaunch?>(null) }
+
+    fun syncBadgeCount(map: Map<String, OnlineComicUpdateRecord>) {
+        flipHost.comicUpdatesCountState.intValue = collectedBooks.count { (map[it.id]?.newChapters ?: 0) > 0 }
+    }
+
+    fun runCheckTargets(targets: List<BookEntry>) {
+        if (isChecking || targets.isEmpty()) return
+        isChecking = true
+        checkedProgress = 0
+        checkedTotal = targets.size
+        scope.launch {
+            try {
+                val finalRecords = OnlineComicUpdateStore.refreshCollectedUpdates(
+                    context = context,
+                    shelfBooks = targets,
+                    comicEnabled = comicEnabled,
+                    novelEnabled = novelEnabled,
+                    onProgress = { checked, _, updatedMap ->
+                        checkedProgress = checked
+                        records = updatedMap
+                        syncBadgeCount(updatedMap)
+                    },
+                )
+                records = finalRecords
+                syncBadgeCount(finalRecords)
             } finally {
                 isChecking = false
             }
         }
     }
 
-    LaunchedEffect(collectedComics) {
-        val loaded = OnlineComicUpdateStore.loadAll(context)
+    LaunchedEffect(collectedBooks) {
+        val loaded = withContext(Dispatchers.IO) { OnlineComicUpdateStore.loadAll(context) }
         records = loaded
         syncBadgeCount(loaded)
     }
 
-    val sourceTabs = remember(collectedComics, records) {
-        if (collectedComics.isEmpty()) {
-            emptyList()
-        } else {
-            val allUpdated = collectedComics.count { (records[it.id]?.newChapters ?: 0) > 0 }
-            val bySource = collectedComics.groupBy { it.remoteComicMeta?.sourceKey.orEmpty() }
-                .entries
-                .filter { it.key.isNotBlank() }
-                .map { (srcKey, booksInSource) ->
-                    val rawName = booksInSource.firstNotNullOfOrNull {
-                        it.remoteComicMeta?.sourceName?.takeIf { n -> n.isNotBlank() }
-                    } ?: srcKey
-                    ComicUpdateSourceTab(
-                        sourceKey = srcKey,
-                        label = rawName,
-                        count = booksInSource.size,
-                        updatedCount = booksInSource.count { (records[it.id]?.newChapters ?: 0) > 0 },
-                    )
-                }
-                .sortedWith(compareByDescending<ComicUpdateSourceTab> { it.count }.thenBy { it.label })
-            listOf(
-                ComicUpdateSourceTab(
-                    sourceKey = null,
-                    label = "全部",
-                    count = collectedComics.size,
-                    updatedCount = allUpdated,
-                ),
-            ) + bySource
+    val mediaFilteredBooks = remember(collectedBooks, comicBooks, novelBooks, selectedMediaTab) {
+        when (selectedMediaTab) {
+            UpdatesMediaTab.All -> collectedBooks
+            UpdatesMediaTab.Comic -> comicBooks
+            UpdatesMediaTab.Novel -> novelBooks
         }
     }
 
-    val safeTabIdx = remember(sourceTabs, selectedSourceKey) {
-        if (selectedSourceKey == null) {
-            0
-        } else {
-            sourceTabs.indexOfFirst { it.sourceKey == selectedSourceKey }.takeIf { it >= 0 } ?: 0
-        }
+    val availableSourcesForTab = remember(mediaFilteredBooks, records) {
+        mediaFilteredBooks
+            .groupBy { it.updatesCompositeSourceKey().orEmpty() }
+            .entries
+            .filter { it.key.isNotBlank() }
+            .map { (srcKey, booksInSource) ->
+                val rawName = booksInSource.firstNotNullOfOrNull {
+                    it.updatesSourceDisplayName().takeIf { n -> n.isNotBlank() }
+                } ?: srcKey
+                UpdatesSourceOption(
+                    sourceKey = srcKey,
+                    label = rawName,
+                    count = booksInSource.size,
+                    updatedCount = booksInSource.count { (records[it.id]?.newChapters ?: 0) > 0 },
+                )
+            }
+            .sortedWith(
+                compareByDescending<UpdatesSourceOption> { it.updatedCount > 0 }
+                    .thenByDescending { it.updatedCount }
+                    .thenByDescending { it.count }
+                    .thenBy { it.label },
+            )
     }
-    LaunchedEffect(sourceTabs, selectedSourceKey) {
-        if (selectedSourceKey != null && sourceTabs.none { it.sourceKey == selectedSourceKey }) {
+
+    LaunchedEffect(selectedMediaTab, availableSourcesForTab) {
+        if (selectedSourceKey != null && availableSourcesForTab.none { it.sourceKey == selectedSourceKey }) {
             selectedSourceKey = null
         }
     }
 
-    val activeSourceKey = sourceTabs.getOrNull(safeTabIdx)?.sourceKey
-    val activeComicsForCheck = remember(collectedComics, activeSourceKey) {
-        if (activeSourceKey == null) {
-            collectedComics
+    val activeSourceOption = remember(availableSourcesForTab, selectedSourceKey) {
+        if (selectedSourceKey == null) null else availableSourcesForTab.firstOrNull { it.sourceKey == selectedSourceKey }
+    }
+
+    val activeBooksForCheck = remember(mediaFilteredBooks, activeSourceOption) {
+        if (activeSourceOption == null) {
+            mediaFilteredBooks
         } else {
-            collectedComics.filter { it.remoteComicMeta?.sourceKey == activeSourceKey }
+            mediaFilteredBooks.filter { it.updatesCompositeSourceKey() == activeSourceOption.sourceKey }
         }
     }
 
-    val lastCheckedMillis = remember(records, activeComicsForCheck) {
-        activeComicsForCheck.maxOfOrNull { records[it.id]?.checkedAtMillis ?: 0L } ?: 0L
+    val lastCheckedMillis = remember(records, activeBooksForCheck) {
+        activeBooksForCheck.maxOfOrNull { records[it.id]?.checkedAtMillis ?: 0L } ?: 0L
     }
     val statusTrailText = remember(isChecking, lastCheckedMillis) {
         when {
@@ -471,6 +627,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
     val useRealtimeBackdrop = surfaceMaterial.usesRealtimeBackdrop && !powerSave
     val effectiveBackdrop = if (useRealtimeBackdrop) pageBackdrop else null
     val isolatedHeaderBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
+    val updatesPopoverHost = rememberVitroPopoverHostState()
 
     val topSkylightBrush = remember(palette.primary, isLight) {
         val peakAlpha = if (isLight) 0.085f else 0.10f
@@ -481,15 +638,16 @@ internal fun OnlineComicUpdatesFullScreenPage(
         )
     }
 
-    // Shared spring-gliding underline state for the Source Category Filter Bar (UI_DESIGN_SPEC §6.4)
+    // Shared spring-gliding underline state for the fixed 3-tab media bar (UI_DESIGN_SPEC §6.4)
     val tabScrollState = rememberScrollState()
-    val tabBounds = remember(sourceTabs.size) { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    val tabBounds = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
     val indLeft = remember { Animatable(0f) }
     val indWidth = remember { Animatable(0f) }
     var indInitialized by remember { mutableStateOf(false) }
+    val activeTabIdx = selectedMediaTab.ordinal
 
-    LaunchedEffect(safeTabIdx, sourceTabs.size, powerSave) {
-        snapshotFlow { tabBounds[safeTabIdx] }.collectLatest { bounds ->
+    LaunchedEffect(activeTabIdx, powerSave) {
+        snapshotFlow { tabBounds[activeTabIdx] }.collectLatest { bounds ->
             if (bounds == null || bounds.second <= 0f) return@collectLatest
             val (tLeft, tW) = bounds
             val barW = (tW * 0.66f).coerceIn(28f, tW)
@@ -522,6 +680,119 @@ internal fun OnlineComicUpdatesFullScreenPage(
         }
     }
 
+    // Source dropdown anchor state + §6.2 C¹-continuous kinetic landing rebound + §11 chevron rotation
+    var sourceAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+    var sourceAnchorVisibility by remember { mutableFloatStateOf(1f) }
+    var sourceAnchorWasHidden by remember { mutableStateOf(false) }
+    val sourceAnchorLanded = sourceAnchorVisibility >= 0.15f
+    val sourceLandScale = remember { Animatable(1f) }
+    val sourceLandOffsetX = remember { Animatable(0f) }
+    val sourceLandOffsetY = remember { Animatable(0f) }
+
+    LaunchedEffect(sourceAnchorLanded, powerSave) {
+        if (sourceAnchorLanded) {
+            if (sourceAnchorWasHidden && !powerSave) {
+                coroutineScope {
+                    launch {
+                        sourceLandScale.snapTo(1f)
+                        sourceLandScale.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(dampingRatio = 0.56f, stiffness = 460f),
+                            initialVelocity = -1.35f,
+                        )
+                    }
+                    launch {
+                        sourceLandOffsetX.snapTo(0f)
+                        sourceLandOffsetX.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+                            initialVelocity = 76f,
+                        )
+                    }
+                    launch {
+                        sourceLandOffsetY.snapTo(0f)
+                        sourceLandOffsetY.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+                            initialVelocity = -80f,
+                        )
+                    }
+                }
+            } else {
+                sourceLandScale.snapTo(1f)
+                sourceLandOffsetX.snapTo(0f)
+                sourceLandOffsetY.snapTo(0f)
+            }
+            sourceAnchorWasHidden = false
+        } else {
+            sourceAnchorWasHidden = true
+        }
+    }
+
+    val sourceChevronRotation by animateFloatAsState(
+        targetValue = if (showSourceMenu) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+        label = "updatesSourceChevronRotation",
+    )
+    val sourceAnchorLabel = activeSourceOption?.label?.displayAppZh() ?: "全部书源"
+    val sourceAnchorActive = activeSourceOption != null || showSourceMenu
+    val sourceAnchorColor by animateColorAsState(
+        targetValue = when {
+            availableSourcesForTab.isEmpty() -> palette.muted.copy(alpha = 0.42f)
+            sourceAnchorActive -> accentText
+            else -> palette.muted
+        },
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "updatesSourceAnchorColor",
+    )
+
+    val sourceAnchorInlineContent: @Composable () -> Unit = {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 11.dp),
+        ) {
+            Text(
+                text = sourceAnchorLabel,
+                color = sourceAnchorColor,
+                fontSize = 13.5.sp,
+                fontWeight = if (sourceAnchorActive) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                modifier = Modifier.widthIn(max = 112.dp),
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "切换书源",
+                tint = sourceAnchorColor,
+                modifier = Modifier
+                    .size(17.dp)
+                    .graphicsLayer { rotationZ = sourceChevronRotation },
+            )
+        }
+    }
+
+    val mediaTabCounts = remember(collectedBooks, comicBooks, novelBooks, records) {
+        listOf(
+            Triple(
+                UpdatesMediaTab.All,
+                collectedBooks.size,
+                collectedBooks.count { (records[it.id]?.newChapters ?: 0) > 0 },
+            ),
+            Triple(
+                UpdatesMediaTab.Comic,
+                comicBooks.size,
+                comicBooks.count { (records[it.id]?.newChapters ?: 0) > 0 },
+            ),
+            Triple(
+                UpdatesMediaTab.Novel,
+                novelBooks.size,
+                novelBooks.count { (records[it.id]?.newChapters ?: 0) > 0 },
+            ),
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -542,7 +813,17 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     .background(topSkylightBrush),
             )
 
-            if (collectedComics.isEmpty()) {
+            if (collectedBooks.isEmpty()) {
+                val emptyTitle = when {
+                    comicEnabled && novelEnabled -> "暂无收藏的在线作品"
+                    novelEnabled -> "暂无收藏的在线轻小说"
+                    else -> "暂无收藏的在线漫画"
+                }
+                val emptySubtitle = when {
+                    comicEnabled && novelEnabled -> "将在线漫画或轻小说加入书架后，可在此一键追更"
+                    novelEnabled -> "将在线轻小说加入书架后，可在此一键追更"
+                    else -> "将在线漫画加入书架后，可在此一键追更"
+                }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -557,13 +838,13 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         modifier = Modifier.size(38.dp),
                     )
                     Text(
-                        text = "暂无收藏的在线漫画",
+                        text = emptyTitle,
                         color = palette.text,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "将在线漫画加入书架后，可在此一键追更",
+                        text = emptySubtitle,
                         color = palette.muted,
                         fontSize = 12.5.sp,
                     )
@@ -574,29 +855,32 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         .fillMaxSize()
                         .padding(top = topInset + 10.dp + 44.dp + 12.dp),
                 ) {
-                    // ── Open-Canvas Source Category Underline Bar (UI_DESIGN_SPEC §6.4 / 1:1 Detail Dual-Tab) ──
-                    if (sourceTabs.size >= 2) {
-                        Box(
+                    // ── Scheme 1 Open-Canvas Underline Bar: Fixed 3 Media Tabs + Right Source Dropdown (§6.4 + §6.2 + §11) ──
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                val padPx = 20.dp.toPx()
+                                drawLine(
+                                    color = dividerColor,
+                                    start = Offset(padPx, size.height - 0.5.dp.toPx()),
+                                    end = Offset((size.width - padPx).coerceAtLeast(padPx), size.height - 0.5.dp.toPx()),
+                                    strokeWidth = 0.8.dp.toPx(),
+                                )
+                            },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .drawBehind {
-                                    // Full-width inset hairline matching horizontal content margins (20.dp)
-                                    val padPx = 20.dp.toPx()
-                                    drawLine(
-                                        color = dividerColor,
-                                        start = Offset(padPx, size.height - 0.5.dp.toPx()),
-                                        end = Offset((size.width - padPx).coerceAtLeast(padPx), size.height - 0.5.dp.toPx()),
-                                        strokeWidth = 0.8.dp.toPx(),
-                                    )
-                                },
+                                .padding(horizontal = 20.dp),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(22.dp),
+                                horizontalArrangement = Arrangement.spacedBy(18.dp),
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .weight(1f)
                                     .horizontalScroll(tabScrollState)
-                                    .padding(horizontal = 20.dp)
                                     .drawBehind {
                                         if (indInitialized && indWidth.value > 1f) {
                                             val hPx = 2.6.dp.toPx()
@@ -609,25 +893,25 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                         }
                                     },
                             ) {
-                                sourceTabs.forEachIndexed { idx, tab ->
-                                    val isSel = idx == safeTabIdx
+                                mediaTabCounts.forEachIndexed { idx, (tab, count, updatedCount) ->
+                                    val isSel = idx == activeTabIdx
                                     val labelColor by animateColorAsState(
                                         targetValue = if (isSel) palette.text else palette.muted,
                                         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                        label = "updatesSourceTabLabelColor",
+                                        label = "updatesMediaTabLabelColor",
                                     )
                                     val countColor by animateColorAsState(
                                         targetValue = when {
                                             isSel -> accentText
-                                            tab.updatedCount > 0 -> accentText.copy(alpha = 0.86f)
+                                            updatedCount > 0 -> accentText.copy(alpha = 0.86f)
                                             else -> palette.muted.copy(alpha = 0.72f)
                                         },
                                         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                        label = "updatesSourceTabCountColor",
+                                        label = "updatesMediaTabCountColor",
                                     )
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.5.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         modifier = Modifier
                                             .onPlaced { coords ->
                                                 tabBounds[idx] = coords.positionInParent().x to coords.size.width.toFloat()
@@ -636,15 +920,15 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = null,
                                             ) {
-                                                if (idx != safeTabIdx) {
+                                                if (idx != activeTabIdx) {
                                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    selectedSourceKey = tab.sourceKey
+                                                    selectedMediaTab = tab
                                                 }
                                             }
                                             .padding(top = 4.dp, bottom = 11.dp),
                                     ) {
                                         Text(
-                                            text = tab.label.displayAppZh(),
+                                            text = tab.label,
                                             color = labelColor,
                                             fontSize = 15.5.sp,
                                             fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
@@ -652,7 +936,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                             style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                         )
                                         Text(
-                                            text = "${tab.count}",
+                                            text = "$count",
                                             color = countColor,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -662,7 +946,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                                             ),
                                         )
-                                        if (tab.updatedCount > 0 && tab.sourceKey != null) {
+                                        if (updatedCount > 0) {
                                             Box(
                                                 modifier = Modifier
                                                     .size(5.dp)
@@ -674,30 +958,44 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                 }
                             }
 
-                            if (tabScrollState.canScrollForward) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterEnd)
-                                        .width(28.dp)
-                                        .height(34.dp)
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                colors = listOf(Color.Transparent, canvasBg),
-                                            ),
-                                        ),
-                                )
+                            Spacer(modifier = Modifier.width(10.dp))
+
+                            // Right-aligned open-canvas source dropdown anchor (`全部书源 ⌄` / `<书源名> ⌄`)
+                            Box(
+                                modifier = Modifier
+                                    .onGloballyPositioned { coords ->
+                                        if (coords.isAttached) sourceAnchorBounds = coords.boundsInRoot()
+                                    }
+                                    .graphicsLayer {
+                                        alpha = sourceAnchorVisibility
+                                        val s = sourceLandScale.value
+                                        scaleX = s
+                                        scaleY = s
+                                        translationX = sourceLandOffsetX.value * density
+                                        translationY = sourceLandOffsetY.value * density
+                                    }
+                                    .clickable(
+                                        enabled = availableSourcesForTab.isNotEmpty(),
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showSourceMenu = true
+                                    },
+                            ) {
+                                sourceAnchorInlineContent()
                             }
                         }
                     }
 
-                    // ── Directional AnimatedContent List below Hairline (UI_DESIGN_SPEC §6.4 + §7) ──
+                    // ── Directional AnimatedContent List below Hairline (UI_DESIGN_SPEC §6.4 + §7 + §11) ──
                     AnimatedContent(
-                        targetState = safeTabIdx,
+                        targetState = activeTabIdx to activeSourceOption?.sourceKey,
                         transitionSpec = {
                             if (powerSave) {
                                 fadeIn(tween(1)) togetherWith fadeOut(tween(1))
-                            } else {
-                                val dir = if (targetState > initialState) 1 else -1
+                            } else if (targetState.first != initialState.first) {
+                                val dir = if (targetState.first > initialState.first) 1 else -1
                                 (slideInHorizontally(
                                     animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                                     initialOffsetX = { w -> dir * (w / 7) },
@@ -708,17 +1006,26 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                             targetOffsetX = { w -> -dir * (w / 7) },
                                         ) + fadeOut(tween(140)),
                                     )
+                            } else {
+                                fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                                    fadeOut(tween(130, easing = FastOutSlowInEasing))
                             }
                         },
                         modifier = Modifier.weight(1f),
                         label = "comicUpdatesSourceTabContent",
-                    ) { tabIndex ->
-                        val tabKey = sourceTabs.getOrNull(tabIndex)?.sourceKey
-                        val filteredBooks = remember(collectedComics, tabKey) {
-                            if (tabKey == null) {
-                                collectedComics
+                    ) { (tabIndex, sourceKeyFilter) ->
+                        val tabBooks = remember(collectedBooks, comicBooks, novelBooks, tabIndex) {
+                            when (UpdatesMediaTab.entries.getOrElse(tabIndex) { UpdatesMediaTab.All }) {
+                                UpdatesMediaTab.All -> collectedBooks
+                                UpdatesMediaTab.Comic -> comicBooks
+                                UpdatesMediaTab.Novel -> novelBooks
+                            }
+                        }
+                        val filteredBooks = remember(tabBooks, sourceKeyFilter) {
+                            if (sourceKeyFilter == null) {
+                                tabBooks
                             } else {
-                                collectedComics.filter { it.remoteComicMeta?.sourceKey == tabKey }
+                                tabBooks.filter { it.updatesCompositeSourceKey() == sourceKeyFilter }
                             }
                         }
                         val classified = remember(filteredBooks, records) {
@@ -739,7 +1046,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         val notStartedItems = remember(classified) {
                             classified.filter { it.second.bucket == ComicFollowBucket.NotStarted }
                         }
-                        val showSourceInMeta = tabKey == null
+                        val showSourceInMeta = sourceKeyFilter == null
                         val listState = rememberLazyListState()
                         val overscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
                         val topEdgeStrength by animateFloatAsState(
@@ -748,8 +1055,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                             label = "updatesListTopEdgeStrength",
                         )
 
-                        fun openComicRow(book: BookEntry, rect: Rect, bmp: Bitmap?, clearPendingDelta: Boolean) {
-                            val summary = book.toOnlineComicSummary() ?: return
+                        fun openUpdateRow(book: BookEntry, rect: Rect, bmp: Bitmap?, clearPendingDelta: Boolean) {
                             if (clearPendingDelta) {
                                 records[book.id]?.let { rec ->
                                     OnlineComicUpdateStore.markBookSynced(
@@ -771,6 +1077,35 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                     syncBadgeCount(next)
                                 }
                             }
+                            if (book.format == BookFormat.webNovel && book.remoteNovelMeta != null) {
+                                val meta = book.remoteNovelMeta
+                                val novelSummary = OnlineNovelSummary(
+                                    sourceUrl = meta.sourceUrl,
+                                    sourceName = meta.sourceName,
+                                    bookUrl = meta.bookUrl,
+                                    title = book.title,
+                                    author = book.author,
+                                    coverUrl = meta.coverUrl,
+                                    intro = meta.description,
+                                    tags = meta.tags,
+                                    lastChapter = meta.lastChapter,
+                                )
+                                val unifiedSummary = novelSummary.toUnifiedFeedSummary()
+                                val cachedCover = bmp?.takeIf { !it.isRecycled }
+                                    ?: LegadoSourceRepository.getInstance(context)
+                                        .getCachedCoverBitmap(meta.sourceUrl, meta.coverUrl)
+                                activeNovelDetailLaunch = ActiveOnlineComicLaunch(
+                                    summary = unifiedSummary,
+                                    originRect = rect,
+                                    initialCoverBitmap = cachedCover,
+                                    skipOpenHeroAnimation = false,
+                                    sourceBookId = book.id,
+                                    sourceSlotKind = HeroLandingSlotKind.Other,
+                                    novelSummary = novelSummary,
+                                )
+                                return
+                            }
+                            val summary = book.toOnlineComicSummary() ?: return
                             flipHost.pendingOpenDetailSummaryState.value = summary
                             flipHost.pendingOpenDetailOriginRectState.value = rect
                             flipHost.pendingOpenDetailSourceBookIdState.value = book.id
@@ -779,167 +1114,187 @@ internal fun OnlineComicUpdatesFullScreenPage(
                             flipHost.pendingOpenDetailTokenState.intValue += 1
                         }
 
-                        var firstSectionClaimed = false
-                        fun claimFirstSection(): Boolean {
-                            if (!firstSectionClaimed) {
-                                firstSectionClaimed = true
-                                return true
-                            }
-                            return false
-                        }
-
-                        val hasUpdatedFirst = updatedItems.isNotEmpty() && claimFirstSection()
-                        val hasCatchingUpFirst = catchingUpItems.isNotEmpty() && claimFirstSection()
-                        val hasCaughtUpFirst = caughtUpItems.isNotEmpty() && claimFirstSection()
-                        val hasNotStartedFirst = notStartedItems.isNotEmpty() && claimFirstSection()
-
-                        CompositionLocalProvider(LocalOverscrollFactory provides null) {
-                            LazyColumn(
-                                state = listState,
-                                contentPadding = PaddingValues(
-                                    top = 14.dp,
-                                    bottom = navBottom + 28.dp,
-                                    start = 20.dp,
-                                    end = 20.dp,
-                                ),
+                        if (filteredBooks.isEmpty()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .unifiedScrollEdgeBlurFade(
-                                        enableTop = true,
-                                        topFadeStart = 2.dp,
-                                        topFadeEnd = 22.dp,
-                                        enableBottom = false,
-                                        bottomFadeSpan = ScrollEdgeTokens.SheetTop.bottomFadeSpan,
-                                        bottomFadeInset = ScrollEdgeTokens.SheetTop.bottomFadeInset,
-                                        maxBlur = ScrollEdgeTokens.SheetTop.maxBlur,
-                                        enabled = !powerSave,
-                                        topStrengthProvider = { topEdgeStrength },
-                                        bottomStrengthProvider = { 0f },
-                                        keepEffectMounted = !powerSave,
-                                    )
-                                    .then(overscrollMod),
+                                    .padding(horizontal = 32.dp),
                             ) {
-                                if (updatedItems.isNotEmpty()) {
-                                    item(key = "hdr_updated") {
-                                        ComicUpdatesSectionHeader(
-                                            title = "有新章节",
-                                            count = updatedItems.size,
-                                            accentDot = accent,
-                                            countColor = accentText,
-                                            trailingStatus = if (hasUpdatedFirst) statusTrailText else null,
-                                            trailingStatusColor = if (isChecking) accentText else palette.muted,
-                                            showCheckingBar = hasUpdatedFirst && isChecking,
-                                            checkingProgress = checkProgressFraction,
-                                            palette = palette,
-                                            topPadding = 0.dp,
-                                        )
-                                    }
-                                    itemsIndexed(updatedItems, key = { _, (book, _) -> "upd_${book.id}" }) { idx, (book, follow) ->
-                                        ComicUpdateListRow(
-                                            book = book,
-                                            record = records[book.id],
-                                            follow = follow,
-                                            showSourceInMeta = showSourceInMeta,
-                                            showDivider = idx < updatedItems.lastIndex,
-                                            dividerColor = dividerColor,
-                                            palette = palette,
-                                            accentText = accentText,
-                                            powerSave = powerSave,
-                                            onOpen = { rect, bmp -> openComicRow(book, rect, bmp, clearPendingDelta = true) },
-                                        )
-                                    }
+                                Text(
+                                    text = when (UpdatesMediaTab.entries.getOrElse(tabIndex) { UpdatesMediaTab.All }) {
+                                        UpdatesMediaTab.Comic -> "暂无收藏的在线漫画"
+                                        UpdatesMediaTab.Novel -> "暂无收藏的在线轻小说"
+                                        UpdatesMediaTab.All -> "暂无追更作品"
+                                    },
+                                    color = palette.muted,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        } else {
+                            var firstSectionClaimed = false
+                            fun claimFirstSection(): Boolean {
+                                if (!firstSectionClaimed) {
+                                    firstSectionClaimed = true
+                                    return true
                                 }
+                                return false
+                            }
 
-                                if (catchingUpItems.isNotEmpty()) {
-                                    item(key = "hdr_catching_up") {
-                                        ComicUpdatesSectionHeader(
-                                            title = "追更中",
-                                            count = catchingUpItems.size,
-                                            accentDot = null,
-                                            countColor = accentText,
-                                            trailingStatus = if (hasCatchingUpFirst) statusTrailText else null,
-                                            trailingStatusColor = if (isChecking) accentText else palette.muted,
-                                            showCheckingBar = hasCatchingUpFirst && isChecking,
-                                            checkingProgress = checkProgressFraction,
-                                            palette = palette,
-                                            topPadding = if (hasCatchingUpFirst) 0.dp else 18.dp,
-                                        )
-                                    }
-                                    itemsIndexed(catchingUpItems, key = { _, (book, _) -> "ing_${book.id}" }) { idx, (book, follow) ->
-                                        ComicUpdateListRow(
-                                            book = book,
-                                            record = records[book.id],
-                                            follow = follow,
-                                            showSourceInMeta = showSourceInMeta,
-                                            showDivider = idx < catchingUpItems.lastIndex,
-                                            dividerColor = dividerColor,
-                                            palette = palette,
-                                            accentText = accentText,
-                                            powerSave = powerSave,
-                                            onOpen = { rect, bmp -> openComicRow(book, rect, bmp, clearPendingDelta = false) },
-                                        )
-                                    }
-                                }
+                            val hasUpdatedFirst = updatedItems.isNotEmpty() && claimFirstSection()
+                            val hasCatchingUpFirst = catchingUpItems.isNotEmpty() && claimFirstSection()
+                            val hasCaughtUpFirst = caughtUpItems.isNotEmpty() && claimFirstSection()
+                            val hasNotStartedFirst = notStartedItems.isNotEmpty() && claimFirstSection()
 
-                                if (caughtUpItems.isNotEmpty()) {
-                                    item(key = "hdr_caught_up") {
-                                        ComicUpdatesSectionHeader(
-                                            title = "已追平",
-                                            count = caughtUpItems.size,
-                                            accentDot = null,
-                                            countColor = palette.muted,
-                                            trailingStatus = if (hasCaughtUpFirst) statusTrailText else null,
-                                            trailingStatusColor = if (isChecking) accentText else palette.muted,
-                                            showCheckingBar = hasCaughtUpFirst && isChecking,
-                                            checkingProgress = checkProgressFraction,
-                                            palette = palette,
-                                            topPadding = if (hasCaughtUpFirst) 0.dp else 18.dp,
+                            CompositionLocalProvider(LocalOverscrollFactory provides null) {
+                                LazyColumn(
+                                    state = listState,
+                                    contentPadding = PaddingValues(
+                                        top = 14.dp,
+                                        bottom = navBottom + 28.dp,
+                                        start = 20.dp,
+                                        end = 20.dp,
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .unifiedScrollEdgeBlurFade(
+                                            enableTop = true,
+                                            topFadeStart = 2.dp,
+                                            topFadeEnd = 22.dp,
+                                            enableBottom = false,
+                                            bottomFadeSpan = ScrollEdgeTokens.SheetTop.bottomFadeSpan,
+                                            bottomFadeInset = ScrollEdgeTokens.SheetTop.bottomFadeInset,
+                                            maxBlur = ScrollEdgeTokens.SheetTop.maxBlur,
+                                            enabled = !powerSave,
+                                            topStrengthProvider = { topEdgeStrength },
+                                            bottomStrengthProvider = { 0f },
+                                            keepEffectMounted = !powerSave,
                                         )
+                                        .then(overscrollMod),
+                                ) {
+                                    if (updatedItems.isNotEmpty()) {
+                                        item(key = "hdr_updated") {
+                                            ComicUpdatesSectionHeader(
+                                                title = "有新章节",
+                                                count = updatedItems.size,
+                                                accentDot = accent,
+                                                countColor = accentText,
+                                                trailingStatus = if (hasUpdatedFirst) statusTrailText else null,
+                                                trailingStatusColor = if (isChecking) accentText else palette.muted,
+                                                showCheckingBar = hasUpdatedFirst && isChecking,
+                                                checkingProgress = checkProgressFraction,
+                                                palette = palette,
+                                                topPadding = 0.dp,
+                                            )
+                                        }
+                                        itemsIndexed(updatedItems, key = { _, (book, _) -> "upd_${book.id}" }) { idx, (book, follow) ->
+                                            ComicUpdateListRow(
+                                                book = book,
+                                                record = records[book.id],
+                                                follow = follow,
+                                                showSourceInMeta = showSourceInMeta,
+                                                showDivider = idx < updatedItems.lastIndex,
+                                                dividerColor = dividerColor,
+                                                palette = palette,
+                                                accentText = accentText,
+                                                powerSave = powerSave,
+                                                onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = true) },
+                                            )
+                                        }
                                     }
-                                    itemsIndexed(caughtUpItems, key = { _, (book, _) -> "done_${book.id}" }) { idx, (book, follow) ->
-                                        ComicUpdateListRow(
-                                            book = book,
-                                            record = records[book.id],
-                                            follow = follow,
-                                            showSourceInMeta = showSourceInMeta,
-                                            showDivider = idx < caughtUpItems.lastIndex,
-                                            dividerColor = dividerColor,
-                                            palette = palette,
-                                            accentText = accentText,
-                                            powerSave = powerSave,
-                                            onOpen = { rect, bmp -> openComicRow(book, rect, bmp, clearPendingDelta = false) },
-                                        )
-                                    }
-                                }
 
-                                if (notStartedItems.isNotEmpty()) {
-                                    item(key = "hdr_not_started") {
-                                        ComicUpdatesSectionHeader(
-                                            title = "未开始",
-                                            count = notStartedItems.size,
-                                            accentDot = null,
-                                            countColor = palette.muted,
-                                            trailingStatus = if (hasNotStartedFirst) statusTrailText else null,
-                                            trailingStatusColor = if (isChecking) accentText else palette.muted,
-                                            showCheckingBar = hasNotStartedFirst && isChecking,
-                                            checkingProgress = checkProgressFraction,
-                                            palette = palette,
-                                            topPadding = if (hasNotStartedFirst) 0.dp else 18.dp,
-                                        )
+                                    if (catchingUpItems.isNotEmpty()) {
+                                        item(key = "hdr_catching_up") {
+                                            ComicUpdatesSectionHeader(
+                                                title = "追更中",
+                                                count = catchingUpItems.size,
+                                                accentDot = null,
+                                                countColor = accentText,
+                                                trailingStatus = if (hasCatchingUpFirst) statusTrailText else null,
+                                                trailingStatusColor = if (isChecking) accentText else palette.muted,
+                                                showCheckingBar = hasCatchingUpFirst && isChecking,
+                                                checkingProgress = checkProgressFraction,
+                                                palette = palette,
+                                                topPadding = if (hasCatchingUpFirst) 0.dp else 18.dp,
+                                            )
+                                        }
+                                        itemsIndexed(catchingUpItems, key = { _, (book, _) -> "ing_${book.id}" }) { idx, (book, follow) ->
+                                            ComicUpdateListRow(
+                                                book = book,
+                                                record = records[book.id],
+                                                follow = follow,
+                                                showSourceInMeta = showSourceInMeta,
+                                                showDivider = idx < catchingUpItems.lastIndex,
+                                                dividerColor = dividerColor,
+                                                palette = palette,
+                                                accentText = accentText,
+                                                powerSave = powerSave,
+                                                onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = false) },
+                                            )
+                                        }
                                     }
-                                    itemsIndexed(notStartedItems, key = { _, (book, _) -> "new_${book.id}" }) { idx, (book, follow) ->
-                                        ComicUpdateListRow(
-                                            book = book,
-                                            record = records[book.id],
-                                            follow = follow,
-                                            showSourceInMeta = showSourceInMeta,
-                                            showDivider = idx < notStartedItems.lastIndex,
-                                            dividerColor = dividerColor,
-                                            palette = palette,
-                                            accentText = accentText,
-                                            powerSave = powerSave,
-                                            onOpen = { rect, bmp -> openComicRow(book, rect, bmp, clearPendingDelta = false) },
-                                        )
+
+                                    if (caughtUpItems.isNotEmpty()) {
+                                        item(key = "hdr_caught_up") {
+                                            ComicUpdatesSectionHeader(
+                                                title = "已追平",
+                                                count = caughtUpItems.size,
+                                                accentDot = null,
+                                                countColor = palette.muted,
+                                                trailingStatus = if (hasCaughtUpFirst) statusTrailText else null,
+                                                trailingStatusColor = if (isChecking) accentText else palette.muted,
+                                                showCheckingBar = hasCaughtUpFirst && isChecking,
+                                                checkingProgress = checkProgressFraction,
+                                                palette = palette,
+                                                topPadding = if (hasCaughtUpFirst) 0.dp else 18.dp,
+                                            )
+                                        }
+                                        itemsIndexed(caughtUpItems, key = { _, (book, _) -> "done_${book.id}" }) { idx, (book, follow) ->
+                                            ComicUpdateListRow(
+                                                book = book,
+                                                record = records[book.id],
+                                                follow = follow,
+                                                showSourceInMeta = showSourceInMeta,
+                                                showDivider = idx < caughtUpItems.lastIndex,
+                                                dividerColor = dividerColor,
+                                                palette = palette,
+                                                accentText = accentText,
+                                                powerSave = powerSave,
+                                                onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = false) },
+                                            )
+                                        }
+                                    }
+
+                                    if (notStartedItems.isNotEmpty()) {
+                                        item(key = "hdr_not_started") {
+                                            ComicUpdatesSectionHeader(
+                                                title = "未开始",
+                                                count = notStartedItems.size,
+                                                accentDot = null,
+                                                countColor = palette.muted,
+                                                trailingStatus = if (hasNotStartedFirst) statusTrailText else null,
+                                                trailingStatusColor = if (isChecking) accentText else palette.muted,
+                                                showCheckingBar = hasNotStartedFirst && isChecking,
+                                                checkingProgress = checkProgressFraction,
+                                                palette = palette,
+                                                topPadding = if (hasNotStartedFirst) 0.dp else 18.dp,
+                                            )
+                                        }
+                                        itemsIndexed(notStartedItems, key = { _, (book, _) -> "new_${book.id}" }) { idx, (book, follow) ->
+                                            ComicUpdateListRow(
+                                                book = book,
+                                                record = records[book.id],
+                                                follow = follow,
+                                                showSourceInMeta = showSourceInMeta,
+                                                showDivider = idx < notStartedItems.lastIndex,
+                                                dividerColor = dividerColor,
+                                                palette = palette,
+                                                accentText = accentText,
+                                                powerSave = powerSave,
+                                                onOpen = { rect, bmp -> openUpdateRow(book, rect, bmp, clearPendingDelta = false) },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1033,9 +1388,9 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         pressScaleTarget = 1.06f,
                         showFingerHighlight = true,
                         onClick = {
-                            if (!isChecking && activeComicsForCheck.isNotEmpty()) {
+                            if (!isChecking && activeBooksForCheck.isNotEmpty()) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                runCheckTargets(activeComicsForCheck)
+                                runCheckTargets(activeBooksForCheck)
                             }
                         },
                     )
@@ -1074,12 +1429,12 @@ internal fun OnlineComicUpdatesFullScreenPage(
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = "检查更新",
-                                tint = if (activeComicsForCheck.isEmpty()) palette.text.copy(alpha = 0.38f) else palette.text,
+                                tint = if (activeBooksForCheck.isEmpty()) palette.text.copy(alpha = 0.38f) else palette.text,
                                 modifier = Modifier.size(17.dp),
                             )
                             Text(
                                 text = "检查",
-                                color = if (activeComicsForCheck.isEmpty()) palette.text.copy(alpha = 0.38f) else palette.text,
+                                color = if (activeBooksForCheck.isEmpty()) palette.text.copy(alpha = 0.38f) else palette.text,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
@@ -1090,7 +1445,142 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 }
             }
         }
+
+        // Layer 3: Sibling-isolated live Liquid Glass source dropdown popover (UI_DESIGN_SPEC §6.5 & §6.6)
+        val sourceMenuItems = remember(availableSourcesForTab, mediaFilteredBooks.size, activeSourceOption, accentText) {
+            if (availableSourcesForTab.isEmpty()) {
+                emptyList()
+            } else {
+                buildList {
+                    add(
+                        VitroGlassPopoverItem(
+                            label = "全部书源 (${mediaFilteredBooks.size})",
+                            selected = activeSourceOption == null,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedSourceKey = null
+                            },
+                        ),
+                    )
+                    availableSourcesForTab.forEach { opt ->
+                        val hasNew = opt.updatedCount > 0
+                        val displayName = if (readingStyle.convertAppTraditionalToSimplified) {
+                            com.squartor.reader.data.TraditionalSimplifiedConverter.toSimplified(opt.label)
+                        } else {
+                            opt.label
+                        }
+                        add(
+                            VitroGlassPopoverItem(
+                                label = if (hasNew) "• $displayName (${opt.count})" else "$displayName (${opt.count})",
+                                selected = activeSourceOption?.sourceKey == opt.sourceKey,
+                                tint = if (hasNew) accentText else Color.Unspecified,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedSourceKey = opt.sourceKey
+                                },
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
+                },
+        ) {
+            CompositionLocalProvider(LocalVitroPopoverHost provides updatesPopoverHost) {
+                VitroGlassPopoverMenu(
+                    visible = showSourceMenu && sourceMenuItems.isNotEmpty(),
+                    anchorBoundsInRoot = sourceAnchorBounds,
+                    items = sourceMenuItems,
+                    palette = palette,
+                    onDismiss = { showSourceMenu = false },
+                    backdrop = isolatedHeaderBackdrop,
+                    width = 218.dp,
+                    anchorCornerDp = 14.dp,
+                    anchorContent = sourceAnchorInlineContent,
+                    placement = VitroPopoverPlacement.AdjacentVertical,
+                    anchorGapDp = 6.dp,
+                    bottomClearanceDp = navBottom + 20.dp,
+                    onOrbVisibilityChanged = { sourceAnchorVisibility = it },
+                )
+            }
+            VitroPopoverOverlayHost(
+                hostState = updatesPopoverHost,
+                fallbackBackdrop = isolatedHeaderBackdrop,
+            )
+        }
     }
+
+    // Unified Detail Page host for Online Light Novel rows opened from Updates (publishes into MainOnlineComicDetailSlot z=65f)
+    val comicRepoForDetail = remember(context) { VeneraSourceRepository.getInstance(context) }
+    val novelRepoForDetail = remember(context) { LegadoSourceRepository.getInstance(context) }
+    OnlineComicDetailFullScreenHost(
+        launch = activeNovelDetailLaunch,
+        isReaderOpen = flipHost.isReaderOpenState.value,
+        flipHost = flipHost,
+        repo = comicRepoForDetail,
+        novelRepo = novelRepoForDetail,
+        palette = palette,
+        libraryBooks = shelfBooks,
+        pendingChapterIndexByBookId = flipHost.pendingChapterIndexByBookIdState.value,
+        availableShelves = flipHost.availableShelvesState.value,
+        onHeroSlotStateChanged = { key, _ ->
+            flipHost.detailHeroBookIdState.value = if (key != null) activeNovelDetailLaunch?.sourceBookId else null
+        },
+        onOpenChapterInReader = { details, chIdx, detailCoverRect ->
+            val handler = flipHost.onUpsertAndOpenComic
+            if (handler != null) {
+                val entry = handler(details, chIdx, true)
+                flipHost.detailHeroBookIdState.value = null
+                if (onOpenBook != null) {
+                    onOpenBook(entry, detailCoverRect)
+                } else {
+                    fallbackLaunchTracker?.invoke(entry, detailCoverRect, HeroLandingSlotKind.Other)
+                }
+            }
+        },
+        onOpenNovelChapterInReader = { novelDetails, chIdx, detailCoverRect ->
+            val handler = flipHost.onUpsertAndOpenNovel
+            if (handler != null) {
+                val entry = handler(novelDetails, chIdx)
+                flipHost.detailHeroBookIdState.value = null
+                if (onOpenBook != null) {
+                    onOpenBook(entry, detailCoverRect)
+                } else {
+                    fallbackLaunchTracker?.invoke(entry, detailCoverRect, HeroLandingSlotKind.Other)
+                }
+            }
+        },
+        onSaveShelves = { details, includeDefaultShelf, customShelfNames ->
+            flipHost.onSaveComicShelves?.invoke(details, includeDefaultShelf, customShelfNames)
+        },
+        onSaveNovelShelves = { novelDetails, includeDefaultShelf, customShelfNames ->
+            flipHost.onSaveNovelShelves?.invoke(novelDetails, includeDefaultShelf, customShelfNames)
+        },
+        onCreateShelf = { name ->
+            flipHost.onCreateShelf?.invoke(name)
+        },
+        onSearchByTag = { sourceKey, namespace, tag ->
+            val isNovelTag = namespace == "__light_novel__"
+            activeNovelDetailLaunch = null
+            onBack()
+            flipHost.triggerTagSearch(
+                tag = tag,
+                sourceKey = sourceKey,
+                namespace = if (isNovelTag) "" else namespace,
+                isLightNovel = isNovelTag,
+            )
+        },
+        onDismissFinished = {
+            activeNovelDetailLaunch = null
+            flipHost.detailHeroBookIdState.value = null
+            flipHost.detailHeroBackdropDepthState.floatValue = 0f
+        },
+    )
 }
 
 @Composable
@@ -1224,8 +1714,10 @@ private fun ComicUpdateListRow(
     val glowColorFilter = remember(glowColor) { ColorFilter.tint(glowColor) }
     val glowPeakAlpha = if (isLight) 0.14f else 0.25f
 
+    val isNovel = book.format == BookFormat.webNovel || (book.remoteNovelMeta != null && book.remoteComicMeta == null)
+    val unit = if (isNovel) "章" else "话"
     val delta = follow.newChapters
-    val sourceName = book.remoteComicMeta?.sourceName.orEmpty().displayAppZh()
+    val sourceName = book.updatesSourceDisplayName().displayAppZh()
     val latestLabel = (record?.latestChapterTitle?.takeIf { it.isNotBlank() }
         ?: book.chapters.lastOrNull()?.title.orEmpty()).displayAppZh()
     val currentChapterTitle = book.chapters
@@ -1233,25 +1725,25 @@ private fun ComicUpdateListRow(
         ?.title
         ?.takeIf { it.isNotBlank() }
         ?.displayAppZh()
-        ?: if (follow.readChapterNumber > 0) "第 ${follow.readChapterNumber} 话" else ""
+        ?: if (follow.readChapterNumber > 0) "第 ${follow.readChapterNumber} $unit" else ""
 
     val statusSubtitle = when (follow.bucket) {
         ComicFollowBucket.HasUpdates -> {
-            if (latestLabel.isNotBlank()) "更新至 $latestLabel" else "新增 $delta 话"
+            if (latestLabel.isNotBlank()) "更新至 $latestLabel" else "新增 $delta $unit"
         }
         ComicFollowBucket.CatchingUp -> {
             val readPart = if (currentChapterTitle.isNotBlank()) "读至 $currentChapterTitle" else "阅读中"
-            if (follow.remainingChapters > 0) "$readPart · 余 ${follow.remainingChapters} 话" else readPart
+            if (follow.remainingChapters > 0) "$readPart · 余 ${follow.remainingChapters} $unit" else readPart
         }
         ComicFollowBucket.CaughtUp -> {
-            if (latestLabel.isNotBlank()) "已追平 · 最新 $latestLabel" else "已读至最新话"
+            if (latestLabel.isNotBlank()) "已追平 · 最新 $latestLabel" else "已读至最新$unit"
         }
         ComicFollowBucket.NotStarted -> {
             if (latestLabel.isNotBlank()) "最新 · $latestLabel" else "暂未开始阅读"
         }
     }
 
-    val metaLine = remember(sourceName, showSourceInMeta, follow, currentChapterTitle, latestLabel) {
+    val metaLine = remember(sourceName, showSourceInMeta, follow, currentChapterTitle, latestLabel, unit) {
         buildList {
             if (showSourceInMeta && sourceName.isNotBlank()) add(sourceName)
             when (follow.bucket) {
@@ -1268,7 +1760,7 @@ private fun ComicUpdateListRow(
                 ComicFollowBucket.NotStarted -> add("未开始")
                 ComicFollowBucket.CaughtUp -> Unit
             }
-            if (follow.totalChapters > 0) add("共 ${follow.totalChapters} 话")
+            if (follow.totalChapters > 0) add("共 ${follow.totalChapters} $unit")
         }.joinToString(" · ")
     }
 
@@ -1374,6 +1866,17 @@ private fun ComicUpdateListRow(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
+                    } else if (isNovel) {
+                        OnlineTypographicPlaceholderCover(
+                            title = book.title.ifBlank { "未命名轻小说" }.displayAppZh(),
+                            palette = palette,
+                            author = book.author.displayAppZh(),
+                            fontSize = 9.5.sp,
+                            lineHeight = 12.5.sp,
+                            maxLines = 3,
+                            contentPadding = 5.dp,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.AutoStories,
@@ -1392,7 +1895,7 @@ private fun ComicUpdateListRow(
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Text(
-                    text = book.title.ifBlank { "未命名漫画" }.displayAppZh(),
+                    text = book.title.ifBlank { if (isNovel) "未命名轻小说" else "未命名漫画" }.displayAppZh(),
                     color = palette.text,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
@@ -1446,7 +1949,7 @@ private fun ComicUpdateListRow(
                         .padding(horizontal = 11.dp),
                 ) {
                     Text(
-                        text = "+$delta 话",
+                        text = "+$delta $unit",
                         color = accentText,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,

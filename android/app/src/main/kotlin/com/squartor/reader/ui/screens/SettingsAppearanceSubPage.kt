@@ -40,9 +40,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -200,6 +204,9 @@ internal fun AppearanceAndGlassSubPage(
     val echoFilterOptions = remember {
         StatsEchoCoverFilter.entries.map { it to it.label }
     }
+    val posterLayoutOptions = remember {
+        com.squartor.reader.model.StatsPosterLayoutMode.entries.map { it to it.label }
+    }
     val materialOptions = remember {
         SurfaceMaterialMode.entries.map { it to it.displayName }
     }
@@ -251,7 +258,61 @@ internal fun AppearanceAndGlassSubPage(
             },
         )
 
-        // 分组 1：显示与配色
+        // 分组 1：材质与光学（紧贴顶部预览窗下方，拖动模糊度滑块时无需滚动即可实时预览底栏效果）
+        IosSettingsSection(
+            header = "材质与光学",
+            footer = materialFooter,
+            palette = palette,
+        ) {
+            SettingsPickerRow(
+                title = "界面材质",
+                options = materialOptions,
+                selected = selectedMaterial,
+                palette = palette,
+                rowShape = if (showBlurSlider) topRowShape else singleRowShape,
+                onSelect = { nextMode ->
+                    if (nextMode != currentStyle.surfaceMaterialMode) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onUpdateStyle(currentStyle.copy(surfaceMaterialMode = nextMode))
+                    }
+                },
+            )
+            AnimatedVisibility(
+                visible = showBlurSlider,
+                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsRowDivider(palette)
+                    SettingsPillSliderRow(
+                        title = sliderTitle,
+                        value = localBlur,
+                        valueRange = 0f..1f,
+                        valueLabel = "$sliderTierText · $sliderPct%",
+                        palette = palette,
+                        sliderContentDescription = sliderTitle,
+                        onValueChange = { raw ->
+                            isScrubbingBlur = true
+                            val next = snapGlassLevel(raw)
+                            val prev = snapGlassLevel(localBlur)
+                            if (next != prev && (next == 0f || next == 0.5f || next == 1f)) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            }
+                            localBlur = next
+                        },
+                        onValueChangeFinished = {
+                            isScrubbingBlur = false
+                            val committed = snapGlassLevel(localBlur)
+                            if (committed != currentStyle.glassBlurLevel) {
+                                onUpdateStyle(currentStyle.copy(glassBlurLevel = committed))
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
+        // 分组 2：显示与配色
         IosSettingsSection(
             header = "显示与配色",
             footer = "设置深浅模式、全局强调色来源与统计海报墙外围风格",
@@ -345,6 +406,19 @@ internal fun AppearanceAndGlassSubPage(
                 },
             )
             SettingsRowDivider(palette)
+            SettingsPickerRow(
+                title = "海报墙排布方式",
+                options = posterLayoutOptions,
+                selected = style.statsPosterLayoutMode,
+                palette = palette,
+                onSelect = { nextLayout ->
+                    if (nextLayout != currentStyle.statsPosterLayoutMode) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onUpdateStyle(currentStyle.copy(statsPosterLayoutMode = nextLayout))
+                    }
+                },
+            )
+            SettingsRowDivider(palette)
             SettingsToggleRow(
                 title = "应用内繁体转简体",
                 checked = style.convertAppTraditionalToSimplified,
@@ -365,60 +439,6 @@ internal fun AppearanceAndGlassSubPage(
                     onUpdateStyle(currentStyle.copy(hideR18InWaterfall = enabled))
                 },
             )
-        }
-
-        // 分组 2：材质与光学
-        IosSettingsSection(
-            header = "材质与光学",
-            footer = materialFooter,
-            palette = palette,
-        ) {
-            SettingsPickerRow(
-                title = "界面材质",
-                options = materialOptions,
-                selected = selectedMaterial,
-                palette = palette,
-                rowShape = if (showBlurSlider) topRowShape else singleRowShape,
-                onSelect = { nextMode ->
-                    if (nextMode != currentStyle.surfaceMaterialMode) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onUpdateStyle(currentStyle.copy(surfaceMaterialMode = nextMode))
-                    }
-                },
-            )
-            AnimatedVisibility(
-                visible = showBlurSlider,
-                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
-                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SettingsRowDivider(palette)
-                    SettingsPillSliderRow(
-                        title = sliderTitle,
-                        value = localBlur,
-                        valueRange = 0f..1f,
-                        valueLabel = "$sliderTierText · $sliderPct%",
-                        palette = palette,
-                        sliderContentDescription = sliderTitle,
-                        onValueChange = { raw ->
-                            isScrubbingBlur = true
-                            val next = snapGlassLevel(raw)
-                            val prev = snapGlassLevel(localBlur)
-                            if (next != prev && (next == 0f || next == 0.5f || next == 1f)) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            }
-                            localBlur = next
-                        },
-                        onValueChangeFinished = {
-                            isScrubbingBlur = false
-                            val committed = snapGlassLevel(localBlur)
-                            if (committed != currentStyle.glassBlurLevel) {
-                                onUpdateStyle(currentStyle.copy(glassBlurLevel = committed))
-                            }
-                        },
-                    )
-                }
-            }
         }
     }
 }
@@ -618,7 +638,7 @@ internal fun HonestLiquidGlassLivePreview(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(104.dp)
+                .height(168.dp)
                 .clip(cardShape)
                 .border(0.7.dp, previewRimBrush, cardShape),
         ) {
@@ -725,7 +745,20 @@ internal fun HonestLiquidGlassLivePreview(
                         )
                     }
 
-                    // Layer 2B: Floating bottom live Liquid Glass controls ([≡] Menu Orb + [🔍 搜索] Search Pill)
+                    // Layer 2B: Floating bottom live SQuartor Liquid Glass Dock (在读 / 书架 / 统计 / 设置) + Side Orb ([🔍])
+                    val previewDockItems = remember {
+                        listOf(
+                            Icons.AutoMirrored.Rounded.MenuBook to "在读",
+                            Icons.Rounded.CollectionsBookmark to "书架",
+                            Icons.Rounded.BarChart to "统计",
+                            Icons.Rounded.Settings to "设置",
+                        )
+                    }
+                    val activePillBg = if (previewIsDark) {
+                        Color.White.copy(alpha = 0.16f)
+                    } else {
+                        Color.Black.copy(alpha = 0.085f)
+                    }
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -734,69 +767,76 @@ internal fun HonestLiquidGlassLivePreview(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(40.dp)
+                                .weight(1f)
+                                .height(54.dp)
                                 .ios27ElevatedDockSurface(
                                     shape = CircleShape,
                                     palette = previewPalette,
                                     style = previewStyle,
                                     backdrop = previewControlBackdrop,
-                                    shadowScale = 0.66f,
+                                    shadowScale = 0.70f,
                                     isInteractive = useLiveVitroPreview,
                                     showFingerHighlight = false,
-                                ),
-                            contentAlignment = Alignment.Center,
+                                )
+                                .padding(horizontal = 5.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            val iconTint = previewPalette.text.copy(alpha = 0.88f)
-                            Canvas(modifier = Modifier.size(16.dp)) {
-                                val strokeW = 1.75.dp.toPx()
-                                val cx = size.width * 0.5f
-                                val widths = floatArrayOf(13.5.dp.toPx(), 9.5.dp.toPx(), 5.5.dp.toPx())
-                                val ys = floatArrayOf(size.height * 0.24f, size.height * 0.50f, size.height * 0.76f)
-                                for (i in 0..2) {
-                                    val half = widths[i] * 0.5f
-                                    drawLine(
-                                        color = iconTint,
-                                        start = Offset(cx - half, ys[i]),
-                                        end = Offset(cx + half, ys[i]),
-                                        strokeWidth = strokeW,
-                                        cap = StrokeCap.Round,
+                            previewDockItems.forEachIndexed { idx, (icon, label) ->
+                                val selected = idx == 0
+                                val itemTint = if (selected) {
+                                    if (previewIsDark) Color.White else previewPalette.primary
+                                } else {
+                                    previewPalette.text.copy(alpha = 0.72f)
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                        .then(if (selected) Modifier.background(activePillBg, CircleShape) else Modifier),
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = itemTint,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.height(1.dp))
+                                    Text(
+                                        text = label,
+                                        color = itemTint,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        style = TextStyle(shadow = previewHalo),
+                                        maxLines = 1,
                                     )
                                 }
                             }
                         }
 
-                        Row(
+                        Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
+                                .size(54.dp)
                                 .ios27ElevatedDockSurface(
                                     shape = CircleShape,
                                     palette = previewPalette,
                                     style = previewStyle,
                                     backdrop = previewControlBackdrop,
-                                    shadowScale = 0.66f,
+                                    shadowScale = 0.70f,
                                     isInteractive = useLiveVitroPreview,
                                     showFingerHighlight = false,
-                                )
-                                .padding(horizontal = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                ),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = null,
-                                tint = previewPalette.text.copy(alpha = 0.82f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "搜索",
-                                color = previewPalette.text.copy(alpha = 0.82f),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                style = TextStyle(shadow = previewHalo),
-                                maxLines = 1,
+                                tint = previewPalette.text.copy(alpha = 0.88f),
+                                modifier = Modifier.size(21.dp),
                             )
                         }
                     }

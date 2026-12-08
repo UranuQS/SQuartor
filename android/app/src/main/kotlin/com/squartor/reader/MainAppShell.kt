@@ -614,6 +614,11 @@ internal fun SQuartorRootApp(
             chromeState.homeSearchFlipHost.isReaderOpenState.value = isOpen
         }
     }
+    LaunchedEffect(viewModel, chromeState.homeSearchFlipHost) {
+        viewModel.isSyncing.collect { syncing ->
+            chromeState.homeSearchFlipHost.isSyncingState.value = syncing
+        }
+    }
     val detailPrewarmScope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.compose.runtime.SideEffect {
         chromeState.homeSearchFlipHost.liveLibraryBooksState.value = books
@@ -625,6 +630,8 @@ internal fun SQuartorRootApp(
         chromeState.homeSearchFlipHost.activeTransientOnlineBookState.value = transientOnlineBook
         chromeState.homeSearchFlipHost.isReaderOpenState.value =
             heroState.activeReaderBookIdState.value != null
+        chromeState.homeSearchFlipHost.onSyncUpload = viewModel::syncToCloud
+        chromeState.homeSearchFlipHost.onSyncDownload = viewModel::syncFromCloud
         chromeState.homeSearchFlipHost.onOpenComicSourcesSettings = {
             selectedTabState.intValue = 3
             chromeState.homeSearchFlipHost.pendingOpenComicSourcesTokenState.intValue += 1
@@ -634,6 +641,12 @@ internal fun SQuartorRootApp(
         }
         chromeState.homeSearchFlipHost.onUpsertAndOpenNovel = { details, chapterIndex ->
             viewModel.prepareWebNovelForReading(details, initialChapterIndex = chapterIndex)
+        }
+        chromeState.homeSearchFlipHost.onSyncLoadedNovelDetails = { details ->
+            viewModel.syncExistingWebNovelDetailsIfTracked(details)
+        }
+        chromeState.homeSearchFlipHost.onSyncLoadedComicDetails = { details ->
+            viewModel.syncExistingWebComicDetailsIfTracked(details)
         }
         chromeState.homeSearchFlipHost.onToggleNovelShelf = { details, addToShelf ->
             val novelRepo = com.squartor.reader.novel.LegadoSourceRepository.getInstance(context)
@@ -701,7 +714,7 @@ internal fun SQuartorRootApp(
                 com.squartor.reader.ui.screens.ActiveOnlineComicLaunch(
                     summary = summary,
                     originRect = coverRect,
-                    originContainerRect = null,
+                    originContainerRect = cardRect.takeIf { it.width >= 32f && it.height >= 32f },
                     initialCoverBitmap = cachedCover,
                     skipOpenHeroAnimation = false,
                     launchedOverReader = true,
@@ -725,7 +738,7 @@ internal fun SQuartorRootApp(
                 com.squartor.reader.ui.screens.ActiveOnlineComicLaunch(
                     summary = unifiedSummary,
                     originRect = coverRect,
-                    originContainerRect = null,
+                    originContainerRect = cardRect.takeIf { it.width >= 32f && it.height >= 32f },
                     initialCoverBitmap = cachedCover,
                     skipOpenHeroAnimation = false,
                     launchedOverReader = true,
@@ -1141,7 +1154,18 @@ internal fun SQuartorRootApp(
                                                 rootPreBlur.hasBaked &&
                                                 !anyMiddleOverlayOpen &&
                                                 (settingsTransitionRunningState.value || chromeState.settingsSubPageOpenState.value)
-                                            !skipForSettingsSub
+                                            val homeFlipT = chromeState.homeSearchFlipHost.flipProgressState.floatValue
+                                            val statsFlipT = chromeState.statsAdaptiveChromeHost.wallFlipProgressState.floatValue
+                                            val homeJustCrossed = homeFlipT >= 0.50f && !modalOverlayBakeTracker.wasHomeFlipPastMidpoint
+                                            val skipFor3DFlip = !isTabTransitioning &&
+                                                useSharedPreBlur &&
+                                                rootPreBlur.hasBaked &&
+                                                !anyMiddleOverlayOpen &&
+                                                (
+                                                    (settledDisplayTabState.intValue == 0 && homeFlipT in 0.005f..0.995f && !homeJustCrossed) ||
+                                                        (settledDisplayTabState.intValue == 2 && statsFlipT in 0.005f..0.995f)
+                                                    )
+                                            !skipForSettingsSub && !skipFor3DFlip
                                         },
                                         modifier = Modifier
                                             .onGloballyPositioned { coords ->
@@ -1265,9 +1289,9 @@ internal fun SQuartorRootApp(
                                                                 fullResBlurPx = fullBlurPx,
                                                                 downsampleScale = sharedPreBlurDownsampleScale,
                                                                 bottomBandPx = if (chromeState.audiobookDockCompactState.isAudiobookMiniVisibleState.value) {
-                                                                    172.dp.toPx()
+                                                                    176.dp.toPx()
                                                                 } else {
-                                                                    152.dp.toPx()
+                                                                    156.dp.toPx()
                                                                 },
                                                                 bottomStripSignature = bottomSig,
                                                                 forceRefreshBottom = chromeState.isRecentRowInteractingState.value,
@@ -1299,43 +1323,40 @@ internal fun SQuartorRootApp(
                                                             modalOverlayBakeTracker.wasHomeFlipping = homeFlipActive
                                                             modalOverlayBakeTracker.wasHomeFlipPastMidpoint = homeFlipPastMidpoint
                                                             modalOverlayBakeTracker.wasHomeSearchFace = homeSearchFaceNow
-                                                            if (homeFlipJustCrossedMidpoint ||
-                                                                homeFlipJustSettled ||
-                                                                homeSearchFaceChanged ||
-                                                                homeFlipPastMidpoint
-                                                            ) {
+                                                            if (homeFlipJustCrossedMidpoint || homeFlipJustSettled || homeSearchFaceChanged) {
                                                                 rootPreBlur.requestGlassPaneRefresh()
                                                             }
-                                                            rootPreBlur.bakeDualBands(
-                                                                drawScope = this,
-                                                                sourceBackdrop = rootBackdrop,
-                                                                fullResBlurPx = fullBlurPx,
-                                                                downsampleScale = sharedPreBlurDownsampleScale,
-                                                                topBandPx = if (!isTabTransitioning &&
-                                                                    (
-                                                                        settledDisplayTabState.intValue == 1 ||
-                                                                            (settledDisplayTabState.intValue == 0 &&
-                                                                                chromeState.homeSearchFlipHost.isSearchFaceState.value)
-                                                                        )
-                                                                ) {
-                                                                    224.dp.toPx()
-                                                                } else {
-                                                                    156.dp.toPx()
-                                                                },
-                                                                bottomBandPx = if (chromeState.audiobookDockCompactState.isAudiobookMiniVisibleState.value) {
-                                                                    176.dp.toPx()
-                                                                } else {
-                                                                    156.dp.toPx()
-                                                                },
-                                                                sourceCoords = rootCoords,
-                                                                skipBlurForFastSlide = false,
-                                                                minBakeIntervalMs = when {
-                                                                    homeFlipJustCrossedMidpoint || homeFlipJustSettled || homeSearchFaceChanged -> 0L
-                                                                    homeFlipActive || isTabTransitioning -> 48L
-                                                                    statsFlipActive -> 32L
-                                                                    else -> 28L
-                                                                },
-                                                            )
+                                                            if ((!homeFlipActive && !statsFlipActive) || homeFlipJustCrossedMidpoint) {
+                                                                rootPreBlur.bakeDualBands(
+                                                                    drawScope = this,
+                                                                    sourceBackdrop = rootBackdrop,
+                                                                    fullResBlurPx = fullBlurPx,
+                                                                    downsampleScale = sharedPreBlurDownsampleScale,
+                                                                    topBandPx = if (!isTabTransitioning &&
+                                                                        (
+                                                                            settledDisplayTabState.intValue == 1 ||
+                                                                                (settledDisplayTabState.intValue == 0 &&
+                                                                                    chromeState.homeSearchFlipHost.isSearchFaceState.value)
+                                                                            )
+                                                                    ) {
+                                                                        224.dp.toPx()
+                                                                    } else {
+                                                                        156.dp.toPx()
+                                                                    },
+                                                                    bottomBandPx = if (chromeState.audiobookDockCompactState.isAudiobookMiniVisibleState.value) {
+                                                                        176.dp.toPx()
+                                                                    } else {
+                                                                        156.dp.toPx()
+                                                                    },
+                                                                    sourceCoords = rootCoords,
+                                                                    skipBlurForFastSlide = false,
+                                                                    minBakeIntervalMs = when {
+                                                                        homeFlipJustCrossedMidpoint || homeFlipJustSettled || homeSearchFaceChanged -> 0L
+                                                                        isTabTransitioning -> 48L
+                                                                        else -> 28L
+                                                                    },
+                                                                )
+                                                            }
                                                         }
                                                         else -> {
                                                             rootPreBlur.bakeFrom(

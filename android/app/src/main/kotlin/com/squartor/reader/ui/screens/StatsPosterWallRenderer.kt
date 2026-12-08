@@ -466,8 +466,8 @@ internal fun DrawScope.drawSinglePosterTile(
             topLeft = Offset(leftF, topF),
             size = Size(wF, hF),
         )
-        // Center-cropped cover artwork (lightweight thumb on wall, HD raw on focused book!)
-        if (coverBmp != null && unit.leadBook.format != BookFormat.txt) {
+        // Center-cropped cover artwork (lightweight thumb / typographic poster cover on wall, HD raw on focused book!)
+        if (coverBmp != null) {
             val bw = coverBmp.width.coerceAtLeast(1)
             val bh = coverBmp.height.coerceAtLeast(1)
             val srcAspect = bw.toFloat() / bh.toFloat()
@@ -1543,7 +1543,7 @@ internal fun DrawScope.drawAllModeBlurredEdgeExtension(
                 topLeft = Offset(dx0.toFloat(), dy0.toFloat()),
                 size = Size(dw.toFloat(), dh.toFloat()),
             )
-            if (coverBmp != null && unit.leadBook.format != BookFormat.txt) {
+            if (coverBmp != null) {
                 val bw = coverBmp.width.coerceAtLeast(1)
                 val bh = coverBmp.height.coerceAtLeast(1)
                 val sx0 = (bw * srcLeftFrac).roundToInt().coerceIn(0, bw - 1)

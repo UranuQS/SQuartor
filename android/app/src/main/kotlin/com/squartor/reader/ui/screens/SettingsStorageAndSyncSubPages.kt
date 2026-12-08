@@ -1382,67 +1382,78 @@ internal fun CloudSyncSubPage(
         } else {
             val topRowShape = remember { RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp) }
             val bottomRowShape = remember { RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp) }
-            IosSettingsSection(
-                header = "连接状态",
-                footer = WEBDAV_SYNC_SCOPE_FOOTER,
-                palette = palette,
-            ) {
-                SettingsActionRow(
-                    title = "已连接 WebDAV",
-                    subtitle = cloudSync.endpoint,
-                    value = "编辑",
-                    palette = palette,
-                    enabled = !isSyncing,
-                    rowShape = topRowShape,
-                    onClick = onOpenWebDavConfig,
-                    leadingContent = {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF10B981)),
-                        )
-                    },
-                )
-                SettingsRowDivider(palette)
-                SettingsActionRow(
-                    title = if (isSyncing) "正在同步…" else "立即同步",
-                    palette = palette,
-                    accentTitle = true,
-                    enabled = !isSyncing,
-                    showChevron = !isSyncing,
-                    onClick = onSyncUpload,
-                )
-                SettingsRowDivider(palette)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    StorageMetricRow(
-                        label = "上次上传",
-                        value = formatSyncTimestamp(cloudSync.lastUploadAtMillis),
-                        palette = palette,
-                    )
-                    StorageMetricRow(
-                        label = "上次下载",
-                        value = formatSyncTimestamp(cloudSync.lastDownloadAtMillis),
-                        palette = palette,
-                    )
-                }
+            var lastSyncFeedback by remember { mutableStateOf("") }
+            if (!syncFeedbackMessage.isNullOrBlank()) {
+                lastSyncFeedback = syncFeedbackMessage
             }
+            // Wrap section + feedback pill in a 0dp-spaced Column so AnimatedVisibility never inserts/removes
+            // a parent `SubPageScaffold` sectionSpacing gap (prevents 16dp vertical teleport of "强制覆盖"!).
+            Column(modifier = Modifier.fillMaxWidth()) {
+                IosSettingsSection(
+                    header = "连接状态",
+                    footer = WEBDAV_SYNC_SCOPE_FOOTER,
+                    palette = palette,
+                ) {
+                    SettingsActionRow(
+                        title = "已连接 WebDAV",
+                        subtitle = cloudSync.endpoint,
+                        value = "编辑",
+                        palette = palette,
+                        enabled = !isSyncing,
+                        rowShape = topRowShape,
+                        onClick = onOpenWebDavConfig,
+                        leadingContent = {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF10B981)),
+                            )
+                        },
+                    )
+                    SettingsRowDivider(palette)
+                    SettingsActionRow(
+                        title = if (isSyncing) "正在同步…" else "立即同步",
+                        palette = palette,
+                        accentTitle = true,
+                        enabled = !isSyncing,
+                        showChevron = !isSyncing,
+                        onClick = onSyncUpload,
+                    )
+                    SettingsRowDivider(palette)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StorageMetricRow(
+                            label = "上次上传",
+                            value = formatSyncTimestamp(cloudSync.lastUploadAtMillis),
+                            palette = palette,
+                        )
+                        StorageMetricRow(
+                            label = "上次下载",
+                            value = formatSyncTimestamp(cloudSync.lastDownloadAtMillis),
+                            palette = palette,
+                        )
+                    }
+                }
 
-            AnimatedVisibility(
-                visible = !isSyncing && !syncFeedbackMessage.isNullOrBlank(),
-                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
-                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
-            ) {
-                SyncFeedbackStatusPill(
-                    message = syncFeedbackMessage.orEmpty(),
-                    palette = accentPalette,
-                    onDismiss = onDismissSyncFeedback,
-                )
+                AnimatedVisibility(
+                    visible = !isSyncing && !syncFeedbackMessage.isNullOrBlank(),
+                    enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                    exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        SyncFeedbackStatusPill(
+                            message = lastSyncFeedback,
+                            palette = accentPalette,
+                            onDismiss = onDismissSyncFeedback,
+                        )
+                    }
+                }
             }
 
             // Dangerous overwrite controls with two-step confirmation

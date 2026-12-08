@@ -2,6 +2,9 @@ package com.squartor.reader.ui.screens
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -44,7 +47,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -334,8 +339,10 @@ internal fun OnlineGroupedSearchResultsView(
     }
     val nonEmptySections = activeSearchSections.filter { it.comics.isNotEmpty() }
     val pendingSections = activeSearchSections.filter { it.loading && it.comics.isEmpty() }
+    val failedSections = activeSearchSections.filter { !it.loading && it.comics.isEmpty() && !it.error.isNullOrBlank() }
     val pendingCount = pendingSections.size
     val allFinishedEmpty = pendingCount == 0 && nonEmptySections.isEmpty()
+    var failedExpanded by remember(activeSearchSections.map { it.sourceKey }) { mutableStateOf(false) }
     val groupedListState = rememberLazyListState()
     SideEffect { activeFeedScrollCheckRef[0] = { groupedListState.isScrollInProgress } }
     val groupedScrolled by remember(groupedListState) {
@@ -369,19 +376,27 @@ internal fun OnlineGroupedSearchResultsView(
             ) {
                 if (allFinishedEmpty) {
                     item(key = "grouped_search_empty") {
-                        Box(
-                            contentAlignment = Alignment.Center,
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 72.dp, horizontal = 24.dp),
+                                .padding(vertical = 56.dp, horizontal = 24.dp),
                         ) {
                             Text(
-                                text = activeSearchSections.firstNotNullOfOrNull { it.error }
-                                    ?: if (isNovelBrowseMode) "未找到相关轻小说" else "未找到相关漫画",
+                                text = if (isNovelBrowseMode) "未找到相关轻小说" else "未找到相关漫画",
                                 color = palette.muted,
-                                fontSize = 13.5.sp,
+                                fontSize = 14.sp,
                                 textAlign = TextAlign.Center,
                             )
+                            if (failedSections.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(18.dp))
+                                OnlineSearchFailedSourcesList(
+                                    failedSections = failedSections,
+                                    listRowDividerColor = listRowDividerColor,
+                                    palette = palette,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
                 } else {
@@ -531,6 +546,66 @@ internal fun OnlineGroupedSearchResultsView(
                             }
                         }
                     }
+                    if (failedSections.isNotEmpty()) {
+                        item(key = "grouped_search_failed_summary") {
+                            val chevronRotation by animateFloatAsState(
+                                targetValue = if (failedExpanded) 90f else 0f,
+                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                                label = "failedSourcesChevron",
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            failedExpanded = !failedExpanded
+                                        }
+                                        .padding(vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = "${failedSections.size} 个书源搜索失败",
+                                        color = palette.muted.copy(alpha = 0.82f),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = if (failedExpanded) "收起失败详情" else "查看失败详情",
+                                        tint = palette.muted.copy(alpha = 0.72f),
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .graphicsLayer { rotationZ = chevronRotation },
+                                    )
+                                }
+                                AnimatedVisibility(
+                                    visible = failedExpanded,
+                                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) +
+                                        fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                                    exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) +
+                                        fadeOut(tween(140, easing = FastOutSlowInEasing)),
+                                ) {
+                                    OnlineSearchFailedSourcesList(
+                                        failedSections = failedSections,
+                                        listRowDividerColor = listRowDividerColor,
+                                        palette = palette,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -548,6 +623,66 @@ internal fun OnlineGroupedSearchResultsView(
                     .graphicsLayer { alpha = groupedFadeAlpha }
                     .background(groupedTopFadeBrush),
             )
+        }
+    }
+}
+
+private fun formatSearchSourceErrorReason(raw: String): String {
+    val msg = raw.trim()
+    val low = msg.lowercase()
+    return when {
+        low.contains("403") || low.contains("cloudflare") || low.contains("just a moment") ->
+            "被站点拦截（可能需要先在书源中登录或过盾验证）"
+        low.contains("not logged in") || low.contains("login") || low.contains("unauthorized") || low.contains("401") ->
+            "需要先登录该书源账号"
+        low.contains("timeout") || low.contains("timed out") ->
+            "请求超时，请检查网络或代理"
+        low.contains("unknownhost") || low.contains("failed to connect") || low.contains("connect") ->
+            "无法连接书源服务器，请检查网络或代理"
+        else -> msg
+    }
+}
+
+@Composable
+private fun OnlineSearchFailedSourcesList(
+    failedSections: List<OnlineSearchSourceSection>,
+    listRowDividerColor: Color,
+    palette: AppPalette,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        failedSections.forEachIndexed { idx, sec ->
+            if (idx > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.6.dp)
+                        .background(listRowDividerColor),
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+            ) {
+                Text(
+                    text = sec.sourceName.displayAppZh(),
+                    color = palette.text.copy(alpha = 0.80f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = formatSearchSourceErrorReason(sec.error.orEmpty()),
+                    color = palette.muted.copy(alpha = 0.84f),
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

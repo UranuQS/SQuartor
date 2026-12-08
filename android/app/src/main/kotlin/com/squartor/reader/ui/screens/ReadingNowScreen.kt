@@ -691,7 +691,7 @@ fun ReadingNowScreen(
                 animationSpec = if (powerSave) {
                     tween(durationMillis = 160, easing = FastOutSlowInEasing)
                 } else {
-                    spring(dampingRatio = 0.84f, stiffness = 360f, visibilityThreshold = 0.0015f)
+                    tween(durationMillis = 420, easing = CubicBezierEasing(0.32f, 0.0f, 0.14f, 1.0f))
                 },
             ) {
                 homeFlipProgressState.floatValue = value
@@ -731,26 +731,53 @@ fun ReadingNowScreen(
         val flipDensityVal = density.density
         val flipStageShadowBrush = remember(isLightTheme) {
             Brush.radialGradient(
-                0.00f to Color.Black.copy(alpha = if (!isLightTheme) 0.42f else 0.18f),
-                0.55f to Color.Black.copy(alpha = if (!isLightTheme) 0.18f else 0.07f),
+                0.00f to Color.Black.copy(alpha = if (!isLightTheme) 0.56f else 0.22f),
+                0.55f to Color.Black.copy(alpha = if (!isLightTheme) 0.24f else 0.09f),
                 1.00f to Color.Transparent,
                 center = Offset.Zero,
                 radius = 1f,
             )
         }
-        val stageBackdropBaseColor = palette.unifiedCanvasBackground
-        val flipCardShape = remember(flipDensityVal) {
-            RoundedCornerShape(
-                corner = object : androidx.compose.foundation.shape.CornerSize {
-                    override fun toPx(shapeSize: androidx.compose.ui.geometry.Size, density: androidx.compose.ui.unit.Density): Float {
-                        val t = homeFlipProgressState.value.coerceIn(0f, 1f)
-                        if (t <= 0.0015f || t >= 0.9985f) return 0f
-                        val lift = sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
-                        return with(density) { (32f * lift).dp.toPx() }
-                    }
-                },
+        val flipBottomGlowColor = remember(palette.primary, palette.primarySoft) {
+            lerpColor(palette.primary, palette.primarySoft, 0.35f)
+        }
+        val flipBottomGlowPx = with(density) { (dockBottom + 160.dp).toPx() }.coerceAtLeast(1f)
+        val flipTopSkylightPx = with(density) { (topInset + 166.dp).toPx() }.coerceAtLeast(1f)
+        val flipBottomGlowBrush = remember(flipBottomGlowColor, isLightTheme, flipBottomGlowPx) {
+            if (isLightTheme) {
+                null
+            } else {
+                Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    0.56f to flipBottomGlowColor.copy(alpha = 0.22f * 0.34f),
+                    1.00f to flipBottomGlowColor.copy(alpha = 0.22f),
+                    startY = 0f,
+                    endY = flipBottomGlowPx,
+                )
+            }
+        }
+        val flipBackTopSkylightBrush = remember(palette.primary, isLightTheme, flipTopSkylightPx) {
+            val peak = if (isLightTheme) 0.085f else 0.095f
+            Brush.verticalGradient(
+                0.00f to palette.primary.copy(alpha = peak),
+                0.52f to palette.primary.copy(alpha = peak * 0.36f),
+                1.00f to Color.Transparent,
+                startY = 0f,
+                endY = flipTopSkylightPx,
             )
         }
+        val flipRimStroke = remember(flipDensityVal) { Stroke(width = 1.dp.value * flipDensityVal) }
+        val flipRimBrush = remember(isLightTheme) {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (isLightTheme) 0.65f else 0.32f),
+                    Color.White.copy(alpha = if (isLightTheme) 0.18f else 0.08f),
+                    Color.White.copy(alpha = if (isLightTheme) 0.45f else 0.22f),
+                ),
+            )
+        }
+        val stageBackdropBaseColor = palette.unifiedCanvasBackground
+        val flipCardShape = remember { RoundedCornerShape(24.dp) }
         val frontFlipCacheLayer = rememberGraphicsLayer()
         val backFlipCacheLayer = rememberGraphicsLayer()
         val frontFlipContentSig = remember(books, heroBook?.id, heroBook?.progress, tick, isLightTheme, palette.primary) {
@@ -839,12 +866,13 @@ fun ReadingNowScreen(
                     .fillMaxSize()
                     .drawBehind {
                         val t = homeFlipProgressState.value.coerceIn(0f, 1f)
-                        if (t > 0.0015f) {
-                            drawRect(stageBackdropBaseColor)
-                        }
                         if (t in 0.0015f..0.9985f) {
                             val theta = t * kotlin.math.PI
                             val lift = sin(theta).toFloat().coerceIn(0f, 1f)
+                            drawRect(palette.unifiedCanvasBackground)
+                            drawRect(
+                                color = Color.Black.copy(alpha = (if (!isLightTheme) 0.55f else 0.055f) * lift),
+                            )
                             val cosAbs = abs(cos(theta)).toFloat().coerceIn(0.16f, 1f)
                             val cardScale = 1f - 0.125f * lift
                             val shW = (size.width * cardScale * (0.20f + 0.44f * cosAbs)).coerceAtLeast(32f)
@@ -862,17 +890,11 @@ fun ReadingNowScreen(
                                     alpha = lift,
                                 )
                             }
-                        } else if (t <= 0.0015f) {
-                            // Settled on Front: mark Front dirty for next departure while keeping
-                            // Back's warm Offscreen texture ready for a 0.05ms mid-flight blit!
-                            flipCacheState.frontDirty = true
-                        } else {
-                            // Settled on Back: mark Back dirty for next departure while keeping
-                            // Front's warm Offscreen texture ready for a 0.05ms mid-flight blit!
-                            flipCacheState.backDirty = true
                         }
                     },
             ) {
+
+
                 // Front face (`在读`): 3D Card Flip 0° -> -90°
                 Box(
                     modifier = Modifier
@@ -933,16 +955,15 @@ fun ReadingNowScreen(
                                     val hPx = size.height.roundToInt()
                                     if (wPx > 0 && hPx > 0) {
                                         val sz = IntSize(wPx, hPx)
-                                        val wfLayerNow = homeSearchFlipHost?.sharpWaterfallLayerProvider?.invoke()
-                                        val hasFreshWfNow = wfLayerNow != null && wfLayerNow.size.width > 0 && wfLayerNow.size.height > 0
                                         if (!flipCacheState.frontRecorded ||
                                             flipCacheState.frontDirty ||
                                             flipCacheState.frontSize != sz ||
-                                            flipCacheState.frontSig != frontFlipContentSig ||
-                                            (hasFreshWfNow && !flipCacheState.frontHadFreshWaterfall)
+                                            flipCacheState.frontSig != frontFlipContentSig
                                         ) {
                                             // 0.75x resolution during fast 3D spin (44% fewer pixels to rasterize
                                             // and sample; visually indistinguishable since the card scales to 0.875x).
+                                            // Include canvas + top waterfall + bottom dock glow inside the rotating card
+                                            // so everything except the Dock flips together as one crisp tangible glass card.
                                             val recW = ((wPx * 3) / 4).coerceAtLeast(1)
                                             val recH = ((hPx * 3) / 4).coerceAtLeast(1)
                                             val recSz = IntSize(recW, recH)
@@ -951,10 +972,6 @@ fun ReadingNowScreen(
                                             frontFlipCacheLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
                                             frontFlipCacheLayer.record(size = recSz) {
                                                 scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
-                                                    drawRect(readingCanvasBg)
-                                                    if (hasFreshWfNow && wfLayerNow != null) {
-                                                        drawLayer(wfLayerNow)
-                                                    }
                                                     this@drawWithContent.drawContent()
                                                 }
                                             }
@@ -963,7 +980,20 @@ fun ReadingNowScreen(
                                             flipCacheState.frontSize = sz
                                             flipCacheState.frontRecSize = recSz
                                             flipCacheState.frontSig = frontFlipContentSig
-                                            flipCacheState.frontHadFreshWaterfall = hasFreshWfNow
+                                            flipCacheState.frontHadFreshWaterfall = true
+                                        }
+                                        val lift = sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
+                                        val cornerPx = 24f * flipDensityVal
+                                        drawRect(readingCanvasBg)
+                                        val wfLayerNow = homeSearchFlipHost?.sharpWaterfallLayerProvider?.invoke()
+                                        if (wfLayerNow != null && wfLayerNow.size.width > 0 && wfLayerNow.size.height > 0) {
+                                            drawLayer(wfLayerNow)
+                                        }
+                                        flipBottomGlowBrush?.let { glowBrush ->
+                                            val glowTop = (size.height - flipBottomGlowPx).coerceAtLeast(0f)
+                                            withTransform({ translate(top = glowTop) }) {
+                                                drawRect(brush = glowBrush, size = Size(size.width, flipBottomGlowPx))
+                                            }
                                         }
                                         val recSz = flipCacheState.frontRecSize
                                         if (recSz.width > 0 && recSz.height > 0 && recSz != sz) {
@@ -977,6 +1007,15 @@ fun ReadingNowScreen(
                                         } else {
                                             drawLayer(frontFlipCacheLayer)
                                         }
+                                        val strokePx = flipRimStroke.width
+                                        drawRoundRect(
+                                            brush = flipRimBrush,
+                                            topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
+                                            size = Size(size.width - strokePx, size.height - strokePx),
+                                            cornerRadius = CornerRadius(cornerPx, cornerPx),
+                                            alpha = lift,
+                                            style = flipRimStroke,
+                                        )
                                         return@drawWithContent
                                     }
                                 }
@@ -989,6 +1028,7 @@ fun ReadingNowScreen(
                     paletteBackgroundColor = readingCanvasBg,
                     renderAmbientBackground = !rootHandlesBottomAmbient,
                     skipCornerGlowAndIsolation = rootHandlesBottomAmbient && effectiveHomeBackdrop != null,
+                    skipTopBackgroundFill = true,
                     ambientBackground = {
                         ReadingNowBottomCornerAmbient(
                             palette = palette,
@@ -1044,8 +1084,8 @@ fun ReadingNowScreen(
                         val lowerTopPad = (upperPlateauBaseDp - if (isCompactScroll) with(density) { scrollState.value.toDp() } else 0.dp)
                             .coerceAtLeast(topBarTopPad + 56.dp)
                         val darkBackdropTopSpanPx = with(density) { (lowerTopPad + 64.dp).toPx() }
-                        val dockGlowClearancePx = with(density) { (dockBottom + 114.dp).toPx() }
-                        val dockGlowFadeEndPx = with(density) { (dockBottom + 44.dp).toPx() }
+                        val dockGlowClearancePx = with(density) { (dockBottom + 190.dp).toPx() }
+                        val dockGlowFadeEndPx = with(density) { (dockBottom + 146.dp).toPx() }
                         val lightDockFadeBrushCache = remember { arrayOfNulls<Brush>(1) }
                         val lightDockFadeSpanCache = remember { floatArrayOf(-1f, -1f) }
                         val lightDockFadeColorCache = remember { arrayOf<Color?>(null) }
@@ -1080,7 +1120,7 @@ fun ReadingNowScreen(
                         fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLowerStageArchFill() {
                             val stageFillColor = readingCanvasBg
                             val h = size.height
-                            val solidEnd = (h - dockGlowClearancePx).coerceAtLeast(h * 0.74f).coerceAtMost(h)
+                            val solidEnd = (h - dockGlowClearancePx).coerceAtLeast(h * 0.68f).coerceAtMost(h)
                             val fadeEnd = (h - dockGlowFadeEndPx).coerceAtLeast(solidEnd + 1f).coerceAtMost(h)
                             if (solidEnd > 1f) {
                                 drawRect(
@@ -1184,15 +1224,6 @@ fun ReadingNowScreen(
                                     }
                                 },
                         ) {
-                            if (!isLightTheme) {
-                                DitheredDockBottomThemeGlow(
-                                    accentColor = palette.primary,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .height(dockPillTopFromBottom + 84.dp),
-                                )
-                            }
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -2012,47 +2043,19 @@ fun ReadingNowScreen(
                     }
                 }
                     } // close front drawWithContent Box
-                    // Scheme 1A: Rounded thick-card 3D lighting (bevel shading + sweeping specular sheen + 4dp rotating glass edge!)
+                    // Lightweight zero-allocation bevel dim only (eliminates 2 per-frame Brush
+                    // allocations and 2 full-screen overdraw passes during 144Hz 3D flip).
                     Spacer(
                         modifier = Modifier
                             .fillMaxSize()
                             .drawBehind {
                                 val t = homeFlipProgressState.value.coerceIn(0f, 1f)
                                 if (t <= 0.0015f || t >= 0.5f) return@drawBehind
-                                val lift = sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
                                 val angleFrac = (t * 2f).coerceIn(0f, 1f)
-                                val bevelDark = (if (!isLightTheme) 0.22f else 0.11f) * angleFrac * angleFrac
+                                val bevelDark = (if (!isLightTheme) 0.20f else 0.08f) * angleFrac * angleFrac
                                 if (bevelDark > 0.002f) {
                                     drawRect(Color.Black.copy(alpha = bevelDark))
                                 }
-                                // Sweeping soft specular light band across card face as it tilts
-                                val sheenCenterX = size.width * (1.15f - angleFrac * 1.30f)
-                                val sheenHalfW = size.width * 0.38f
-                                drawRect(
-                                    brush = Brush.linearGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            Color.White.copy(alpha = (if (!isLightTheme) 0.11f else 0.18f) * lift),
-                                            Color.Transparent,
-                                        ),
-                                        start = Offset(sheenCenterX - sheenHalfW, 0f),
-                                        end = Offset(sheenCenterX + sheenHalfW, size.height * 0.35f),
-                                    ),
-                                )
-                                // Simulated 4dp 3D thick edge along the advancing right edge (gives tangible card thickness!)
-                                val edgeW = (4.5f * flipDensityVal * angleFrac).coerceAtLeast(1f)
-                                drawRect(
-                                    brush = Brush.horizontalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            Color.White.copy(alpha = (if (!isLightTheme) 0.24f else 0.42f) * lift),
-                                        ),
-                                        startX = size.width - edgeW * 2.2f,
-                                        endX = size.width,
-                                    ),
-                                    topLeft = Offset(size.width - edgeW * 2.2f, 0f),
-                                    size = Size(edgeW * 2.2f, size.height),
-                                )
                             },
                     )
                 } // close Front face Box
@@ -2131,7 +2134,6 @@ fun ReadingNowScreen(
                                                 backFlipCacheLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
                                                 backFlipCacheLayer.record(size = recSz) {
                                                     scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
-                                                        drawRect(stageBackdropBaseColor)
                                                         this@drawWithContent.drawContent()
                                                     }
                                                 }
@@ -2140,6 +2142,20 @@ fun ReadingNowScreen(
                                                 flipCacheState.backSize = sz
                                                 flipCacheState.backRecSize = recSz
                                                 flipCacheState.backIsLight = isLightTheme
+                                            }
+                                            val lift = sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
+                                            val cornerPx = 24f * flipDensityVal
+                                            drawRect(palette.unifiedCanvasBackground)
+                                            drawRect(
+                                                brush = flipBackTopSkylightBrush,
+                                                topLeft = Offset.Zero,
+                                                size = Size(size.width, flipTopSkylightPx),
+                                            )
+                                            flipBottomGlowBrush?.let { glowBrush ->
+                                                val glowTop = (size.height - flipBottomGlowPx).coerceAtLeast(0f)
+                                                withTransform({ translate(top = glowTop) }) {
+                                                    drawRect(brush = glowBrush, size = Size(size.width, flipBottomGlowPx))
+                                                }
                                             }
                                             val recSz = flipCacheState.backRecSize
                                             if (recSz.width > 0 && recSz.height > 0 && recSz != sz) {
@@ -2153,6 +2169,15 @@ fun ReadingNowScreen(
                                             } else {
                                                 drawLayer(backFlipCacheLayer)
                                             }
+                                            val strokePx = flipRimStroke.width
+                                            drawRoundRect(
+                                                brush = flipRimBrush,
+                                                topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
+                                                size = Size(size.width - strokePx, size.height - strokePx),
+                                                cornerRadius = CornerRadius(cornerPx, cornerPx),
+                                                alpha = lift,
+                                                style = flipRimStroke,
+                                            )
                                             return@drawWithContent
                                         }
                                     }
@@ -2172,40 +2197,11 @@ fun ReadingNowScreen(
                                 .drawBehind {
                                     val t = homeFlipProgressState.value.coerceIn(0f, 1f)
                                     if (t < 0.5f || t >= 0.9985f) return@drawBehind
-                                    val lift = sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
                                     val angleFrac = ((1f - t) * 2f).coerceIn(0f, 1f)
-                                    val bevelDark = (if (!isLightTheme) 0.22f else 0.11f) * angleFrac * angleFrac
+                                    val bevelDark = (if (!isLightTheme) 0.20f else 0.08f) * angleFrac * angleFrac
                                     if (bevelDark > 0.002f) {
                                         drawRect(Color.Black.copy(alpha = bevelDark))
                                     }
-                                    // Sweeping specular sheen as back card turns flat to viewer
-                                    val sheenCenterX = size.width * (angleFrac * 1.30f - 0.15f)
-                                    val sheenHalfW = size.width * 0.38f
-                                    drawRect(
-                                        brush = Brush.linearGradient(
-                                            colors = listOf(
-                                                Color.Transparent,
-                                                Color.White.copy(alpha = (if (!isLightTheme) 0.11f else 0.18f) * lift),
-                                                Color.Transparent,
-                                            ),
-                                            start = Offset(sheenCenterX - sheenHalfW, 0f),
-                                            end = Offset(sheenCenterX + sheenHalfW, size.height * 0.35f),
-                                        ),
-                                    )
-                                    // Simulated 4dp 3D thick edge along the incoming left edge
-                                    val edgeW = (4.5f * flipDensityVal * angleFrac).coerceAtLeast(1f)
-                                    drawRect(
-                                        brush = Brush.horizontalGradient(
-                                            colors = listOf(
-                                                Color.White.copy(alpha = (if (!isLightTheme) 0.24f else 0.42f) * lift),
-                                                Color.Transparent,
-                                            ),
-                                            startX = 0f,
-                                            endX = edgeW * 2.2f,
-                                        ),
-                                        topLeft = Offset.Zero,
-                                        size = Size(edgeW * 2.2f, size.height),
-                                    )
                                 },
                         )
                     }

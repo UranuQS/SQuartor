@@ -96,6 +96,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.WbSunny
@@ -331,9 +332,9 @@ internal enum class SettingsCardSlot {
 }
 
 internal fun SettingsSubPage.originCardSlot(): SettingsCardSlot = when (this) {
-    SettingsSubPage.About -> SettingsCardSlot.TopHeroBanner
     SettingsSubPage.Appearance -> SettingsCardSlot.BentoAppearance
     SettingsSubPage.Storage -> SettingsCardSlot.BentoStorage
+    SettingsSubPage.About,
     SettingsSubPage.CloudSync,
     SettingsSubPage.Audiobook,
     SettingsSubPage.ComicSources,
@@ -465,7 +466,7 @@ internal fun SettingsFastPropertyMorphOverlay(
                     val subAlpha = if (!isClosingNow) {
                         settingsMorphSmooth01(((t - 0.06f) / 0.18f).coerceIn(0f, 1f))
                     } else {
-                        settingsMorphSmooth01(((t - 0.16f) / 0.48f).coerceIn(0f, 1f))
+                        settingsMorphSmooth01(((t - 0.18f) / 0.42f).coerceIn(0f, 1f))
                     }
                     val o = clampMorphBounds(morphOrigin, w, h)
                     val curLeft = o.left * (1f - t)
@@ -503,7 +504,7 @@ internal fun SettingsFastPropertyMorphOverlay(
                     val subAlpha = if (!isClosingNow) {
                         settingsMorphSmooth01(((t - 0.06f) / 0.18f).coerceIn(0f, 1f))
                     } else {
-                        settingsMorphSmooth01(((t - 0.16f) / 0.48f).coerceIn(0f, 1f))
+                        settingsMorphSmooth01(((t - 0.18f) / 0.42f).coerceIn(0f, 1f))
                     }
                     val o = clampMorphBounds(morphOrigin, w, h)
                     val curLeft = o.left * (1f - t)
@@ -540,7 +541,7 @@ internal fun SettingsFastPropertyMorphOverlay(
                     val cardAlpha = if (!isClosingNow) {
                         1f - settingsMorphSmooth01(((t - 0.02f) / 0.16f).coerceIn(0f, 1f))
                     } else {
-                        1f - settingsMorphSmooth01(((t - 0.06f) / 0.30f).coerceIn(0f, 1f))
+                        1f - settingsMorphSmooth01(((t - 0.22f) / 0.40f).coerceIn(0f, 1f))
                     }
                     val o = clampMorphBounds(morphOrigin, w, h)
                     val curLeft = o.left * (1f - t)
@@ -781,21 +782,36 @@ fun SettingsScreen(
     }
     var isOpeningSubPagePreparing by remember { mutableStateOf(false) }
     var isClosingSubPageCapturing by remember { mutableStateOf(false) }
+    var isReversingCloseMidFlight by remember { mutableStateOf(false) }
     var captureContentSlot by remember { mutableStateOf<SettingsCardSlot?>(null) }
 
     fun popSubPageStandard() {
         if (activeSubPage == null && retainedSubPage == null) return
         pushPopJob?.cancel()
         isOpeningSubPagePreparing = false
+        isReversingCloseMidFlight = false
         val closingTarget = activeSubPage ?: retainedSubPage
         resolveOriginRectInSettingsBox(closingTarget)?.let {
             activeOriginRect = it
         }
         val targetSlot = closingTarget?.originCardSlot()
+        val useLiveClosePath = !isRobolectric &&
+            activeOriginRect != null &&
+            targetSlot != null &&
+            targetSlot != SettingsCardSlot.TopHeroBanner
         val alreadyRecordedForTarget = !isRobolectric &&
             subPageLayerState.recorded &&
             subPageLayerState.recordedSubPage == closingTarget
-        isClosingSubPageCapturing = !isRobolectric && !alreadyRecordedForTarget
+        // Always invalidate cached card content & shell layers on close: once the open morph ends
+        // Layer A/C unmount and HWUI (Android 16) can evict unreferenced Offscreen GraphicsLayers,
+        // leaving UnifiedLowerSheet blank/black on close if not freshly re-recorded.
+        if (!isRobolectric && targetSlot != null) {
+            originCardContentState.recorded = false
+            originCardShellState.recorded = false
+        }
+        isClosingSubPageCapturing = !isRobolectric && (
+            if (useLiveClosePath) true else (!alreadyRecordedForTarget || targetSlot != null)
+        )
         activeSubPage = null
         pushPopJob = scope.launch {
             if (!resolvedIsVisibleState.value) {
@@ -804,21 +820,13 @@ fun SettingsScreen(
             } else {
                 val useCardMorph = activeOriginRect != null && !isRobolectric
                 if (useCardMorph) {
-                    // Refresh foreground-only card content if theme/blur/settings changed inside the subpage,
-                    // and capture latest subPageFrozenLayer on Frame 0 before unmounting live subpage children
-                    // so Z=1 becomes 100% touch-transparent for instant interruptible re-entry / card switching!
+                    // Capture fresh foreground-only card content & glass shell on Frame 0 while live
+                    // SubPage remains visible onscreen (live-close path never re-records subPageFrozenLayer,
+                    // eliminating Android 16 HWUI Offscreen black-frame capture failures on close!).
                     val currentKey = latestCatalogSnapshotKeyRef[0]
-                    val needRecaptureCard = targetSlot != null && (
-                        !originCardContentState.recorded ||
-                            originCardContentState.recordedSlot != targetSlot ||
-                            originCardContentState.recordedKey != currentKey
-                        )
+                    val needRecaptureCard = targetSlot != null
                     val needRecaptureShell = targetSlot != null &&
-                        targetSlot != SettingsCardSlot.TopHeroBanner && (
-                            !originCardShellState.recorded ||
-                                originCardShellState.recordedSlot != targetSlot ||
-                                originCardShellState.recordedKey != currentKey
-                            )
+                        targetSlot != SettingsCardSlot.TopHeroBanner
                     if (needRecaptureCard || needRecaptureShell || isClosingSubPageCapturing) {
                         if (needRecaptureCard) {
                             captureContentSlot = targetSlot
@@ -827,7 +835,7 @@ fun SettingsScreen(
                         while (capFrames < 4) {
                             withFrameNanos { }
                             capFrames++
-                            val subReady = !isClosingSubPageCapturing ||
+                            val subReady = useLiveClosePath || !isClosingSubPageCapturing ||
                                 (subPageLayerState.recorded && subPageLayerState.recordedSubPage == closingTarget)
                             val cardReady = !needRecaptureCard || (
                                 originCardContentState.recorded &&
@@ -841,8 +849,6 @@ fun SettingsScreen(
                                 )
                             if (subReady && cardReady && shellReady) break
                         }
-                        // Allow 1 rendered frame with Layer B painting `subPageFrozenLayer` onscreen
-                        // so HWUI rasterizes all 3 Offscreen FBOs before unmounting live subpage children.
                         withFrameNanos { }
                         captureContentSlot = null
                         isClosingSubPageCapturing = false
@@ -893,12 +899,11 @@ fun SettingsScreen(
             retainedSubPage == next &&
             activeSubPage == null &&
             pushPopAnim.value > 0.01f &&
-            subPageLayerState.recorded &&
-            subPageLayerState.recordedSubPage == next &&
             activeOriginRect != null
         if (canReverseMidFlight) {
             isClosingSubPageCapturing = false
             isOpeningSubPagePreparing = false
+            isReversingCloseMidFlight = next.originCardSlot() != SettingsCardSlot.TopHeroBanner
             captureContentSlot = null
             activeSubPage = next
             pushPopJob = scope.launch {
@@ -912,15 +917,15 @@ fun SettingsScreen(
                         visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
                     ),
                 )
+                isReversingCloseMidFlight = false
                 subPageLayerState.recorded = false
                 subPageFrozenLayer.alpha = 1f
                 subPageFrozenLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                originCardShellState.recorded = false
-                originCardShellLayer.compositingStrategy = LayerCompositingStrategy.Auto
                 onVisualStateChanged()
             }
             return
         }
+        isReversingCloseMidFlight = false
         isClosingSubPageCapturing = false
         subPageLayerState.recorded = false
         subPageLayerState.recordedSubPage = next
@@ -941,6 +946,7 @@ fun SettingsScreen(
             // (while Z=1 skips painting over Z=0 so the live card never blinks blank!).
             if (!isRobolectric) {
                 val targetSlot = next.originCardSlot()
+                val useLiveOpenPath = activeOriginRect != null && targetSlot != SettingsCardSlot.TopHeroBanner
                 var prepFrames = 0
                 while (prepFrames < 4) {
                     withFrameNanos { }
@@ -948,12 +954,11 @@ fun SettingsScreen(
                     val contentReady = originCardContentState.recorded && originCardContentState.recordedSlot == targetSlot
                     val shellReady = targetSlot == SettingsCardSlot.TopHeroBanner ||
                         (originCardShellState.recorded && originCardShellState.recordedSlot == targetSlot)
-                    val subReady = subPageLayerState.recorded && subPageLayerState.recordedSubPage == next
+                    val subReady = useLiveOpenPath || (subPageLayerState.recorded && subPageLayerState.recordedSubPage == next)
                     if (contentReady && shellReady && subReady) break
                 }
-                // Release captureContentSlot ONLY AFTER all 3 offscreen layers are guaranteed recorded
-                // so Z=0 hides the live card on the exact same frame Layer C paints originCardShellLayer +
-                // originCardContentLayer at t=0.0 (mathematically ZERO blank-card hole!).
+                // Release captureContentSlot ONLY AFTER card content + glass shell are recorded
+                // so Z=0 hides the live card on the exact same frame live-morph paints them at t=0.0.
                 captureContentSlot = null
                 if (activeOriginRect != null) {
                     withFrameNanos { }
@@ -983,14 +988,17 @@ fun SettingsScreen(
             subPageLayerState.recorded = false
             subPageFrozenLayer.alpha = 1f
             subPageFrozenLayer.compositingStrategy = LayerCompositingStrategy.Auto
-            originCardShellState.recorded = false
-            originCardShellLayer.compositingStrategy = LayerCompositingStrategy.Auto
             onVisualStateChanged()
         }
     }
 
-    LaunchedEffect(activeSubPage != null) {
-        onSubPageActiveChanged(activeSubPage != null)
+    val subPageHidesMainTopBar by remember {
+        derivedStateOf {
+            retainedSubPage != null && (activeSubPage != null || pushPopAnim.value > 0.68f)
+        }
+    }
+    LaunchedEffect(subPageHidesMainTopBar) {
+        onSubPageActiveChanged(subPageHidesMainTopBar)
     }
 
     // Support direct shortcut from Tab 0 Online Comic Search ("书源管理") into Settings -> 书源与账号
@@ -1030,6 +1038,7 @@ fun SettingsScreen(
                     pushPopJob?.cancel()
                     isOpeningSubPagePreparing = false
                     isClosingSubPageCapturing = false
+                    isReversingCloseMidFlight = false
                     activeSubPage = null
                     retainedSubPage = null
                     activeOriginRect = null
@@ -1244,7 +1253,9 @@ fun SettingsScreen(
         val fullWidthPx = settingsBoxWidthPx.toFloat().coerceAtLeast(1f)
         val shadowWidthDp = 16.dp
         val shadowWidthPx = with(density) { shadowWidthDp.toPx() }
-        val useSettingsSheetBackdrop = !subPagePowerSave && subPageSurfaceMaterial.usesRealtimeBackdrop
+        val useSettingsSheetBackdrop = !subPagePowerSave &&
+            subPageSurfaceMaterial.usesRealtimeBackdrop &&
+            showWebDavConfigSheet
         val settingsModalSheetBackdrop = rememberGlassBackdrop()
 
         Box(
@@ -1315,7 +1326,12 @@ fun SettingsScreen(
             }
             latestCatalogSnapshotKeyRef[0] = catalogSnapshotKey
             val useCardContainerTransform = activeOriginRect != null && !isRobolectric
-            val hiddenCardSlotForMorph = if (useCardContainerTransform && retainedSubPage != null && captureContentSlot == null) {
+            val hiddenCardSlotForMorph = if (
+                useCardContainerTransform &&
+                retainedSubPage != null &&
+                captureContentSlot == null &&
+                !isClosingSubPageCapturing
+            ) {
                 retainedSubPage?.originCardSlot()
             } else {
                 null
@@ -1546,6 +1562,7 @@ fun SettingsScreen(
                 val morphOrigin = activeOriginRect
                 val suppressAboutCanopy = useCardContainerTransform &&
                     activeOverlaySubPage == SettingsSubPage.About &&
+                    activeOverlaySubPage.originCardSlot() == SettingsCardSlot.TopHeroBanner &&
                     freezeSubPageForTransition &&
                     morphOrigin != null
                 CompositionLocalProvider(
@@ -1601,7 +1618,13 @@ fun SettingsScreen(
                                                 originCardShellLayer.alpha = 1f
                                                 originCardShellLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
                                                 originCardShellLayer.record(size = sz) {
-                                                    drawRect(subPageCanvasBg)
+                                                    drawRect(
+                                                        if (palette.isLight) {
+                                                            Color(0xFFF5F6FA)
+                                                        } else {
+                                                            lerpColor(subPageCanvasBg, Color.White, 0.085f)
+                                                        },
+                                                    )
                                                     this@drawWithContent.drawContent()
                                                 }
                                                 originCardShellState.recorded = true
@@ -1629,31 +1652,151 @@ fun SettingsScreen(
                             }
                         }
 
-                        // Layer B: Frozen SubPage + transparent foreground-only card content crossfade on top of Layer A
-                        // Layer B: SubPage recorder + TopHeroBanner custom morph (or static recorder for fast property morph!)
+                        // Layer B: Unified live GPU-transformed SubPage for BOTH Open AND Close on all regular
+                        // Settings cards (zero subPageFrozenLayer Offscreen recording -> mathematically immune
+                        // to Android 16 HWUI Offscreen blank #07080D captures on both open & close!).
                         val useFastPropertyMorph = useCardContainerTransform &&
                             freezeSubPageForTransition &&
                             morphOrigin != null &&
                             activeMorphSlot != SettingsCardSlot.TopHeroBanner
+                        val useLiveCloseMorph = useFastPropertyMorph
+                        val isOpenPrepHidingLive = useLiveCloseMorph &&
+                            activeSubPage != null &&
+                            !isReversingCloseMidFlight &&
+                            (isOpeningSubPagePreparing || captureContentSlot != null)
+                        val liveCloseMorphActive = useLiveCloseMorph &&
+                            captureContentSlot == null &&
+                            !isClosingSubPageCapturing &&
+                            !isOpenPrepHidingLive
+                        val closeShellBackingColor = if (palette.isLight) {
+                            Color(0xFFF5F6FA)
+                        } else {
+                            lerpColor(subPageCanvasBg, Color.White, 0.085f)
+                        }
+
+                        // Live-morph backing + frozen glass shell strictly behind live Layer B
+                        if (liveCloseMorphActive) {
+                            val activeSlot = activeMorphSlot
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        if (size.width <= 1f || size.height <= 1f) {
+                                            alpha = 0f
+                                            clip = false
+                                            return@graphicsLayer
+                                        }
+                                        val w = size.width
+                                        val h = size.height
+                                        val t = pushPopAnim.value.coerceIn(0f, 1f)
+                                        val o = clampMorphBounds(morphOrigin, w, h)
+                                        val curLeft = o.left * (1f - t)
+                                        val curTop = o.top * (1f - t)
+                                        val curRight = o.right + (w - o.right) * t
+                                        val curBottom = o.bottom + (h - o.bottom) * t
+                                        val curW = (curRight - curLeft).coerceAtLeast(1f)
+                                        val curH = (curBottom - curTop).coerceAtLeast(1f)
+                                        val curCorner = (cardOriginCornerPx + (screenCornerRadiusPx - cardOriginCornerPx) * settingsMorphSmooth01(t))
+                                            .coerceIn(0f, minOf(curW, curH) * 0.5f)
+                                        shape = MorphRectOutlineShape(curLeft, curTop, curRight, curBottom, curCorner)
+                                        clip = true
+                                    }
+                                    .background(closeShellBackingColor),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            if (size.width <= 1f || size.height <= 1f) {
+                                                alpha = 0f
+                                                return@graphicsLayer
+                                            }
+                                            val w = size.width
+                                            val h = size.height
+                                            val t = pushPopAnim.value.coerceIn(0f, 1f)
+                                            val isClosingNow = activeSubPage == null
+                                            val subAlpha = if (!isClosingNow) {
+                                                settingsMorphSmooth01(((t - 0.06f) / 0.20f).coerceIn(0f, 1f))
+                                            } else {
+                                                settingsMorphSmooth01(((t - 0.18f) / 0.42f).coerceIn(0f, 1f))
+                                            }
+                                            val o = clampMorphBounds(morphOrigin, w, h)
+                                            val curLeft = o.left * (1f - t)
+                                            val curTop = o.top * (1f - t)
+                                            val curW = ((o.right + (w - o.right) * t) - curLeft).coerceAtLeast(1f)
+                                            val curH = ((o.bottom + (h - o.bottom) * t) - curTop).coerceAtLeast(1f)
+                                            val recSize = originCardShellState.recordedSize
+                                            val shellW = recSize.width.toFloat().coerceAtLeast(1f)
+                                            val shellH = recSize.height.toFloat().coerceAtLeast(1f)
+                                            transformOrigin = TransformOrigin(0f, 0f)
+                                            translationX = curLeft
+                                            translationY = curTop
+                                            scaleX = (curW / shellW).coerceAtLeast(0.05f)
+                                            scaleY = (curH / shellH).coerceAtLeast(0.05f)
+                                            val shellReady = originCardShellState.recorded && originCardShellState.recordedSlot == activeSlot
+                                            alpha = if (subAlpha < 0.996f && shellReady) 1f else 0f
+                                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                                        }
+                                        .drawBehind {
+                                            drawLayer(originCardShellLayer)
+                                        },
+                                )
+                            }
+                        }
+
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    if (!useCardContainerTransform) {
-                                        translationX = size.width * (1f - pushPopAnim.value.coerceIn(0f, 1f))
-                                    } else {
+                                    if (isOpenPrepHidingLive) {
+                                        alpha = 0f
+                                        clip = false
                                         translationX = 0f
+                                    } else if (liveCloseMorphActive) {
+                                        if (size.width <= 1f || size.height <= 1f) {
+                                            alpha = 0f
+                                            clip = false
+                                            return@graphicsLayer
+                                        }
+                                        val w = size.width
+                                        val h = size.height
+                                        val t = pushPopAnim.value.coerceIn(0f, 1f)
+                                        val o = clampMorphBounds(morphOrigin, w, h)
+                                        val curLeft = o.left * (1f - t)
+                                        val curTop = o.top * (1f - t)
+                                        val curRight = o.right + (w - o.right) * t
+                                        val curBottom = o.bottom + (h - o.bottom) * t
+                                        val curW = (curRight - curLeft).coerceAtLeast(1f)
+                                        val curH = (curBottom - curTop).coerceAtLeast(1f)
+                                        val curCorner = (cardOriginCornerPx + (screenCornerRadiusPx - cardOriginCornerPx) * settingsMorphSmooth01(t))
+                                            .coerceIn(0f, minOf(curW, curH) * 0.5f)
+                                        alpha = 1f
+                                        translationX = 0f
+                                        shape = MorphRectOutlineShape(curLeft, curTop, curRight, curBottom, curCorner)
+                                        clip = true
+                                    } else {
+                                        alpha = 1f
+                                        clip = false
+                                        if (!useCardContainerTransform) {
+                                            translationX = size.width * (1f - pushPopAnim.value.coerceIn(0f, 1f))
+                                        } else {
+                                            translationX = 0f
+                                        }
                                     }
                                 }
                                 .then(
-                                    if (useCardContainerTransform && freezeSubPageForTransition && morphOrigin != null) {
+                                    if (useCardContainerTransform && freezeSubPageForTransition && morphOrigin != null && !useLiveCloseMorph) {
+                                        Modifier
+                                    } else if (liveCloseMorphActive || isOpenPrepHidingLive) {
                                         Modifier
                                     } else {
                                         Modifier.background(subPageCanvasBg)
                                     },
                                 )
                                 .drawWithContent {
-                                    if (freezeSubPageForTransition) {
+                                    if (useLiveCloseMorph) {
+                                        drawContent()
+                                    } else if (freezeSubPageForTransition) {
                                         val sizeInt = IntSize(size.width.roundToInt(), size.height.roundToInt())
                                         if (sizeInt.width > 0 && sizeInt.height > 0) {
                                             if (!subPageLayerState.recorded ||
@@ -1673,13 +1816,6 @@ fun SettingsScreen(
                                                 subPageLayerState.recordedSize = sizeInt
                                             }
                                             if (useFastPropertyMorph) {
-                                                // While closing capture is running (Layer C not yet mounted), keep
-                                                // painting `subPageFrozenLayer` fullscreen so Z=0 never flashes
-                                                // through and HWUI rasterizes the FBO while children are alive!
-                                                if (activeSubPage == null && (isClosingSubPageCapturing || captureContentSlot != null)) {
-                                                    subPageFrozenLayer.alpha = 1f
-                                                    drawLayer(subPageFrozenLayer)
-                                                }
                                                 return@drawWithContent
                                             }
                                             if (useCardContainerTransform && morphOrigin != null) {
@@ -1995,9 +2131,51 @@ fun SettingsScreen(
                                     }
                                 },
                         ) {
-                            // Unmount live subpage children once subPageFrozenLayer is captured on Close so Z=1
-                            // swallows ZERO pointer events and any Settings card can be tapped immediately mid-close!
-                            if (activeSubPage != null || isClosingSubPageCapturing || isRobolectric) {
+                            // Permanent wrapper Box keeps live SubPage mounted in the exact same composition slot
+                            // across settled <-> live-close morph (zero remount, pure RenderThread GPU transform!).
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        if (liveCloseMorphActive && size.width > 1f && size.height > 1f) {
+                                            val w = size.width
+                                            val h = size.height
+                                            val t = pushPopAnim.value.coerceIn(0f, 1f)
+                                            val isClosingNow = activeSubPage == null
+                                            val subAlpha = if (!isClosingNow) {
+                                                settingsMorphSmooth01(((t - 0.06f) / 0.20f).coerceIn(0f, 1f))
+                                            } else {
+                                                settingsMorphSmooth01(((t - 0.18f) / 0.42f).coerceIn(0f, 1f))
+                                            }
+                                            val o = clampMorphBounds(morphOrigin, w, h)
+                                            val curLeft = o.left * (1f - t)
+                                            val curTop = o.top * (1f - t)
+                                            val curW = ((o.right + (w - o.right) * t) - curLeft).coerceAtLeast(1f)
+                                            val curH = ((o.bottom + (h - o.bottom) * t) - curTop).coerceAtLeast(1f)
+                                            val subScale = maxOf(curW / w, curH / h).coerceAtLeast(0.05f)
+                                            val subDx = curLeft + (curW - w * subScale) * 0.5f
+                                            transformOrigin = TransformOrigin(0f, 0f)
+                                            translationX = subDx
+                                            translationY = curTop
+                                            scaleX = subScale
+                                            scaleY = subScale
+                                            alpha = subAlpha
+                                            // Use Auto (group alpha compositing when alpha < 1f) instead of ModulateAlpha
+                                            // on a live multi-layer SubPage so the top sakura canopy, icon, update pill,
+                                            // and bottom glass cards fade strictly as ONE unified sheet with zero mismatch!
+                                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
+                                        } else {
+                                            transformOrigin = TransformOrigin(0f, 0f)
+                                            translationX = 0f
+                                            translationY = 0f
+                                            scaleX = 1f
+                                            scaleY = 1f
+                                            alpha = 1f
+                                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
+                                        }
+                                    },
+                            ) {
+                            if (activeSubPage != null || isClosingSubPageCapturing || useLiveCloseMorph || isRobolectric) {
                             when (activeOverlaySubPage) {
                                 SettingsSubPage.Appearance -> {
                                     AppearanceAndGlassSubPage(
@@ -2082,13 +2260,115 @@ fun SettingsScreen(
                             }
                             }
                             }
+                            }
                         }
 
-                        // Layer C (100% GPU-Property-Only Morph Player for all regular Settings SubPages):
+                        // Live-close foreground card content + specular rim on top of live Layer B
+                        if (liveCloseMorphActive) {
+                            val activeSlot = activeMorphSlot
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        if (size.width <= 1f || size.height <= 1f) {
+                                            alpha = 0f
+                                            clip = false
+                                            return@graphicsLayer
+                                        }
+                                        val w = size.width
+                                        val h = size.height
+                                        val t = pushPopAnim.value.coerceIn(0f, 1f)
+                                        val o = clampMorphBounds(morphOrigin, w, h)
+                                        val curLeft = o.left * (1f - t)
+                                        val curTop = o.top * (1f - t)
+                                        val curRight = o.right + (w - o.right) * t
+                                        val curBottom = o.bottom + (h - o.bottom) * t
+                                        val curW = (curRight - curLeft).coerceAtLeast(1f)
+                                        val curH = (curBottom - curTop).coerceAtLeast(1f)
+                                        val curCorner = (cardOriginCornerPx + (screenCornerRadiusPx - cardOriginCornerPx) * settingsMorphSmooth01(t))
+                                            .coerceIn(0f, minOf(curW, curH) * 0.5f)
+                                        shape = MorphRectOutlineShape(curLeft, curTop, curRight, curBottom, curCorner)
+                                        clip = true
+                                    },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            if (size.width <= 1f || size.height <= 1f) {
+                                                alpha = 0f
+                                                return@graphicsLayer
+                                            }
+                                            val w = size.width
+                                            val h = size.height
+                                            val t = pushPopAnim.value.coerceIn(0f, 1f)
+                                            val isClosingNow = activeSubPage == null
+                                            val cardAlpha = if (!isClosingNow) {
+                                                1f - settingsMorphSmooth01(((t - 0.02f) / 0.16f).coerceIn(0f, 1f))
+                                            } else {
+                                                1f - settingsMorphSmooth01(((t - 0.22f) / 0.40f).coerceIn(0f, 1f))
+                                            }
+                                            val o = clampMorphBounds(morphOrigin, w, h)
+                                            val curLeft = o.left * (1f - t)
+                                            val curTop = o.top * (1f - t)
+                                            val curW = ((o.right + (w - o.right) * t) - curLeft).coerceAtLeast(1f)
+                                            val recW = originCardContentState.recordedSize.width.toFloat().coerceAtLeast(1f)
+                                            val cardScale = (curW / recW).coerceAtLeast(0.05f)
+                                            transformOrigin = TransformOrigin(0f, 0f)
+                                            translationX = curLeft
+                                            translationY = curTop
+                                            scaleX = cardScale
+                                            scaleY = cardScale
+                                            val contentReady = originCardContentState.recorded && originCardContentState.recordedSlot == activeSlot
+                                            alpha = if (contentReady) cardAlpha else 0f
+                                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                                        }
+                                        .drawBehind {
+                                            drawLayer(originCardContentLayer)
+                                        },
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .drawBehind {
+                                        if (size.width <= 1f || size.height <= 1f) return@drawBehind
+                                        val t = pushPopAnim.value.coerceIn(0f, 1f)
+                                        val isClosingNow = activeSubPage == null
+                                        val subAlpha = if (!isClosingNow) {
+                                            settingsMorphSmooth01(((t - 0.06f) / 0.20f).coerceIn(0f, 1f))
+                                        } else {
+                                            settingsMorphSmooth01(((t - 0.16f) / 0.48f).coerceIn(0f, 1f))
+                                        }
+                                        val midFlightFactor = settingsMorphSmooth01((t / 0.16f).coerceIn(0f, 1f))
+                                        val edgeWeight = (1f - subAlpha) * midFlightFactor
+                                        if (edgeWeight <= 0.005f) return@drawBehind
+                                        val w = size.width
+                                        val h = size.height
+                                        val o = clampMorphBounds(morphOrigin, w, h)
+                                        val curLeft = o.left * (1f - t)
+                                        val curTop = o.top * (1f - t)
+                                        val curW = ((o.right + (w - o.right) * t) - curLeft).coerceAtLeast(1f)
+                                        val curH = ((o.bottom + (h - o.bottom) * t) - curTop).coerceAtLeast(1f)
+                                        val curCorner = (cardOriginCornerPx + (screenCornerRadiusPx - cardOriginCornerPx) * settingsMorphSmooth01(t))
+                                            .coerceIn(0f, minOf(curW, curH) * 0.5f)
+                                        val rimAlpha = edgeWeight * (if (palette.isLight) 0.58f else 0.18f)
+                                        drawRoundRect(
+                                            color = Color.White.copy(alpha = rimAlpha),
+                                            topLeft = Offset(curLeft, curTop),
+                                            size = Size(curW, curH),
+                                            cornerRadius = CornerRadius(curCorner, curCorner),
+                                            style = Stroke(width = 0.85.dp.toPx()),
+                                        )
+                                    },
+                            )
+                        }
+
+                        // Layer C (100% GPU-Property-Only Morph Player for Open transitions):
                         // Mount ONLY once captureContentSlot == null (strictly complementary to Z=0's
                         // hiddenCardSlotForMorph) so all 3 offscreen layers are guaranteed 100% recorded
                         // on its very first frame -> 0 blank-card frames, 0 re-flushes, 0 saveLayer FBOs!
-                        if (useFastPropertyMorph && captureContentSlot == null && !isClosingSubPageCapturing) {
+                        if (useFastPropertyMorph && !useLiveCloseMorph && captureContentSlot == null && !isClosingSubPageCapturing) {
                             val activeSlot = activeMorphSlot
                             val forcePreRasterNow = isOpeningSubPagePreparing && subPageLayerState.recorded
                             SettingsFastPropertyMorphOverlay(
@@ -2112,7 +2392,11 @@ fun SettingsScreen(
                                     originCardContentState.recorded && originCardContentState.recordedSlot == activeSlot
                                 },
                                 contentRecordedSizeProvider = { originCardContentState.recordedSize },
-                                shellBackingColor = subPageCanvasBg,
+                                shellBackingColor = if (palette.isLight) {
+                                    Color(0xFFF5F6FA)
+                                } else {
+                                    lerpColor(subPageCanvasBg, Color.White, 0.085f)
+                                },
                             )
                         }
                     }
@@ -2450,25 +2734,7 @@ internal fun MainSettingsCatalog(
                                         Modifier
                                     },
                                 )
-                                .clickable(
-                                    interactionSource = heroInteractionSource,
-                                    indication = null,
-                                ) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenSubPage(SettingsSubPage.About)
-                                }
-                                .then(
-                                    if (!powerSave && surfaceMaterial.usesRealtimeBackdrop) {
-                                        Modifier.vitroFingerSpotlight(
-                                            shape = heroCardShape,
-                                            accentColor = extractedHeroColors.first,
-                                            isDarkSurface = !palette.isLight,
-                                            enabled = !isBentoGlassHidden,
-                                        )
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
+                                ,
                         ) {
                             val bakedHero = heroBakedBitmap
                             if (bakedHero != null && useHeroCrystalRefraction && !palette.isLight) {
@@ -2986,41 +3252,32 @@ internal fun MainSettingsCatalog(
                                     }
                                 }
 
+                                val aboutRowContext = LocalContext.current
+                                val aboutRowVersion = remember(aboutRowContext) {
+                                    com.squartor.reader.resolveAppVersionName(aboutRowContext)
+                                }
                                 HyperOsUnifiedSheetRow(
-                                    icon = Icons.Rounded.Tune,
-                                    title = "渲染与性能实验室",
+                                    icon = Icons.Rounded.Info,
+                                    title = "关于 SQuartor",
                                     palette = palette,
                                     showTopDivider = true,
                                     rowShape = sheetBottomRowShape,
                                     heroAccentColor = extractedHeroColors.first,
                                     isGlassHidden = isBentoGlassHidden,
-                                    onClick = { onOpenSubPage(SettingsSubPage.RenderPerfLab) },
+                                    onClick = { onOpenSubPage(SettingsSubPage.About) },
                                     modifier = Modifier.weight(1f),
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        if (com.squartor.reader.ui.glass.RenderPerfLabState.showFpsHud) {
-                                            Text(
-                                                text = "FPS 开",
-                                                color = palette.muted,
-                                                fontSize = 11.5.sp,
-                                            )
-                                        }
                                         Text(
-                                            text = "临时",
+                                            text = "v$aboutRowVersion",
                                             color = palette.muted,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (palette.isLight) Color(0xFF141C2E).copy(alpha = 0.06f)
-                                                    else Color.White.copy(alpha = 0.08f),
-                                                    CircleShape,
-                                                )
-                                                .padding(horizontal = 8.dp, vertical = 2.5.dp),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Normal,
+                                            style = TabularNumStyle,
+                                            maxLines = 1,
                                         )
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -3192,6 +3449,8 @@ internal object SettingsAtmosphereGlowBitmapCache {
         accentColor: Color,
         isLight: Boolean,
         topGlowHeightPx: Int,
+        bottomGlowColor: Color = accentColor,
+        bottomGlowHeightPx: Int = (fullH * 0.22f).roundToInt(),
     ): ImageBitmap {
         val dsW = (fullW / 4).coerceIn(64, 360)
         val dsH = (fullH / 4).coerceIn(64, 720)
@@ -3199,8 +3458,10 @@ internal object SettingsAtmosphereGlowBitmapCache {
         key = 31L * key + dsH.toLong()
         key = 31L * key + baseCanvas.toArgb().toLong()
         key = 31L * key + accentColor.toArgb().toLong()
+        key = 31L * key + bottomGlowColor.toArgb().toLong()
         key = 31L * key + if (isLight) 1L else 0L
         key = 31L * key + topGlowHeightPx.toLong()
+        key = 31L * key + bottomGlowHeightPx.toLong()
         cache[key]?.let { return it }
 
         val bmp = android.graphics.Bitmap.createBitmap(dsW, dsH, android.graphics.Bitmap.Config.ARGB_8888)
@@ -3228,6 +3489,26 @@ internal object SettingsAtmosphereGlowBitmapCache {
         )
         canvas.drawRect(0f, 0f, w, topHeight, paint)
 
+        if (!isLight && bottomGlowHeightPx > 1) {
+            val botHeight = (bottomGlowHeightPx * verticalScale).coerceIn(1f, h)
+            val botTop = (h - botHeight).coerceAtLeast(0f)
+            val botPeakAlpha = 0.22f
+            paint.shader = android.graphics.LinearGradient(
+                0f,
+                botTop,
+                0f,
+                h,
+                intArrayOf(
+                    bottomGlowColor.copy(alpha = 0f).toArgb(),
+                    bottomGlowColor.copy(alpha = botPeakAlpha * 0.34f).toArgb(),
+                    bottomGlowColor.copy(alpha = botPeakAlpha).toArgb(),
+                ),
+                floatArrayOf(0f, 0.56f, 1f),
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(0f, botTop, w, h, paint)
+        }
+
         val imageBitmap = bmp.asImageBitmap()
         cache[key] = imageBitmap
         return imageBitmap
@@ -3235,9 +3516,10 @@ internal object SettingsAtmosphereGlowBitmapCache {
 }
 
 /**
- * 设置页氛围光背景：仅保留与书架页完全同参数的顶部线性天光。
- * 1/4 分辨率抖动烘焙后，可见背景、玻璃预模糊与 Hero 过渡共用同一张位图，避免任何一层残留旧径向染色。
+ * 设置页氛围光背景：与主舞台完全同参数的顶部线性天光 + 深色模式底部 Dock 氛围光。
+ * 1/4 分辨率抖动烘焙后，可见背景、玻璃预模糊与 Hero 过渡共用同一张位图。
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsThemeAtmosphereGlow(
     palette: AppPalette,
@@ -3246,6 +3528,13 @@ internal fun SettingsThemeAtmosphereGlow(
 ) {
     val isLight = palette.isLight
     val baseCanvas = iosSettingsCanvasBackground(palette)
+    val bottomGlowColor = remember(palette.primary, palette.primarySoft) {
+        lerpColor(palette.primary, palette.primarySoft, 0.35f)
+    }
+    val navBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
+    val dockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom)
+    val density = LocalDensity.current
+    val bottomGlowHeightPx = with(density) { (dockBottom + 160.dp).roundToPx() }
 
     Box(
         modifier = Modifier
@@ -3261,6 +3550,8 @@ internal fun SettingsThemeAtmosphereGlow(
                     accentColor = accentColor,
                     isLight = isLight,
                     topGlowHeightPx = topGlowHeightPx,
+                    bottomGlowColor = bottomGlowColor,
+                    bottomGlowHeightPx = bottomGlowHeightPx,
                 )
                 drawImage(
                     image = bmp,

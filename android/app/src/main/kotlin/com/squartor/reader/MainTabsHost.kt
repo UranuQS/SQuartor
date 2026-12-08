@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.Immutable
@@ -130,7 +131,7 @@ internal fun MainTabLayerPrewarmEffects(
     isWaterfallPreBlurBaked: () -> Boolean = { true },
 ) {
     var lastPrewarmedIsLight by remember { mutableStateOf(isLight) }
-    val blurBucket = (glassBlurLevel * 20f).roundToInt()
+    val blurBucket = (glassBlurLevel * 100f).roundToInt()
     LaunchedEffect(isLight, surfaceMaterialMode, blurBucket) {
         for (t in 0..3) {
             pageLayers[t].compositingStrategy = LayerCompositingStrategy.Auto
@@ -555,7 +556,19 @@ internal fun MainTabsStageContent(
     val requireTabDockBackdrop = false
     val lastTab0CaptureFlowSecRef = remember { floatArrayOf(-1f) }
         // 4-Tab 常驻预热：4-Tab 常驻静止坐标系 (0,0)，切页使用双 Tab 硬件位图 / 离线层平滑平移，零 onGloballyPositioned 与零重组
+    val recentTransientBooksForStats by viewModel.recentTransientBooks.collectAsState()
+    // 统计墙同时纳入书架书籍与未加书架的在线阅读记录（按 book.id 去重，书架条目优先）
+    val statsMergedBooks = remember(displayTabBooks, recentTransientBooksForStats) {
+        if (recentTransientBooksForStats.isEmpty()) {
+            displayTabBooks
+        } else {
+            val shelfIds = displayTabBooks.mapTo(HashSet(displayTabBooks.size * 2)) { it.id }
+            val extra = recentTransientBooksForStats.filter { it.id !in shelfIds }
+            if (extra.isEmpty()) displayTabBooks else displayTabBooks + extra
+        }
+    }
     val latestBooks by rememberUpdatedState(displayTabBooks)
+    val latestStatsBooks by rememberUpdatedState(statsMergedBooks)
     val latestRecentImportArrival by rememberUpdatedState(recentImportArrival)
     val latestIsBooksLoading by rememberUpdatedState(isBooksLoading)
     val latestShelves by rememberUpdatedState(shelves)
@@ -598,6 +611,7 @@ internal fun MainTabsStageContent(
         weekSeconds,
         monthSeconds,
         displayTabBooks,
+        statsMergedBooks,
     ) {
         if (!statsInvalidationInitRef[0]) {
             statsInvalidationInitRef[0] = true
@@ -698,12 +712,12 @@ internal fun MainTabsStageContent(
                 activeTransitionToTabState.intValue == 2 ||
                 prewarmTabTargetState.intValue == 2
             val prev = tab2LastData[0]
-            val initialBooksArrived = prev != null && prev.books.isEmpty() && latestBooks.isNotEmpty()
+            val initialBooksArrived = prev != null && prev.books.isEmpty() && latestStatsBooks.isNotEmpty()
             if (prev != null && !active && !initialBooksArrived) {
                 prev
             } else if (
                 prev != null &&
-                prev.books === latestBooks &&
+                prev.books === latestStatsBooks &&
                 prev.dailyTotals === latestDailyTotals &&
                 prev.bookStats === latestStats &&
                 prev.palette == latestPalette
@@ -711,7 +725,7 @@ internal fun MainTabsStageContent(
                 prev
             } else {
                 StatsTabSnapshot(
-                    books = latestBooks,
+                    books = latestStatsBooks,
                     dailyTotals = latestDailyTotals,
                     bookStats = latestStats,
                     palette = latestPalette,
@@ -1034,7 +1048,7 @@ internal fun MainTabsStageContent(
                 else -> System.identityHashCode(tab3RenderState.value)
             }
             val materialSig = latestStyle.surfaceMaterialMode.ordinal * 31 +
-                (latestStyle.glassBlurLevel * 20f).roundToInt()
+                (latestStyle.glassBlurLevel * 100f).roundToInt()
             val base = when (tab) {
                 0 -> snapHash * 31 + CoverAssetCache.homeVersionTick
                 1 -> (snapHash * 31 + CoverAssetCache.versionTick) * 31 + shelfVisualVersionState.intValue
@@ -1581,7 +1595,7 @@ internal fun TabTransitionOverlay(
             )
             cachedBrushHeightRef[0] = size.height
         }
-        if (tab in 2..3) {
+        if (tab == 3) {
             cachedTabFadeBrush[0]?.let { fadeBrush ->
                 // 仅在入场页尾随边扩展 8% 背景防回弹露缝，严禁向前导边延伸遮挡离场页形成残影
                 val extra = size.width * 0.08f

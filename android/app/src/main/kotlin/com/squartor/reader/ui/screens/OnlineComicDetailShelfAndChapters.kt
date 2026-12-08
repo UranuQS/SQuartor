@@ -367,7 +367,7 @@ internal fun OnlineComicDetailChapterCloseRetargetRegistration(
                         val accentNow = latestAccent
                         val accentOnGlassNow = latestAccentOnGlass
                         val tileActiveBg = lerpColor(
-                            if (darkNow) Color(0xFF1F222C) else Color(0xFFF0F2F7),
+                            if (darkNow) Color(0xFF0B0C10) else Color(0xFFF0F2F7),
                             accentNow,
                             if (darkNow) 0.24f else 0.14f,
                         )

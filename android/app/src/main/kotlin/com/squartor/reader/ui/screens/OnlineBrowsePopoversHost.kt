@@ -1,6 +1,7 @@
 package com.squartor.reader.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -11,7 +12,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -109,6 +112,7 @@ internal fun OnlineBrowsePopoversLayer(
     onSelectRankingWithOptions: (VeneraSourceRecord, VeneraCategoryItem?, Boolean, List<String>) -> Unit,
     onSelectCategoryItem: (VeneraSourceRecord, VeneraCategoryItem, List<String>?) -> Unit,
     activeSingleSearchComics: List<com.squartor.reader.comic.VeneraComicSummary> = emptyList(),
+    expandedSearchSourceKey: String? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val isDark = !palette.isLight
@@ -508,6 +512,53 @@ internal fun OnlineBrowsePopoversLayer(
                 }
             }
         }
+        // 1:1 multi-icon capsule anchor copy so collapsing any top-right popover lands directly on all 3 icons
+        // (`[ × | ⇅ | 🎛 ]` in single-source search, `[ 🔍/× | 📖/🧩 | ··· ]` in browse) with zero single-icon center flash!
+        val isSingleDrillAnchor = flipHost.isSingleSearchDrillDownState.value
+        val bothExtensionsAnchor =
+            flipHost.onlineComicEnabledState.value && flipHost.onlineNovelEnabledState.value
+        val sortActiveForAnchor = flipHost.singleSearchSortModeState.value != SingleSearchSortMode.Default ||
+            flipHost.singleSearchServerSortActiveState.value
+        val filterActiveForAnchor = flipHost.hasActiveSingleSearchFilter
+        val searchHasQueryForAnchor = flipHost.searchQueryState.value.isNotBlank()
+        val topRightCapsuleAnchorContent: @Composable () -> Unit = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+                modifier = Modifier.padding(horizontal = 4.dp),
+            ) {
+                val slot1Icon = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search
+                val slot1Tint = if (searchExpanded || searchHasQueryForAnchor) accentOnGlass else palette.text
+                val slot2Icon = when {
+                    isSingleDrillAnchor -> Icons.Rounded.SwapVert
+                    browseMode == OnlineBrowseMode.LightNovel -> Icons.AutoMirrored.Rounded.MenuBook
+                    else -> Icons.Rounded.Extension
+                }
+                val slot2Tint = if (isSingleDrillAnchor && sortActiveForAnchor) accentOnGlass else palette.text
+                val slot3Icon = if (isSingleDrillAnchor) Icons.Rounded.Tune else Icons.Rounded.MoreHoriz
+                val slot3Tint = if (isSingleDrillAnchor && filterActiveForAnchor) accentOnGlass else palette.text
+                val slots = buildList {
+                    add(slot1Icon to slot1Tint)
+                    if (isSingleDrillAnchor || bothExtensionsAnchor) {
+                        add(slot2Icon to slot2Tint)
+                    }
+                    add(slot3Icon to slot3Tint)
+                }
+                slots.forEach { (ic, tint) ->
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = ic,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+            }
+        }
         VitroGlassPopoverMenu(
             visible = showModeNow,
             anchorBoundsInRoot = flipHost.modeAnchorBoundsState.value.takeIf { it != Rect.Zero },
@@ -517,8 +568,7 @@ internal fun OnlineBrowsePopoversLayer(
             backdrop = effectivePopoverBackdrop,
             width = 184.dp,
             anchorCornerDp = 22.dp,
-            anchorIcon = Icons.AutoMirrored.Rounded.MenuBook,
-            anchorIconSize = 19.dp,
+            anchorContent = topRightCapsuleAnchorContent,
             onPresentingChanged = { modePopoverPresenting = it },
             onOrbVisibilityChanged = { modeOrbVisibility = it },
         )
@@ -606,26 +656,120 @@ internal fun OnlineBrowsePopoversLayer(
             backdrop = effectivePopoverBackdrop,
             width = 204.dp,
             anchorCornerDp = 22.dp,
-            anchorIcon = Icons.Rounded.MoreHoriz,
-            anchorIconSize = 19.dp,
+            anchorContent = topRightCapsuleAnchorContent,
             onPresentingChanged = { morePopoverPresenting = it },
             onOrbVisibilityChanged = { moreOrbVisibility = it },
         )
 
+        // Detect server-side matrix search capability (e.g. ESJ Zone: 4 partitions × 8 server sorts)
+        val drillNovelSource = remember(isNovelBrowseNow, expandedSearchSourceKey, enabledNovelSources) {
+            if (!isNovelBrowseNow || expandedSearchSourceKey.isNullOrBlank()) {
+                null
+            } else {
+                enabledNovelSources.firstOrNull { it.bookSourceUrl == expandedSearchSourceKey }
+            }
+        }
+        var dynamicDrillKinds by remember(drillNovelSource?.bookSourceUrl) {
+            mutableStateOf<List<com.squartor.reader.novel.LegadoExploreKind>>(emptyList())
+        }
+        val effectiveDrillKinds = remember(
+            drillNovelSource,
+            novelController.activeKinds,
+            novelController.activeKindsTargetUrl,
+            dynamicDrillKinds,
+        ) {
+            val src = drillNovelSource ?: return@remember emptyList()
+            src.exploreKinds.ifEmpty {
+                novelController.repo.peekCachedExploreKinds(src.bookSourceUrl).orEmpty()
+            }.ifEmpty {
+                if (novelController.activeKindsTargetUrl == src.bookSourceUrl) novelController.activeKinds else emptyList()
+            }.ifEmpty {
+                dynamicDrillKinds
+            }
+        }
+        androidx.compose.runtime.LaunchedEffect(drillNovelSource?.bookSourceUrl, effectiveDrillKinds.isEmpty()) {
+            val src = drillNovelSource ?: return@LaunchedEffect
+            if (effectiveDrillKinds.isEmpty() && src.hasDynamicExplore) {
+                val res = runCatching {
+                    novelController.repo.resolveExploreKindsWithStatus(src.bookSourceUrl, forceRefresh = false)
+                }.getOrNull()
+                if (res != null && res.kinds.isNotEmpty()) {
+                    dynamicDrillKinds = res.kinds
+                }
+            }
+        }
+        val drillServerMatrix = remember(drillNovelSource, effectiveDrillKinds, t2sEnabled) {
+            val src = drillNovelSource ?: return@remember null
+            val rawMatrix = extractNovelExploreMatrix(effectiveDrillKinds, t2sEnabled) ?: return@remember null
+            // Keep partitions whose explore URLs map cleanly onto server-side search URLs (e.g. 全部 / 原创 / 日轻 / 韩轻)
+            val validParts = rawMatrix.partitions.filter { (title, list) ->
+                val clean = title.trim().uppercase()
+                clean != "R18" && list.isNotEmpty() && buildMatrixSearchUrlOverride(src, list.first().second.url) != null
+            }
+            if (validParts.size < 2) null else rawMatrix.copy(partitions = validParts)
+        }
+        val activeServerPartIdx = if (drillNovelSource != null && novelController.searchServerOverrideSourceUrl == drillNovelSource.bookSourceUrl) {
+            novelController.searchServerPartitionIdx.coerceIn(0, ((drillServerMatrix?.partitions?.size ?: 1) - 1).coerceAtLeast(0))
+        } else {
+            0
+        }
+        val activeServerSortIdx = if (drillNovelSource != null && novelController.searchServerOverrideSourceUrl == drillNovelSource.bookSourceUrl) {
+            novelController.searchServerSortIdx.coerceIn(0, ((drillServerMatrix?.sortLabels?.size ?: 1) - 1).coerceAtLeast(0))
+        } else {
+            0
+        }
+
         // ── Popover 4: Single-Source Search Drill-Down Sort (`排序`) ──
         val activeSortMode = flipHost.singleSearchSortModeState.value
-        val searchSortItems = remember(activeSortMode, haptics) {
-            SingleSearchSortMode.entries.map { mode ->
-                VitroGlassPopoverItem(
-                    label = mode.label,
-                    icon = Icons.Rounded.SwapVert,
-                    selected = activeSortMode == mode,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        flipHost.singleSearchSortModeState.value = mode
-                        flipHost.showSearchSortMenuState.value = false
-                    },
-                )
+        val searchSortItems = remember(
+            drillNovelSource,
+            drillServerMatrix,
+            activeServerPartIdx,
+            activeServerSortIdx,
+            activeSortMode,
+            haptics,
+        ) {
+            if (drillNovelSource != null && drillServerMatrix != null) {
+                drillServerMatrix.sortLabels.mapIndexed { sIdx, label ->
+                    VitroGlassPopoverItem(
+                        label = label,
+                        icon = Icons.Rounded.SwapVert,
+                        selected = activeServerSortIdx == sIdx,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val targetKindUrl = drillServerMatrix.partitions
+                                .getOrNull(activeServerPartIdx)?.second
+                                ?.getOrNull(sIdx)?.second?.url.orEmpty()
+                            val overrideUrl = if (activeServerPartIdx == 0 && sIdx == 0) {
+                                null
+                            } else {
+                                buildMatrixSearchUrlOverride(drillNovelSource, targetKindUrl)
+                            }
+                            flipHost.singleSearchSortModeState.value = SingleSearchSortMode.Default
+                            flipHost.singleSearchServerSortActiveState.value = sIdx != 0
+                            novelController.reloadSingleSourceSearch(
+                                sourceUrl = drillNovelSource.bookSourceUrl,
+                                partitionIdx = activeServerPartIdx,
+                                sortIdx = sIdx,
+                                searchUrlOverride = overrideUrl,
+                            )
+                            flipHost.showSearchSortMenuState.value = false
+                        },
+                    )
+                }
+            } else {
+                SingleSearchSortMode.entries.map { mode ->
+                    VitroGlassPopoverItem(
+                        label = mode.label,
+                        icon = Icons.Rounded.SwapVert,
+                        selected = activeSortMode == mode,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            flipHost.singleSearchSortModeState.value = mode
+                            flipHost.showSearchSortMenuState.value = false
+                        },
+                    )
+                }
             }
         }
         VitroGlassPopoverMenu(
@@ -637,8 +781,7 @@ internal fun OnlineBrowsePopoversLayer(
             backdrop = effectivePopoverBackdrop,
             width = 206.dp,
             anchorCornerDp = 22.dp,
-            anchorIcon = Icons.Rounded.SwapVert,
-            anchorIconSize = 19.dp,
+            anchorContent = topRightCapsuleAnchorContent,
             onPresentingChanged = { searchSortPopoverPresenting = it },
             onOrbVisibilityChanged = { searchSortOrbVisibility = it },
         )
@@ -655,9 +798,14 @@ internal fun OnlineBrowsePopoversLayer(
             )
         }
         val isCoverlessDrillNow = isNovelBrowseNow &&
+            drillServerMatrix == null &&
             activeSingleSearchComics.isNotEmpty() &&
             activeSingleSearchComics.count { it.cover.isNotBlank() } * 4 < activeSingleSearchComics.size
         val searchFilterItems = remember(
+            drillNovelSource,
+            drillServerMatrix,
+            activeServerPartIdx,
+            activeServerSortIdx,
             drillFacets,
             activeStatusFilter,
             activeEngineFilter,
@@ -669,7 +817,37 @@ internal fun OnlineBrowsePopoversLayer(
             haptics,
         ) {
             buildList {
-                if (hasAnyFilter) {
+                if (drillNovelSource != null && drillServerMatrix != null) {
+                    // Server-side partition filter (e.g. ESJ Zone: 全部 / 原创 / 日轻 / 韩轻)
+                    drillServerMatrix.partitions.forEachIndexed { pIdx, (partTitle, partKinds) ->
+                        add(
+                            VitroGlassPopoverItem(
+                                label = partTitle.displayAppZh(t2sEnabled),
+                                icon = Icons.Rounded.GridView,
+                                selected = activeServerPartIdx == pIdx,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val targetKindUrl = partKinds.getOrNull(activeServerSortIdx)?.second?.url
+                                        ?: partKinds.first().second.url
+                                    val overrideUrl = if (pIdx == 0 && activeServerSortIdx == 0) {
+                                        null
+                                    } else {
+                                        buildMatrixSearchUrlOverride(drillNovelSource, targetKindUrl)
+                                    }
+                                    flipHost.singleSearchServerFilterActiveState.value = pIdx != 0
+                                    novelController.reloadSingleSourceSearch(
+                                        sourceUrl = drillNovelSource.bookSourceUrl,
+                                        partitionIdx = pIdx,
+                                        sortIdx = activeServerSortIdx,
+                                        searchUrlOverride = overrideUrl,
+                                    )
+                                    flipHost.showSearchFilterMenuState.value = false
+                                },
+                            ),
+                        )
+                    }
+                }
+                if (hasAnyFilter && drillServerMatrix == null) {
                     add(
                         VitroGlassPopoverItem(
                             label = "清除全部筛选",
@@ -844,8 +1022,7 @@ internal fun OnlineBrowsePopoversLayer(
             backdrop = effectivePopoverBackdrop,
             width = 216.dp,
             anchorCornerDp = 22.dp,
-            anchorIcon = Icons.Rounded.Tune,
-            anchorIconSize = 19.dp,
+            anchorContent = topRightCapsuleAnchorContent,
             onPresentingChanged = { searchFilterPopoverPresenting = it },
             onOrbVisibilityChanged = { searchFilterOrbVisibility = it },
         )

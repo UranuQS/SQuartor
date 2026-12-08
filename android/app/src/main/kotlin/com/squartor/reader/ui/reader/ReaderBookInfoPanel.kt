@@ -148,6 +148,7 @@ internal fun ReaderBookInfoSheet(
     onOpenSeries: (() -> Unit)?,
     onEditBookInfo: (() -> Unit)?,
     onOpenComicDetail: ((coverRect: androidx.compose.ui.geometry.Rect, cardRect: androidx.compose.ui.geometry.Rect) -> Unit)? = null,
+    hideCoverForDetailTransition: Boolean = false,
     onRestartReading: (() -> Unit)? = null,
     onShareExcerpt: (() -> Unit)?,
     pullOffsetYProvider: (() -> Float)? = null,
@@ -403,7 +404,7 @@ internal fun ReaderBookInfoSheet(
                                 .graphicsLayer {
                                     scaleX = heroScale
                                     scaleY = heroScale
-                                    alpha = heroAlpha
+                                    alpha = if (hideCoverForDetailTransition) 0f else heroAlpha
                                 }
                                 .shadow(
                                     elevation = if (glass.dark) 18.dp else 14.dp,

@@ -993,9 +993,14 @@ internal class SharedPreBlurredVitroBackdrop(
                     }) {
                         drawLayer(srcLayer)
                     }
-                    // Bottom band -> [botAtlasY, atlasH]
+                    val botPadPx = (gutterPx * 0.5f).coerceAtLeast(1f)
                     withTransform({
-                        clipRect(left = 0f, top = botAtlasY, right = dsW.toFloat(), bottom = atlasH.toFloat())
+                        clipRect(
+                            left = 0f,
+                            top = (botAtlasY - botPadPx).coerceAtLeast(dsTopH.toFloat() + 1f),
+                            right = dsW.toFloat(),
+                            bottom = atlasH.toFloat(),
+                        )
                         translate(left = 0f, top = botAtlasY)
                         scale(scaleX = sx, scaleY = syBot, pivot = Offset.Zero)
                         translate(left = 0f, top = -bottomTop)

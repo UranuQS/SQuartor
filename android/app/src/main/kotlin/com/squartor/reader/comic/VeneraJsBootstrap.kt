@@ -581,21 +581,34 @@ internal object VeneraJsBootstrap {
         if (src.search && Array.isArray(src.search.optionList)) {
             for (const grp of src.search.optionList) {
                 if (!grp || typeof grp !== "object") continue;
+                const grpType = String(grp.type ?? "select");
                 const opts = Array.isArray(grp.options)
                     ? grp.options.map((raw) => {
                         const s = String(raw);
                         const idx = s.indexOf("-");
-                        if (idx > 0) {
+                        if (idx >= 0) {
                             return { value: s.slice(0, idx), text: src.translate(s.slice(idx + 1)) };
                         }
                         return { value: s, text: src.translate(s) };
                     })
                     : [];
+                let defaultVal = null;
+                if (grpType.toLowerCase() === "multi-select") {
+                    if (Array.isArray(grp.default)) {
+                        defaultVal = JSON.stringify(grp.default.map(String));
+                    } else if (typeof grp.default === "string" && grp.default.trim().startsWith("[")) {
+                        defaultVal = grp.default.trim();
+                    } else {
+                        defaultVal = "[]";
+                    }
+                } else if (grp.default != null) {
+                    defaultVal = String(grp.default);
+                }
                 searchOpts.push({
                     label: src.translate(String(grp.label ?? "")),
-                    type: String(grp.type ?? "select"),
+                    type: grpType,
                     options: opts,
-                    defaultValue: grp.default != null ? String(grp.default) : null,
+                    defaultValue: defaultVal,
                 });
             }
         }
@@ -885,16 +898,39 @@ internal object VeneraJsBootstrap {
         throw lastErr || new Error("JM API failed across all domains");
     };
 
-    globalThis.__sqLoadExplore = async function(sourceKey, exploreIndex, page) {
+    const _sqExploreNextTokens = new Map();
+    const _sqCategoryNextTokens = new Map();
+
+    globalThis.__sqLoadExplore = async function(sourceKey, exploreIndex, page, nextToken) {
         const src = ComicSource.sources[sourceKey];
         if (!src || !Array.isArray(src.explore) || exploreIndex < 0 || exploreIndex >= src.explore.length) {
             throw new Error("Source explore page not found: " + sourceKey + "[" + exploreIndex + "]");
         }
         const ep = src.explore[exploreIndex];
-        if (!ep || typeof ep.load !== "function") {
+        const pageNum = Math.max(1, Number(page) || 1);
+        let res;
+        if (ep && typeof ep.load === "function") {
+            res = await _withJmDomainFailover(src, () => ep.load.call(src, pageNum));
+        } else if (ep && typeof ep.loadNext === "function") {
+            const cursorKey = String(sourceKey) + "::" + String(exploreIndex);
+            let pageMap = _sqExploreNextTokens.get(cursorKey);
+            if (!pageMap) {
+                pageMap = new Map();
+                _sqExploreNextTokens.set(cursorKey, pageMap);
+            }
+            if (pageNum <= 1) {
+                pageMap.clear();
+            }
+            const cursor = nextToken != null && String(nextToken).trim() !== ""
+                ? String(nextToken)
+                : (pageNum <= 1 ? null : (pageMap.get(pageNum) ?? null));
+            res = await _withJmDomainFailover(src, () => ep.loadNext.call(src, cursor));
+            if (res && res.next != null && String(res.next).trim() !== "") {
+                pageMap.set(pageNum + 1, String(res.next));
+            }
+        } else {
             throw new Error("Explore page load() not implemented");
         }
-        const res = await _withJmDomainFailover(src, () => ep.load.call(src, page || 1));
         const out = [];
         let maxPage = null;
         if (res) {
@@ -959,10 +995,14 @@ internal object VeneraJsBootstrap {
             seen.add(k);
             deduped.push(item);
         }
+        const nextStr = res && res.next != null && String(res.next).trim() !== "" ? String(res.next) : null;
+        if (maxPage == null && nextStr != null) {
+            maxPage = pageNum + 1;
+        }
         return JSON.stringify({
             comics: deduped,
             maxPage: maxPage,
-            nextToken: res && res.next != null ? String(res.next) : null,
+            nextToken: nextStr,
         });
     };
 
@@ -1003,7 +1043,25 @@ internal object VeneraJsBootstrap {
     globalThis.__sqSearch = async function(sourceKey, keyword, optionsJson, page, nextToken) {
         const src = ComicSource.sources[sourceKey];
         if (!src || !src.search) throw new Error("Source does not support search: " + sourceKey);
-        const options = optionsJson ? JSON.parse(optionsJson) : [];
+        let options = optionsJson ? JSON.parse(optionsJson) : [];
+        if ((!Array.isArray(options) || options.length === 0) && Array.isArray(src.search.optionList)) {
+            options = src.search.optionList.map((grp) => {
+                if (!grp || typeof grp !== "object") return "";
+                const t = String(grp.type ?? "select").toLowerCase();
+                if (t === "multi-select") {
+                    if (Array.isArray(grp.default)) return JSON.stringify(grp.default.map(String));
+                    if (typeof grp.default === "string" && grp.default.trim().startsWith("[")) return grp.default.trim();
+                    return "[]";
+                }
+                if (t === "dropdown") {
+                    return grp.default != null ? String(grp.default) : null;
+                }
+                if (grp.default != null) return String(grp.default);
+                const firstRaw = Array.isArray(grp.options) && grp.options.length > 0 ? String(grp.options[0]) : "";
+                const idx = firstRaw.indexOf("-");
+                return idx >= 0 ? firstRaw.slice(0, idx) : firstRaw;
+            });
+        }
         let res;
         if (typeof src.search.load === "function") {
             res = await _withJmDomainFailover(src, () => src.search.load.call(src, keyword, options, page));
@@ -1024,7 +1082,7 @@ internal object VeneraJsBootstrap {
 
     function _findCategoryPartMatch(src, targetTag, altTag) {
         if (!src || !src.category || !Array.isArray(src.category.parts)) return null;
-        if (!src.categoryComics || typeof src.categoryComics.load !== "function") return null;
+        if (!src.categoryComics || (typeof src.categoryComics.load !== "function" && typeof src.categoryComics.loadNext !== "function")) return null;
         const cands = [targetTag, altTag]
             .map(s => String(s || "").trim())
             .filter(s => s.length > 0);
@@ -1057,7 +1115,7 @@ internal object VeneraJsBootstrap {
         if (!src || !cleanTag) {
             return JSON.stringify({ action: "search", keyword: cleanTag, param: null });
         }
-        const canLoadCategory = Boolean(src.categoryComics && typeof src.categoryComics.load === "function");
+        const canLoadCategory = Boolean(src.categoryComics && (typeof src.categoryComics.load === "function" || typeof src.categoryComics.loadNext === "function"));
         if (src.comic && typeof src.comic.onClickTag === "function") {
             try {
                 const res = await src.comic.onClickTag.call(src, cleanNs, cleanTag);
@@ -1087,9 +1145,11 @@ internal object VeneraJsBootstrap {
         return matched ? JSON.stringify(matched) : "";
     };
 
-    globalThis.__sqLoadCategory = async function(sourceKey, category, param, optionsJson, page) {
+    globalThis.__sqLoadCategory = async function(sourceKey, category, param, optionsJson, page, nextToken) {
         const src = ComicSource.sources[sourceKey];
-        if (!src || !src.categoryComics || typeof src.categoryComics.load !== "function") {
+        const hasLoad = Boolean(src && src.categoryComics && typeof src.categoryComics.load === "function");
+        const hasLoadNext = Boolean(src && src.categoryComics && typeof src.categoryComics.loadNext === "function");
+        if (!hasLoad && !hasLoadNext) {
             throw new Error("Source does not support categoryComics: " + sourceKey);
         }
         let options = [];
@@ -1116,17 +1176,48 @@ internal object VeneraJsBootstrap {
                 }
             }
         }
-        const res = await _withJmDomainFailover(
-            src,
-            () => src.categoryComics.load.call(src, String(category || ""), param != null ? String(param) : null, options, Number(page) || 1)
-        );
+        const pageNum = Math.max(1, Number(page) || 1);
+        const catStr = String(category || "");
+        const paramStr = param != null ? String(param) : null;
+        let res;
+        if (hasLoad) {
+            res = await _withJmDomainFailover(
+                src,
+                () => src.categoryComics.load.call(src, catStr, paramStr, options, pageNum)
+            );
+        } else {
+            const cursorKey = String(sourceKey) + "::" + catStr + "::" + String(paramStr || "") + "::" + JSON.stringify(options);
+            let pageMap = _sqCategoryNextTokens.get(cursorKey);
+            if (!pageMap) {
+                pageMap = new Map();
+                _sqCategoryNextTokens.set(cursorKey, pageMap);
+            }
+            if (pageNum <= 1) {
+                pageMap.clear();
+            }
+            const cursor = nextToken != null && String(nextToken).trim() !== ""
+                ? String(nextToken)
+                : (pageNum <= 1 ? null : (pageMap.get(pageNum) ?? null));
+            res = await _withJmDomainFailover(
+                src,
+                () => src.categoryComics.loadNext.call(src, catStr, paramStr, options, cursor)
+            );
+            if (res && res.next != null && String(res.next).trim() !== "") {
+                pageMap.set(pageNum + 1, String(res.next));
+            }
+        }
         const comics = (res && Array.isArray(res.comics) ? res.comics : [])
             .map(_normalizeComic)
             .filter(Boolean);
+        const nextStr = res && res.next != null && String(res.next).trim() !== "" ? String(res.next) : null;
+        let maxPage = res && res.maxPage != null ? Number(res.maxPage) : null;
+        if (maxPage == null && nextStr != null) {
+            maxPage = pageNum + 1;
+        }
         return JSON.stringify({
             comics,
-            maxPage: res && res.maxPage != null ? Number(res.maxPage) : null,
-            nextToken: res && res.next != null ? String(res.next) : null,
+            maxPage,
+            nextToken: nextStr,
         });
     };
 
@@ -1154,7 +1245,7 @@ internal object VeneraJsBootstrap {
                 rankingOptions: [],
             });
         }
-        const canLoadCategory = Boolean(src.categoryComics && typeof src.categoryComics.load === "function");
+        const canLoadCategory = Boolean(src.categoryComics && (typeof src.categoryComics.load === "function" || typeof src.categoryComics.loadNext === "function"));
         const partsOut = [];
         if (src.category && Array.isArray(src.category.parts)) {
             for (const part of src.category.parts) {

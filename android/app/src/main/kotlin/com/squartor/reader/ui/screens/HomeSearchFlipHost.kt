@@ -301,11 +301,14 @@ class HomeSearchFlipHost(
     val showSearchSortMenuState = mutableStateOf(false)
     val showSearchFilterMenuState = mutableStateOf(false)
     val singleSearchSortModeState = mutableStateOf(SingleSearchSortMode.Default)
+    val singleSearchServerSortActiveState = mutableStateOf(false)
+    val singleSearchServerFilterActiveState = mutableStateOf(false)
     val singleSearchStatusFilterState = mutableStateOf<String?>(null)
     val singleSearchEngineFilterState = mutableStateOf<String?>(null)
     val singleSearchTagFilterState = mutableStateOf<String?>(null)
     val hasActiveSingleSearchFilter: Boolean
-        get() = !singleSearchStatusFilterState.value.isNullOrBlank() ||
+        get() = singleSearchServerFilterActiveState.value ||
+            !singleSearchStatusFilterState.value.isNullOrBlank() ||
             !singleSearchEngineFilterState.value.isNullOrBlank() ||
             !singleSearchTagFilterState.value.isNullOrBlank()
     val modeAnchorBoundsState = mutableStateOf(Rect.Zero)
@@ -354,6 +357,12 @@ class HomeSearchFlipHost(
      * only after the flying cover has reached the exact resting rect.
      */
     val detailHeroBookIdState = mutableStateOf<String?>(null)
+    /**
+     * Draw-phase Reader-only Hero slot alpha provider (excludes `detailHeroBookIdState`).
+     * Detail's own cover uses this so it hides (`0f`) whenever Reader's cover Hero flight is airborne
+     * for the same book, even if Detail itself was launched from Shelf/Recent (`detailHeroBookIdState == bookId`).
+     */
+    internal var readerOnlyHeroSlotAlphaProvider: ((String) -> Float)? = null
     /** Monotonic launch ID of the currently active Online Comic Detail flight (prevents cross-book freeze reuse). */
     val activeDetailLaunchIdState = androidx.compose.runtime.mutableLongStateOf(0L)
     /**
@@ -369,6 +378,11 @@ class HomeSearchFlipHost(
 
     /** Optional hook provided by MainAppShell to jump straight to Settings -> 书源与账号. */
     var onOpenComicSourcesSettings: (() -> Unit)? = null
+
+    /** WebDAV cloud sync callbacks & busy state bound from AppViewModel for Tab 0 top-right capsule. */
+    var onSyncUpload: (() -> Unit)? = null
+    var onSyncDownload: (() -> Unit)? = null
+    val isSyncingState = mutableStateOf(false)
 
     /** Optional hook provided by MainAppShell to save/open a Venera online comic in library & Reader. */
     var onUpsertAndOpenComic: (suspend (details: VeneraComicDetails, chapterIndex: Int, openReader: Boolean) -> BookEntry)? = null
@@ -514,12 +528,17 @@ class HomeSearchFlipHost(
 
     /** Standalone Detail launch mounted ABOVE MainReaderHeroOverlayHost (z=88f) when morphing from Reader Book Info! */
     internal val standaloneDetailLaunchState = mutableStateOf<ActiveOnlineComicLaunch?>(null)
+    /** Hides ReaderBookInfoSheet's own cover while standalone Detail Hero cover is in flight (zero double-cover ghosting). */
+    internal val standaloneDetailHideCoverState = mutableStateOf(false)
 
     /** Sharp full-resolution Tab-0 diagonal cover waterfall GraphicsLayer so 3D flip rotates the waterfall with the card. */
     var sharpWaterfallLayerProvider: (() -> androidx.compose.ui.graphics.layer.GraphicsLayer?)? = null
     var onUpsertAndOpenNovel: (suspend (com.squartor.reader.novel.OnlineNovelDetails, Int) -> BookEntry)? = null
     var onToggleNovelShelf: (suspend (com.squartor.reader.novel.OnlineNovelDetails, Boolean) -> BookEntry?)? = null
     var onSaveNovelShelves: (suspend (com.squartor.reader.novel.OnlineNovelDetails, Boolean, Set<String>) -> BookEntry?)? = null
+    /** Syncs freshly fetched online chapters/metadata back to any tracked library or transient BookEntry. */
+    var onSyncLoadedNovelDetails: (suspend (com.squartor.reader.novel.OnlineNovelDetails) -> Unit)? = null
+    var onSyncLoadedComicDetails: (suspend (com.squartor.reader.comic.VeneraComicDetails) -> Unit)? = null
     /** Live active transient online comic (even before it is promoted to recentTransientBooks). */
     val activeTransientOnlineBookState = mutableStateOf<BookEntry?>(null)
     /** Instant-snap Tab 0 to Search Back Face without running 3D flip behind an opaque Detail overlay (e.g. Tag Search). */
@@ -546,6 +565,8 @@ class HomeSearchFlipHost(
         showSearchSortMenuState.value = false
         showSearchFilterMenuState.value = false
         singleSearchSortModeState.value = SingleSearchSortMode.Default
+        singleSearchServerSortActiveState.value = false
+        singleSearchServerFilterActiveState.value = false
         singleSearchStatusFilterState.value = null
         singleSearchEngineFilterState.value = null
         singleSearchTagFilterState.value = null
@@ -570,11 +591,9 @@ class HomeSearchFlipHost(
     fun syncExtensionEnabled(comicEnabled: Boolean, novelEnabled: Boolean) {
         onlineComicEnabledState.value = comicEnabled
         onlineNovelEnabledState.value = novelEnabled
-        if (!comicEnabled) {
+        if (!comicEnabled && !novelEnabled) {
             showComicUpdatesPageState.value = false
             comicUpdatesCountState.intValue = 0
-        }
-        if (!comicEnabled && !novelEnabled) {
             dismissPopovers()
             searchExpandedState.value = false
             if (isSearchFaceState.value) {
@@ -874,6 +893,7 @@ internal data class OnlineSearchSourceSection(
     val loadingMore: Boolean = false,
     val hasMore: Boolean = false,
     val currentPage: Int = 1,
+    val nextToken: String? = null,
     val error: String? = null,
 )
 

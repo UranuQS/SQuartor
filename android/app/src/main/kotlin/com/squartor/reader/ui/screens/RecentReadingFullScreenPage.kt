@@ -624,14 +624,17 @@ fun RecentReadingFullScreenPage(
 
                                 items(
                                     count = sectionItems.size,
-                                    // Globally unique key across buckets so promoting a Week/Earlier book
-                                    // into Today preserves identity and animates smoothly to the top!
-                                    key = { idx -> sectionItems[idx].book.id },
+                                    // Bucket-scoped key: same-bucket promotions (Today #3 -> Today #1) still
+                                    // preserve identity & glide smoothly, while cross-bucket promotions
+                                    // (Week/Earlier -> Today) dissolve cleanly in place instead of launching
+                                    // the card upward through other covers, section headers, and the top bar!
+                                    key = { idx -> "${bucket.name}::${sectionItems[idx].book.id}" },
                                 ) { idx ->
                                     val model = sectionItems[idx]
+                                    val itemKey = "${bucket.name}::${model.book.id}"
                                     val isSelected = model.book.id in selectedVisibleIds
                                     val isDissolvingCard = dissolvingBookId == model.book.id
-                                    val dissolveProgress = remember(model.book.id) { Animatable(1f) }
+                                    val dissolveProgress = remember(itemKey) { Animatable(1f) }
                                     LaunchedEffect(isDissolvingCard) {
                                         if (isDissolvingCard) {
                                             dissolveProgress.animateTo(

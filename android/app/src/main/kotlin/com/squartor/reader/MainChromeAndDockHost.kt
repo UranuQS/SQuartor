@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -60,6 +61,8 @@ import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.SharedPreBlurredVitroBackdrop
 import com.squartor.reader.ui.glass.VitroPopoverHostState
 import com.squartor.reader.ui.glass.computeLightColorWashPalette
+import com.squartor.reader.ui.glass.computeMainDockBottomDp
+import com.squartor.reader.ui.screens.DitheredDockBottomThemeGlow
 import com.squartor.reader.ui.glass.rememberAmbientFlowSeconds
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
@@ -678,8 +681,21 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
         settingsSubPageOpenState = chromeState.settingsSubPageOpenState,
         activeReaderBookIdState = heroState.activeReaderBookIdState,
         retainedReaderBookIdState = heroState.retainedReaderBookIdState,
-        retiringHeroBookIdsState = remember(heroState) {
-            derivedStateOf { heroState.retiringHeroFlights.map { it.book.id } }
+        retiringHeroBookIdsState = remember(heroState, chromeState) {
+            derivedStateOf {
+                val detailHost = chromeState.homeSearchFlipHost
+                val hasActiveDetail = detailHost.detailPageOverlayContentState.value != null ||
+                    detailHost.standaloneDetailLaunchState.value != null
+                buildList {
+                    heroState.retiringHeroFlights.forEach { add(it.book.id) }
+                    if (hasActiveDetail) {
+                        detailHost.detailHeroBookIdState.value?.let { add(it) }
+                    }
+                    detailHost.retiringDetailFlights.forEach { f ->
+                        f.sourceBookId?.let { add(it) }
+                    }
+                }
+            }
         },
         hideDockState = hideDockState,
         dockOffscreenSettledState = dockOffscreenSettledState,
@@ -815,20 +831,26 @@ internal fun MainSharedTopWaterfallAmbientProducer(
     onForceRefreshTab0LayerCache: (() -> Unit)? = null,
 ) {
     val isTabPagerTransitioningState = tabCoord.isTransitioningState
+    val curBlurDpCenti = (sharedPreBlurFullResDp * 100f).roundToInt()
     val materialReentryTracker = remember {
         object {
             var lastMaterial: SurfaceMaterialMode = effectiveSurfaceMaterial
+            var lastBlurDpCenti: Int = curBlurDpCenti
             var pendingForceBakeOnTab0: Boolean = false
             var lastBakedFlowSec: Float = Float.NaN
         }
     }
-    if (materialReentryTracker.lastMaterial != effectiveSurfaceMaterial) {
+    if (materialReentryTracker.lastMaterial != effectiveSurfaceMaterial ||
+        materialReentryTracker.lastBlurDpCenti != curBlurDpCenti
+    ) {
         val prev = materialReentryTracker.lastMaterial
+        val blurChanged = materialReentryTracker.lastBlurDpCenti != curBlurDpCenti
         materialReentryTracker.lastMaterial = effectiveSurfaceMaterial
+        materialReentryTracker.lastBlurDpCenti = curBlurDpCenti
         waterfallSlideCache.recorded = false
         waterfallSlideCache.sharedRecorded = false
         if (effectiveSurfaceMaterial.usesRealtimeBackdrop &&
-            (effectiveSurfaceMaterial == SurfaceMaterialMode.liquidGlass || !prev.usesRealtimeBackdrop)
+            (blurChanged || effectiveSurfaceMaterial == SurfaceMaterialMode.liquidGlass || !prev.usesRealtimeBackdrop)
         ) {
             materialReentryTracker.pendingForceBakeOnTab0 = true
         }
@@ -860,13 +882,30 @@ internal fun MainSharedTopWaterfallAmbientProducer(
         )
     }
 
-    val homeStageSurfaceBg = if (palette.isLight) palette.background else palette.unifiedDarkCanvas
+    val homeStageSurfaceBg = palette.unifiedCanvasBackground
+    val sharedNavBarBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
+    val sharedDockBottom = computeMainDockBottomDp(sharedNavBarBottom)
+    val sharedTopSkylightBrush = remember(palette.primary, palette.isLight) {
+        val peakAlpha = if (palette.isLight) 0.085f else 0.095f
+        Brush.verticalGradient(
+            0.00f to palette.primary.copy(alpha = peakAlpha),
+            0.52f to palette.primary.copy(alpha = peakAlpha * 0.36f),
+            1.00f to Color.Transparent,
+        )
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(homeStageSurfaceBg),
     ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(sharedStatusTopInset + 166.dp)
+                .background(sharedTopSkylightBrush),
+        )
         val waterfallTickState = remember {
             derivedStateOf {
                 if (isTabPagerTransitioningState.value && waterfallSlideCache.frozenTickForTransition >= 0) {
@@ -1093,6 +1132,19 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                     .fillMaxWidth()
                     .height(sharedStatusTopInset + if (palette.isLight) 14.dp else 22.dp)
                     .background(sharedStatusScrimBrush),
+            )
+        }
+        if (!palette.isLight) {
+            val unifiedBottomGlowColor = remember(palette.primary, palette.primarySoft) {
+                lerpColor(palette.primary, palette.primarySoft, 0.35f)
+            }
+            DitheredDockBottomThemeGlow(
+                accentColor = unifiedBottomGlowColor,
+                peakAlpha = 0.22f,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(sharedDockBottom + 160.dp),
             )
         }
     }

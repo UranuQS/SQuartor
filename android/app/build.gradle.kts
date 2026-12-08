@@ -25,6 +25,9 @@ val releaseKeyAlias = signValue("SQUARTOR_KEY_ALIAS", "keyAlias")
 val releaseKeyPassword = signValue("SQUARTOR_KEY_PASSWORD", "keyPassword")
 val hasReleaseSigning = listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
     .all { it != null }
+val fastDev = System.getenv("CI") != "true" &&
+    (providers.gradleProperty("squartor.fastDev").orNull.equals("true", ignoreCase = true) ||
+        System.getenv("SQUARTOR_FAST_DEV").equals("true", ignoreCase = true))
 
 android {
     namespace = "com.squartor.reader"
@@ -66,7 +69,11 @@ android {
         versionCode = 7
         versionName = "1.1.2"
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            if (fastDev) {
+                abiFilters += listOf("arm64-v8a")
+            } else {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            }
         }
     }
 
@@ -83,8 +90,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = !fastDev
+            isShrinkResources = !fastDev
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -138,4 +145,13 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") || it.nam
 
 tasks.matching { it.name.contains("AarMetadata") }.configureEach {
     enabled = false
+}
+
+if (fastDev) {
+    tasks.matching {
+        it.name.contains("lintVital", ignoreCase = true) ||
+            it.name.contains("ArtProfile", ignoreCase = true)
+    }.configureEach {
+        enabled = false
+    }
 }

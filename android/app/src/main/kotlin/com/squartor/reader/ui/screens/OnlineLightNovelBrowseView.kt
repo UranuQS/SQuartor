@@ -125,7 +125,7 @@ internal class OnlineLightNovelBrowseController(
     var kindsRequiresLogin by mutableStateOf(false)
     var selectedKindIdx by mutableIntStateOf(0)
     private var kindsJob: Job? = null
-    private var activeKindsTargetUrl: String? = null
+    internal var activeKindsTargetUrl: String? = null
 
     var exploreNovels by mutableStateOf<List<OnlineNovelSummary>>(emptyList())
     var explorePage by mutableIntStateOf(1)
@@ -150,7 +150,13 @@ internal class OnlineLightNovelBrowseController(
     var searchResults by mutableStateOf<List<OnlineNovelSummary>>(emptyList())
     var searchLoading by mutableStateOf(false)
     var searchError by mutableStateOf<String?>(null)
+    var searchServerPartitionIdx by mutableIntStateOf(0)
+    var searchServerSortIdx by mutableIntStateOf(0)
+    var searchServerOverrideSourceUrl by mutableStateOf<String?>(null)
+    var searchServerUrlOverride by mutableStateOf<String?>(null)
     private var searchJob: Job? = null
+    private var singleSearchReloadJob: Job? = null
+    private var loadMoreSearchJob: Job? = null
 
     val activeKind: LegadoExploreKind?
         get() = activeKinds.getOrNull(selectedKindIdx.coerceIn(0, (activeKinds.size - 1).coerceAtLeast(0)))
@@ -488,6 +494,12 @@ internal class OnlineLightNovelBrowseController(
             searchLoading = false
             return
         }
+        singleSearchReloadJob?.cancel()
+        loadMoreSearchJob?.cancel()
+        searchServerPartitionIdx = 0
+        searchServerSortIdx = 0
+        searchServerOverrideSourceUrl = null
+        searchServerUrlOverride = null
         searchLoading = true
         searchError = null
         searchNovelsBySource.clear()
@@ -554,6 +566,73 @@ internal class OnlineLightNovelBrowseController(
         }
     }
 
+    fun reloadSingleSourceSearch(
+        sourceUrl: String,
+        partitionIdx: Int,
+        sortIdx: Int,
+        searchUrlOverride: String?,
+    ) {
+        val q = submittedSearch.trim()
+        if (q.isEmpty()) return
+        singleSearchReloadJob?.cancel()
+        loadMoreSearchJob?.cancel()
+        searchServerPartitionIdx = partitionIdx
+        searchServerSortIdx = sortIdx
+        searchServerOverrideSourceUrl = sourceUrl
+        searchServerUrlOverride = searchUrlOverride
+        searchSections = searchSections.map { sec ->
+            if (sec.sourceKey == sourceUrl) {
+                sec.copy(
+                    comics = emptyList(),
+                    loading = true,
+                    loadingMore = false,
+                    hasMore = false,
+                    error = null,
+                    currentPage = 1,
+                )
+            } else {
+                sec
+            }
+        }
+        singleSearchReloadJob = scope.launch {
+            val res = runCatching {
+                withTimeoutOrNull(25_000L) {
+                    repo.searchSource(sourceUrl, q, page = 1, searchUrlOverride = searchUrlOverride)
+                }
+            }.getOrNull()
+            if (res != null) {
+                if (res.novels.isNotEmpty()) {
+                    indexNovels(res.novels)
+                }
+                searchNovelsBySource[sourceUrl] = res.novels
+                val unified = res.novels.map { it.toUnifiedFeedSummary() }
+                searchSections = searchSections.map { sec ->
+                    if (sec.sourceKey == sourceUrl) {
+                        sec.copy(
+                            comics = unified,
+                            loading = false,
+                            loadingMore = false,
+                            hasMore = res.hasMore && unified.isNotEmpty(),
+                            currentPage = 1,
+                            error = res.error,
+                        )
+                    } else {
+                        sec
+                    }
+                }
+                searchResults = searchNovelsBySource.values.flatten()
+            } else {
+                searchSections = searchSections.map { sec ->
+                    if (sec.sourceKey == sourceUrl) {
+                        sec.copy(loading = false, loadingMore = false, error = "搜索超时，请稍后重试")
+                    } else {
+                        sec
+                    }
+                }
+            }
+        }
+    }
+
     fun loadMoreSearch(sourceUrl: String) {
         val q = submittedSearch.trim()
         if (q.isEmpty()) return
@@ -563,8 +642,14 @@ internal class OnlineLightNovelBrowseController(
         searchSections = searchSections.map {
             if (it.sourceKey == sourceUrl) it.copy(loadingMore = true) else it
         }
-        scope.launch {
-            val res = runCatching { repo.searchSource(sourceUrl, q, page = nextPage) }.getOrNull()
+        val activeOverride = if (searchServerOverrideSourceUrl == sourceUrl) searchServerUrlOverride else null
+        loadMoreSearchJob?.cancel()
+        loadMoreSearchJob = scope.launch {
+            val res = runCatching {
+                withTimeoutOrNull(15_000L) {
+                    repo.searchSource(sourceUrl, q, page = nextPage, searchUrlOverride = activeOverride)
+                }
+            }.getOrNull()
             if (res != null && res.novels.isNotEmpty()) {
                 indexNovels(res.novels)
                 val prevNovels = searchNovelsBySource[sourceUrl].orEmpty()
@@ -596,6 +681,8 @@ internal class OnlineLightNovelBrowseController(
 
     fun clearSearch() {
         searchJob?.cancel()
+        singleSearchReloadJob?.cancel()
+        loadMoreSearchJob?.cancel()
         submittedSearch = ""
         searchSections = emptyList()
         searchNovelsBySource.clear()
@@ -758,14 +845,17 @@ internal fun OnlineNovelCategoryMorphPanelContent(
         }
         publicGroups + accountGroups
     }
-    val useGroupTabs = kinds.isNotEmpty() && orderedGroups.size > 1 && orderedGroups.any { it.key.isNotEmpty() }
+    val exploreMatrix = remember(kinds, t2sEnabled) {
+        extractNovelExploreMatrix(kinds, t2sEnabled)
+    }
+    val useGroupTabs = exploreMatrix == null && kinds.isNotEmpty() && orderedGroups.size > 1 && orderedGroups.any { it.key.isNotEmpty() }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 18.dp, vertical = 14.dp),
     ) {
-        if (!useGroupTabs) {
+        if (!useGroupTabs && exploreMatrix == null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -876,6 +966,176 @@ internal fun OnlineNovelCategoryMorphPanelContent(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (exploreMatrix != null) {
+            // Plan A: Auto-detected 2D Matrix (`Partition × Sort`, e.g. ESJ Zone) —
+            // 1-tap instant refresh for both partitions & sorts, zero redundant slide animation!
+            val activePartIdx = exploreMatrix.partitions.indexOfFirst { (_, list) ->
+                list.any { it.first == selectedKindIdx }
+            }.takeIf { it >= 0 } ?: 0
+            val activeSortIdx = exploreMatrix.partitions.getOrNull(activePartIdx)?.second
+                ?.indexOfFirst { it.first == selectedKindIdx }
+                ?.takeIf { it >= 0 } ?: 0
+            val isInStandalone = exploreMatrix.standaloneKinds.any { it.first == selectedKindIdx }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "分区",
+                        color = palette.muted,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (exploreMatrix.standaloneKinds.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            exploreMatrix.standaloneKinds.take(2).forEach { (idx, kind) ->
+                                val stSelected = idx == selectedKindIdx
+                                Text(
+                                    text = "${kind.title.displayAppZh(t2sEnabled)} ›",
+                                    color = if (stSelected) accentTint else accentTint.copy(alpha = 0.86f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectKind(idx)
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Tier 1: Partitions (single tap immediately applies with current sort!)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    exploreMatrix.partitions.forEachIndexed { pIdx, (partTitle, list) ->
+                        val selected = !isInStandalone && pIdx == activePartIdx
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 52.dp)
+                                .height(32.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) chipFillActive else chipFillIdle, CircleShape)
+                                .then(
+                                    if (selected) Modifier.border(0.9.dp, chipBorderActive, CircleShape) else Modifier,
+                                )
+                                .glassPressable(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val targetKindIdx = list.getOrNull(activeSortIdx)?.first ?: list.first().first
+                                        onSelectKind(targetKindIdx)
+                                    },
+                                    shape = CircleShape,
+                                    tier = GlassPressTier.CapsuleItem,
+                                    isDarkSurface = isDark,
+                                )
+                                .padding(horizontal = 12.dp),
+                        ) {
+                            Text(
+                                text = partTitle.displayAppZh(t2sEnabled),
+                                color = if (selected) accentTint else chipTextIdle.copy(alpha = 0.88f),
+                                fontSize = 12.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.6.dp)
+                        .background(dividerColor),
+                )
+
+                Text(
+                    text = "排序",
+                    color = palette.muted,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                // Tier 2: Sort options in tidy 4-column rows (e.g. 8 items -> 2 balanced rows of 4)
+                val activePartList = exploreMatrix.partitions.getOrNull(activePartIdx)?.second.orEmpty()
+                val sortRows = remember(exploreMatrix.sortLabels) {
+                    exploreMatrix.sortLabels.withIndex().toList().chunked(4)
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    sortRows.forEach { rowItems ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            rowItems.forEach { (sIdx, sortLabel) ->
+                                val selected = !isInStandalone && sIdx == activeSortIdx
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(32.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) chipFillActive else chipFillIdle, CircleShape)
+                                        .then(
+                                            if (selected) Modifier.border(0.9.dp, chipBorderActive, CircleShape) else Modifier,
+                                        )
+                                        .glassPressable(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                val targetKindIdx = activePartList.getOrNull(sIdx)?.first ?: return@glassPressable
+                                                onSelectKind(targetKindIdx)
+                                            },
+                                            shape = CircleShape,
+                                            tier = GlassPressTier.CapsuleItem,
+                                            isDarkSurface = isDark,
+                                        )
+                                        .padding(horizontal = 4.dp),
+                                ) {
+                                    Text(
+                                        text = sortLabel,
+                                        color = if (selected) accentTint else chipTextIdle.copy(alpha = 0.86f),
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (rowItems.size < 4) {
+                                repeat(4 - rowItems.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -1173,6 +1433,91 @@ internal fun OnlineNovelCategoryMorphPanelContent(
             }
         }
     }
+}
+
+internal data class NovelExploreMatrix(
+    val partitions: List<Pair<String, List<Pair<Int, LegadoExploreKind>>>>,
+    val sortLabels: List<String>,
+    val standaloneKinds: List<Pair<Int, LegadoExploreKind>>,
+)
+
+/**
+ * Auto-detects 2D Cartesian-product explore structures (`Partition × Sort`, e.g. ESJ Zone where
+ * `全部 / 原创 / 日轻 / 韩轻 / R18` each repeat the exact same 8 sort items `最新更新..最多字数`).
+ * Returns `null` for standard tree/heterogeneous explore layouts so they keep tab-based browsing.
+ */
+internal fun extractNovelExploreMatrix(
+    kinds: List<LegadoExploreKind>,
+    t2sEnabled: Boolean = false,
+): NovelExploreMatrix? {
+    if (kinds.size < 4) return null
+    val map = LinkedHashMap<String, MutableList<Pair<Int, LegadoExploreKind>>>()
+    kinds.forEachIndexed { index, kind ->
+        val g = kind.group.trim()
+        map.getOrPut(g) { ArrayList() }.add(index to kind)
+    }
+    val matrixParts = ArrayList<Pair<String, List<Pair<Int, LegadoExploreKind>>>>()
+    val standalone = ArrayList<Pair<Int, LegadoExploreKind>>()
+    var canonicalSortLabels: List<String>? = null
+
+    for ((groupName, list) in map) {
+        val isAccountGroup = list.isNotEmpty() && list.all { LegadoBookSource.isAccountExploreKind(it.second) }
+        if (groupName.isEmpty() || isAccountGroup || list.size < 2) {
+            standalone.addAll(list)
+            continue
+        }
+        val labels = list.map { it.second.title.trim().displayAppZh(t2sEnabled) }
+        if (canonicalSortLabels == null) {
+            canonicalSortLabels = labels
+            matrixParts.add(groupName to list)
+        } else if (labels == canonicalSortLabels) {
+            matrixParts.add(groupName to list)
+        } else {
+            // Heterogeneous multi-item group -> not a uniform 2D matrix
+            return null
+        }
+    }
+    val sorts = canonicalSortLabels ?: return null
+    if (matrixParts.size < 2 || sorts.size < 2) return null
+    return NovelExploreMatrix(
+        partitions = matrixParts,
+        sortLabels = sorts,
+        standaloneKinds = standalone,
+    )
+}
+
+private val ESJ_LIST_CODE_REGEX = Regex("""list-([0-9]+(?:-[0-9]+)?)(?=/|\.html|$)""", RegexOption.IGNORE_CASE)
+private val ESJ_TAGS_PREFIX_REGEX = Regex("""/tags(?:-[0-9]+(?:-[0-9]+)?)?/""", RegexOption.IGNORE_CASE)
+
+/**
+ * Builds a server-side search URL override for matrix sources like ESJ Zone whose explore URLs
+ * encode `(partition, sort)` via `/list-{code}/` and whose search URL uses `/tags/` or `/tags-{code}/`.
+ * Reads `{code}` directly from the user's installed source `exploreKinds` with zero hardcoded IDs.
+ */
+internal fun buildMatrixSearchUrlOverride(
+    src: LegadoBookSource,
+    selectedExploreKindUrl: String,
+): String? {
+    val baseSearch = src.searchUrl.trim()
+    if (baseSearch.isBlank()) return null
+    val codeMatch = ESJ_LIST_CODE_REGEX.find(selectedExploreKindUrl) ?: return null
+    val code = codeMatch.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
+    if (ESJ_TAGS_PREFIX_REGEX.containsMatchIn(baseSearch)) {
+        return ESJ_TAGS_PREFIX_REGEX.replaceFirst(baseSearch, "/tags-$code/")
+    }
+    // Handle ESJ Zone sources whose `searchUrl` uses `@js:` or relative `tags/{{key}}/` without leading slash
+    val isEsjHost = src.bookSourceUrl.contains("esjzone", ignoreCase = true) ||
+        baseSearch.contains("esjzone", ignoreCase = true) ||
+        selectedExploreKindUrl.contains("esjzone", ignoreCase = true)
+    if (isEsjHost) {
+        val origin = src.bookSourceUrl.trim().trimEnd('/')
+        return if (origin.startsWith("http", ignoreCase = true)) {
+            "$origin/tags-$code/{{key}}/"
+        } else {
+            "/tags-$code/{{key}}/"
+        }
+    }
+    return null
 }
 
 internal data class NovelDirectorySection(

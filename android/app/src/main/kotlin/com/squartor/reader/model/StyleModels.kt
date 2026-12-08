@@ -186,6 +186,25 @@ enum class StatsEchoCoverFilter(
     }
 }
 
+enum class StatsPosterLayoutMode(
+    val label: String,
+    val description: String,
+) {
+    centerFocus(
+        label = "中心聚焦",
+        description = "阅读时长最长的主角封面位于画面正中央，其余封面按时长由内向外递减环绕。",
+    ),
+    topWaterfall(
+        label = "顶部瀑布",
+        description = "阅读时长最长的封面置于左上角，其余封面按时长自上而下依次铺排。",
+    );
+
+    companion object {
+        fun fromName(name: String?): StatsPosterLayoutMode =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: centerFocus
+    }
+}
+
 enum class AppearanceOverride { none, light, dark }
 
 enum class JapaneseTextDisplayMode(val label: String) {
@@ -665,6 +684,7 @@ data class ReadingStyle(
     val darkWaterfallFilter: LightWaterfallFilter = LightWaterfallFilter.cinema,
     val darkWaterfallTransitionStyle: LightWaterfallTransitionStyle = LightWaterfallTransitionStyle.auroraWave,
     val statsEchoCoverFilter: StatsEchoCoverFilter = StatsEchoCoverFilter.mangaBw,
+    val statsPosterLayoutMode: StatsPosterLayoutMode = StatsPosterLayoutMode.centerFocus,
     val ambientGlowSource: AmbientGlowSource = AmbientGlowSource.bookCover,
     val defaultBookStorageMode: BookStorageMode = BookStorageMode.LINKED_URI,
     val themeColorSource: ThemeColorSource = ThemeColorSource.bookCover,
@@ -678,6 +698,7 @@ data class ReadingStyle(
     val chineseScriptMode: String = "original",
     val convertAppTraditionalToSimplified: Boolean = false,
     val hideR18InWaterfall: Boolean = false,
+    val autoCheckUpdatesOnStartup: Boolean = true,
     val seriesDrawerGridMode: Boolean = true,
     val statsGroupBySeries: Boolean = false,
     val onlineComicExtensionEnabled: Boolean = false,
@@ -861,6 +882,7 @@ data class ReadingStyle(
         put("darkWaterfallTransitionStyle", darkWaterfallTransitionStyle.name)
         put("statsEchoCoverFilter", statsEchoCoverFilter.name)
         put("statsEchoCoverFilterSchemaVersion", 2)
+        put("statsPosterLayoutMode", statsPosterLayoutMode.name)
         put("ambientGlowSource", ambientGlowSource.name)
         put("defaultBookStorageMode", defaultBookStorageMode.name)
         put("themeColorSource", themeColorSource.name)
@@ -873,6 +895,7 @@ data class ReadingStyle(
         put("mangaDoublePageLandscape", mangaDoublePageLandscape)
         put("chineseScriptMode", normalizeChineseScriptModeKey(chineseScriptMode))
         put("convertAppTraditionalToSimplified", convertAppTraditionalToSimplified)
+        put("autoCheckUpdatesOnStartup", autoCheckUpdatesOnStartup)
         put("hideR18InWaterfall", hideR18InWaterfall)
         put("seriesDrawerGridMode", seriesDrawerGridMode)
         put("statsGroupBySeries", statsGroupBySeries)
@@ -989,6 +1012,10 @@ data class ReadingStyle(
                     obj.optString("statsEchoCoverFilter")
                         .takeIf { it.isNotEmpty() && !obj.isNull("statsEchoCoverFilter") },
                 ),
+                statsPosterLayoutMode = StatsPosterLayoutMode.fromName(
+                    obj.optString("statsPosterLayoutMode")
+                        .takeIf { it.isNotEmpty() && !obj.isNull("statsPosterLayoutMode") },
+                ),
                 ambientGlowSource = ambientGlowSource,
                 defaultBookStorageMode = obj.optString("defaultBookStorageMode")
                     .takeIf { it.isNotEmpty() && !obj.isNull("defaultBookStorageMode") }
@@ -1009,6 +1036,7 @@ data class ReadingStyle(
                 ),
                 convertAppTraditionalToSimplified = obj.optBoolean("convertAppTraditionalToSimplified", false),
                 hideR18InWaterfall = obj.optBoolean("hideR18InWaterfall", false),
+                autoCheckUpdatesOnStartup = obj.optBoolean("autoCheckUpdatesOnStartup", true),
                 seriesDrawerGridMode = obj.optBoolean("seriesDrawerGridMode", true),
                 statsGroupBySeries = obj.optBoolean("statsGroupBySeries", false),
                 onlineComicExtensionEnabled = obj.optBoolean("onlineComicExtensionEnabled", false),

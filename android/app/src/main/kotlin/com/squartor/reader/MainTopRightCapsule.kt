@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -63,6 +64,9 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Image
@@ -72,6 +76,8 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -173,6 +179,8 @@ import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalSharedWaterfallVitroBackdrop
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.squartor.reader.ui.glass.VitroGlassPopoverItem
+import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.rememberIos27Glass
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import io.github.itshedimisawi.vitro.GlassBackdrop
@@ -270,6 +278,7 @@ internal fun SharedTopRightActionCapsule(
     }
     val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
     val isHomeSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
+    val anyOnlineExtensionEnabled = homeSearchFlipHost?.anyOnlineExtensionEnabled == true
     val usesGlassSurface = LocalSurfaceMaterialMode.current.usesRealtimeBackdrop && !powerSave
     val useTab0WashInk = isLight && usesGlassSurface &&
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
@@ -330,8 +339,21 @@ internal fun SharedTopRightActionCapsule(
         (5.dp + 10.dp + 15.dp + 5.dp + labelDp + 10.dp + 5.dp + 4.dp)
             .coerceAtLeast(98.dp)
     }
-    val tab0SearchRightWidthDp = remember(topPillHeight) {
-        // 1:1 mirror of Shelf's 3-icon Liquid Glass action capsule [ 🔍  📖  ··· ]
+    val bothOnlineExtensionsEnabled =
+        homeSearchFlipHost?.onlineComicEnabledState?.value == true &&
+            homeSearchFlipHost.onlineNovelEnabledState.value == true
+    val homeSingleSearchDrillForWidth = homeSearchFlipHost?.isSingleSearchDrillDownState?.value == true
+    val tab0FrontIconCount = if (anyOnlineExtensionEnabled) 3 else 2
+    val tab0FrontRightWidthDp = remember(tab0FrontIconCount, topPillHeight) {
+        // 1:1 mirror of Shelf's pure-icon Liquid Glass action capsule: [ 追更 | WebDAV | 昼夜 ] (132dp) / [ WebDAV | 昼夜 ] (90dp)
+        (tab0FrontIconCount * 40 + (tab0FrontIconCount - 1) * 2 + 8).dp.coerceAtLeast(topPillHeight)
+    }
+    val tab0SearchIconCount = if (homeSingleSearchDrillForWidth || bothOnlineExtensionsEnabled) 3 else 2
+    val tab0SearchRightWidthDp = remember(tab0SearchIconCount, topPillHeight) {
+        // 3 icons when both comic & novel enabled or in single-source drill-down; 2 icons [ 🔍  ··· ] otherwise
+        (tab0SearchIconCount * 40 + (tab0SearchIconCount - 1) * 2 + 8).dp.coerceAtLeast(topPillHeight)
+    }
+    val tab0SearchMaxWidthDp = remember(topPillHeight) {
         (3 * 40 + 2 * 2 + 8).dp.coerceAtLeast(topPillHeight)
     }
     val shelfExpandedWidthDp = remember(shelfItems.size, topPillHeight) {
@@ -342,11 +364,19 @@ internal fun SharedTopRightActionCapsule(
     // - Shell 1 (Wide Capsule) permanently stays at maxRightWidthDp (~134dp), zero FBO resize ever!
     // - Shell 2 (Native 44dp Orb) permanently stays at topPillHeight (44dp) with true pivot = right - 22dp
     //   and genuine 360° curved Vitro refraction, taking over cleanly over 66dp -> 44dp with zero dip!
-    val maxRightWidthDp = maxOf(shelfExpandedWidthDp, tab2RightWidthDp, tab2AnnotationsRightWidthDp, tab0SearchRightWidthDp, topPillHeight)
+    val maxRightWidthDp = maxOf(
+        shelfExpandedWidthDp,
+        tab2RightWidthDp,
+        tab2AnnotationsRightWidthDp,
+        tab0SearchMaxWidthDp,
+        tab0FrontRightWidthDp,
+        topPillHeight,
+    )
     val minPillPx = with(rightDensity) { topPillHeight.toPx().coerceAtLeast(1f) }
     val shelfExpandedWidthPx = with(rightDensity) { shelfExpandedWidthDp.toPx().coerceAtLeast(minPillPx) }
+    val tab0FrontRightWidthPx = with(rightDensity) { tab0FrontRightWidthDp.toPx().coerceAtLeast(minPillPx) }
     val tab0SearchRightWidthPx = with(rightDensity) { tab0SearchRightWidthDp.toPx().coerceAtLeast(minPillPx) }
-    val tab0RightWidthPx = if (isHomeSearchFace) tab0SearchRightWidthPx else minPillPx
+    val tab0RightWidthPx = if (isHomeSearchFace) tab0SearchRightWidthPx else tab0FrontRightWidthPx
     val tab2PosterRightWidthPx = with(rightDensity) { tab2RightWidthDp.toPx().coerceAtLeast(minPillPx) }
     val tab2AnnotationsRightWidthPx = with(rightDensity) { tab2AnnotationsRightWidthDp.toPx().coerceAtLeast(minPillPx) }
     val tab2RightWidthPx = if (isStatsAnnotationsWall) tab2AnnotationsRightWidthPx else tab2PosterRightWidthPx
@@ -383,6 +413,21 @@ internal fun SharedTopRightActionCapsule(
     val themeClickScale = remember { Animatable(1f) }
     var themeClickBounceJob by remember { mutableStateOf<Job?>(null) }
 
+    // Tab 0 front WebDAV Liquid Glass PopoverMenu state & isolated backdrop (strictly non-null sibling backdrop)
+    var showWebDavMenu by remember { mutableStateOf(false) }
+    var webDavMenuPresenting by remember { mutableStateOf(false) }
+    val webDavMenuOrbVisState = remember { mutableFloatStateOf(1f) }
+    val webDavAnchorBoundsState = remember { mutableStateOf<Rect?>(null) }
+    LaunchedEffect(activeChromeTabState, homeSearchFlipHost) {
+        snapshotFlow {
+            activeChromeTabState.value == 0 && homeSearchFlipHost?.isSearchFaceState?.value != true
+        }.collectLatest { onTab0Front ->
+            if (!onTab0Front && showWebDavMenu) {
+                showWebDavMenu = false
+            }
+        }
+    }
+
     // Popover exit land-bounce & theme click cleanup driven strictly via snapshotFlow (0 root recompositions!)
     LaunchedEffect(activeChromeTabState, visibleState, host, homeSearchFlipHost, powerSave) {
         var rightPopoverArmed = false
@@ -390,9 +435,11 @@ internal fun SharedTopRightActionCapsule(
         snapshotFlow {
             val tab = activeChromeTabState.value
             val vis = visibleState.value
+            val isTab0FrontNow = tab == 0 && homeSearchFlipHost?.isSearchFaceState?.value != true
             val isTab0SearchNow = tab == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true
-            val supportsPopover = tab == 1 || tab == 2 || isTab0SearchNow
+            val supportsPopover = tab == 1 || tab == 2 || isTab0SearchNow || isTab0FrontNow
             val orbHidden = when {
+                isTab0FrontNow -> webDavMenuOrbVisState.floatValue.coerceIn(0f, 1f) < 0.15f
                 isTab0SearchNow -> (homeSearchFlipHost.rightActionMenuOrbVisState.floatValue).coerceIn(0f, 1f) < 0.15f
                 tab == 1 -> (host.tab1ActionPillVisibilityProvider?.invoke() ?: if (host.tab1ActionPillHidden) 0f else 1f) < 0.15f
                 tab == 2 -> (host.tab2ExportVisibilityProvider?.invoke() ?: if (host.tab2ExportMenuHidden) 0f else 1f) < 0.15f
@@ -418,11 +465,15 @@ internal fun SharedTopRightActionCapsule(
                 rightLandBounceScale.snapTo(1f)
             } else if (landed) {
                 if (rightPopoverArmed) {
-                    rightLandBounceScale.snapTo(0.90f)
+                    val isTab0FrontNow = tab == 0 && homeSearchFlipHost?.isSearchFaceState?.value != true
+                    rightLandBounceScale.snapTo(if (isTab0FrontNow) 0.85f else 0.90f)
                     rightLandBounceScale.animateTo(
                         targetValue = 1f,
-                        animationSpec = spring(dampingRatio = 0.42f, stiffness = 460f),
-                        initialVelocity = 1.2f,
+                        animationSpec = spring(
+                            dampingRatio = if (isTab0FrontNow) 0.36f else 0.42f,
+                            stiffness = 460f,
+                        ),
+                        initialVelocity = if (isTab0FrontNow) 1.6f else 1.2f,
                     )
                 }
                 rightPopoverArmed = false
@@ -433,6 +484,7 @@ internal fun SharedTopRightActionCapsule(
     }
 
     val themeOrbCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val tab0ThemeBtnCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val resolvedBrightnessMode = LocalAppBrightnessMode.current ?: readingStyle.brightnessMode
     val orbIconMode = when (resolvedBrightnessMode) {
         AppBrightnessMode.system -> SharedThemeOrbMode.System
@@ -441,9 +493,10 @@ internal fun SharedTopRightActionCapsule(
         AppBrightnessMode.scheduled -> SharedThemeOrbMode.System
     }
 
-    // Two isolated Vitro backdrop views sharing the exact same root GraphicsLayer (0 extra FBO recording!)
+    // Isolated Vitro backdrop views sharing the exact same root GraphicsLayer (0 extra FBO recording!)
     val rightWideBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(chromeBackdrop)
     val rightOrbBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(chromeBackdrop)
+    val webDavPopoverBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(chromeBackdrop)
 
     fun rightWidthForTab(tab: Int): Float = when (tab) {
         0 -> latestTab0WidthPx.value
@@ -461,6 +514,7 @@ internal fun SharedTopRightActionCapsule(
 
     fun isEnteringChromeFromSettings(): Boolean = false
 
+    val latestTab0FrontWidthPx = rememberUpdatedState(tab0FrontRightWidthPx)
     val latestTab0SearchWidthPx = rememberUpdatedState(tab0SearchRightWidthPx)
     val latestTab2PosterWidthPx = rememberUpdatedState(tab2PosterRightWidthPx)
     val latestTab2AnnotWidthPx = rememberUpdatedState(tab2AnnotationsRightWidthPx)
@@ -475,6 +529,13 @@ internal fun SharedTopRightActionCapsule(
             )
         }
         val curTab = activeChromeTabState.value
+        if (!powerSave && curTab == 0) {
+            val t = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
+            if (t in 0.0015f..0.9985f) {
+                val smooth = t * t * (3f - 2f * t)
+                return lerp(latestTab0FrontWidthPx.value, latestTab0SearchWidthPx.value, smooth)
+            }
+        }
         if (!powerSave && curTab == 2) {
             val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
             if (t in 0.0015f..0.9985f) {
@@ -548,12 +609,16 @@ internal fun SharedTopRightActionCapsule(
         val targetW = rightTargetWidthPxState.value
         if (isTabPagerTransitioningState.value || abs(springDriver.rightWidthPx.value - targetW) > 1.5f) return
         val curTab = activeChromeTabState.value
-        if (curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true) {
+        if (curTab == 0) {
             val raw = coords.boundsInRoot()
             val exactW = targetW.coerceAtMost(raw.width)
             val exactRect = Rect(raw.right - exactW, raw.top, raw.right, raw.bottom)
-            homeSearchFlipHost.modeAnchorBoundsState.value = exactRect
-            homeSearchFlipHost.moreAnchorBoundsState.value = exactRect
+            if (homeSearchFlipHost?.isSearchFaceState?.value == true) {
+                homeSearchFlipHost.modeAnchorBoundsState.value = exactRect
+                homeSearchFlipHost.moreAnchorBoundsState.value = exactRect
+            } else {
+                webDavAnchorBoundsState.value = exactRect
+            }
         }
         if (curTab == 1) {
             host.tab1OnActionPillPlaced?.invoke(coords)
@@ -581,11 +646,10 @@ internal fun SharedTopRightActionCapsule(
     }
 
     val latestRightPowerSave = rememberUpdatedState(powerSave)
-    val stableRightPillClick = remember(host, capsuleScope, activeChromeTabState, visibleState, minPillPx, homeSearchFlipHost) {
+    val stableRightPillClick = remember(host, capsuleScope, activeChromeTabState, visibleState, minPillPx) {
         {
             val curTab = activeChromeTabState.value
-            val isTab0ThemeOrb = curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value != true
-            if ((isTab0ThemeOrb || curTab == 3) && visibleState.value) {
+            if (curTab == 3 && visibleState.value) {
                 if (!latestRightPowerSave.value) {
                     themeClickBounceJob?.cancel()
                     themeClickBounceJob = capsuleScope.launch {
@@ -610,11 +674,7 @@ internal fun SharedTopRightActionCapsule(
                 } else {
                     Offset.Zero
                 }
-                val handler = if (curTab == 3) {
-                    host.tab3OnToggleBrightness ?: host.tab0OnToggleBrightness
-                } else {
-                    host.tab0OnToggleBrightness
-                }
+                val handler = host.tab3OnToggleBrightness ?: host.tab0OnToggleBrightness
                 handler?.invoke(center)
             }
         }
@@ -665,8 +725,10 @@ internal fun SharedTopRightActionCapsule(
             )
             .graphicsLayer {
                 val curTab = activeChromeTabState.value
+                val isTab0FrontNow = curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value != true
                 val isTab0SearchNow = curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true
                 val currentVis = when {
+                    isTab0FrontNow -> webDavMenuOrbVisState.floatValue.coerceIn(0f, 1f)
                     isTab0SearchNow -> homeSearchFlipHost.rightActionMenuOrbVisState.floatValue.coerceIn(0f, 1f)
                     curTab == 1 -> (host.tab1ActionPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
                     curTab == 2 -> (host.tab2ExportVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
@@ -674,6 +736,7 @@ internal fun SharedTopRightActionCapsule(
                 }
                 val isHiddenFlag = (curTab == 1 && host.tab1ActionPillHidden) ||
                     (curTab == 2 && host.tab2ExportMenuHidden) ||
+                    (isTab0FrontNow && (showWebDavMenu || webDavMenuPresenting)) ||
                     (isTab0SearchNow && (homeSearchFlipHost.showModeMenuState.value || homeSearchFlipHost.showMoreMenuState.value || homeSearchFlipHost.rightActionMenuPresentingState.value))
                 alpha = if (isHiddenFlag && currentVis <= 0.01f) 0f else currentVis
 
@@ -711,6 +774,10 @@ internal fun SharedTopRightActionCapsule(
                     com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
                         from = chromeBackdrop,
                         to = rightWideBackdrop,
+                    )
+                    com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
+                        from = chromeBackdrop,
+                        to = webDavPopoverBackdrop,
                     )
                 }
                 .graphicsLayer {
@@ -928,38 +995,24 @@ internal fun SharedTopRightActionCapsule(
                     }
                 },
         ) {
-            // 1. 「在读」(Tab 0 正面) & 「设置」(Tab 3) 共用深浅色切换图标；Tab 0 背面「搜漫」原位形变为 [🧩 书源管理] 液态玻璃胶囊
+            // 1a. 「设置」(Tab 3) 独立 44.dp 昼夜切换圆球
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(topPillHeight)
                     .align(Alignment.CenterEnd)
+                    .then(if (activeChromeTabState.value != 3) Modifier.clearAndSetSemantics {} else Modifier)
                     .graphicsLayer {
                         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                        val w0 = resolveRightTabWeight(0)
                         val w3 = resolveRightTabWeight(3)
-                        val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
-                            ?: if (isHomeSearchFace) 1f else 0f
-                        val tab0FrontWeight = w0 * (1f - ((homeFlipT - 0.36f) / 0.16f)).coerceIn(0f, 1f)
-                        val wOrb = (tab0FrontWeight + w3).coerceIn(0f, 1f)
-                        val orbProgress = ((wOrb - 0.44f) / 0.56f).coerceIn(0f, 1f)
+                        val orbProgress = ((w3 - 0.44f) / 0.56f).coerceIn(0f, 1f)
                         val smoothOrb = orbProgress * orbProgress * (3f - 2f * orbProgress)
-                        val reveal = if (activeChromeTabState.value == 3) {
-                            host.tab3ButtonRevealProgress.coerceIn(0f, 1f)
-                        } else {
-                            host.tab0ButtonRevealProgress.coerceIn(0f, 1f)
-                        }
-                        alpha = smoothOrb * reveal
+                        alpha = smoothOrb * host.tab3ButtonRevealProgress.coerceIn(0f, 1f)
                     }
                     .drawWithContent {
-                        val w0 = resolveRightTabWeight(0)
                         val w3 = resolveRightTabWeight(3)
-                        val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
-                            ?: if (isHomeSearchFace) 1f else 0f
-                        val tab0FrontWeight = w0 * (1f - ((homeFlipT - 0.36f) / 0.16f)).coerceIn(0f, 1f)
-                        val wOrb = (tab0FrontWeight + w3).coerceIn(0f, 1f)
-                        if (wOrb <= 0.42f) return@drawWithContent
-                        val orbProgress = ((wOrb - 0.44f) / 0.56f).coerceIn(0f, 1f)
+                        if (w3 <= 0.42f) return@drawWithContent
+                        val orbProgress = ((w3 - 0.44f) / 0.56f).coerceIn(0f, 1f)
                         val smoothOrb = orbProgress * orbProgress * (3f - 2f * orbProgress)
                         val s = 0.66f + 0.34f * smoothOrb
                         val rot = (1f - smoothOrb) * -42f
@@ -977,8 +1030,174 @@ internal fun SharedTopRightActionCapsule(
             ) {
                 SharedThemeOrbIcon(
                     mode = orbIconMode,
-                    tint = if (useTab0WashInk && activeChromeTabState.value == 0) tab0Wash.inkPrimary else palette.text,
+                    tint = palette.text,
                 )
+            }
+
+            // 1a'. 「在读」(Tab 0 正面) 44.dp 纯净液态玻璃多图标胶囊：[ 追更 | WebDAV | 昼夜 ] (132dp) 或 [ WebDAV | 昼夜 ] (90dp)
+            val tab0UpdatesCount = homeSearchFlipHost?.comicUpdatesCountState?.intValue ?: 0
+            val tab0IsSyncing = homeSearchFlipHost?.isSyncingState?.value == true
+            val tab0FrontNormalInk = if (useTab0WashInk) tab0Wash.inkPrimary else palette.text
+            val tab0UpdatesAccentInk = if (isLight) {
+                if (useTab0WashInk) com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette) else palette.primary
+            } else {
+                lerpColor(palette.primarySoft, Color.White, 0.10f)
+            }
+            val tab0UpdatesIconTint by animateColorAsState(
+                targetValue = if (tab0UpdatesCount > 0) tab0UpdatesAccentInk else tab0FrontNormalInk,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                label = "tab0UpdatesIconTint",
+            )
+            val tab0WebDavIconTint by animateColorAsState(
+                targetValue = if (tab0IsSyncing || showWebDavMenu) tab0UpdatesAccentInk else tab0FrontNormalInk,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                label = "tab0WebDavIconTint",
+            )
+            val tab0FrontClickable = visibleState.value &&
+                activeChromeTabState.value == 0 &&
+                !isHomeSearchFace &&
+                !((showWebDavMenu || webDavMenuPresenting) && webDavMenuOrbVisState.floatValue < 0.5f)
+            val tab0FrontHaloLight = isLight && !useTab0WashInk
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .requiredWidth(tab0FrontRightWidthDp)
+                    .fillMaxHeight()
+                    .padding(horizontal = 4.dp)
+                    .then(if (activeChromeTabState.value != 0 || isHomeSearchFace) Modifier.clearAndSetSemantics {} else Modifier)
+                    .graphicsLayer {
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                        val w0 = resolveRightTabWeight(0)
+                        val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
+                            ?: if (isHomeSearchFace) 1f else 0f
+                        val flipOut = (1f - ((homeFlipT - 0.24f) / 0.26f)).coerceIn(0f, 1f)
+                        val tabIn = ((w0 - 0.50f) / 0.50f).coerceIn(0f, 1f)
+                        val raw = (flipOut * tabIn).coerceIn(0f, 1f)
+                        val smooth = raw * raw * (3f - 2f * raw)
+                        alpha = smooth * host.tab0ButtonRevealProgress.coerceIn(0f, 1f)
+                        scaleX = 1f
+                        scaleY = 1f
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+            ) {
+                AnimatedVisibility(
+                    visible = anyOnlineExtensionEnabled,
+                    enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                        scaleIn(
+                            initialScale = 0.72f,
+                            animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f),
+                        ) +
+                        expandHorizontally(
+                            expandFrom = Alignment.End,
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 480f),
+                        ),
+                    exit = fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+                        scaleOut(targetScale = 0.72f, animationSpec = tween(120)) +
+                        shrinkHorizontally(
+                            shrinkTowards = Alignment.End,
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 520f),
+                        ),
+                ) {
+                    Tab0FrontIconPillButton(
+                        contentDescription = if (tab0UpdatesCount > 0) "追更（有 $tab0UpdatesCount 项更新）" else "追更",
+                        isLight = tab0FrontHaloLight,
+                        clickableEnabled = tab0FrontClickable,
+                        onClick = {
+                            if (activeChromeTabState.value == 0 && !isHomeSearchFace && resolveRightTabWeight(0) > 0.6f) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                homeSearchFlipHost?.showComicUpdatesPageState?.value = true
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Update,
+                            contentDescription = null,
+                            tint = tab0UpdatesIconTint,
+                            modifier = Modifier.size(19.5.dp),
+                        )
+                    }
+                }
+
+                Tab0FrontIconPillButton(
+                    contentDescription = if (tab0IsSyncing) "WebDAV 云同步（同步中）" else "WebDAV 云同步",
+                    isLight = tab0FrontHaloLight,
+                    clickableEnabled = tab0FrontClickable,
+                    onClick = {
+                        if (activeChromeTabState.value == 0 && !isHomeSearchFace && resolveRightTabWeight(0) > 0.6f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            publishRightAnchorsIfReady()
+                            if (webDavAnchorBoundsState.value == null) {
+                                themeOrbCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()?.let { raw ->
+                                    val exactW = rightTargetWidthPxState.value.coerceAtMost(raw.width)
+                                    webDavAnchorBoundsState.value = Rect(raw.right - exactW, raw.top, raw.right, raw.bottom)
+                                }
+                            }
+                            showWebDavMenu = !showWebDavMenu
+                        }
+                    },
+                ) {
+                    AnimatedContent(
+                        targetState = tab0IsSyncing,
+                        transitionSpec = {
+                            (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.72f, animationSpec = tween(220, easing = FastOutSlowInEasing))) togetherWith
+                                (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                                    scaleOut(targetScale = 0.72f, animationSpec = tween(160, easing = FastOutSlowInEasing)))
+                        },
+                        label = "tab0WebDavSyncIconMorph",
+                    ) { syncingNow ->
+                        if (syncingNow) {
+                            CircularProgressIndicator(
+                                color = tab0WebDavIconTint,
+                                trackColor = tab0WebDavIconTint.copy(alpha = 0.22f),
+                                strokeWidth = 2.dp,
+                                strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudSync,
+                                contentDescription = null,
+                                tint = tab0WebDavIconTint,
+                                modifier = Modifier.size(19.5.dp),
+                            )
+                        }
+                    }
+                }
+
+                Tab0FrontIconPillButton(
+                    contentDescription = "切换深浅色主题",
+                    isLight = tab0FrontHaloLight,
+                    clickableEnabled = tab0FrontClickable,
+                    modifier = Modifier.onPlaced { coords ->
+                        tab0ThemeBtnCoords[0] = coords
+                    },
+                    onClick = {
+                        if (activeChromeTabState.value == 0 && !isHomeSearchFace && resolveRightTabWeight(0) > 0.6f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val btnBounds = tab0ThemeBtnCoords[0]
+                                ?.takeIf { it.isAttached }
+                                ?.boundsInRoot()
+                            val center = btnBounds?.center ?: run {
+                                val rawBounds = themeOrbCoords[0]
+                                    ?.takeIf { it.isAttached }
+                                    ?.boundsInRoot()
+                                if (rawBounds != null) {
+                                    Offset(rawBounds.right - minPillPx * 0.5f, rawBounds.center.y)
+                                } else {
+                                    Offset.Zero
+                                }
+                            }
+                            host.tab0OnToggleBrightness?.invoke(center)
+                        }
+                    },
+                ) {
+                    SharedThemeOrbIcon(
+                        mode = orbIconMode,
+                        tint = tab0FrontNormalInk,
+                    )
+                }
             }
 
             // 1b. 「漫画 / 轻小说」(Tab 0 背面) 1:1 复刻书架三合一纯图标液态玻璃胶囊 [ 🔍  📖  ··· ]
@@ -990,8 +1209,9 @@ internal fun SharedTopRightActionCapsule(
             val homeMoreMenuOpen = homeSearchFlipHost?.showMoreMenuState?.value == true
             val homeSearchSortMenuOpen = homeSearchFlipHost?.showSearchSortMenuState?.value == true
             val homeSearchFilterMenuOpen = homeSearchFlipHost?.showSearchFilterMenuState?.value == true
-            val homeSearchSortActive = homeSearchFlipHost?.singleSearchSortModeState?.value != null &&
-                homeSearchFlipHost.singleSearchSortModeState.value != com.squartor.reader.ui.screens.SingleSearchSortMode.Default
+            val homeSearchSortActive = (homeSearchFlipHost?.singleSearchSortModeState?.value != null &&
+                homeSearchFlipHost.singleSearchSortModeState.value != com.squartor.reader.ui.screens.SingleSearchSortMode.Default) ||
+                homeSearchFlipHost?.singleSearchServerSortActiveState?.value == true
             val homeSearchFilterActive = homeSearchFlipHost?.hasActiveSingleSearchFilter == true
             val homeRightMenuHidden = homeSearchFlipHost != null && (
                 homeSearchFlipHost.showModeMenuState.value ||
@@ -1015,6 +1235,7 @@ internal fun SharedTopRightActionCapsule(
                 homeSearchExpanded,
                 homeSearchHasQuery,
                 homeSingleSearchDrill,
+                bothOnlineExtensionsEnabled,
                 isNovelBrowseMode,
                 homeMoreMenuOpen,
                 homeSearchSortMenuOpen,
@@ -1025,51 +1246,58 @@ internal fun SharedTopRightActionCapsule(
                 homeAccentOnGlass,
                 homeSearchFlipHost,
             ) {
-                listOf(
-                    ShelfActionPillItem(
-                        key = "home_search",
-                        icon = if (homeSearchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
-                        contentDescription = if (homeSearchExpanded) "收起搜索" else if (isNovelBrowseMode) "搜索轻小说" else "搜索漫画",
-                        tint = if (homeSearchExpanded || homeSearchHasQuery) homeAccentOnGlass else palette.text,
-                        animateIconChange = true,
-                        onClick = {
-                            if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                homeSearchFlipHost?.toggleSearchExpanded()
-                            }
-                        },
-                    ),
-                    if (homeSingleSearchDrill) {
+                buildList {
+                    add(
                         ShelfActionPillItem(
-                            key = "home_mode",
-                            icon = Icons.Rounded.SwapVert,
-                            contentDescription = "搜索结果排序",
-                            tint = if (homeSearchSortMenuOpen || homeSearchSortActive) homeAccentOnGlass else palette.text,
+                            key = "home_search",
+                            icon = if (homeSearchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = if (homeSearchExpanded) "收起搜索" else if (isNovelBrowseMode) "搜索轻小说" else "搜索漫画",
+                            tint = if (homeSearchExpanded || homeSearchHasQuery) homeAccentOnGlass else palette.text,
                             animateIconChange = true,
                             onClick = {
                                 if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    publishRightAnchorsIfReady()
-                                    homeSearchFlipHost.openSearchSortMenu()
+                                    homeSearchFlipHost?.toggleSearchExpanded()
                                 }
                             },
-                        )
-                    } else {
-                        ShelfActionPillItem(
-                            key = "home_mode",
-                            icon = if (isNovelBrowseMode) Icons.AutoMirrored.Rounded.MenuBook else Icons.Rounded.Extension,
-                            contentDescription = if (isNovelBrowseMode) "切换到漫画" else "切换到轻小说",
-                            tint = palette.text,
-                            animateIconChange = true,
-                            onClick = {
-                                if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    homeSearchFlipHost?.toggleBrowseMode()
-                                }
-                            },
-                        )
-                    },
+                        ),
+                    )
                     if (homeSingleSearchDrill) {
+                        add(
+                            ShelfActionPillItem(
+                                key = "home_mode",
+                                icon = Icons.Rounded.SwapVert,
+                                contentDescription = "搜索结果排序",
+                                tint = if (homeSearchSortMenuOpen || homeSearchSortActive) homeAccentOnGlass else palette.text,
+                                animateIconChange = true,
+                                onClick = {
+                                    if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        publishRightAnchorsIfReady()
+                                        homeSearchFlipHost.openSearchSortMenu()
+                                    }
+                                },
+                            ),
+                        )
+                    } else if (bothOnlineExtensionsEnabled) {
+                        add(
+                            ShelfActionPillItem(
+                                key = "home_mode",
+                                icon = if (isNovelBrowseMode) Icons.AutoMirrored.Rounded.MenuBook else Icons.Rounded.Extension,
+                                contentDescription = if (isNovelBrowseMode) "切换到漫画" else "切换到轻小说",
+                                tint = palette.text,
+                                animateIconChange = true,
+                                onClick = {
+                                    if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        homeSearchFlipHost?.toggleBrowseMode()
+                                    }
+                                },
+                            ),
+                        )
+                    }
+                    add(
+                        if (homeSingleSearchDrill) {
                         ShelfActionPillItem(
                             key = "home_more",
                             icon = Icons.Rounded.Tune,
@@ -1100,7 +1328,8 @@ internal fun SharedTopRightActionCapsule(
                             },
                         )
                     },
-                )
+                    )
+                }
             }
             Row(
                 modifier = Modifier
@@ -1217,7 +1446,7 @@ internal fun SharedTopRightActionCapsule(
                                         val rawItemP = ((morphClamped - startT) / spanT).coerceIn(0f, 1f)
                                         val smoothItemP = rawItemP * rawItemP * (3f - 2f * rawItemP)
                                         if (smoothItemP <= 0.005f) return@drawWithContent
-                                        val isSameWidthComicShelfSwap = isHomeSearchFace && totalItems >= 3
+                                        val isSameWidthComicShelfSwap = (isHomeSearchFace || anyOnlineExtensionEnabled) && totalItems >= 3
                                         val s = if (isSameWidthComicShelfSwap) {
                                             if (idx == 1) 0.94f + 0.06f * smoothItemP else 1f
                                         } else {
@@ -1535,6 +1764,175 @@ internal fun SharedTopRightActionCapsule(
                 }
             }
         }
+    }
+
+    val webDavMenuItems = remember(homeSearchFlipHost, haptics) {
+        listOf(
+            VitroGlassPopoverItem(
+                label = "上传到 WebDAV",
+                icon = Icons.Rounded.CloudUpload,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    homeSearchFlipHost?.onSyncUpload?.invoke()
+                },
+            ),
+            VitroGlassPopoverItem(
+                label = "从 WebDAV 下载",
+                icon = Icons.Rounded.CloudDownload,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    homeSearchFlipHost?.onSyncDownload?.invoke()
+                },
+            ),
+        )
+    }
+    if (showWebDavMenu || webDavMenuPresenting) {
+        val anchorShowUpdates = homeSearchFlipHost?.anyOnlineExtensionEnabled == true
+        val anchorNormalInk = if (useTab0WashInk) tab0Wash.inkPrimary else palette.text
+        val anchorAccentInk = if (isLight) {
+            if (useTab0WashInk) com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette) else palette.primary
+        } else {
+            lerpColor(palette.primarySoft, Color.White, 0.10f)
+        }
+        val anchorUpdatesTint = if ((homeSearchFlipHost?.comicUpdatesCountState?.intValue ?: 0) > 0) anchorAccentInk else anchorNormalInk
+        val anchorWebDavTint = if (homeSearchFlipHost?.isSyncingState?.value == true || showWebDavMenu) anchorAccentInk else anchorNormalInk
+        VitroGlassPopoverMenu(
+            visible = showWebDavMenu,
+            anchorBoundsInRoot = webDavAnchorBoundsState.value,
+            items = webDavMenuItems,
+            palette = palette,
+            onDismiss = { showWebDavMenu = false },
+            backdrop = webDavPopoverBackdrop ?: chromeBackdrop,
+            width = 188.dp,
+            anchorCornerDp = 22.dp,
+            anchorContent = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                ) {
+                    if (anchorShowUpdates) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Update,
+                                contentDescription = null,
+                                tint = anchorUpdatesTint,
+                                modifier = Modifier.size(19.5.dp),
+                            )
+                        }
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        val anchorSyncingNow = homeSearchFlipHost?.isSyncingState?.value == true
+                        AnimatedContent(
+                            targetState = anchorSyncingNow,
+                            transitionSpec = {
+                                (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                    scaleIn(initialScale = 0.72f, animationSpec = tween(200, easing = FastOutSlowInEasing))) togetherWith
+                                    (fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                        scaleOut(targetScale = 0.72f, animationSpec = tween(150, easing = FastOutSlowInEasing)))
+                            },
+                            label = "webDavPopoverAnchorSyncIcon",
+                        ) { syncingNow ->
+                            if (syncingNow) {
+                                CircularProgressIndicator(
+                                    color = anchorWebDavTint,
+                                    trackColor = anchorWebDavTint.copy(alpha = 0.22f),
+                                    strokeWidth = 2.dp,
+                                    strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudSync,
+                                    contentDescription = null,
+                                    tint = anchorWebDavTint,
+                                    modifier = Modifier.size(19.5.dp),
+                                )
+                            }
+                        }
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        SharedThemeOrbIcon(
+                            mode = orbIconMode,
+                            tint = anchorNormalInk,
+                        )
+                    }
+                }
+            },
+            onPresentingChanged = { presenting ->
+                webDavMenuPresenting = presenting
+                if (!presenting) {
+                    webDavMenuOrbVisState.floatValue = 1f
+                }
+            },
+            onOrbVisibilityChanged = { vis ->
+                webDavMenuOrbVisState.floatValue = vis
+            },
+        )
+    }
+}
+
+@Composable
+private fun Tab0FrontIconPillButton(
+    contentDescription: String,
+    isLight: Boolean,
+    clickableEnabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
+        label = "tab0FrontPillBtnScale",
+    )
+    val pressHaloAlpha by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(durationMillis = 90),
+        label = "tab0FrontPillBtnHalo",
+    )
+    val haloColor = if (isLight) Color.Black.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.14f)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(width = 40.dp, height = 40.dp)
+            .clip(CircleShape)
+            .drawBehind {
+                if (pressHaloAlpha > 0.01f) {
+                    drawCircle(color = haloColor.copy(alpha = haloColor.alpha * pressHaloAlpha))
+                }
+            }
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .then(
+                if (clickableEnabled) {
+                    Modifier.clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        role = Role.Button,
+                        onClickLabel = contentDescription,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        content()
     }
 }
 

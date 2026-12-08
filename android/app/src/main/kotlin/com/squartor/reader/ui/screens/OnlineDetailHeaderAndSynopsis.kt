@@ -202,7 +202,8 @@ internal fun OnlineDetailHeroCoverSection(
                         .background(canvasBg),
                 )
             } else {
-                // Subtle ambient fallback while cover loads or when coverless
+                // Subtle ambient fallback while cover loads or when coverless,
+                // smoothly faded to canvasBg at the bottom so zero hard horizontal seam ever appears.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -215,20 +216,30 @@ internal fun OnlineDetailHeroCoverSection(
                                         Color.Transparent,
                                     ),
                                     center = Offset(size.width * 0.5f, size.height * 0.30f),
-                                    radius = size.width * 0.90f,
+                                    radius = size.width * 0.85f,
                                 ),
                             )
-                        },
+                        }
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.58f to Color.Transparent,
+                                    0.86f to canvasBg.copy(alpha = 0.92f),
+                                    1.0f to canvasBg,
+                                ),
+                            ),
+                        ),
                 )
             }
         }
 
-        // Centered Editorial Cover + Title + Meta
+        // Centered Editorial Cover + Title + Meta (unified vertical rhythm with bottom breathing room)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = topInset + 10.dp + 44.dp + 12.dp, start = 20.dp, end = 20.dp),
+                .padding(top = topInset + 10.dp + 44.dp + 12.dp, start = 20.dp, end = 20.dp, bottom = 14.dp),
         ) {
             // Centered Hero Cover Slot (participates in BOTH Explore->Detail Hero AND Detail->Reader Hero!)
             val powerSave = LocalPowerSaveMode.current
@@ -303,7 +314,7 @@ internal fun OnlineDetailHeroCoverSection(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             // Editorial Title + Meta
             Column(
@@ -326,7 +337,7 @@ internal fun OnlineDetailHeroCoverSection(
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 val compactUpdateDate = remember(displayUpdateTime) {
                     displayUpdateTime.trim().substringBefore('T').substringBefore(' ')
                 }
@@ -503,7 +514,7 @@ internal fun OnlineDetailTagStripRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(scrollState)
-                .padding(horizontal = 20.dp),
+                .padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
         ) {
             Column(
                 horizontalAlignment = if (hasHorizontalOverflow) Alignment.Start else Alignment.CenterHorizontally,
@@ -591,7 +602,7 @@ internal fun OnlineDetailActionAndSynopsisSection(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 14.dp)
+            .padding(start = 20.dp, end = 20.dp, top = 0.dp)
             .graphicsLayer {
                 if (suppressCloseHeroFlight) {
                     alpha = 1f

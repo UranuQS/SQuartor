@@ -99,6 +99,7 @@ object WebNovelStreamEngine {
         return runCatching {
             runBlocking { repo.loadChapterBlocks(sourceUrl, chapterUrl) }
         }.getOrElse { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
             listOf(
                 EpubBlock(
                     kind = "paragraph",

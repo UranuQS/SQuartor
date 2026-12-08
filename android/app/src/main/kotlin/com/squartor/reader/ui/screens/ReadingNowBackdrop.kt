@@ -750,12 +750,9 @@ internal fun ReadingNowTopWaterfallAmbient(
                     val x1Frac = (((0.22f + currentFlowSeconds * 0.042f) % span) + span) % span - 0.35f
                     val x2Frac = (((0.74f - currentFlowSeconds * 0.031f) % span) + span) % span - 0.35f
                     val x3Frac = (((0.48f + currentFlowSeconds * 0.024f) % span) + span) % span - 0.35f
-                    // Lower clouds stay gently anchored inside the visible horizontal stage (never drift off-screen!)
                     val xLowCoversFrac = 0.50f + 0.18f * kotlin.math.sin((currentFlowSeconds * 0.26f).toDouble()).toFloat()
-                    val xLowDockFrac = 0.48f + 0.22f * kotlin.math.cos((currentFlowSeconds * 0.21f).toDouble()).toFloat()
                     val w = size.width
                     val h = size.height
-                    // Upper seam prism clouds (3 drifting clouds melting the waterfall edge)
                     withTransform({
                         translate(left = w * x1Frac, top = h * 0.562f + driftY1 * 0.35f)
                         scale(scaleX = w * 0.48f, scaleY = h * 0.095f, pivot = Offset.Zero)
@@ -774,19 +771,11 @@ internal fun ReadingNowTopWaterfallAmbient(
                     }) {
                         drawCircle(brush = clouds[2], radius = 1f, center = Offset.Zero)
                     }
-                    // Single dedicated prism cloud nestled right behind & between the 3 Recent Reading covers
                     withTransform({
-                        translate(left = w * xLowCoversFrac, top = h * 0.725f - driftY1 * 0.18f)
-                        scale(scaleX = w * 0.56f, scaleY = h * 0.155f, pivot = Offset.Zero)
+                        translate(left = w * xLowCoversFrac, top = h * 0.715f - driftY1 * 0.14f)
+                        scale(scaleX = w * 0.54f, scaleY = h * 0.125f, pivot = Offset.Zero)
                     }) {
                         drawCircle(brush = clouds[3], radius = 1f, center = Offset.Zero)
-                    }
-                    // Soft bottom Dock prism cloud
-                    withTransform({
-                        translate(left = w * xLowDockFrac, top = h * 0.925f + driftY1 * 0.18f)
-                        scale(scaleX = w * 0.58f, scaleY = h * 0.105f, pivot = Offset.Zero)
-                    }) {
-                        drawCircle(brush = clouds[4], radius = 1f, center = Offset.Zero)
                     }
                 }
             }

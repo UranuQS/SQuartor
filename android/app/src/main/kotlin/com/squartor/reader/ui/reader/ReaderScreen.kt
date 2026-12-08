@@ -133,6 +133,48 @@ fun ReaderScreen(
     val density = LocalDensity.current.density
     val scope = rememberCoroutineScope()
     val view = LocalView.current
+    val readerFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+
+    // Silently refresh online novel / comic TOC in the background upon entering Reader so
+    // opening directly from Shelf/Home always picks up newly released chapters (e.g. ch 54 -> 59).
+    LaunchedEffect(book.id, immersiveReady) {
+        if (!immersiveReady) return@LaunchedEffect
+        val novelMeta = book.remoteNovelMeta
+        val comicMeta = book.remoteComicMeta
+        if (novelMeta != null) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val novelRepo = com.squartor.reader.novel.LegadoSourceRepository.getInstance(context)
+                    val fallbackSummary = com.squartor.reader.novel.OnlineNovelSummary(
+                        sourceUrl = novelMeta.sourceUrl,
+                        sourceName = novelMeta.sourceName,
+                        bookUrl = novelMeta.bookUrl,
+                        title = book.title,
+                        author = book.author,
+                        coverUrl = novelMeta.coverUrl,
+                        intro = novelMeta.description,
+                        tags = novelMeta.tags,
+                        lastChapter = novelMeta.lastChapter,
+                    )
+                    val loaded = novelRepo.loadNovelDetails(
+                        sourceUrl = novelMeta.sourceUrl,
+                        bookUrl = novelMeta.bookUrl,
+                        fallbackSummary = fallbackSummary,
+                        forceRefresh = true,
+                    )
+                    readerFlipHost?.onSyncLoadedNovelDetails?.invoke(loaded)
+                }
+            }
+        } else if (comicMeta != null) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val comicRepo = com.squartor.reader.comic.VeneraSourceRepository.getInstance(context)
+                    val loaded = comicRepo.loadComicDetails(comicMeta.sourceKey, comicMeta.comicId)
+                    readerFlipHost?.onSyncLoadedComicDetails?.invoke(loaded)
+                }
+            }
+        }
+    }
 
     val globalStyle = style
     val bookOverride = book.readingOverride

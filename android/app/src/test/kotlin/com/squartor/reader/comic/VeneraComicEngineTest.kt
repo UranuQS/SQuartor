@@ -495,4 +495,98 @@ class VeneraComicEngineTest {
             tmpCache.deleteRecursively()
         }
     }
+
+    @Test
+    fun searchOptionList_leadingDashEmptyValue_multiSelectJson_dropdownNull_andLoadNextCursor() = runBlocking {
+        val tmpRoot = Files.createTempDirectory("squartor-venera-search-opts-").toFile()
+        val tmpCache = Files.createTempDirectory("squartor-venera-search-opts-cache-").toFile()
+        try {
+            val script = """
+                class SearchOptsTestSource extends ComicSource {
+                    name = "SearchOptsTest"
+                    key = "search_opts_test"
+                    version = "1.0.0"
+                    minAppVersion = "1.0.0"
+                    search = {
+                        optionList: [
+                            {
+                                label: "Sort",
+                                type: "select",
+                                options: ["-Recent", "popular-Popular"]
+                            },
+                            {
+                                label: "Categories",
+                                type: "multi-select",
+                                options: ["doujinshi-Doujinshi", "manga-Manga"]
+                            },
+                            {
+                                label: "MinRating",
+                                type: "dropdown",
+                                options: ["2-2 stars", "3-3 stars"]
+                            },
+                            {
+                                label: "PresetMulti",
+                                type: "multi-select",
+                                options: ["zh-Chinese", "en-English"],
+                                default: ["zh"]
+                            }
+                        ],
+                        loadNext: async (keyword, options, next) => {
+                            if (options[0] !== "") {
+                                throw new Error("Expected empty string for -Recent, got: " + JSON.stringify(options[0]));
+                            }
+                            const cats = JSON.parse(options[1]);
+                            if (!Array.isArray(cats) || cats.length !== 0) {
+                                throw new Error("Expected empty JSON array for multi-select, got: " + JSON.stringify(options[1]));
+                            }
+                            if (options[2] !== null) {
+                                throw new Error("Expected null for dropdown without default, got: " + JSON.stringify(options[2]));
+                            }
+                            const preset = JSON.parse(options[3]);
+                            if (!Array.isArray(preset) || preset.length !== 1 || preset[0] !== "zh") {
+                                throw new Error("Expected preset multi-select [\"zh\"], got: " + JSON.stringify(options[3]));
+                            }
+                            if (!next) {
+                                return {
+                                    comics: [new Comic({ id: "c1", title: keyword + " Page 1", cover: "https://img/1.jpg" })],
+                                    next: "cursor_page_2"
+                                };
+                            }
+                            if (next === "cursor_page_2") {
+                                return {
+                                    comics: [new Comic({ id: "c2", title: keyword + " Page 2", cover: "https://img/2.jpg" })],
+                                    next: null
+                                };
+                            }
+                            return { comics: [], next: null };
+                        }
+                    }
+                }
+            """.trimIndent()
+
+            val repo = VeneraSourceRepository(tmpRoot, tmpCache)
+            val rec = repo.installFromScript(script)
+
+            assertEquals("", rec.searchOptions[0].options[0].value)
+            assertEquals("Recent", rec.searchOptions[0].options[0].text)
+            assertEquals("[]", rec.searchOptions[1].defaultValue)
+            assertEquals(null, rec.searchOptions[2].defaultValue)
+            assertEquals("[\"zh\"]", rec.searchOptions[3].defaultValue)
+
+            val page1 = repo.searchSource("search_opts_test", "pvz", page = 1)
+            assertEquals(null, page1.error)
+            assertEquals(listOf("c1"), page1.comics.map { it.id })
+            assertEquals("cursor_page_2", page1.nextToken)
+
+            val page2 = repo.searchSource("search_opts_test", "pvz", page = 2, nextToken = page1.nextToken)
+            assertEquals(null, page2.error)
+            assertEquals(listOf("c2"), page2.comics.map { it.id })
+            assertEquals(null, page2.nextToken)
+
+            repo.close()
+        } finally {
+            tmpRoot.deleteRecursively()
+            tmpCache.deleteRecursively()
+        }
+    }
 }

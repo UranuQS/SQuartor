@@ -53,6 +53,9 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.platform.LocalDensity
@@ -756,7 +759,7 @@ internal fun BoxScope.SharedTopChromeBar(
     }
     val barAlphaState = animateFloatAsState(
         targetValue = if (barTargetShown) 1f else 0f,
-        animationSpec = tween(durationMillis = if (barTargetShown) 200 else 160, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (barTargetShown) 180 else 110, easing = FastOutSlowInEasing),
         label = "sharedTopChromeAlpha",
     )
     val barScaleState = animateFloatAsState(
@@ -895,52 +898,11 @@ internal fun BoxScope.SharedTopChromeBar(
                 this@drawWithContent.drawContent()
             },
     ) {
-    val topBarDensity = LocalDensity.current
-    var topBarInnerWidthPx by remember { mutableIntStateOf(0) }
-    var topBarLeftPillWidthPx by remember { mutableIntStateOf(0) }
     val tab0FrontVisibleWidthPxState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    val topBarFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
-    val topBarHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val updatesPillFactorState = remember(
-        topBarFlipHost,
-        activeChromeTabState,
-        isTabPagerTransitioningState,
-        transitionFromTabState,
-        transitionToTabState,
-        transitionProgressState,
-    ) {
-        derivedStateOf {
-            if (topBarFlipHost == null || !topBarFlipHost.onlineComicEnabledState.value) {
-                return@derivedStateOf 0f
-            }
-            val flipAlpha = (1f - (topBarFlipHost.flipProgressState.floatValue / 0.25f)).coerceIn(0f, 1f)
-            if (flipAlpha <= 0.001f) return@derivedStateOf 0f
-            val tabFactor = if (isTabPagerTransitioningState.value) {
-                val from = transitionFromTabState.value
-                val to = transitionToTabState.value
-                val p = (transitionProgressState?.value ?: 0f).coerceIn(0f, 1f)
-                when {
-                    from == 0 && to == 0 -> 1f
-                    from == 0 && to != 0 -> (1f - p * 1.45f).coerceIn(0f, 1f)
-                    from != 0 && to == 0 -> ((p - 0.30f) / 0.70f).coerceIn(0f, 1f)
-                    else -> 0f
-                }
-            } else {
-                if (activeChromeTabState.value == 0) 1f else 0f
-            }
-            (tabFactor * flipAlpha).coerceIn(0f, 1f)
-        }
-    }
-    // Boolean composition gate: prevents continuous 144Hz recomposition of SharedTopChromeBar
-    // while updatesPillFactor animates 1f <-> 0f during 3D Flip & Tab Slide!
-    val showUpdatesPill by remember(updatesPillFactorState) {
-        derivedStateOf { updatesPillFactorState.value > 0.01f }
-    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp)
-            .onSizeChanged { if (it.width > 0) topBarInnerWidthPx = it.width }
             .height(topPillHeight),
     ) {
         Row(
@@ -951,8 +913,7 @@ internal fun BoxScope.SharedTopChromeBar(
             // 左侧常驻形变标题胶囊（覆盖 在读 / 书架 / 多选 / 统计 / 系列钻取；多选退出统一由右下角 Dock `[×]` 承接）：
             Row(
                 modifier = Modifier
-                    .weight(1f, fill = false)
-                    .onSizeChanged { if (it.width > 0) topBarLeftPillWidthPx = it.width },
+                    .weight(1f, fill = false),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SharedTopLeftTitlePill(
@@ -997,139 +958,7 @@ internal fun BoxScope.SharedTopChromeBar(
             )
         }
 
-        // 「追更」悬浮胶囊作为外层 Box 的同级兄弟锚定在左右胶囊正中（对称 8.dp 间距，零布局回环挤压）
-        if (showUpdatesPill && topBarFlipHost != null) {
-                val updatesCount = topBarFlipHost.comicUpdatesCountState.intValue
-                val hasUpdates = updatesCount > 0
-                val usesUpdatesGlass = com.squartor.reader.ui.glass.LocalSurfaceMaterialMode.current.usesRealtimeBackdrop && !powerSave
-                val useTab0WashInk = isLight && usesUpdatesGlass &&
-                    com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
-                    com.squartor.reader.ui.glass.LabWaterfallMode.Off
-                val tab0Wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
-                val updatesGapDp = 8.dp
-                // Use SharedTopLeftTitlePill's true visible Tab-0 pill width (`tab0FrontWidthPx`),
-                // NOT its wider monotonically-locked Vitro morph Box width (`topBarLeftPillWidthPx`),
-                // so the gaps to the left pill and right theme orb are strictly symmetric (8.dp each).
-                val visibleLeftPillPx = tab0FrontVisibleWidthPxState.floatValue
-                    .takeIf { it > 0.5f } ?: topBarLeftPillWidthPx.toFloat()
-                val updatesPillWidthDp = if (topBarInnerWidthPx > 0 && visibleLeftPillPx > 0.5f) {
-                    val availDp = with(topBarDensity) {
-                        (topBarInnerWidthPx - visibleLeftPillPx).toDp()
-                    } - topPillHeight - updatesGapDp * 2
-                    availDp.coerceIn(72.dp, 200.dp)
-                } else {
-                    108.dp
-                }
-                val updatesAccentColor = if (isLight) {
-                    if (useTab0WashInk) com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette) else palette.primary
-                } else {
-                    lerpColor(palette.primarySoft, Color.White, 0.10f)
-                }
-                val updatesNormalColor = if (useTab0WashInk) Color.White.copy(alpha = 0.96f) else palette.text.copy(alpha = 0.92f)
-                val isolatedUpdatesBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(chromeBackdrop)
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = topPillHeight + updatesGapDp)
-                        .width(updatesPillWidthDp)
-                        .height(topPillHeight)
-                        .graphicsLayer {
-                            val t = updatesPillFactorState.value.coerceIn(0f, 1f)
-                            val s = lerp(0.84f, 1f, t)
-                            alpha = t
-                            scaleX = s
-                            scaleY = s
-                            translationX = (1f - t) * 10.dp.toPx()
-                        }
-                        .drawBehind {
-                            if (chromeBackdrop != null && isolatedUpdatesBackdrop != null) {
-                                com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
-                                    from = chromeBackdrop,
-                                    to = isolatedUpdatesBackdrop,
-                                )
-                            }
-                        }
-                        .vitroInteractiveCard(
-                            shape = CircleShape,
-                            variant = Ios27GlassVariant.Chrome,
-                            palette = palette,
-                            style = readingStyle,
-                            backdrop = if (powerSave || suspended) null else isolatedUpdatesBackdrop,
-                            disableVitroBackdrop = powerSave || suspended || chromeBackdrop == null,
-                            showFloatingCapsuleChrome = false,
-                            showFloatingCapsuleShadow = true,
-                            verticalOnly = false,
-                            maxPullDp = 16.dp,
-                            pressScaleTarget = 1.06f,
-                            showFingerHighlight = true,
-                            onClick = {
-                                if (updatesPillFactorState.value > 0.85f && !isTabPagerTransitioningState.value) {
-                                    topBarHaptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                    topBarFlipHost.showComicUpdatesPageState.value = true
-                                }
-                            },
-                        )
-                        .drawWithContent {
-                            if (useTab0WashInk && size.height > 2f) {
-                                val r = size.height * 0.5f
-                                val washTint = tab0Wash.glassTintForBlur(
-                                    readingStyle.glassBlurLevel.coerceIn(0f, 1f),
-                                    readingStyle.activeWaterfallFilter(isLight),
-                                )
-                                val veilA = washTint.alpha.coerceIn(0f, 0.72f)
-                                if (veilA > 0.004f) {
-                                    drawRoundRect(
-                                        color = washTint.copy(alpha = veilA),
-                                        topLeft = Offset.Zero,
-                                        size = size,
-                                        cornerRadius = CornerRadius(r, r),
-                                    )
-                                }
-                            }
-                            drawContent()
-                        },
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.5.dp),
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(20.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Update,
-                                contentDescription = null,
-                                tint = updatesNormalColor,
-                                modifier = Modifier.size(19.5.dp),
-                            )
-                            if (hasUpdates) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 1.5.dp, y = (-0.5).dp)
-                                        .size(5.5.dp)
-                                        .clip(CircleShape)
-                                        .background(updatesAccentColor),
-                                )
-                            }
-                        }
-                        Text(
-                            text = "追更",
-                            color = updatesNormalColor,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            style = androidx.compose.ui.text.TextStyle(
-                                shadow = if (useTab0WashInk) washLegibleTextShadow(tab0Wash, subtle = true) else null,
-                                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
-                            ),
-                        )
-                    }
-                }
-            }
-        }
+    }
 
     // 在读足迹卡 ↔ 书架筛选条一镜到底形变大卡片
     val homeShelfMorphState = LocalHomeShelfMorphState.current
@@ -1274,6 +1103,20 @@ private fun SharedSecondaryMorphCapsule(
             !isHomeShelfMorph && resolveWeights().second > 0.005f && host.tab1ShelfSecondaryBarContent != null
         }
     }
+    val secondaryBarTopPxState = remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
+    val rootHeightPxState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val fallbackStatusTopPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        112.dp.toPx()
+    }
+    val isTab03DFlipState = remember(isHomeShelfMorph, isTabPagerTransitioningState, activeChromeTabState, homeSearchFlipHost) {
+        derivedStateOf {
+            !isHomeShelfMorph &&
+                !isTabPagerTransitioningState.value &&
+                activeChromeTabState.value == 0 &&
+                homeSearchFlipHost != null &&
+                homeSearchFlipHost.flipProgressState.floatValue in 0.0015f..0.9985f
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -1290,25 +1133,74 @@ private fun SharedSecondaryMorphCapsule(
             }
             .padding(top = 12.dp, start = 20.dp, end = 20.dp)
             .height(44.dp)
-            .graphicsLayer {
-                val (w0, w1, _) = resolveWeights()
-                val combined = (w0 + w1).coerceIn(0f, 1f)
-                val smoothCombined = combined * combined * (3f - 2f * combined)
-                alpha = if (isHomeShelfMorph) 0f else smoothCombined
-                val s = lerp(0.955f, 1f, smoothCombined)
-                scaleX = s
-                scaleY = s
-                val off0 = host.tab0ComicSecondaryBarOffsetYDpProvider?.invoke() ?: 0f
-                val off1 = host.tab1ShelfSecondaryBarOffsetYDpProvider?.invoke() ?: 0f
-                val effectiveOffsetDp = if (combined > 0.001f) {
-                    (off0 * w0 + off1 * w1) / combined
-                } else {
-                    0f
+            .onGloballyPositioned { coords ->
+                val y = coords.positionInRoot().y
+                if (kotlin.math.abs(secondaryBarTopPxState.floatValue - y) > 0.5f) {
+                    secondaryBarTopPxState.floatValue = y
                 }
-                translationY = effectiveOffsetDp.dp.toPx()
-                // ModulateAlpha avoids HWUI offscreen saveLayer clipping at [0, 0, w, 44dp] the instant
-                // alpha drops below 1f during Tab slides, preserving the capsule's outer AGSL drop shadow!
-                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                val rootH = coords.findRootCoordinates().size.height.toFloat()
+                if (rootH > 1f && kotlin.math.abs(rootHeightPxState.floatValue - rootH) > 0.5f) {
+                    rootHeightPxState.floatValue = rootH
+                }
+            }
+            .graphicsLayer {
+                val flipT = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
+                val isTab03DFlip = isTab03DFlipState.value
+                if (isTab03DFlip) {
+                    val comicAlpha = if (host.tab0ComicSecondaryBarVisible) {
+                        (host.tab0ComicSecondaryBarAlphaProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val off0 = host.tab0ComicSecondaryBarOffsetYDpProvider?.invoke() ?: 0f
+                    translationY = off0.dp.toPx()
+                    if (flipT < 0.5f || comicAlpha <= 0.004f) {
+                        alpha = 0f
+                        rotationY = 90f
+                        rotationX = 0f
+                        scaleX = 0.875f
+                        scaleY = 0.875f
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                    } else {
+                        val lift = kotlin.math.sin(flipT * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
+                        val s = 1f - 0.125f * lift
+                        val barTop = secondaryBarTopPxState.floatValue.takeIf { it >= 0f } ?: fallbackStatusTopPx
+                        val rootH = rootHeightPxState.floatValue
+                        val pivotY = if (size.height > 1f && rootH > 1f) {
+                            (rootH * 0.5f - barTop) / size.height
+                        } else {
+                            0.5f
+                        }
+                        alpha = comicAlpha
+                        rotationY = 180f * (1f - flipT)
+                        rotationX = -2.5f * lift
+                        scaleX = s
+                        scaleY = s
+                        cameraDistance = 15f * density
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, pivotY)
+                    }
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
+                } else {
+                    val (w0, w1, _) = resolveWeights()
+                    val combined = (w0 + w1).coerceIn(0f, 1f)
+                    val smoothCombined = combined * combined * (3f - 2f * combined)
+                    alpha = if (isHomeShelfMorph) 0f else smoothCombined
+                    val s = lerp(0.955f, 1f, smoothCombined)
+                    scaleX = s
+                    scaleY = s
+                    rotationY = 0f
+                    rotationX = 0f
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                    val off0 = host.tab0ComicSecondaryBarOffsetYDpProvider?.invoke() ?: 0f
+                    val off1 = host.tab1ShelfSecondaryBarOffsetYDpProvider?.invoke() ?: 0f
+                    val effectiveOffsetDp = if (combined > 0.001f) {
+                        (off0 * w0 + off1 * w1) / combined
+                    } else {
+                        0f
+                    }
+                    translationY = effectiveOffsetDp.dp.toPx()
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                }
             },
     ) {
         // Persistent single 44dp Vitro Liquid Glass outer capsule — stays stationary during Tab 0 (Comic) <-> Tab 1 (Shelf)!
@@ -1330,7 +1222,7 @@ private fun SharedSecondaryMorphCapsule(
                     isInteractive = false,
                     showContrastBorder = false,
                     shadowScale = 1f,
-                    suspendVitroBlur = powerSave || suspended || chromeBackdrop == null,
+                    suspendVitroBlur = powerSave || suspended || chromeBackdrop == null || isTab03DFlipState.value,
                     showFingerHighlight = false,
                 ),
         )
@@ -1341,13 +1233,19 @@ private fun SharedSecondaryMorphCapsule(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val (w0, w1, dir) = resolveWeights()
-                        // Sequential zero-collision crossfade when morphing between Comic & Shelf
-                        val inMorph = w0 > 0.005f && w1 > 0.005f
-                        val remapped = if (inMorph) ((w0 - 0.52f) / 0.48f).coerceIn(0f, 1f) else w0
-                        val smooth = remapped * remapped * (3f - 2f * remapped)
-                        alpha = smooth
-                        translationX = -14.dp.toPx() * dir * (1f - smooth)
+                        val isTrans = isTabPagerTransitioningState.value
+                        val flipT = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
+                        if (!isTrans && activeChromeTabState.value == 0 && flipT in 0.5f..0.9985f) {
+                            alpha = 1f
+                            translationX = 0f
+                        } else {
+                            val (w0, w1, dir) = resolveWeights()
+                            val inMorph = w0 > 0.005f && w1 > 0.005f
+                            val remapped = if (inMorph) ((w0 - 0.52f) / 0.48f).coerceIn(0f, 1f) else w0
+                            val smooth = remapped * remapped * (3f - 2f * remapped)
+                            alpha = smooth
+                            translationX = -14.dp.toPx() * dir * (1f - smooth)
+                        }
                     },
             ) {
                 host.tab0ComicSecondaryBarContent?.invoke(palette)

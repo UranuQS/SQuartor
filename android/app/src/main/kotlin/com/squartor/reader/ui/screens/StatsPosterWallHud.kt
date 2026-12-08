@@ -375,29 +375,9 @@ internal fun EmptyPosterWallState(
             1.00f to Color.Transparent,
         )
     }
-    // Unified open-canvas background (#0A0B0F dark / #F5F5F7 light) + top skylight + bottom dock
-    // dithered theme glow matching Shelf, Online Browse, and AnnotationsWall 1:1 (UI_DESIGN_SPEC §9.1).
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(canvasBg),
+        modifier = Modifier.fillMaxSize(),
     ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(topInset + 10.dp + 44.dp + 120.dp)
-                .background(topSkylightBrush),
-        )
-        if (isDark) {
-            DitheredDockBottomThemeGlow(
-                accentColor = palette.primary,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(bottomGlowHeightDp),
-            )
-        }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),

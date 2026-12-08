@@ -53,6 +53,20 @@ internal object LegadoMetadataNormalizer {
         if (urlPageSize != null && urlPageSize > 1 && itemCount < urlPageSize) {
             return false
         }
+        // For HTML listings/search pages (e.g. ESJ Zone) with sparse results (< 8 items on a page),
+        // only claim `hasMore = true` when the HTML actually contains a next-page pagination cue;
+        // otherwise a 1-book search result triggers an unnecessary page-2 fetch and endless footer spinner.
+        if (!trimmedBody.startsWith("{") && !trimmedBody.startsWith("[") && itemCount < 8) {
+            val nextPage = page + 1
+            val hasNextCue = trimmedBody.contains("/$nextPage.html", ignoreCase = true) ||
+                trimmedBody.contains("page=$nextPage", ignoreCase = true) ||
+                trimmedBody.contains("p=$nextPage", ignoreCase = true) ||
+                trimmedBody.contains("rel=\"next\"", ignoreCase = true) ||
+                trimmedBody.contains("rel='next'", ignoreCase = true) ||
+                trimmedBody.contains("下一页") ||
+                trimmedBody.contains("下一頁")
+            if (!hasNextCue) return false
+        }
         return true
     }
 

@@ -54,11 +54,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -222,6 +228,7 @@ private enum class UpdatePillState {
 private enum class AboutChildPage {
     Changelog,
     LogsAndConfig,
+    RenderPerfLab,
     Licenses,
 }
 
@@ -1041,9 +1048,12 @@ internal fun AboutSubPage(
     val dofCacheLayer = rememberGraphicsLayer()
     val dofCacheKeyRef = remember { arrayOf<Any?>(null) }
 
-    // Full-page opaque backdrop so InWindowVitroBottomSheet blurs & refracts the actual About cards cleanly
+    // Full-page opaque backdrop ONLY while the update modal sheet is actually open; keeping
+    // Modifier.glassBackdrop attached unconditionally breaks Android 16 HWUI Offscreen capture
+    // when SettingsScreen records subPageFrozenLayer on close (producing a solid black frame).
     val sheetPageBackdrop = rememberGlassBackdrop()
-    val resolvedSheetBackdrop = if (useRealtimeBackdrop) sheetPageBackdrop else null
+    val useUpdateSheetBackdrop = useRealtimeBackdrop && updateSheetResult != null
+    val resolvedSheetBackdrop = if (useUpdateSheetBackdrop) sheetPageBackdrop else null
 
     val hiddenChildCardForMorph by remember {
         derivedStateOf {
@@ -1116,7 +1126,7 @@ internal fun AboutSubPage(
                         drawContent()
                     }
                 }
-                .then(if (useRealtimeBackdrop) Modifier.glassBackdrop(sheetPageBackdrop) else Modifier)
+                .then(if (useUpdateSheetBackdrop) Modifier.glassBackdrop(sheetPageBackdrop) else Modifier)
                 .then(if (suppressHeroCanopy) Modifier else Modifier.background(canvasBg)),
         ) {
             val sharedBackdrop = LocalVitroBackdrop.current
@@ -1128,112 +1138,93 @@ internal fun AboutSubPage(
                         if (coords.isAttached) aboutContentCoordsHolder[0] = coords
                     },
             ) {
-            // Exact V2 Proposal 2 SVG top canopy ratio (~41% height, recognizable 10.dp DoF sakura artwork!)
-            val canopyHeight = (maxHeight * 0.41f).coerceIn(270.dp, 360.dp)
+            // Full-bleed crisp sakura hero header (~37% height) dissolving smoothly into canvasBg
+            val canopyHeight = (maxHeight * 0.37f).coerceIn(256.dp, 340.dp)
+            val aboutScrollState = rememberScrollState()
+            val badgeContainerColor = accentColor.copy(alpha = if (isLight) 0.12f else 0.18f)
+            val badgeIconTint = if (isLight) accentColor else Color(0xFFFFB7C5)
+            val heroFadeMask = remember {
+                Brush.verticalGradient(
+                    0.00f to Color.Black,
+                    0.56f to Color.Black,
+                    0.82f to Color.Black.copy(alpha = 0.38f),
+                    1.00f to Color.Transparent,
+                )
+            }
 
-            // ===== LAYER 0: TOP SOFT DEPTH-OF-FIELD SAKURA CANOPY (suppressed only during SettingsScreen one-shot capture!) =====
-            if (!suppressHeroCanopy) {
+            // ===== LAYER 0 + 1: SCROLLABLE EDITORIAL ABOUT LAYOUT WITH FULL-BLEED CRISP HERO =====
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(canopyHeight)
-                    .drawWithContent {
-                        val w = size.width.toInt().coerceAtLeast(1)
-                        val h = size.height.toInt().coerceAtLeast(1)
-                        val key = Triple(w, h, isLight)
-                        if (dofCacheKeyRef[0] != key) {
-                            dofCacheLayer.record(size = IntSize(w, h)) {
-                                this@drawWithContent.drawContent()
-                            }
-                            dofCacheKeyRef[0] = key
-                        }
-                        drawLayer(dofCacheLayer)
-                    },
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            clip = true
-                            compositingStrategy = CompositingStrategy.Offscreen
-                        }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = dofDissolveMask,
-                                blendMode = BlendMode.DstIn,
-                            )
-                        },
-                ) {
-                    Image(
-                        painter = heroPainter,
-                        contentDescription = "SQuartor 樱花景深光幕",
-                        contentScale = ContentScale.Crop,
-                        alignment = BiasAlignment(horizontalBias = 0.26f, verticalBias = -0.22f),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .blur(radius = 10.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
-                    )
-                    // Subtle atmospheric veil matching SVG feather2 (keeps white text crisp in Dark, airy in Light)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                if (isLight) {
-                                    Color(0xFFFFF8FA).copy(alpha = 0.34f)
-                                } else {
-                                    Color(0xFF150E1B).copy(alpha = 0.54f)
-                                },
-                            ),
-                    )
-                }
-            }
-            }
-
-            // ===== LAYER 1: SINGLE-SCREEN FIXED NON-SCROLLABLE CONTENT (EXACT V2 PROPOSAL 2 SVG) =====
-            Column(
-                modifier = Modifier
                     .fillMaxSize()
-                    .padding(
-                        start = 18.dp,
-                        end = 18.dp,
-                        top = topInset + 38.dp,
-                        bottom = bottomInset + 18.dp,
-                    ),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .verticalScroll(aboutScrollState),
             ) {
-                Spacer(modifier = Modifier.weight(0.28f))
-
-                // Centered Ceremonial Hero Emblem + Wordmark + Version + Check-Update Pill
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                if (!suppressHeroCanopy) {
                     Box(
                         modifier = Modifier
-                            .size(74.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .border(
-                                width = 1.dp,
-                                color = if (isLight) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.24f),
-                                shape = RoundedCornerShape(20.dp),
-                            ),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .height(canopyHeight)
+                            .drawWithContent {
+                                val w = size.width.toInt().coerceAtLeast(1)
+                                val h = size.height.toInt().coerceAtLeast(1)
+                                val key = Triple(w, h, isLight)
+                                if (dofCacheKeyRef[0] != key) {
+                                    dofCacheLayer.record(size = IntSize(w, h)) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    dofCacheKeyRef[0] = key
+                                }
+                                drawLayer(dofCacheLayer)
+                            },
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_squartor_about_icon),
-                            contentDescription = "SQuartor 应用图标",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    clip = true
+                                    compositingStrategy = CompositingStrategy.Offscreen
+                                }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        brush = heroFadeMask,
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                },
+                        ) {
+                            Image(
+                                painter = heroPainter,
+                                contentDescription = "SQuartor 樱花景深光幕",
+                                contentScale = ContentScale.Crop,
+                                alignment = BiasAlignment(horizontalBias = 0.24f, verticalBias = -0.25f),
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            if (!isLight) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color(0xFF0C0A12).copy(alpha = 0.32f)),
+                                )
+                            }
+                        }
                     }
+                }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 18.dp,
+                            end = 18.dp,
+                            top = (canopyHeight - 40.dp).coerceAtLeast(topInset + 72.dp),
+                            bottom = bottomInset + 24.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    // Horizontal Brand Identity Row (App Icon Left + Wordmark & Subtitle Right)
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -1245,177 +1236,260 @@ internal fun AboutSubPage(
                                 )
                                 feedbackBanner = "已复制版本信息 v$aboutVersionName (Build $aboutVersionCode)"
                             }
-                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Text(
-                            text = brandTitle,
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.6).sp,
-                            maxLines = 1,
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = "$aboutVersionName · Build $aboutVersionCode · Vitro AGSL",
-                            color = palette.muted,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            style = TabularNumStyle,
-                            maxLines = 1,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(58.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isLight) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.20f),
+                                    shape = RoundedCornerShape(16.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_squartor_about_icon),
+                                contentDescription = "SQuartor 应用图标",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = brandTitle,
+                                fontSize = 27.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.6).sp,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "v$aboutVersionName (Build $aboutVersionCode) · 本地轻阅读器",
+                                color = palette.muted,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                style = TabularNumStyle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Calm matte translucent Check-Update Pill (no flashy liquid-glass rim, matches V2 Proposal 2)
-                    Box(
-                        modifier = Modifier
-                            .height(34.dp)
-                            .glassPressable(
-                                onClick = {
-                                    if (updatePillState == UpdatePillState.Checking) return@glassPressable
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    updatePillState = UpdatePillState.Checking
-                                    scope.launch {
-                                        val result = withContext(Dispatchers.IO) {
-                                            fetchLatestGithubRelease(aboutVersionName)
-                                        }
-                                        if (result.errorMessage == null && !result.hasUpdate) {
-                                            updatePillState = UpdatePillState.UpToDate
-                                        } else {
-                                            updatePillState = UpdatePillState.Idle
-                                            updateSheetResult = result
-                                        }
-                                    }
-                                },
-                                shape = CircleShape,
-                                tier = GlassPressTier.CapsuleItem,
-                                isDarkSurface = !isLight,
-                            )
-                            .clip(CircleShape)
-                            .background(accentColor.copy(alpha = if (isLight) 0.14f else 0.22f))
-                            .border(
-                                width = 0.8.dp,
-                                color = accentColor.copy(alpha = if (isLight) 0.30f else 0.42f),
-                                shape = CircleShape,
-                            )
-                            .padding(horizontal = 18.dp),
-                        contentAlignment = Alignment.Center,
+                    // Dual Equal-Width Liquid Glass Action Pills: [ 检查更新 ] | [ 更新日志 ]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AnimatedContent(
-                            targetState = updatePillState,
-                            transitionSpec = { fadeIn() togetherWith fadeOut() },
-                            label = "aboutV2UpdatePill",
-                        ) { state ->
-                            when (state) {
-                                UpdatePillState.Idle -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            tint = if (isLight) accentColor else Color(0xFFFFC2CD),
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            text = "检查新版本",
-                                            color = if (isLight) accentColor else Color(0xFFFFC2CD),
-                                            style = opticalCenteredButtonTextStyle(12.5.sp, FontWeight.SemiBold),
-                                            maxLines = 1,
-                                        )
+                        // Left Pill: Check Update
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .vitroInteractiveCard(
+                                    shape = CircleShape,
+                                    variant = Ios27GlassVariant.Chrome,
+                                    palette = palette,
+                                    style = style,
+                                    backdrop = sharedBackdrop,
+                                    disableVitroBackdrop = sharedBackdrop == null,
+                                    tintOverride = accentColor.copy(alpha = if (isLight) 0.16f else 0.22f),
+                                    showFloatingCapsuleChrome = true,
+                                    verticalOnly = false,
+                                    maxPullDp = 10.dp,
+                                    pressScaleTarget = 1.03f,
+                                    onClick = {
+                                        if (updatePillState == UpdatePillState.Checking) return@vitroInteractiveCard
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        updatePillState = UpdatePillState.Checking
+                                        scope.launch {
+                                            val result = withContext(Dispatchers.IO) {
+                                                fetchLatestGithubRelease(aboutVersionName)
+                                            }
+                                            if (result.errorMessage == null && !result.hasUpdate) {
+                                                updatePillState = UpdatePillState.UpToDate
+                                            } else {
+                                                updatePillState = UpdatePillState.Idle
+                                                updateSheetResult = result
+                                            }
+                                        }
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AnimatedContent(
+                                targetState = updatePillState,
+                                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                label = "aboutV2UpdatePill",
+                            ) { state ->
+                                when (state) {
+                                    UpdatePillState.Idle -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SystemUpdateAlt,
+                                                contentDescription = null,
+                                                tint = badgeIconTint,
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                            Text(
+                                                text = "检查更新",
+                                                color = badgeIconTint,
+                                                style = opticalCenteredButtonTextStyle(14.5.sp, FontWeight.SemiBold),
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
-                                }
-                                UpdatePillState.Checking -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(12.dp),
-                                            strokeWidth = 1.8.dp,
-                                            color = accentColor,
-                                        )
-                                        Text(
-                                            text = "正在检查...",
-                                            color = if (isLight) accentColor else Color(0xFFFFC2CD),
-                                            style = opticalCenteredButtonTextStyle(12.sp, FontWeight.SemiBold),
-                                            maxLines = 1,
-                                        )
+                                    UpdatePillState.Checking -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(14.dp),
+                                                strokeWidth = 1.8.dp,
+                                                color = badgeIconTint,
+                                            )
+                                            Text(
+                                                text = "正在检查...",
+                                                color = badgeIconTint,
+                                                style = opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
-                                }
-                                UpdatePillState.UpToDate -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = if (isLight) accentColor else Color(0xFFFFC2CD),
-                                            modifier = Modifier.size(13.5.dp),
-                                        )
-                                        Text(
-                                            text = "已是最新",
-                                            color = if (isLight) accentColor else Color(0xFFFFC2CD),
-                                            style = opticalCenteredButtonTextStyle(12.sp, FontWeight.SemiBold),
-                                            maxLines = 1,
-                                        )
+                                    UpdatePillState.UpToDate -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = badgeIconTint,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = "已是最新",
+                                                color = badgeIconTint,
+                                                style = opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
+
+                        // Right Pill: Changelog (also container-transform origin for AboutChildPage.Changelog)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .onGloballyPositioned { coords ->
+                                    if (coords.isAttached) cardCoordsMap[AboutChildPage.Changelog] = coords
+                                }
+                                .then(
+                                    if (captureChildCardSlot == AboutChildPage.Changelog) {
+                                        Modifier.drawWithContent {
+                                            val sz = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                                            if (sz.width > 0 && sz.height > 0) {
+                                                originChildCardLayer.alpha = 1f
+                                                originChildCardLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                                originChildCardLayer.record(size = sz) {
+                                                    this@drawWithContent.drawContent()
+                                                }
+                                                originChildCardState.recorded = true
+                                                originChildCardState.recordedKey = AboutChildPage.Changelog
+                                                originChildCardState.recordedSize = sz
+                                            }
+                                            drawContent()
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .graphicsLayer {
+                                    alpha = if (hiddenChildCardForMorph == AboutChildPage.Changelog) 0f else 1f
+                                }
+                                .vitroInteractiveCard(
+                                    shape = CircleShape,
+                                    variant = Ios27GlassVariant.Chrome,
+                                    palette = palette,
+                                    style = style,
+                                    backdrop = sharedBackdrop,
+                                    disableVitroBackdrop = sharedBackdrop == null,
+                                    tintOverride = if (isLight) {
+                                        Color.White.copy(alpha = 0.62f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.08f)
+                                    },
+                                    showFloatingCapsuleChrome = true,
+                                    verticalOnly = false,
+                                    maxPullDp = 10.dp,
+                                    pressScaleTarget = 1.03f,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        openChildPage(AboutChildPage.Changelog)
+                                        if (!isFetchingChangelog) {
+                                            isFetchingChangelog = true
+                                            scope.launch {
+                                                val remote = withContext(Dispatchers.IO) {
+                                                    fetchGithubReleaseHistory(aboutVersionName)
+                                                }
+                                                if (!remote.isNullOrEmpty()) {
+                                                    changelogEntries = remote
+                                                }
+                                                isFetchingChangelog = false
+                                            }
+                                        }
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = palette.text,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                Text(
+                                    text = "更新日志",
+                                    color = palette.text,
+                                    style = opticalCenteredButtonTextStyle(14.5.sp, FontWeight.SemiBold),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
-                }
 
-                Spacer(modifier = Modifier.weight(0.55f).heightIn(min = 18.dp))
-
-                // ---- 3 Clean YumeBox-Style Grouped Glass Cards (HyperOsUnifiedGlassSheet -> calm neutral rim!) ----
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(11.dp),
-                ) {
-                    // Group 1: 项目源码 / 版本更新日志 (calm matte YumeBox card + smooth 2D rubber-band drag)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onGloballyPositioned { coords ->
-                                if (coords.isAttached) cardCoordsMap[AboutChildPage.Changelog] = coords
-                            },
-                    ) {
+                    // Group 1: 项目源码 / 问题反馈
                     HyperOsUnifiedGlassSheet(
                         palette = palette,
                         heroAccentColor = heroPrimary,
                         cornerRadius = 22.dp,
                         interactiveDrag = true,
-                        contentDrawModifier = if (captureChildCardSlot == AboutChildPage.Changelog) {
-                            Modifier.drawWithContent {
-                                val sz = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                                if (sz.width > 0 && sz.height > 0) {
-                                    originChildCardLayer.alpha = 1f
-                                    originChildCardLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                                    originChildCardLayer.record(size = sz) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                    originChildCardState.recorded = true
-                                    originChildCardState.recordedKey = AboutChildPage.Changelog
-                                    originChildCardState.recordedSize = sz
-                                }
-                                drawContent()
-                            }
-                        } else {
-                            Modifier
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                alpha = if (hiddenChildCardForMorph == AboutChildPage.Changelog) 0f else 1f
-                            },
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            AboutCleanTextRow(
+                            AboutIconDetailRow(
+                                icon = Icons.Rounded.Code,
                                 title = "项目源码",
+                                subtitle = "github.com/UranuQS/SQuartor",
+                                badgeContainerColor = badgeContainerColor,
+                                badgeIconTint = badgeIconTint,
                                 palette = palette,
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1424,80 +1498,13 @@ internal fun AboutSubPage(
                                     }
                                 },
                             )
-                            SettingsRowDivider(palette, startIndent = 18.dp, endIndent = 18.dp)
-                            AboutCleanTextRow(
-                                title = "版本更新日志",
-                                palette = palette,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    openChildPage(AboutChildPage.Changelog)
-                                    if (!isFetchingChangelog) {
-                                        isFetchingChangelog = true
-                                        scope.launch {
-                                            val remote = withContext(Dispatchers.IO) {
-                                                fetchGithubReleaseHistory(aboutVersionName)
-                                            }
-                                            if (!remote.isNullOrEmpty()) {
-                                                changelogEntries = remote
-                                            }
-                                            isFetchingChangelog = false
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    }
-                    }
-
-                    // Group 2: 日志与配置 / 报告问题
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onGloballyPositioned { coords ->
-                                if (coords.isAttached) cardCoordsMap[AboutChildPage.LogsAndConfig] = coords
-                            },
-                    ) {
-                    HyperOsUnifiedGlassSheet(
-                        palette = palette,
-                        heroAccentColor = heroPrimary,
-                        cornerRadius = 22.dp,
-                        interactiveDrag = true,
-                        contentDrawModifier = if (captureChildCardSlot == AboutChildPage.LogsAndConfig) {
-                            Modifier.drawWithContent {
-                                val sz = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                                if (sz.width > 0 && sz.height > 0) {
-                                    originChildCardLayer.alpha = 1f
-                                    originChildCardLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                                    originChildCardLayer.record(size = sz) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                    originChildCardState.recorded = true
-                                    originChildCardState.recordedKey = AboutChildPage.LogsAndConfig
-                                    originChildCardState.recordedSize = sz
-                                }
-                                drawContent()
-                            }
-                        } else {
-                            Modifier
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                alpha = if (hiddenChildCardForMorph == AboutChildPage.LogsAndConfig) 0f else 1f
-                            },
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            AboutCleanTextRow(
-                                title = "日志与配置",
-                                palette = palette,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    openChildPage(AboutChildPage.LogsAndConfig)
-                                },
-                            )
-                            SettingsRowDivider(palette, startIndent = 18.dp, endIndent = 18.dp)
-                            AboutCleanTextRow(
-                                title = "报告问题",
+                            SettingsRowDivider(palette, startIndent = 68.dp, endIndent = 18.dp)
+                            AboutIconDetailRow(
+                                icon = Icons.Rounded.BugReport,
+                                title = "问题反馈",
+                                subtitle = "GitHub Issues · 缺陷汇报与功能建议",
+                                badgeContainerColor = badgeContainerColor,
+                                badgeIconTint = badgeIconTint,
                                 palette = palette,
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1508,9 +1515,92 @@ internal fun AboutSubPage(
                             )
                         }
                     }
+
+                    // Group 2: 进入应用自动检测更新 / 渲染与性能实验室 / 日志与配置（收进二级子页）
+                    val isGroup2ChildCapture = captureChildCardSlot == AboutChildPage.LogsAndConfig ||
+                        captureChildCardSlot == AboutChildPage.RenderPerfLab
+                    val isGroup2ChildHidden = hiddenChildCardForMorph == AboutChildPage.LogsAndConfig ||
+                        hiddenChildCardForMorph == AboutChildPage.RenderPerfLab
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { coords ->
+                                if (coords.isAttached) {
+                                    cardCoordsMap[AboutChildPage.LogsAndConfig] = coords
+                                    cardCoordsMap[AboutChildPage.RenderPerfLab] = coords
+                                }
+                            },
+                    ) {
+                        HyperOsUnifiedGlassSheet(
+                            palette = palette,
+                            heroAccentColor = heroPrimary,
+                            cornerRadius = 22.dp,
+                            interactiveDrag = true,
+                            contentDrawModifier = if (isGroup2ChildCapture) {
+                                Modifier.drawWithContent {
+                                    val sz = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                                    if (sz.width > 0 && sz.height > 0) {
+                                        originChildCardLayer.alpha = 1f
+                                        originChildCardLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                        originChildCardLayer.record(size = sz) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                        originChildCardState.recorded = true
+                                        originChildCardState.recordedKey = captureChildCardSlot
+                                        originChildCardState.recordedSize = sz
+                                    }
+                                    drawContent()
+                                }
+                            } else {
+                                Modifier
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    alpha = if (isGroup2ChildHidden) 0f else 1f
+                                },
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                SettingsToggleRow(
+                                    title = "进入应用自动检测更新",
+                                    checked = style.autoCheckUpdatesOnStartup,
+                                    palette = palette.copy(primary = accentColor),
+                                    onCheckedChange = { enabled ->
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onApplyImportedStyle?.invoke(style.copy(autoCheckUpdatesOnStartup = enabled))
+                                    },
+                                )
+                                SettingsRowDivider(palette, startIndent = 68.dp, endIndent = 18.dp)
+                                AboutIconDetailRow(
+                                    icon = Icons.Rounded.Tune,
+                                    title = "渲染与性能实验室",
+                                    subtitle = "当前材质：$materialPipelineLabel",
+                                    badgeContainerColor = badgeContainerColor,
+                                    badgeIconTint = badgeIconTint,
+                                    palette = palette,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        openChildPage(AboutChildPage.RenderPerfLab)
+                                    },
+                                )
+                                SettingsRowDivider(palette, startIndent = 68.dp, endIndent = 18.dp)
+                                AboutIconDetailRow(
+                                    icon = Icons.Rounded.Description,
+                                    title = "日志与配置",
+                                    subtitle = "导出诊断日志 · 导入 / 导出设置 JSON",
+                                    badgeContainerColor = badgeContainerColor,
+                                    badgeIconTint = badgeIconTint,
+                                    palette = palette,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        openChildPage(AboutChildPage.LogsAndConfig)
+                                    },
+                                )
+                            }
+                        }
                     }
 
-                    // Group 3: 引用库 + Editorial About Block (exact V2 Proposal 2 SVG bottom card, NO © 2025 – 至今!)
+                    // Group 3: 引用库与开源许可
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1518,116 +1608,57 @@ internal fun AboutSubPage(
                                 if (coords.isAttached) cardCoordsMap[AboutChildPage.Licenses] = coords
                             },
                     ) {
-                    HyperOsUnifiedGlassSheet(
-                        palette = palette,
-                        heroAccentColor = heroPrimary,
-                        cornerRadius = 22.dp,
-                        interactiveDrag = true,
-                        contentDrawModifier = if (captureChildCardSlot == AboutChildPage.Licenses) {
-                            Modifier.drawWithContent {
-                                val sz = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                                if (sz.width > 0 && sz.height > 0) {
-                                    originChildCardLayer.alpha = 1f
-                                    originChildCardLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                                    originChildCardLayer.record(size = sz) {
-                                        this@drawWithContent.drawContent()
+                        HyperOsUnifiedGlassSheet(
+                            palette = palette,
+                            heroAccentColor = heroPrimary,
+                            cornerRadius = 22.dp,
+                            interactiveDrag = true,
+                            contentDrawModifier = if (captureChildCardSlot == AboutChildPage.Licenses) {
+                                Modifier.drawWithContent {
+                                    val sz = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                                    if (sz.width > 0 && sz.height > 0) {
+                                        originChildCardLayer.alpha = 1f
+                                        originChildCardLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                        originChildCardLayer.record(size = sz) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                        originChildCardState.recorded = true
+                                        originChildCardState.recordedKey = AboutChildPage.Licenses
+                                        originChildCardState.recordedSize = sz
                                     }
-                                    originChildCardState.recorded = true
-                                    originChildCardState.recordedKey = AboutChildPage.Licenses
-                                    originChildCardState.recordedSize = sz
+                                    drawContent()
                                 }
-                                drawContent()
-                            }
-                        } else {
-                            Modifier
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                alpha = if (hiddenChildCardForMorph == AboutChildPage.Licenses) 0f else 1f
+                            } else {
+                                Modifier
                             },
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        openChildPage(AboutChildPage.Licenses)
-                                    }
-                                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = "引用库",
-                                        color = palette.text,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                    )
-                                    Text(
-                                        text = "查看本应用使用的所有第三方开源库",
-                                        color = palette.muted,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = palette.muted.copy(alpha = 0.65f),
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-
-                            SettingsRowDivider(palette, startIndent = 18.dp, endIndent = 18.dp)
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Text(
-                                    text = "SQuartor",
-                                    color = palette.text,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = "基于 Jetpack Compose 与 Vitro 液态光学构建，专注本地 EPUB / PDF / 漫画的静谧阅读体验。",
-                                    color = palette.muted,
-                                    fontSize = 12.sp,
-                                    lineHeight = 18.sp,
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "字体 NotoSansSC-VF · $materialPipelineLabel",
-                                    color = palette.muted.copy(alpha = 0.78f),
-                                    fontSize = 11.sp,
-                                    style = TabularNumStyle,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    alpha = if (hiddenChildCardForMorph == AboutChildPage.Licenses) 0f else 1f
+                                },
+                        ) {
+                            AboutIconDetailRow(
+                                icon = Icons.Rounded.MenuBook,
+                                title = "引用库与开源许可",
+                                subtitle = "Jetpack Compose · Vitro · Backdrop · …",
+                                badgeContainerColor = badgeContainerColor,
+                                badgeIconTint = badgeIconTint,
+                                palette = palette,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    openChildPage(AboutChildPage.Licenses)
+                                },
+                            )
                         }
                     }
-                    }
                 }
-
-                Spacer(modifier = Modifier.weight(0.25f))
             }
 
             // ===== LAYER 2: TOP-LEFT FLOATING INTERACTIVE LIQUID GLASS BACK ORB & TOAST =====
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 18.dp, top = topInset + 10.dp)
+                    .padding(start = 20.dp, top = topInset + 10.dp)
                     .size(44.dp)
                     .semantics(mergeDescendants = true) {
                         contentDescription = "返回"
@@ -1855,6 +1886,14 @@ internal fun AboutSubPage(
                                     )
                                 }
                             }
+                        }
+
+                        AboutChildPage.RenderPerfLab -> {
+                            RenderPerfLabSubPage(
+                                style = style,
+                                palette = palette,
+                                onBack = { closeChildPage() },
+                            )
                         }
 
                         AboutChildPage.Licenses -> {
@@ -2339,6 +2378,67 @@ internal fun AboutSubPage(
     }
 }
 
+
+@Composable
+private fun AboutIconDetailRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    badgeContainerColor: Color,
+    badgeIconTint: Color,
+    palette: AppPalette,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(badgeContainerColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = badgeIconTint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                color = palette.text,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                color = palette.muted,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = palette.muted.copy(alpha = 0.62f),
+            modifier = Modifier.size(19.dp),
+        )
+    }
+}
 
 @Composable
 private fun AboutCleanTextRow(

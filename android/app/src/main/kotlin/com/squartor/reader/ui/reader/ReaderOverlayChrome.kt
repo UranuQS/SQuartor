@@ -1156,6 +1156,7 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                         readerPalette = readerPaper,
                         style = style,
                         backdrop = null,
+                        hideCoverForDetailTransition = homeSearchFlipHost?.standaloneDetailHideCoverState?.value == true,
                         onRatingChange = { nextRating ->
                             onUpdateBookRatingAndFavorite(nextRating, null)
                         },

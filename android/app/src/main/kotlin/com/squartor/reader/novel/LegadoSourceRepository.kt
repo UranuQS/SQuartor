@@ -1516,10 +1516,12 @@ class LegadoSourceRepository internal constructor(
         sourceHeaders: Map<String, String>,
         cleanKey: String,
         page: Int,
+        searchUrlOverride: String? = null,
     ): OnlineNovelSearchResult {
         val searchConnectTimeoutMs = 10_000
         val searchReadTimeoutMs = 15_000
         val t0 = System.currentTimeMillis()
+        val effectiveSearchTemplate = searchUrlOverride?.takeIf { it.isNotBlank() } ?: src.searchUrl
         val jsCtx = jsContextFor(
             src = src,
             sourceHeaders = sourceHeaders,
@@ -1529,7 +1531,7 @@ class LegadoSourceRepository internal constructor(
             readTimeoutMs = searchReadTimeoutMs,
         )
         val req = LegadoRuleEngine.buildRequestSpecAsync(
-            rawTemplate = src.searchUrl,
+            rawTemplate = effectiveSearchTemplate,
             baseUrl = src.bookSourceUrl,
             sourceHeaders = sourceHeaders,
             key = cleanKey,
@@ -1580,7 +1582,7 @@ class LegadoSourceRepository internal constructor(
             sourceUrl = src.bookSourceUrl,
             sourceName = src.bookSourceName,
             novels = novels,
-            hasMore = computeHasMore(src.searchUrl, req.url, body, page, novels.size),
+            hasMore = computeHasMore(effectiveSearchTemplate, req.url, body, page, novels.size),
             error = null,
         )
     }
@@ -1589,6 +1591,7 @@ class LegadoSourceRepository internal constructor(
         sourceUrl: String,
         keyword: String,
         page: Int = 1,
+        searchUrlOverride: String? = null,
     ): OnlineNovelSearchResult = withContext(Dispatchers.IO) {
         val src = findSource(sourceUrl)
             ?: return@withContext OnlineNovelSearchResult(sourceUrl, sourceUrl, emptyList(), false, "书源不存在")
@@ -1601,14 +1604,14 @@ class LegadoSourceRepository internal constructor(
             ensureFreshCredentialsBeforeRequest(src)
             var sourceHeaders = effectiveSourceHeaders(src)
             val cleanKey = keyword.trim()
-            val fallbackMapKey = "${src.bookSourceUrl}::$cleanKey"
+            val fallbackMapKey = "${src.bookSourceUrl}::$cleanKey::${searchUrlOverride.orEmpty()}"
             val effectiveKey = if (page > 1) searchFallbackKeys[fallbackMapKey] ?: cleanKey else cleanKey
             val primaryStartMs = System.currentTimeMillis()
-            var primary = executeSearchOnce(src, rule, sourceHeaders, effectiveKey, page)
+            var primary = executeSearchOnce(src, rule, sourceHeaders, effectiveKey, page, searchUrlOverride)
             val searchHit403 = primary.novels.isEmpty() && primary.error?.contains("403") == true
             if (searchHit403 && tryPassiveCookieManagerSync(src)) {
                 sourceHeaders = effectiveSourceHeaders(src)
-                primary = executeSearchOnce(src, rule, sourceHeaders, effectiveKey, page)
+                primary = executeSearchOnce(src, rule, sourceHeaders, effectiveKey, page, searchUrlOverride)
             }
             val searchHitAuthError = primary.novels.isEmpty() && (
                 primary.error?.contains("401") == true ||
@@ -1616,7 +1619,7 @@ class LegadoSourceRepository internal constructor(
                 )
             if (!searchHit403 && searchHitAuthError && trySilentRefreshCredentials(src, forceWebView = true)) {
                 sourceHeaders = effectiveSourceHeaders(src)
-                primary = executeSearchOnce(src, rule, sourceHeaders, effectiveKey, page)
+                primary = executeSearchOnce(src, rule, sourceHeaders, effectiveKey, page, searchUrlOverride)
             }
             val primaryElapsedMs = System.currentTimeMillis() - primaryStartMs
             // Only issue a secondary Simplified/Traditional variant request when the primary
@@ -1636,7 +1639,7 @@ class LegadoSourceRepository internal constructor(
                 }
                 if (altKey != null) {
                     val alt = runCatching {
-                        executeSearchOnce(src, rule, sourceHeaders, altKey, page = 1)
+                        executeSearchOnce(src, rule, sourceHeaders, altKey, page = 1, searchUrlOverride = searchUrlOverride)
                     }.getOrNull()
                     if (alt != null && alt.error == null && alt.novels.isNotEmpty()) {
                         if (alt.novels.size > primary.novels.size) {

@@ -1244,28 +1244,6 @@ fun ShelfScreen(
                 surfaceMaterial.usesDynamicDropletShaders &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             val shelfCanvasBackground = palette.unifiedCanvasBackground
-            // 方案 2 精装画廊纯净画布：彻底移除全屏模糊书封底图，仅在顶部状态栏至筛选栏区间铺一缕极淡的抽象天光渐变，
-            // 让每本书自身的封面微光、精装书脊与物理叠册成为视觉焦点。
-            val shelfHeroCoverBook = remember(books) {
-                books
-                    .asSequence()
-                    .filter { !it.coverPath.isNullOrBlank() }
-                    .sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }
-                    .firstOrNull()
-            }
-            val heroCoverVersion = shelfHeroCoverBook?.id?.let { CoverAssetCache.observeBookVersion(it) } ?: 0
-            val topSkylightAccent = remember(shelfHeroCoverBook?.id, shelfHeroCoverBook?.coverPath, heroCoverVersion, palette.primary) {
-                val cover = CoverAssetCache.getExtractedCoverColor(shelfHeroCoverBook)
-                if (cover != null) androidx.compose.ui.graphics.lerp(palette.primary, cover, 0.35f) else palette.primary
-            }
-            val topSkylightBrush = remember(topSkylightAccent, palette.isLight) {
-                val peakAlpha = if (palette.isLight) 0.085f else 0.095f
-                Brush.verticalGradient(
-                    0.00f to topSkylightAccent.copy(alpha = peakAlpha),
-                    0.52f to topSkylightAccent.copy(alpha = peakAlpha * 0.36f),
-                    1.00f to Color.Transparent,
-                )
-            }
             // 1. 书架舞台级 Vitro Backdrop（CompositingStrategy.Auto 零额外 VRAM FBO）+ 顶区专属硬件预模糊：
             //    始终绑定书架自身画布与滚动封面，供页内内联分段筛选栏与搜索栏走单趟 AGSL/毛玻璃渲染
             //    （彻底消除 Vitro AppearanceFollower 切主题 450ms 浅色滞留闪变，且零瀑布流串色）。
@@ -1364,30 +1342,8 @@ fun ShelfScreen(
                             )
                         }
                     },
-                ambientBackground = {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(shelfCanvasBackground),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .height(topEdgeClearance + 44.dp)
-                                .background(topSkylightBrush),
-                        )
-                        if (!palette.isLight) {
-                            DitheredDockBottomThemeGlow(
-                                accentColor = palette.primary,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .height(dockPillTopFromBottom + 84.dp),
-                            )
-                        }
-                    }
-                },
+                renderAmbientBackground = true,
+                ambientBackground = {},
             ) {
             val shelfSwitchTransition = updateTransition(
                 targetState = shelfSwitchKey,

@@ -799,19 +799,8 @@ internal fun StatsAnnotationsWallContent(
 
     val annotationsCanvasBg = if (isDark) palette.unifiedDarkCanvas else palette.background
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(annotationsCanvasBg),
+        modifier = modifier.fillMaxSize(),
     ) {
-        if (isDark) {
-            DitheredDockBottomThemeGlow(
-                accentColor = palette.primary,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(bottomDockPadding + 84.dp),
-            )
-        }
         Column(
             modifier = Modifier
                 .fillMaxSize()

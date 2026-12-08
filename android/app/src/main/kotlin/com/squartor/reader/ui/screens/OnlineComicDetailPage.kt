@@ -1020,6 +1020,8 @@ private fun OnlineComicDetailFullScreenContent(
         }
     }
 
+    val localFlipHost = LocalHomeSearchFlipHost.current
+
     LaunchedEffect(summaryKey, reloadNonce, isLightNovel) {
         if (reloadNonce == 0 && details != null && (!isLightNovel || novelDetails != null)) {
             loading = false
@@ -1056,6 +1058,11 @@ private fun OnlineComicDetailFullScreenContent(
                 details = mapped
                 detailSettledForComments = true
                 onDetailsUpdated(mapped)
+                launch {
+                    runCatching {
+                        (flipHost ?: localFlipHost)?.onSyncLoadedNovelDetails?.invoke(loadedNovel)
+                    }
+                }
                 val resolvedCoverUrl = loadedNovel.coverUrl.ifBlank { novelSummary.coverUrl }
                 if (coverBmp == null) {
                     if (resolvedCoverUrl.isNotBlank()) {
@@ -1111,6 +1118,11 @@ private fun OnlineComicDetailFullScreenContent(
                     detailSubId = d.subId
                     detailSettledForComments = true
                     onDetailsUpdated(d)
+                    launch {
+                        runCatching {
+                            (flipHost ?: localFlipHost)?.onSyncLoadedComicDetails?.invoke(d)
+                        }
+                    }
                     if (coverBmp == null) {
                         if (d.cover.isNotBlank()) {
                             val loaded = repo.loadCoverBitmap(d.sourceKey, d.cover)
@@ -2306,7 +2318,7 @@ private fun OnlineComicDetailFullScreenContent(
             }
             val tileActiveBg = remember(isDark, accent) {
                 androidx.compose.ui.graphics.lerp(
-                    if (isDark) Color(0xFF1F222C) else Color(0xFFF0F2F7),
+                    if (isDark) Color(0xFF0B0C10) else Color(0xFFF0F2F7),
                     accent,
                     if (isDark) 0.24f else 0.14f,
                 )
@@ -2534,14 +2546,21 @@ private fun OnlineComicDetailFullScreenContent(
                     isHeroSettledForMeasure = { !isClosing && heroProgress.value >= 0.999f },
                     onMeasuredTargetRect = { measuredTargetRectRef[0] = it },
                     readerSlotAlphaProvider = {
-                        // Static cover stays at alpha=1f inside Detail (no separate flying
-                        // cover handoff -> 0-frame flash). Ignore detailHeroBookIdState
-                        // (which hides the library source card, not Detail's own cover).
-                        val isHiddenOnlyByDetailSelf = flipHost?.detailHeroBookIdState?.value == deterministicHeroBookId
-                        if (launch.launchedOverReader || isHiddenOnlyByDetailSelf) {
+                        // Static cover stays at alpha=1f during Detail's own Hero flight (no separate
+                        // flying cover handoff -> 0-frame flash), while still hiding (alpha=0f) whenever
+                        // Reader's cover Hero flight is airborne for this book — even when Detail was
+                        // opened from Shelf/Recent and `detailHeroBookIdState` holds the same bookId.
+                        if (launch.launchedOverReader) {
                             1f
                         } else {
-                            readerHeroSlotAlpha(deterministicHeroBookId).coerceIn(0f, 1f)
+                            val readerOnly = flipHost?.readerOnlyHeroSlotAlphaProvider
+                            if (readerOnly != null) {
+                                readerOnly(deterministicHeroBookId).coerceIn(0f, 1f)
+                            } else if (flipHost?.detailHeroBookIdState?.value == deterministicHeroBookId) {
+                                1f
+                            } else {
+                                readerHeroSlotAlpha(deterministicHeroBookId).coerceIn(0f, 1f)
+                            }
                         }
                     },
                     detailContentRevealAlphaProvider = { detailContentRevealAlphaState.value },

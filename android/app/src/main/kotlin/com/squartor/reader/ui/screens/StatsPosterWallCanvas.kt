@@ -129,10 +129,23 @@ internal fun FullUncroppedPinchCanvas(
             val pickedIds = selectWaterfallBookIds(ambientLibraryBooks, maxCount = 32, hideR18 = hideR18Waterfall)
             val byBookId = ambientLibraryBooks.associateBy { it.id }
             val result = ArrayList<BookEntry>(32)
+            val addedIds = HashSet<String>(32)
+            // 优先使用有真实封面的非 TXT 书填充外围陪衬画格
             for (id in pickedIds) {
                 val b = byBookId[id] ?: continue
                 if (b.id !in coreLeadIds && b.format != BookFormat.txt && !b.coverPath.isNullOrBlank()) {
                     result.add(b)
+                    addedIds.add(b.id)
+                }
+            }
+            // 纯 TXT / 极少封面用户的兜底：用无封面/TXT 排版书封补足外围画格，避免统计墙四周留白
+            if (result.size < 12) {
+                for (b in ambientLibraryBooks) {
+                    if (result.size >= 24) break
+                    if (b.id in coreLeadIds || b.id in addedIds) continue
+                    if (hideR18Waterfall && isLikelyR18Book(b)) continue
+                    result.add(b)
+                    addedIds.add(b.id)
                 }
             }
             result
@@ -202,10 +215,24 @@ internal fun FullUncroppedPinchCanvas(
     val latestOnCameraFocusedChangedState = rememberUpdatedState(onCameraFocusedChanged)
 
     // Lightweight thumbnail map for 144Hz wall rendering (10x lower GPU bandwidth than full-res raw covers!)
-    val thumbsByUnitId = remember(wallUnitById, coverTick) {
+    // 无封面与 TXT 书籍自动回退到主题统一的 Style B 排版书封缓存，消除死灰占位块
+    val t2sEnabled = com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified
+    val thumbsByUnitId = remember(wallUnitById, coverTick, palette.primary, t2sEnabled) {
         HashMap<String, ImageBitmap?>(wallUnitById.size).apply {
             for ((uid, u) in wallUnitById) {
-                put(uid, if (u.leadBook.format != BookFormat.txt) CoverAssetCache.getThumb(u.leadBook.id) else null)
+                val realThumb = if (u.leadBook.format != BookFormat.txt) {
+                    CoverAssetCache.getThumb(u.leadBook.id)
+                } else {
+                    null
+                }
+                put(
+                    uid,
+                    realThumb ?: StatsTypographicCoverCache.getOrCreate(
+                        book = u.leadBook,
+                        palette = palette,
+                        convertToSimplified = t2sEnabled,
+                    ),
+                )
             }
         }
     }
@@ -246,7 +273,8 @@ internal fun FullUncroppedPinchCanvas(
             }
         }
 
-        val canvasLayout = remember(inputs, granularity, isInsideSeriesDrillDown, screenW, screenH, ambientPoolIds) {
+        val posterLayoutMode = style.statsPosterLayoutMode
+        val canvasLayout = remember(inputs, granularity, isInsideSeriesDrillDown, screenW, screenH, ambientPoolIds, posterLayoutMode) {
             UncroppedPosterCanvasLayout.layout(
                 items = inputs,
                 granularity = granularity,
@@ -254,6 +282,7 @@ internal fun FullUncroppedPinchCanvas(
                 viewportHeight = screenH,
                 includeZeroSecondItems = isInsideSeriesDrillDown,
                 ambientPoolIds = ambientPoolIds,
+                layoutMode = posterLayoutMode,
             )
         }
 
@@ -271,9 +300,11 @@ internal fun FullUncroppedPinchCanvas(
         val latestLayoutState = rememberUpdatedState(canvasLayout)
         val latestRestingCameraState = rememberUpdatedState(restingCamera)
 
-        val layoutContextKey = remember(granularity, groupBySeries, isInsideSeriesDrillDown, units) {
+        val layoutContextKey = remember(granularity, groupBySeries, isInsideSeriesDrillDown, units, posterLayoutMode) {
             buildString {
                 append(granularity.ordinal)
+                append(':')
+                append(posterLayoutMode.ordinal)
                 append(':')
                 append(if (groupBySeries) 'S' else 'B')
                 append(':')
@@ -444,11 +475,14 @@ internal fun FullUncroppedPinchCanvas(
         val latestEffectiveUnitByIdState = rememberUpdatedState(effectiveWallUnitById)
 
         // Full-HD cover ONLY for the single camera-zoomed book (loaded lazily when focused!)
-        val focusedRawCover = remember(physics.activeFocus?.unit?.id, coverTick) {
+        val focusedRawCover = remember(physics.activeFocus?.unit?.id, coverTick, palette.primary, t2sEnabled) {
             val fBook = physics.activeFocus?.unit?.leadBook
             if (fBook != null && fBook.format != BookFormat.txt && !fBook.coverPath.isNullOrBlank()) {
                 CoverAssetCache.getRawCoverBitmap(fBook.id)?.takeIf { !it.isRecycled }?.asImageBitmap()
                     ?: CoverAssetCache.getThumb(fBook.id)
+                    ?: StatsTypographicCoverCache.getOrCreate(fBook, palette, t2sEnabled)
+            } else if (fBook != null) {
+                StatsTypographicCoverCache.getOrCreate(fBook, palette, t2sEnabled)
             } else {
                 null
             }

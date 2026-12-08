@@ -879,7 +879,7 @@ internal fun rememberMainReaderHeroCoordinator(
     val readerActiveState = remember {
         derivedStateOf { activeReaderBookIdState.value != null || retainedReaderBookIdState.value != null }
     }
-    val heroSlotAlphaProvider = remember {
+    val readerOnlyHeroSlotAlphaProvider = remember {
         { bookId: String ->
             val currentRetainedId = retainedReaderBookIdState.value
             val hasLaunchRect = launchSourceRectState.value?.let { it.width >= 8f && it.height >= 8f } == true
@@ -890,14 +890,23 @@ internal fun rememberMainReaderHeroCoordinator(
                 hasLaunchRect &&
                 isCoverHeroFlight
             val suppressRetiringHide = chromeState.homeSearchFlipHost.suppressRetiringHideDuringFreezeRef[0]
-            val hiddenByRetiring = !suppressRetiringHide && retiringHeroFlights.any { it.book.id == bookId }
+            val hiddenByRetiring = !suppressRetiringHide && retiringHeroFlights.any {
+                it.book.id == bookId && it.slotKind != HeroLandingSlotKind.AnnotationCard
+            }
+            if (hiddenByPrimary || hiddenByRetiring) 0f else 1f
+        }
+    }
+    chromeState.homeSearchFlipHost.readerOnlyHeroSlotAlphaProvider = readerOnlyHeroSlotAlphaProvider
+    val heroSlotAlphaProvider = remember {
+        { bookId: String ->
+            val suppressRetiringHide = chromeState.homeSearchFlipHost.suppressRetiringHideDuringFreezeRef[0]
             val detailHost = chromeState.homeSearchFlipHost
             val hasActiveDetailOverlay = detailHost.detailPageOverlayContentState.value != null ||
                 detailHost.standaloneDetailLaunchState.value != null
             val hiddenByDetailHero = (hasActiveDetailOverlay && detailHost.detailHeroBookIdState.value == bookId) ||
                 (!suppressRetiringHide && detailHost.retiringDetailFlights.any { it.sourceBookId == bookId })
             when {
-                hiddenByPrimary || hiddenByRetiring -> 0f
+                readerOnlyHeroSlotAlphaProvider(bookId) < 0.5f -> 0f
                 // Never fade the resting cover in during the close landing tail: the flying cover is still
                 // approaching its origin there, so any non-zero alpha produces a visible double cover.
                 // `detailHeroBookIdState` is released only after the flight reaches its exact resting rect.

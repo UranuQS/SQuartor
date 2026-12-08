@@ -724,11 +724,13 @@ internal fun ReadingNowOnlineComicSearchFace(
                             searchSections = searchSections.map { sec ->
                                 if (sec.sourceKey == src.key) {
                                     val comics = res?.comics.orEmpty()
+                                    val hasNextCursor = !res?.nextToken.isNullOrBlank()
                                     sec.copy(
                                         comics = comics,
                                         loading = false,
-                                        hasMore = (res?.maxPage ?: 1) > 1 && comics.isNotEmpty(),
+                                        hasMore = ((res?.maxPage ?: 1) > 1 || hasNextCursor) && comics.isNotEmpty(),
                                         currentPage = 1,
+                                        nextToken = res?.nextToken,
                                         error = errMsg,
                                     )
                                 } else {
@@ -776,22 +778,29 @@ internal fun ReadingNowOnlineComicSearchFace(
         scope.launch {
             val res = runCatching {
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
-                    repo.searchSource(sourceKey, submittedQuery, page = nextPage)
+                    repo.searchSource(
+                        sourceKey = sourceKey,
+                        keyword = submittedQuery,
+                        page = nextPage,
+                        nextToken = target.nextToken,
+                    )
                 }
             }.getOrNull()
             searchSections = searchSections.map { sec ->
                 if (sec.sourceKey == sourceKey) {
                     if (res == null || res.comics.isEmpty()) {
-                        sec.copy(loadingMore = false, hasMore = false)
+                        sec.copy(loadingMore = false, hasMore = false, nextToken = null)
                     } else {
                         val existingIds = sec.comics.map { it.id }.toHashSet()
                         val appended = res.comics.filter { it.id !in existingIds }
                         val merged = sec.comics + appended
+                        val hasNextCursor = !res.nextToken.isNullOrBlank()
                         sec.copy(
                             comics = merged,
                             loadingMore = false,
                             currentPage = nextPage,
-                            hasMore = (res.maxPage ?: nextPage) > nextPage && appended.isNotEmpty(),
+                            nextToken = res.nextToken,
+                            hasMore = ((res.maxPage ?: nextPage) > nextPage || hasNextCursor) && appended.isNotEmpty(),
                         )
                     }
                 } else {
@@ -967,6 +976,7 @@ internal fun ReadingNowOnlineComicSearchFace(
         exploreError = null
         exploreJob = scope.launch {
             val res = repo.loadExplore(src.key, 0, page = safePage, forceRefresh = forceRefresh)
+            if (selectedSourceKey != src.key) return@launch
             val reportedMax = res.maxPage?.takeIf { it > 0 }
             val nextHasMore = if (reportedMax != null) {
                 safePage < reportedMax && res.comics.isNotEmpty()
@@ -1582,15 +1592,6 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
     }
 
-    val topSkylightBrush = remember(palette.primary, palette.isLight) {
-        val peakAlpha = if (palette.isLight) 0.085f else 0.095f
-        Brush.verticalGradient(
-            0.00f to palette.primary.copy(alpha = peakAlpha),
-            0.52f to palette.primary.copy(alpha = peakAlpha * 0.36f),
-            1.00f to Color.Transparent,
-        )
-    }
-
     // Only attach full-screen Vitro offscreen FBOs when an actual consumer (popover or search bar)
     // is active: eliminates TWO redundant 1080x2400 offscreen FBO passes during Explore browsing,
     // 3D Flip (`在读 ↔ 漫画`), and Detail Hero open/close!
@@ -1786,8 +1787,7 @@ internal fun ReadingNowOnlineComicSearchFace(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .then(if (anyPopoverBackdropActive) Modifier.glassBackdrop(popoverBackdrop) else Modifier)
-            .background(canvasBg),
+            .then(if (anyPopoverBackdropActive) Modifier.glassBackdrop(popoverBackdrop) else Modifier),
     ) {
         val containerWidthDp = maxWidth
         val containerHeightDp = maxHeight
@@ -1905,19 +1905,9 @@ internal fun ReadingNowOnlineComicSearchFace(
                         )
                     }
                 }
-                .then(if (needLocalWallBackdrop) Modifier.glassBackdrop(localWallBackdrop) else Modifier)
-                .background(canvasBg),
+                .then(if (needLocalWallBackdrop) Modifier.glassBackdrop(localWallBackdrop) else Modifier),
         ) {
-            // Top ambient skylight glow is rendered in Layer 1.5 (ABOVE scroll fade mask) so scrolling never erases it!
-            if (isDark) {
-                DitheredDockBottomThemeGlow(
-                    accentColor = palette.primary,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(dockBottom + 146.dp),
-                )
-            }
+            // Root MainSharedTopWaterfallAmbientProducer owns the unified top skylight and bottom dock glow.
 
             val isNovelBrowseMode = browseMode == OnlineBrowseMode.LightNovel
             if (!isNovelBrowseMode && enabledSources.isEmpty()) {
@@ -2290,15 +2280,8 @@ internal fun ReadingNowOnlineComicSearchFace(
                 }
                 }
             }
-            // Persistent Top Ambient Skylight Glow inside Layer 1 (ABOVE scroll fade mask so scrolling never erases it,
-            // AND captured inside localWallBackdrop so top glass capsules smoothly refract it!)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(exploreTopEdgeClearance + 44.dp)
-                    .background(topSkylightBrush),
-            )
+            // Top ambient skylight glow is owned by ReadingNowScreen's stationary layer below the 3D flip stage
+            // so neither top skylight nor bottom dock glow ever rotates during Front <-> Explore 3D flips!
         }
 
         // ── Layer 1.5 + Layer 2: StatusBarEdgeVeil + Floating Liquid Glass Secondary Chrome ──
@@ -2427,6 +2410,7 @@ internal fun ReadingNowOnlineComicSearchFace(
         explorableNovelSources = explorableNovelSources,
         activeNovelSource = activeNovelSource,
         novelController = novelController,
+        expandedSearchSourceKey = expandedSearchSourceKey,
         showPageJumpMenu = showPageJumpMenu,
         pageJumpAnchorRect = pageJumpAnchorRect,
         onDismissPageJumpMenu = { showPageJumpMenu = false },

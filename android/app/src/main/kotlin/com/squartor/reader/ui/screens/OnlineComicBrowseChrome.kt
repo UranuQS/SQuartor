@@ -422,9 +422,9 @@ internal fun ComicPaginationBarInnerContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
             modifier = Modifier
-                .weight(1.06f)
+                .weight(1.36f)
                 .fillMaxHeight()
-                .padding(vertical = 3.dp)
+                .padding(horizontal = 4.dp, vertical = 3.dp)
                 .onGloballyPositioned { coords ->
                     if (coords.isAttached) onCenterPillPlaced(coords.boundsInRoot())
                 }
@@ -469,6 +469,8 @@ internal fun ComicPaginationBarInnerContent(
                     if (canJumpPage) FontWeight.Bold else FontWeight.Medium,
                 ),
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
             if (canJumpPage) {
                 Spacer(modifier = Modifier.width(2.dp))

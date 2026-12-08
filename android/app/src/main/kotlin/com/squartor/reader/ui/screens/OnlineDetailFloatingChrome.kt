@@ -76,9 +76,9 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
     val topOrbTint = if (palette.isLight) {
         Color.White.copy(alpha = 0.56f)
     } else {
-        Color(0xFF1A1420).copy(alpha = 0.52f)
+        Color(0xFF161922).copy(alpha = 0.52f)
     }
-    val topOrbIconTint = if (palette.isLight) Color(0xFF1D1721) else Color.White
+    val topOrbIconTint = if (palette.isLight) Color(0xFF161922) else Color.White
 
     Row(
         verticalAlignment = Alignment.CenterVertically,

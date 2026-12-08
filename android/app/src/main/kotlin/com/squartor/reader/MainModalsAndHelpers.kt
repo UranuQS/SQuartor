@@ -141,6 +141,12 @@ import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
 import com.squartor.reader.ui.glass.VitroPopoverHostState
 import com.squartor.reader.ui.state.ImportActivity
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Process-level one-shot guard so cold app launch runs at most one silent background update check. */
+private val hasAutoCheckedUpdatesThisProcess = AtomicBoolean(false)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -328,8 +334,19 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             CompositionLocalProvider(
                 LocalVitroBackdrop provides if (isPowerSave || !needRootBackdrop) null else detailBackdrop,
             ) {
+                val liveTransientForStatsDetail = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+                    ?.recentTransientBooksState?.value.orEmpty()
+                val statsDetailBooks = remember(displayTabBooks, liveTransientForStatsDetail) {
+                    if (liveTransientForStatsDetail.isEmpty()) {
+                        displayTabBooks
+                    } else {
+                        val shelfIds = displayTabBooks.mapTo(HashSet(displayTabBooks.size * 2)) { it.id }
+                        val extra = liveTransientForStatsDetail.filter { it.id !in shelfIds }
+                        if (extra.isEmpty()) displayTabBooks else displayTabBooks + extra
+                    }
+                }
                 StatsDetailScreen(
-                    books = displayTabBooks,
+                    books = statsDetailBooks,
                     dailyTotals = displayTabDailyTotals,
                     bookStats = displayTabStats,
                     palette = palette,
@@ -394,23 +411,97 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             )
         }
 
-        // 追更更新全屏页（从 Tab 0 `[ • N 项更新 › ]` / `[ 追更 › ]` 胶囊推入；关闭在线漫画扩展时零后台检查）
+        // 追更更新全屏页（从 Tab 0 `[ • N 项更新 › ]` / `[ 追更 › ]` 胶囊推入；漫画与轻小说扩展全关时零后台检查）
         val comicExtensionEnabledForUpdates = recentFlipHost?.onlineComicEnabledState?.value == true
-        val showComicUpdatesPage = comicExtensionEnabledForUpdates &&
+        val novelExtensionEnabledForUpdates = recentFlipHost?.onlineNovelEnabledState?.value == true
+        val anyOnlineExtensionEnabledForUpdates = comicExtensionEnabledForUpdates || novelExtensionEnabledForUpdates
+        val showComicUpdatesPage = anyOnlineExtensionEnabledForUpdates &&
             recentFlipHost?.showComicUpdatesPageState?.value == true
         val updatesContext = androidx.compose.ui.platform.LocalContext.current
-        LaunchedEffect(displayTabBooks, recentFlipHost, comicExtensionEnabledForUpdates) {
+        LaunchedEffect(
+            displayTabBooks,
+            recentFlipHost,
+            comicExtensionEnabledForUpdates,
+            novelExtensionEnabledForUpdates,
+        ) {
             if (recentFlipHost != null) {
-                if (!comicExtensionEnabledForUpdates) {
+                if (!anyOnlineExtensionEnabledForUpdates) {
                     recentFlipHost.comicUpdatesCountState.intValue = 0
                 } else {
                     recentFlipHost.comicUpdatesCountState.intValue =
                         com.squartor.reader.ui.screens.OnlineComicUpdateStore.countPendingUpdates(
-                            updatesContext,
-                            displayTabBooks,
+                            context = updatesContext,
+                            shelfBooks = displayTabBooks,
+                            comicEnabled = comicExtensionEnabledForUpdates,
+                            novelEnabled = novelExtensionEnabledForUpdates,
                         )
                 }
             }
+        }
+        val hasCollectibleOnlineForUpdates = remember(
+            displayTabBooks,
+            comicExtensionEnabledForUpdates,
+            novelExtensionEnabledForUpdates,
+        ) {
+            displayTabBooks.any { book ->
+                (comicExtensionEnabledForUpdates &&
+                    book.format == com.squartor.reader.model.BookFormat.webComic &&
+                    book.remoteComicMeta != null) ||
+                    (novelExtensionEnabledForUpdates &&
+                        book.format == com.squartor.reader.model.BookFormat.webNovel &&
+                        book.remoteNovelMeta != null)
+            }
+        }
+        val latestDisplayBooksForAutoCheck by rememberUpdatedState(displayTabBooks)
+        val latestComicEnabledForAutoCheck by rememberUpdatedState(comicExtensionEnabledForUpdates)
+        val latestNovelEnabledForAutoCheck by rememberUpdatedState(novelExtensionEnabledForUpdates)
+        val autoCheckUpdatesEnabled = style.autoCheckUpdatesOnStartup
+        LaunchedEffect(
+            recentFlipHost,
+            anyOnlineExtensionEnabledForUpdates,
+            hasCollectibleOnlineForUpdates,
+            autoCheckUpdatesEnabled,
+        ) {
+            if (recentFlipHost == null ||
+                !autoCheckUpdatesEnabled ||
+                !anyOnlineExtensionEnabledForUpdates ||
+                !hasCollectibleOnlineForUpdates ||
+                hasAutoCheckedUpdatesThisProcess.get()
+            ) {
+                return@LaunchedEffect
+            }
+            delay(1_500L)
+            val cEnabled = latestComicEnabledForAutoCheck
+            val nEnabled = latestNovelEnabledForAutoCheck
+            val snapshotBooks = latestDisplayBooksForAutoCheck
+            if ((!cEnabled && !nEnabled) || snapshotBooks.isEmpty()) return@LaunchedEffect
+            if (!hasAutoCheckedUpdatesThisProcess.compareAndSet(false, true)) return@LaunchedEffect
+            withContext(Dispatchers.IO) {
+                com.squartor.reader.ui.screens.OnlineComicUpdateStore.refreshCollectedUpdates(
+                    context = updatesContext,
+                    shelfBooks = snapshotBooks,
+                    comicEnabled = cEnabled,
+                    novelEnabled = nEnabled,
+                    onProgress = { _, _, _ ->
+                        val count = com.squartor.reader.ui.screens.OnlineComicUpdateStore.countPendingUpdates(
+                            context = updatesContext,
+                            shelfBooks = latestDisplayBooksForAutoCheck,
+                            comicEnabled = latestComicEnabledForAutoCheck,
+                            novelEnabled = latestNovelEnabledForAutoCheck,
+                        )
+                        withContext(Dispatchers.Main.immediate) {
+                            recentFlipHost.comicUpdatesCountState.intValue = count
+                        }
+                    },
+                )
+            }
+            recentFlipHost.comicUpdatesCountState.intValue =
+                com.squartor.reader.ui.screens.OnlineComicUpdateStore.countPendingUpdates(
+                    context = updatesContext,
+                    shelfBooks = latestDisplayBooksForAutoCheck,
+                    comicEnabled = latestComicEnabledForAutoCheck,
+                    novelEnabled = latestNovelEnabledForAutoCheck,
+                )
         }
         BackHandler(enabled = showComicUpdatesPage && activeReaderBookIdState.value == null) {
             recentFlipHost?.showComicUpdatesPageState?.value = false
@@ -428,11 +519,19 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             modifier = Modifier.zIndex(28f),
         ) {
             if (recentFlipHost != null) {
+                val updatesLaunchTracker = LocalBookLaunchTracker.current
                 com.squartor.reader.ui.screens.OnlineComicUpdatesFullScreenPage(
                     shelfBooks = displayTabBooks,
                     palette = palette,
                     flipHost = recentFlipHost,
                     onBack = { recentFlipHost.showComicUpdatesPageState.value = false },
+                    onOpenBook = { book, coverBounds ->
+                        if (updatesLaunchTracker != null) {
+                            updatesLaunchTracker(book, coverBounds, HeroLandingSlotKind.Other)
+                        } else {
+                            stableOpenBook(book)
+                        }
+                    },
                 )
             }
         }
@@ -1546,7 +1645,10 @@ internal fun MainReaderComicDetailOverlaySlot(
             libraryBooks = libraryBooks,
             pendingChapterIndexByBookId = homeSearchFlipHost.pendingChapterIndexByBookIdState.value,
             availableShelves = availableShelves,
-            onHeroSlotStateChanged = { _, _ -> },
+            onHeroSlotStateChanged = { hiddenKey, slotAlpha ->
+                homeSearchFlipHost.standaloneDetailHideCoverState.value =
+                    hiddenKey != null && slotAlpha < 0.5f
+            },
             onOpenChapterInReader = { _, chIdx, _ ->
                 homeSearchFlipHost.onJumpOpenReaderToChapter?.invoke(chIdx)
             },
@@ -1575,6 +1677,7 @@ internal fun MainReaderComicDetailOverlaySlot(
             },
             renderInline = true,
             onDismissFinished = {
+                homeSearchFlipHost.standaloneDetailHideCoverState.value = false
                 homeSearchFlipHost.standaloneDetailLaunchState.value = null
             },
         )

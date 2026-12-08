@@ -1316,6 +1316,168 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         finalEntry
     }
 
+    /**
+     * Non-destructively syncs newly fetched online light novel chapters/metadata back to any
+     * tracked library or transient [BookEntry] so opening the Reader directly shows the latest TOC.
+     */
+    suspend fun syncExistingWebNovelDetailsIfTracked(
+        details: com.squartor.reader.novel.OnlineNovelDetails,
+    ) = withContext(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val repo = com.squartor.reader.novel.LegadoSourceRepository.getInstance(app)
+        val rawShelf = _books.value.firstOrNull {
+            repo.matchesBook(it.remoteNovelMeta, details.summary.sourceUrl, details.summary.bookUrl)
+        }
+        if (rawShelf != null) {
+            val built = com.squartor.reader.novel.WebNovelStreamEngine.buildBookEntry(
+                context = app,
+                details = details,
+                existingBook = rawShelf,
+                initialChapterIndex = rawShelf.currentChapterIndex,
+                forceInitialChapter = false,
+                coverBitmap = null,
+            )
+            if (built.chapters.isNotEmpty() && (
+                    built.chapters != rawShelf.chapters ||
+                        built.remoteNovelMeta?.lastChapter != rawShelf.remoteNovelMeta?.lastChapter ||
+                        (!built.synopsis.isNullOrBlank() && built.synopsis != rawShelf.synopsis)
+                    )
+            ) {
+                var booksToSave: List<BookEntry>? = null
+                synchronized(patchLock) {
+                    val current = consumePendingPatchesLocked(_books.value)
+                    val idx = current.indexOfFirst { it.id == rawShelf.id }
+                    if (idx >= 0) {
+                        val stored = current[idx]
+                        val merged = stored.copy(
+                            title = built.title,
+                            author = built.author,
+                            chapters = built.chapters,
+                            synopsis = built.synopsis ?: stored.synopsis,
+                            tags = if (built.tags.isNotEmpty()) built.tags else stored.tags,
+                            remoteNovelMeta = built.remoteNovelMeta ?: stored.remoteNovelMeta,
+                            currentChapterIndex = stored.currentChapterIndex.coerceIn(0, (built.chapters.size - 1).coerceAtLeast(0)),
+                        )
+                        if (merged != stored) {
+                            val updated = current.toMutableList().apply { this[idx] = merged }
+                            _books.value = updated
+                            booksToSave = updated
+                        }
+                    }
+                }
+                booksToSave?.let { repository.saveBooks(it) }
+            }
+            return@withContext
+        }
+        val activeTransient = _transientOnlineBook.value?.takeIf {
+            repo.matchesBook(it.remoteNovelMeta, details.summary.sourceUrl, details.summary.bookUrl)
+        }
+        if (activeTransient != null) {
+            val built = com.squartor.reader.novel.WebNovelStreamEngine.buildBookEntry(
+                context = app,
+                details = details,
+                existingBook = activeTransient,
+                initialChapterIndex = activeTransient.currentChapterIndex,
+                forceInitialChapter = false,
+                coverBitmap = null,
+            )
+            if (built.chapters.isNotEmpty() && built.chapters != activeTransient.chapters) {
+                val merged = activeTransient.copy(
+                    title = built.title,
+                    author = built.author,
+                    chapters = built.chapters,
+                    synopsis = built.synopsis ?: activeTransient.synopsis,
+                    tags = if (built.tags.isNotEmpty()) built.tags else activeTransient.tags,
+                    remoteNovelMeta = built.remoteNovelMeta ?: activeTransient.remoteNovelMeta,
+                    currentChapterIndex = activeTransient.currentChapterIndex.coerceIn(0, (built.chapters.size - 1).coerceAtLeast(0)),
+                )
+                _transientOnlineBook.value = merged
+                recordRecentTransientBook(merged)
+            }
+        }
+    }
+
+    /**
+     * Non-destructively syncs newly fetched online comic chapters/metadata back to any
+     * tracked library or transient [BookEntry] so opening the Reader directly shows the latest TOC.
+     */
+    suspend fun syncExistingWebComicDetailsIfTracked(
+        details: com.squartor.reader.comic.VeneraComicDetails,
+    ) = withContext(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val repo = com.squartor.reader.comic.VeneraSourceRepository.getInstance(app)
+        val booksDir = File(app.filesDir, "books").apply { mkdirs() }
+        val rawShelf = _books.value.firstOrNull {
+            it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+        }
+        if (rawShelf != null) {
+            val built = com.squartor.reader.comic.WebComicStreamEngine.buildBookEntryFromDetails(
+                details = details,
+                booksRootDir = booksDir,
+                repo = repo,
+                existingBook = rawShelf,
+                initialChapterIndex = rawShelf.currentChapterIndex,
+                forceInitialChapter = false,
+            )
+            if (built.chapters.isNotEmpty() && (
+                    built.chapters != rawShelf.chapters ||
+                        (!built.synopsis.isNullOrBlank() && built.synopsis != rawShelf.synopsis)
+                    )
+            ) {
+                var booksToSave: List<BookEntry>? = null
+                synchronized(patchLock) {
+                    val current = consumePendingPatchesLocked(_books.value)
+                    val idx = current.indexOfFirst { it.id == rawShelf.id }
+                    if (idx >= 0) {
+                        val stored = current[idx]
+                        val merged = stored.copy(
+                            title = built.title,
+                            author = built.author,
+                            chapters = built.chapters,
+                            synopsis = built.synopsis ?: stored.synopsis,
+                            tags = if (built.tags.isNotEmpty()) built.tags else stored.tags,
+                            remoteComicMeta = built.remoteComicMeta ?: stored.remoteComicMeta,
+                            currentChapterIndex = stored.currentChapterIndex.coerceIn(0, (built.chapters.size - 1).coerceAtLeast(0)),
+                        )
+                        if (merged != stored) {
+                            val updated = current.toMutableList().apply { this[idx] = merged }
+                            _books.value = updated
+                            booksToSave = updated
+                        }
+                    }
+                }
+                booksToSave?.let { repository.saveBooks(it) }
+            }
+            return@withContext
+        }
+        val activeTransient = _transientOnlineBook.value?.takeIf {
+            it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+        }
+        if (activeTransient != null) {
+            val built = com.squartor.reader.comic.WebComicStreamEngine.buildBookEntryFromDetails(
+                details = details,
+                booksRootDir = booksDir,
+                repo = repo,
+                existingBook = activeTransient,
+                initialChapterIndex = activeTransient.currentChapterIndex,
+                forceInitialChapter = false,
+            )
+            if (built.chapters.isNotEmpty() && built.chapters != activeTransient.chapters) {
+                val merged = activeTransient.copy(
+                    title = built.title,
+                    author = built.author,
+                    chapters = built.chapters,
+                    synopsis = built.synopsis ?: activeTransient.synopsis,
+                    tags = if (built.tags.isNotEmpty()) built.tags else activeTransient.tags,
+                    remoteComicMeta = built.remoteComicMeta ?: activeTransient.remoteComicMeta,
+                    currentChapterIndex = activeTransient.currentChapterIndex.coerceIn(0, (built.chapters.size - 1).coerceAtLeast(0)),
+                )
+                _transientOnlineBook.value = merged
+                recordRecentTransientBook(merged)
+            }
+        }
+    }
+
     internal fun stageOrRecordRecentTransientBook(entry: BookEntry) {
         if (_books.value.any { it.id == entry.id }) {
             synchronized(patchLock) { pendingTransientRecentBooks.remove(entry.id) }
