@@ -39,7 +39,7 @@
 3. **探索页分页栏加载圈压线确认**（`OnlineComicBrowseChrome.kt` 已将中槽权重调至 `1.36f`，待真机复测）。
 
 ### B. 工程减肥与回归单测
-1. **拆解 3000+ 行超大文件**（优先 `SettingsComicSourcesSubPage.kt` 4033 行、`SettingsScreen.kt` 3561 行、`ShelfDialogs.kt` 3347 行）。
+1. **拆解 3000+ 行超大文件**（`SettingsComicSourcesSubPage.kt` 已由 4033 行拆为 4 个文件；剩余优先目标：`SettingsScreen.kt` 3561 行、`ShelfDialogs.kt` 3347 行）。
 2. **补齐回归单测**：单话多页漫画目录滚动条 `totalCount`、`pendingChapterIndexByBookId`、`deferredReorderBusy` 期间延迟提交 `_books`、`StatsTypographicCoverCache`、`buildMatrixSearchUrlOverride`。
 
 ## 4. 环境小抄
