@@ -936,11 +936,12 @@ private fun OnlineComicDetailFullScreenContent(
     // Always read live library books from flipHost when available so Detail launched from Tab 1/2
     // NEVER observes Tab 0's frozen HomeTabSnapshot!
     val effectiveLibraryBooks = flipHost?.liveLibraryBooksState?.value ?: libraryBooks
-    val existingInShelf = remember(effectiveLibraryBooks, isLightNovel, summary.sourceKey, summary.id) {
+    val existingInShelf = remember(effectiveLibraryBooks, isLightNovel, summary.sourceKey, summary.id, novelRepo) {
         effectiveLibraryBooks.firstOrNull { book ->
             if (isLightNovel) {
                 val meta = book.remoteNovelMeta
-                meta != null && meta.sourceUrl == summary.sourceKey && meta.bookUrl == summary.id
+                novelRepo?.matchesBook(meta, summary.sourceKey, summary.id)
+                    ?: (meta != null && meta.sourceUrl == summary.sourceKey && meta.bookUrl == summary.id)
             } else {
                 val meta = book.remoteComicMeta
                 meta != null && meta.sourceKey == summary.sourceKey && meta.comicId == summary.id
@@ -970,7 +971,8 @@ private fun OnlineComicDetailFullScreenContent(
         ?.takeIf { book ->
             if (isLightNovel) {
                 val meta = book.remoteNovelMeta
-                meta != null && meta.sourceUrl == summary.sourceKey && meta.bookUrl == summary.id
+                novelRepo?.matchesBook(meta, summary.sourceKey, summary.id)
+                    ?: (meta != null && meta.sourceUrl == summary.sourceKey && meta.bookUrl == summary.id)
             } else {
                 val meta = book.remoteComicMeta
                 meta != null && meta.sourceKey == summary.sourceKey && meta.comicId == summary.id
@@ -981,7 +983,8 @@ private fun OnlineComicDetailFullScreenContent(
         ?.firstOrNull { book ->
             if (isLightNovel) {
                 val meta = book.remoteNovelMeta
-                meta != null && meta.sourceUrl == summary.sourceKey && meta.bookUrl == summary.id
+                novelRepo?.matchesBook(meta, summary.sourceKey, summary.id)
+                    ?: (meta != null && meta.sourceUrl == summary.sourceKey && meta.bookUrl == summary.id)
             } else {
                 val meta = book.remoteComicMeta
                 meta != null && meta.sourceKey == summary.sourceKey && meta.comicId == summary.id

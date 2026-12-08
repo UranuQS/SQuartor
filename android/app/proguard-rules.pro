@@ -10,20 +10,19 @@
 -dontwarn com.dokar.quickjs.**
 
 # ── Vitro & Kyant0 Liquid Glass (reflection accesses GlassBackdrop layer/coords/ctor) ──
+# 注：Maven groupId 为 io.github.kyant0，实际源码包名为 com.kyant.backdrop.*
 -keep class io.github.itshedimisawi.vitro.** { *; }
 -keep interface io.github.itshedimisawi.vitro.** { *; }
--keep class io.github.kyant0.** { *; }
--keep interface io.github.kyant0.** { *; }
+-keep class com.kyant.backdrop.** { *; }
+-keep interface com.kyant.backdrop.** { *; }
 -dontwarn io.github.itshedimisawi.vitro.**
--dontwarn io.github.kyant0.**
+-dontwarn com.kyant.backdrop.**
 
-# ── WebView @JavascriptInterface (FixedLayoutEpubViewport __sqFxlBridge & LegadoWebViewSessionFetcher) ──
+# ── WebView @JavascriptInterface (FixedLayoutOffscreenRasterizer __sqFxlBridge & LegadoWebViewSessionFetcher) ──
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
--keepclassmembers class com.squartor.reader.ui.reader.FixedLayoutEpubViewport* {
-    @android.webkit.JavascriptInterface <methods>;
-}
+-keep class com.squartor.reader.ui.reader.FixedLayoutOffscreenRasterizer$SqFxlPaintBridge { *; }
 -keep class com.squartor.reader.novel.LegadoWebViewSessionFetcher$FetchBridgeJsApi { *; }
 
 # ── App model enums & serialization helpers ──

@@ -564,6 +564,7 @@ internal object BookRepositoryImportAndStorage {
         EpubStreamEngine.clearCache()
         TxtStreamEngine.clearCache()
         PdfStreamEngine.clearCache()
+        com.squartor.reader.novel.LegadoSourceRepository.clearCachesIfInitialized()
 
         listOfNotNull(
             repo.context.cacheDir,

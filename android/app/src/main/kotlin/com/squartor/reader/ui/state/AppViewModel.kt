@@ -1159,8 +1159,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         val repo = com.squartor.reader.novel.LegadoSourceRepository.getInstance(app)
         val existingOnShelf = _books.value.firstOrNull {
-            it.remoteNovelMeta?.sourceUrl == details.summary.sourceUrl &&
-                it.remoteNovelMeta?.bookUrl == details.summary.bookUrl
+            repo.matchesBook(it.remoteNovelMeta, details.summary.sourceUrl, details.summary.bookUrl)
         }
         if (existingOnShelf != null) {
             if (deferredReorderBusy) {
@@ -1228,11 +1227,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         val prevTransient = _transientOnlineBook.value?.takeIf {
-            it.remoteNovelMeta?.sourceUrl == details.summary.sourceUrl &&
-                it.remoteNovelMeta?.bookUrl == details.summary.bookUrl
+            repo.matchesBook(it.remoteNovelMeta, details.summary.sourceUrl, details.summary.bookUrl)
         } ?: _recentTransientBooks.value.firstOrNull {
-            it.remoteNovelMeta?.sourceUrl == details.summary.sourceUrl &&
-                it.remoteNovelMeta?.bookUrl == details.summary.bookUrl
+            repo.matchesBook(it.remoteNovelMeta, details.summary.sourceUrl, details.summary.bookUrl)
         }
         val coverBmp = repo.getCachedCoverBitmap(details.summary.sourceUrl, details.coverUrl)
             ?: runCatching { repo.loadCoverBitmap(details.summary.sourceUrl, details.coverUrl) }.getOrNull()
@@ -1262,19 +1259,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         val repo = com.squartor.reader.novel.LegadoSourceRepository.getInstance(app)
         val rawExisting = _books.value.firstOrNull {
-            it.remoteNovelMeta?.sourceUrl == details.summary.sourceUrl &&
-                it.remoteNovelMeta?.bookUrl == details.summary.bookUrl
+            repo.matchesBook(it.remoteNovelMeta, details.summary.sourceUrl, details.summary.bookUrl)
         }
         val existing = rawExisting?.let { stored ->
             val patch = synchronized(patchLock) { pendingBookPatches[stored.id] }
             if (patch != null) applyProgressPatch(stored, patch) else stored
         }
         val prevTransient = _transientOnlineBook.value?.takeIf {
-            it.remoteNovelMeta?.sourceUrl == details.summary.sourceUrl &&
-                it.remoteNovelMeta?.bookUrl == details.summary.bookUrl
+            repo.matchesBook(it.remoteNovelMeta, details.summary.sourceUrl, details.summary.bookUrl)
         } ?: _recentTransientBooks.value.firstOrNull {
-            it.remoteNovelMeta?.sourceUrl == details.summary.sourceUrl &&
-                it.remoteNovelMeta?.bookUrl == details.summary.bookUrl
+            repo.matchesBook(it.remoteNovelMeta, details.summary.sourceUrl, details.summary.bookUrl)
         }
         val coverBmp = repo.getCachedCoverBitmap(details.summary.sourceUrl, details.coverUrl)
             ?: runCatching { repo.loadCoverBitmap(details.summary.sourceUrl, details.coverUrl) }.getOrNull()

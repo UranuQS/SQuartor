@@ -1949,4 +1949,141 @@ class LegadoNovelEngineTest {
             tmpCache.deleteRecursively()
         }
     }
+
+    @Test
+    fun `matchesBook and shelfLookupKeys stay resilient across mirror domain switch and scheme upgrade`() = runBlocking {
+        val tmpRoot = Files.createTempDirectory("legado_match_root").toFile()
+        val tmpCache = Files.createTempDirectory("legado_match_cache").toFile()
+        try {
+            val repo = LegadoSourceRepository(sourcesRootDir = tmpRoot, cacheRootDir = tmpCache)
+            val srcJson = """
+                [{
+                  "bookSourceName": "镜像测试站",
+                  "bookSourceUrl": "http://www.oldmirror.me",
+                  "bookSourceType": 0,
+                  "ruleToc": { "chapterList": "a", "chapterName": "text", "chapterUrl": "href" }
+                }]
+            """.trimIndent()
+            repo.importSourcesFromJsonText(srcJson)
+            val savedMeta = RemoteNovelMeta(
+                sourceUrl = "http://www.oldmirror.me",
+                sourceName = "镜像测试站",
+                bookUrl = "http://www.oldmirror.me/novel/42.html",
+            )
+            // Switch source to a new mirror domain with HTTPS
+            val switched = repo.updateSourceUrl("http://www.oldmirror.me", "https://newmirror.cc")
+            assertTrue(switched.isSuccess)
+
+            // Shelf matching must recognize the same book on the new mirror URL
+            assertTrue(repo.matchesBook(savedMeta, "https://newmirror.cc", "https://newmirror.cc/novel/42.html"))
+            assertTrue(repo.matchesBook(savedMeta, "https://www.oldmirror.me", "https://oldmirror.me/novel/42.html/"))
+            // Different book on same mirror must NOT match
+            assertFalse(repo.matchesBook(savedMeta, "https://newmirror.cc", "https://newmirror.cc/novel/99.html"))
+            // Same path on completely unrelated source must NOT match
+            assertFalse(repo.matchesBook(savedMeta, "https://other-site.invalid", "https://other-site.invalid/novel/42.html"))
+
+            // O(1) lookup keys include both original key and migrated active-source key
+            val keys = repo.shelfLookupKeys(savedMeta)
+            assertTrue(keys.contains("http://www.oldmirror.me::http://www.oldmirror.me/novel/42.html"))
+            assertTrue(keys.contains("https://newmirror.cc::https://newmirror.cc/novel/42.html"))
+        } finally {
+            tmpRoot.deleteRecursively()
+            tmpCache.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `loadNovelDetails throws when primary independent tocUrl fails instead of returning empty chapters`() = runBlocking {
+        val tmpRoot = Files.createTempDirectory("legado_toc_err_root").toFile()
+        val tmpCache = Files.createTempDirectory("legado_toc_err_cache").toFile()
+        try {
+            val repo = LegadoSourceRepository(
+                sourcesRootDir = tmpRoot,
+                cacheRootDir = tmpCache,
+                customHttpExecutor = { _, url, _, _ ->
+                    if (url.endsWith("/book/1.html")) {
+                        val html = """
+                            <html><body>
+                              <h1 class="title">目录异常测试书</h1>
+                              <a class="toc-link" href="/toc/1.html">查看目录</a>
+                            </body></html>
+                        """.trimIndent()
+                        VeneraHttpResponse(200, mapOf("Content-Type" to "text/html; charset=utf-8"), html.toByteArray(), url)
+                    } else {
+                        VeneraHttpResponse(503, mapOf("Content-Type" to "text/plain"), "Service Unavailable".toByteArray(), url)
+                    }
+                },
+            )
+            val srcJson = """
+                [{
+                  "bookSourceName": "独立目录源",
+                  "bookSourceUrl": "https://tocerr.example.test",
+                  "bookSourceType": 0,
+                  "ruleBookInfo": {
+                    "name": ".title@text",
+                    "tocUrl": ".toc-link@href"
+                  },
+                  "ruleToc": {
+                    "chapterList": ".ch a",
+                    "chapterName": "text",
+                    "chapterUrl": "href"
+                  }
+                }]
+            """.trimIndent()
+            repo.importSourcesFromJsonText(srcJson)
+            var thrown: Throwable? = null
+            try {
+                repo.loadNovelDetails("https://tocerr.example.test", "https://tocerr.example.test/book/1.html")
+            } catch (t: Throwable) {
+                thrown = t
+            }
+            assertNotNull("Primary TOC HTTP 503 must throw instead of silently returning empty chapters", thrown)
+            assertTrue(thrown!!.message.orEmpty().contains("503"))
+        } finally {
+            tmpRoot.deleteRecursively()
+            tmpCache.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `bounded LRU cache evicts eldest entry only and disk cache pruning trims oldest files`() {
+        val lru = LegadoSourceRepository.BoundedLruCache<String, Int>(3)
+        lru["a"] = 1
+        lru["b"] = 2
+        lru["c"] = 3
+        // Touch "a" so "b" becomes the least recently used entry
+        assertEquals(1, lru["a"])
+        lru["d"] = 4
+        assertEquals(3, lru.size)
+        assertEquals(1, lru["a"])
+        assertEquals(null, lru["b"])
+        assertEquals(3, lru["c"])
+        assertEquals(4, lru["d"])
+
+        val tmpRoot = Files.createTempDirectory("legado_prune_root").toFile()
+        val tmpCache = Files.createTempDirectory("legado_prune_cache").toFile()
+        try {
+            val repo = LegadoSourceRepository(sourcesRootDir = tmpRoot, cacheRootDir = tmpCache)
+            val chaptersDir = java.io.File(tmpCache, "chapters").apply { mkdirs() }
+            val fOld = java.io.File(chaptersDir, "old.json").apply {
+                writeBytes(ByteArray(600))
+                setLastModified(1_000L)
+            }
+            val fMid = java.io.File(chaptersDir, "mid.json").apply {
+                writeBytes(ByteArray(600))
+                setLastModified(2_000L)
+            }
+            val fNew = java.io.File(chaptersDir, "new.json").apply {
+                writeBytes(ByteArray(600))
+                setLastModified(3_000L)
+            }
+            repo.pruneDiskCacheIfNeeded(maxBytes = 1_500L, targetBytes = 1_000L)
+            assertFalse("Oldest cache file should be evicted first", fOld.exists())
+            assertFalse("Second oldest should be evicted to reach targetBytes", fMid.exists())
+            assertTrue("Newest cache file must be preserved", fNew.exists())
+        } finally {
+            tmpRoot.deleteRecursively()
+            tmpCache.deleteRecursively()
+        }
+    }
 }

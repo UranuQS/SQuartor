@@ -636,9 +636,9 @@ internal fun SQuartorRootApp(
             viewModel.prepareWebNovelForReading(details, initialChapterIndex = chapterIndex)
         }
         chromeState.homeSearchFlipHost.onToggleNovelShelf = { details, addToShelf ->
+            val novelRepo = com.squartor.reader.novel.LegadoSourceRepository.getInstance(context)
             val existing = viewModel.books.value.firstOrNull {
-                val meta = it.remoteNovelMeta
-                meta != null && meta.sourceUrl == details.summary.sourceUrl && meta.bookUrl == details.summary.bookUrl
+                novelRepo.matchesBook(it.remoteNovelMeta, details.summary.sourceUrl, details.summary.bookUrl)
             }
             if (!addToShelf) {
                 if (existing != null) viewModel.deleteBooks(setOf(existing.id))
@@ -648,9 +648,9 @@ internal fun SQuartorRootApp(
             }
         }
         chromeState.homeSearchFlipHost.onSaveNovelShelves = { details, includeDefaultShelf, customShelfNames ->
+            val novelRepo = com.squartor.reader.novel.LegadoSourceRepository.getInstance(context)
             val existing = viewModel.books.value.firstOrNull {
-                val meta = it.remoteNovelMeta
-                meta != null && meta.sourceUrl == details.summary.sourceUrl && meta.bookUrl == details.summary.bookUrl
+                novelRepo.matchesBook(it.remoteNovelMeta, details.summary.sourceUrl, details.summary.bookUrl)
             }
             if (!includeDefaultShelf && customShelfNames.isEmpty()) {
                 if (existing != null) viewModel.deleteBooks(setOf(existing.id))

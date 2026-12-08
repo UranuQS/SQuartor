@@ -1570,11 +1570,16 @@ internal fun ReadingNowOnlineComicSearchFace(
             "${meta.sourceKey}::${meta.comicId}" to book
         }.toMap()
     }
-    val savedWebNovelsByKey = remember(libraryBooks) {
-        libraryBooks.mapNotNull { book ->
-            val meta = book.remoteNovelMeta ?: return@mapNotNull null
-            "${meta.sourceUrl}::${meta.bookUrl}" to book
-        }.toMap()
+    val novelSources by novelController.repo.sources.collectAsState()
+    val savedWebNovelsByKey = remember(libraryBooks, novelSources) {
+        buildMap {
+            libraryBooks.forEach { book ->
+                val meta = book.remoteNovelMeta ?: return@forEach
+                novelController.repo.shelfLookupKeys(meta).forEach { key ->
+                    put(key, book)
+                }
+            }
+        }
     }
 
     val topSkylightBrush = remember(palette.primary, palette.isLight) {

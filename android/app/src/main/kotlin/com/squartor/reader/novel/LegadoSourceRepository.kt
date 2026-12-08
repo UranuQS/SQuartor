@@ -15,6 +15,7 @@ import com.squartor.reader.ui.screens.OnlineComicCoverAccentCache
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -86,10 +87,40 @@ class LegadoSourceRepository internal constructor(
     private val _repoUrls = MutableStateFlow<List<String>>(emptyList())
     val repoUrls: StateFlow<List<String>> = _repoUrls.asStateFlow()
 
+    /**
+     * 线程安全的访问序有界 LRU 缓存，避免满额 `.clear()` 全清引起的重复网络请求抖动。
+     */
+    internal class BoundedLruCache<K, V>(private val maxEntries: Int) {
+        private val lock = Any()
+        private val map = object : LinkedHashMap<K, V>(maxEntries + 1, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean = size > maxEntries
+        }
+
+        operator fun get(key: K): V? = synchronized(lock) { map[key] }
+
+        operator fun set(key: K, value: V) {
+            synchronized(lock) { map[key] = value }
+        }
+
+        fun removeIfKey(predicate: (K) -> Boolean) {
+            synchronized(lock) {
+                val it = map.keys.iterator()
+                while (it.hasNext()) {
+                    if (predicate(it.next())) it.remove()
+                }
+            }
+        }
+
+        fun clear() = synchronized(lock) { map.clear() }
+
+        val size: Int get() = synchronized(lock) { map.size }
+    }
+
     private val exploreKindsCache = ConcurrentHashMap<String, List<LegadoExploreKind>>()
-    private val exploreCache = ConcurrentHashMap<String, OnlineNovelSearchResult>()
-    private val detailsCache = ConcurrentHashMap<String, OnlineNovelDetails>()
-    private val chapterBlocksMemoryCache = ConcurrentHashMap<String, List<EpubBlock>>()
+    internal val exploreCache = BoundedLruCache<String, OnlineNovelSearchResult>(48)
+    internal val detailsCache = BoundedLruCache<String, OnlineNovelDetails>(32)
+    internal val chapterBlocksMemoryCache = BoundedLruCache<String, List<EpubBlock>>(40)
+    private val diskCacheWritesSincePrune = AtomicInteger(0)
     private val sourceKvStores = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
     private val sourceVariables = ConcurrentHashMap<String, String>()
     private val savedLoginHeaders = ConcurrentHashMap<String, String>()
@@ -708,9 +739,105 @@ class LegadoSourceRepository internal constructor(
 
     private fun invalidateCachesForSource(sourceUrl: String) {
         exploreKindsCache.remove(sourceUrl)
-        exploreCache.keys.removeIf { it.startsWith("$sourceUrl::") }
-        detailsCache.keys.removeIf { it.startsWith("$sourceUrl::") }
+        exploreCache.removeIfKey { it.startsWith("$sourceUrl::") }
+        detailsCache.removeIfKey { it.startsWith("$sourceUrl::") }
         searchFallbackKeys.keys.removeIf { it.startsWith("$sourceUrl::") }
+    }
+
+    /**
+     * 清空全部内存缓存（在用户点击设置页「清理缓存」或磁盘缓存被外部删除时同步调用，避免陈旧命中）。
+     */
+    fun clearMemoryCaches() {
+        exploreKindsCache.clear()
+        exploreCache.clear()
+        detailsCache.clear()
+        chapterBlocksMemoryCache.clear()
+        knownMissingCovers.clear()
+        searchFallbackKeys.clear()
+        synchronized(coverBitmapCacheLock) {
+            coverBitmapCache.clear()
+            coverBitmapCacheBytes = 0L
+        }
+    }
+
+    /**
+     * 判断书架或临时阅读记录中的 [RemoteNovelMeta] 是否与目标 `(sourceUrl, bookUrl)` 指向同一本书。
+     * 兼容书源切换镜像域名（含 `sourceUrlRedirects`、同站不同后缀、`www.` 差异）以及 `http://` -> `https://` 协议升级。
+     */
+    fun matchesBook(
+        meta: RemoteNovelMeta?,
+        sourceUrl: String,
+        bookUrl: String,
+    ): Boolean {
+        if (meta == null) return false
+        if (meta.sourceUrl == sourceUrl && meta.bookUrl == bookUrl) return true
+        if (!isSameSourceUrl(meta.sourceUrl, sourceUrl, meta.sourceName)) return false
+        return isSameBookUrl(meta.sourceUrl, meta.bookUrl, sourceUrl, bookUrl)
+    }
+
+    /**
+     * 返回用于在线发现/搜索流 O(1) 查找已收藏轻小说的所有等价键：
+     * 包含原始 `sourceUrl::bookUrl`，以及当书源已切换镜像域名或升级 HTTPS 后的当前活跃源等价键。
+     */
+    fun shelfLookupKeys(meta: RemoteNovelMeta): List<String> {
+        val rawKey = "${meta.sourceUrl}::${meta.bookUrl}"
+        val resolvedSrc = findSource(meta.sourceUrl, fallbackSourceName = meta.sourceName) ?: return listOf(rawKey)
+        val resolvedBookUrl = rewriteUrlIfSourceRedirected(meta.sourceUrl, resolvedSrc, meta.bookUrl)
+        val resolvedKey = "${resolvedSrc.bookSourceUrl}::$resolvedBookUrl"
+        return if (resolvedKey == rawKey) listOf(rawKey) else listOf(rawKey, resolvedKey)
+    }
+
+    private fun isSameSourceUrl(
+        storedSourceUrl: String,
+        targetSourceUrl: String,
+        storedSourceName: String = "",
+    ): Boolean {
+        if (storedSourceUrl == targetSourceUrl) return true
+        val c1 = canonicalSourceKey(storedSourceUrl)
+        val c2 = canonicalSourceKey(targetSourceUrl)
+        if (c1.isNotBlank() && c2.isNotBlank()) {
+            if (c1 == c2 || c1.removePrefix("www.") == c2.removePrefix("www.")) return true
+        }
+        val s1 = findSource(storedSourceUrl, fallbackSourceName = storedSourceName)
+        val s2 = findSource(targetSourceUrl)
+        if (s1 != null && s2 != null && s1.bookSourceUrl == s2.bookSourceUrl) return true
+        return false
+    }
+
+    private fun isSameBookUrl(
+        storedSourceUrl: String,
+        storedBookUrl: String,
+        targetSourceUrl: String,
+        targetBookUrl: String,
+    ): Boolean {
+        if (storedBookUrl == targetBookUrl) return true
+        val normStored = normalizeComparableBookUrl(storedBookUrl)
+        val normTarget = normalizeComparableBookUrl(targetBookUrl)
+        if (normStored == normTarget) return true
+        val rewritten = rewriteMirrorHostInText(storedBookUrl, storedSourceUrl, targetSourceUrl)
+        if (normalizeComparableBookUrl(rewritten) == normTarget) return true
+        val p1 = extractBookPathAndQuery(storedBookUrl)
+        val p2 = extractBookPathAndQuery(targetBookUrl)
+        if (p1 != null && p2 != null && p1 == p2) return true
+        return false
+    }
+
+    private fun normalizeComparableBookUrl(url: String): String {
+        val trimmed = url.trim()
+        val parsed = runCatching { java.net.URL(trimmed) }.getOrNull() ?: return trimmed.trimEnd('/')
+        val host = parsed.host.lowercase().removePrefix("www.")
+        val portPart = if (parsed.port > 0 && parsed.port != 80 && parsed.port != 443) ":${parsed.port}" else ""
+        val path = parsed.path.orEmpty().trimEnd('/')
+        val query = parsed.query?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
+        return "$host$portPart$path$query"
+    }
+
+    private fun extractBookPathAndQuery(url: String): String? {
+        val parsed = runCatching { java.net.URL(url.trim()) }.getOrNull() ?: return null
+        val path = parsed.path.orEmpty().trimEnd('/')
+        val query = parsed.query?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
+        val combined = "$path$query"
+        return combined.takeIf { it.isNotEmpty() && it != "/" }
     }
 
     private fun persistSources(list: List<LegadoBookSource>) {
@@ -1371,7 +1498,6 @@ class LegadoSourceRepository internal constructor(
                     error = null,
                 )
                 if (novels.isNotEmpty()) {
-                    if (exploreCache.size > 48) exploreCache.clear()
                     exploreCache[cacheKey] = res
                 }
                 return@withContext res
@@ -1717,17 +1843,53 @@ class LegadoSourceRepository internal constructor(
         var activeVolumeTitle: String? = null
         val visitedTocUrls = HashSet<String>()
         var pageCount = 0
+        var tocRefreshedAuth = false
         while (currentTocUrl.isNotBlank() && visitedTocUrls.add(currentTocUrl) && pageCount < 24) {
             pageCount++
+            val fetchedIndependentToc = currentTocPayload == null
+            var lastTocStatus = 200
             val payloadForPage: Any = currentTocPayload ?: run {
-                val tocReq = LegadoRuleEngine.buildRequestSpecAsync(currentTocUrl, src.bookSourceUrl, sourceHeaders, jsCtx = tocJsCtx)
-                val targetTocUrl = rewriteSiblingMirrorHostInText(tocReq.url, src.bookSourceUrl)
-                val tocResp = executeWithRateLimitRetry(tocReq.method, targetTocUrl, tocReq.headers, tocReq.body)
-                if (tocResp.status !in 200..299) break
+                var tocReq = LegadoRuleEngine.buildRequestSpecAsync(currentTocUrl, src.bookSourceUrl, sourceHeaders, jsCtx = tocJsCtx)
+                var targetTocUrl = rewriteSiblingMirrorHostInText(tocReq.url, src.bookSourceUrl)
+                var tocResp = executeWithRateLimitRetry(tocReq.method, targetTocUrl, tocReq.headers, tocReq.body)
+                if (!tocRefreshedAuth && (
+                    (tocResp.status == 401 && trySilentRefreshCredentials(src, forceWebView = true)) ||
+                        (tocResp.status == 403 && tryPassiveCookieManagerSync(src))
+                    )
+                ) {
+                    tocRefreshedAuth = true
+                    sourceHeaders = effectiveSourceHeaders(src)
+                    val refreshedTocJsCtx = jsContextFor(
+                        src = src,
+                        sourceHeaders = sourceHeaders,
+                        bookUrl = effectiveBookUrl,
+                        bookName = resolvedTitle,
+                    )
+                    tocReq = LegadoRuleEngine.buildRequestSpecAsync(currentTocUrl, src.bookSourceUrl, sourceHeaders, jsCtx = refreshedTocJsCtx)
+                    targetTocUrl = rewriteSiblingMirrorHostInText(tocReq.url, src.bookSourceUrl)
+                    tocResp = executeWithRateLimitRetry(tocReq.method, targetTocUrl, tocReq.headers, tocReq.body)
+                }
+                lastTocStatus = tocResp.status
+                if (tocResp.status !in 200..299) {
+                    // 独立目录页首页失败时显式抛错，避免静默渲染空目录；翻页后续页失败则保留已拉取章节
+                    if (pageCount == 1 && chapters.isEmpty()) {
+                        val errBody = runCatching {
+                            LegadoRuleEngine.decodeResponseText(tocResp.bodyBytes, tocResp.headers, tocReq.charset)
+                        }.getOrDefault("")
+                        throw IllegalStateException(formatHttpFailureMessage(tocResp.status, tocResp.headers, errBody, "加载目录页失败"))
+                    }
+                    break
+                }
                 LegadoRuleEngine.decodeResponseText(tocResp.bodyBytes, tocResp.headers, tocReq.charset)
             }
             currentTocPayload = null
             val listItems = LegadoRuleEngine.evalList(payloadForPage, tocRule.chapterList, currentTocUrl, jsCtx = tocJsCtx)
+            if (fetchedIndependentToc && pageCount == 1 && listItems.isEmpty() && chapters.isEmpty()) {
+                val tocText = payloadForPage as? String
+                if (tocText != null && LegadoRuleEngine.isLoginRequiredBody(lastTocStatus, tocText)) {
+                    throw IllegalStateException("该书源目录页需要先登录账号（或当前登录态已失效），请登录 / 同步 Cookie 后重试")
+                }
+            }
             for (item in listItems) {
                 val chTitle = LegadoRuleEngine.evalString(item, tocRule.chapterName, currentTocUrl, jsCtx = tocJsCtx)
                     .replace(Regex("\\s+"), " ")
@@ -1794,7 +1956,6 @@ class LegadoSourceRepository internal constructor(
             lastChapter = summary.lastChapter,
             comments = resolvedComments,
         )
-        if (detailsCache.size > 32) detailsCache.clear()
         detailsCache[cacheKey] = details
         details
     }
@@ -1909,8 +2070,47 @@ class LegadoSourceRepository internal constructor(
     }
 
     private fun putChapterBlocksMemory(key: String, blocks: List<EpubBlock>) {
-        if (chapterBlocksMemoryCache.size > 40) chapterBlocksMemoryCache.clear()
         chapterBlocksMemoryCache[key] = blocks
+    }
+
+    /**
+     * 按写入频次节流触发磁盘缓存上限清理（默认上限 150 MB，超限时按最旧修改时间清理至 120 MB）。
+     */
+    private fun maybePruneDiskCache() {
+        if (diskCacheWritesSincePrune.incrementAndGet() % DISK_CACHE_PRUNE_WRITE_INTERVAL == 0) {
+            pruneDiskCacheIfNeeded()
+        }
+    }
+
+    internal fun pruneDiskCacheIfNeeded(
+        maxBytes: Long = DEFAULT_DISK_CACHE_MAX_BYTES,
+        targetBytes: Long = DEFAULT_DISK_CACHE_TARGET_BYTES,
+    ) {
+        runCatching {
+            val dirs = listOf(chaptersCacheDir, coversCacheDir, illustrationsCacheDir)
+            val files = ArrayList<File>()
+            var totalBytes = 0L
+            for (dir in dirs) {
+                if (!dir.exists() || !dir.isDirectory) continue
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile) {
+                        val len = f.length()
+                        totalBytes += len
+                        files.add(f)
+                    }
+                }
+            }
+            if (totalBytes <= maxBytes) return
+            files.sortBy { it.lastModified() }
+            val safeTarget = targetBytes.coerceAtMost(maxBytes)
+            for (f in files) {
+                if (totalBytes <= safeTarget) break
+                val len = f.length()
+                if (f.delete()) {
+                    totalBytes = (totalBytes - len).coerceAtLeast(0L)
+                }
+            }
+        }
     }
 
     private fun chapterCacheFile(cacheKey: String): File =
@@ -1948,6 +2148,7 @@ class LegadoSourceRepository internal constructor(
                 )
             }
             chapterCacheFile(cacheKey).writeText(arr.toString(), Charsets.UTF_8)
+            maybePruneDiskCache()
         }
     }
 
@@ -2001,6 +2202,7 @@ class LegadoSourceRepository internal constructor(
                 runCatching {
                     diskFile.parentFile?.mkdirs()
                     diskFile.writeBytes(resp.bodyBytes)
+                    maybePruneDiskCache()
                 }
                 val finalized = coverDecodeSemaphore.withPermit {
                     decodeAndFinalizeCover(
@@ -2040,6 +2242,7 @@ class LegadoSourceRepository internal constructor(
             outFile.writeBytes(resp.bodyBytes)
             tmp.delete()
         }
+        maybePruneDiskCache()
         outFile
     }
 
@@ -2362,6 +2565,14 @@ class LegadoSourceRepository internal constructor(
                 .removePrefix("http://")
                 .trimEnd('/')
                 .lowercase()
+        }
+
+        internal const val DEFAULT_DISK_CACHE_MAX_BYTES = 150L * 1024L * 1024L
+        internal const val DEFAULT_DISK_CACHE_TARGET_BYTES = 120L * 1024L * 1024L
+        private const val DISK_CACHE_PRUNE_WRITE_INTERVAL = 24
+
+        fun clearCachesIfInitialized() {
+            instance?.clearMemoryCaches()
         }
 
         fun getInstance(context: Context): LegadoSourceRepository {
