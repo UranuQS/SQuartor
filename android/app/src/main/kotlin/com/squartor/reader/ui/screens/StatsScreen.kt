@@ -1060,7 +1060,7 @@ fun StatsScreen(
         animationSpec = if (powerSave) {
             tween(durationMillis = 160, easing = FastOutSlowInEasing)
         } else {
-            tween(durationMillis = 420, easing = CubicBezierEasing(0.32f, 0.0f, 0.14f, 1.0f))
+            spring(dampingRatio = 0.84f, stiffness = 360f, visibilityThreshold = 0.0015f)
         },
         label = "statsDualWall3DCardFlip",
     )
@@ -1153,7 +1153,18 @@ fun StatsScreen(
             ),
         )
     }
-    val flipCardShape = remember { RoundedCornerShape(24.dp) }
+    val flipCardShape = remember(density) {
+        RoundedCornerShape(
+            corner = object : androidx.compose.foundation.shape.CornerSize {
+                override fun toPx(shapeSize: androidx.compose.ui.geometry.Size, density: androidx.compose.ui.unit.Density): Float {
+                    val t = wallFlipProgressState.value.coerceIn(0f, 1f)
+                    if (t <= 0.0015f || t >= 0.9985f) return 0f
+                    val lift = kotlin.math.sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
+                    return with(density) { (32f * lift).dp.toPx() }
+                }
+            },
+        )
+    }
     val frontFlipCacheLayer = rememberGraphicsLayer()
     val backFlipCacheLayer = rememberGraphicsLayer()
     val flipCacheState = remember {
@@ -1212,7 +1223,6 @@ fun StatsScreen(
     }
     val annotationsCanvasBg = if (isDark) palette.unifiedDarkCanvas else palette.background
     val stageBackdropBaseColor = annotationsCanvasBg
-    val flipRimTintBase = if (isDark) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.48f)
 
     val latestOnOpenBookCb by rememberUpdatedState(onOpenBook)
     val latestOnOpenAnnotationCb by rememberUpdatedState(onOpenAnnotation)
@@ -1431,6 +1441,8 @@ fun StatsScreen(
                                         alpha = lift,
                                     )
                                 }
+                            } else {
+                                flipCacheState.releaseAll()
                             }
                         },
                 ) {
@@ -1517,7 +1529,7 @@ fun StatsScreen(
                                                 flipCacheState.frontRecSize = recSz
                                             }
                                             val lift = kotlin.math.sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
-                                            val cornerPx = 24f * density
+                                            val cornerPx = (32f * lift) * density
                                             drawRect(statsCanvasBg)
                                             if (activeUnits.isEmpty()) {
                                                 drawRect(brush = flipTopSkylightBrush, size = Size(size.width, flipTopSkylightPx))
@@ -1617,22 +1629,11 @@ fun StatsScreen(
                                 .drawBehind {
                                     val t = wallFlipProgressState.value.coerceIn(0f, 1f)
                                     if (t <= 0.0015f || t >= 0.5f) return@drawBehind
-                                    val lift = kotlin.math.sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
                                     val angleFrac = (t * 2f).coerceIn(0f, 1f)
                                     val bevelDark = 0.08f * angleFrac * angleFrac
                                     if (bevelDark > 0.002f) {
                                         drawRect(Color.Black.copy(alpha = bevelDark))
                                     }
-                                    val inset = flipRimStroke.width * 0.5f
-                                    drawRect(
-                                        color = flipRimTintBase.copy(alpha = flipRimTintBase.alpha * lift),
-                                        topLeft = Offset(inset, inset),
-                                        size = Size(
-                                            (size.width - flipRimStroke.width).coerceAtLeast(1f),
-                                            (size.height - flipRimStroke.width).coerceAtLeast(1f),
-                                        ),
-                                        style = flipRimStroke,
-                                    )
                                 },
                         )
                     }
@@ -1720,7 +1721,7 @@ fun StatsScreen(
                                                     flipCacheState.backRecSize = recSz
                                                 }
                                                 val lift = kotlin.math.sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
-                                                val cornerPx = 24f * density
+                                                val cornerPx = (32f * lift) * density
                                                 drawRect(statsCanvasBg)
                                                 drawRect(brush = flipTopSkylightBrush, size = Size(size.width, flipTopSkylightPx))
                                                 flipBottomGlowBrush?.let { glowBrush ->
@@ -1802,22 +1803,11 @@ fun StatsScreen(
                                     .drawBehind {
                                         val t = wallFlipProgressState.value.coerceIn(0f, 1f)
                                         if (t < 0.5f || t >= 0.9985f) return@drawBehind
-                                        val lift = kotlin.math.sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
                                         val angleFrac = ((1f - t) * 2f).coerceIn(0f, 1f)
                                         val bevelDark = 0.08f * angleFrac * angleFrac
                                         if (bevelDark > 0.002f) {
                                             drawRect(Color.Black.copy(alpha = bevelDark))
                                         }
-                                        val inset = flipRimStroke.width * 0.5f
-                                        drawRect(
-                                            color = flipRimTintBase.copy(alpha = flipRimTintBase.alpha * lift),
-                                            topLeft = Offset(inset, inset),
-                                            size = Size(
-                                                (size.width - flipRimStroke.width).coerceAtLeast(1f),
-                                                (size.height - flipRimStroke.width).coerceAtLeast(1f),
-                                            ),
-                                            style = flipRimStroke,
-                                        )
                                     },
                             )
                         }

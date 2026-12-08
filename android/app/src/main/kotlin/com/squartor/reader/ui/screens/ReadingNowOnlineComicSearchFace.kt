@@ -561,7 +561,7 @@ internal fun ReadingNowOnlineComicSearchFace(
             showCategoryPanel -> showCategoryPanel = false
             showPageJumpMenu -> showPageJumpMenu = false
             expandedSearchSourceKey != null -> expandedSearchSourceKey = null
-            searchExpanded -> flipHost?.collapseSearch()
+            searchExpanded -> flipHost.collapseSearch()
             activeTagCategory != null -> {
                 tagCategoryJob?.cancel()
                 activeTagCategory = null
@@ -753,7 +753,7 @@ internal fun ReadingNowOnlineComicSearchFace(
             val activeKw = searchQuery.trim()
             if (searchExpanded && activeKw.isNotEmpty()) {
                 expandedSearchSourceKey = null
-                flipHost?.resetSingleSearchRefine()
+                flipHost.resetSingleSearchRefine()
                 if (browseMode == OnlineBrowseMode.LightNovel) {
                     val targets = searchableNovelSources.ifEmpty { enabledNovelSources }
                     if (novelController.submittedSearch != activeKw || novelController.searchSections.isEmpty()) {
@@ -1388,7 +1388,7 @@ internal fun ReadingNowOnlineComicSearchFace(
             val loadedSchema = withContext(Dispatchers.IO) {
                 repo.getCategorySchema(src.key)
             }
-            if (activeExploreSource?.key == src.key) {
+            if (activeExploreSource.key == src.key) {
                 categorySchema = loadedSchema
                 categorySchemaLoading = false
             }
@@ -1442,7 +1442,7 @@ internal fun ReadingNowOnlineComicSearchFace(
                 val srcName = enabledSources.firstOrNull { it.key == tagSourceKey }?.name
                     ?: allSources.firstOrNull { it.key == tagSourceKey }?.name
                     ?: tagSourceKey
-                flipHost?.collapseSearch()
+                flipHost.collapseSearch()
                 showPageJumpMenu = false
                 loadTagCategoryPage(
                     sourceKey = tagSourceKey,
@@ -1474,12 +1474,12 @@ internal fun ReadingNowOnlineComicSearchFace(
         val sourceCover = flipHost?.pendingOpenDetailInitialCoverState?.value
         val instant = flipHost?.pendingOpenDetailInstantState?.value == true
         if (pendingOpenDetailToken > 0 && targetSummary != null) {
-            flipHost?.pendingOpenDetailSummaryState?.value = null
-            flipHost?.pendingOpenDetailOriginRectState?.value = null
-            flipHost?.pendingOpenDetailSourceBookIdState?.value = null
-            flipHost?.pendingOpenDetailSlotKindState?.value = com.squartor.reader.ui.glass.HeroLandingSlotKind.Other
-            flipHost?.pendingOpenDetailInitialCoverState?.value = null
-            flipHost?.pendingOpenDetailInstantState?.value = false
+            flipHost.pendingOpenDetailSummaryState.value = null
+            flipHost.pendingOpenDetailOriginRectState.value = null
+            flipHost.pendingOpenDetailSourceBookIdState.value = null
+            flipHost.pendingOpenDetailSlotKindState.value = com.squartor.reader.ui.glass.HeroLandingSlotKind.Other
+            flipHost.pendingOpenDetailInitialCoverState.value = null
+            flipHost.pendingOpenDetailInstantState.value = false
             // Detail arms detailHeroBookIdState via onHeroSlotStateChanged once the flight layer mounts,
             // preventing a 1-frame blank cover flash before MainOnlineComicDetailSlot composes.
             val cachedCover = sourceCover ?: repo.getCachedCoverBitmap(targetSummary.sourceKey, targetSummary.cover)
@@ -2516,7 +2516,7 @@ internal fun ReadingNowOnlineComicSearchFace(
             if (handler != null) {
                 val entry = handler(details, chIdx, true)
                 heroAirborneKeyState.value = null
-                flipHost?.detailHeroBookIdState?.value = null
+                flipHost.detailHeroBookIdState.value = null
                 onOpenBook(entry, detailCoverRect)
             }
         },
@@ -2525,7 +2525,7 @@ internal fun ReadingNowOnlineComicSearchFace(
             if (handler != null) {
                 val entry = handler(novelDetails, chIdx)
                 heroAirborneKeyState.value = null
-                flipHost?.detailHeroBookIdState?.value = null
+                flipHost.detailHeroBookIdState.value = null
                 onOpenBook(entry, detailCoverRect)
             }
         },

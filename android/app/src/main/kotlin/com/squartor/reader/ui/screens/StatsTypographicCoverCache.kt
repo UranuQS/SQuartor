@@ -21,7 +21,6 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.data.TraditionalSimplifiedConverter
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
-import kotlin.math.abs
 
 /**
  * 统计海报墙专用的「无封面 / TXT 出版级排版书封」离屏缓存（Style B：巨字水印杂志海报）。
@@ -120,7 +119,7 @@ internal object StatsTypographicCoverCache {
         val canvas = Canvas(bitmap)
 
         // 按 bookId 做极克制的明度与主题微调（保持和深色统计墙/主题色统一，绝不跳脱）
-        val seed = abs(bookId.hashCode())
+        val seed = bookId.hashCode() and 0x7fffffff
         val toneVariant = (seed % 4) / 3f // 0f..1f
         val primaryMix = 0.06f + toneVariant * 0.07f // 6%..13% 主题微染
         val topNeutral = lerp(Color(0xFF1E212B), Color(0xFF262A36), toneVariant)

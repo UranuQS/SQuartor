@@ -1339,7 +1339,7 @@ internal fun Modifier.nativePreBlurredFrostedSurface(
                 bCoords != null &&
                 bCoords.isAttached &&
                 (customRectProvider != null || (pCoords != null && pCoords.isAttached))
-            if (canSample && bCoords != null) {
+            if (canSample) {
                 val sampleRect = if (customRectProvider != null) {
                     runCatching { customRectProvider(bCoords) }.getOrNull()
                         ?.takeIf {

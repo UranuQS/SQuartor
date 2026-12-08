@@ -4,15 +4,15 @@
 
 ## 1. 当前基线
 - 仓库：`/home/Uranu_QS/workspace/squartor`（WSL2 Ubuntu），Android 工程根在 `android/`。
-- 当前工作分支：`ai/gemini`（基于 `main` = `origin/main` = `07f2c1c`），工作区包含未提交修改（**严禁擅自 `git reset --hard` 或清空工作区**）。
+- 当前工作分支：`main`（已合入 `ai/gemini` 审查修正后提交），工作区干净。
 - 版本号：`1.1.2`（`versionCode = 7`），未发版。
-- 单测基线：**41 套件 / 436 用例 / 0 failures / 0 errors**。
+- 单测基线：**41 套件 / 440 用例 / 0 failures / 0 errors**。
 - 目标真机：魅族 20（`MEIZU_20`，序列号 `381QYFER225QE`，Android 16 / API 36，144Hz）。
 
 ## 2. 必须遵守的工作方式
 ### 构建与快速迭代
 - **MCP 入口（Squartor Dev）**：优先调用 `job_start_release_install(build=true, runTests=false, launch=false, coldStart=false)` 做快速迭代装包；验收收尾或发版前将 `android/gradle.properties` 中的 `squartor.fastDev` 改回 `false` 再跑全量单测与 R8 正式包（`runTests=true`）。
-- **本地快速迭代开关**：`android/gradle.properties` 中当前开启了 `squartor.fastDev=true`（`CI=true` 自动忽略）。开启时 `assembleRelease` 保留正式签名与 `isDebuggable=false`，跳过 R8 / `lintVital*` / `ArtProfile` 并仅打 `arm64-v8a`，增量构建+安装约 20–45 秒；**正式提交/发版前务必改回 `false`**。
+- **本地快速迭代开关**：`android/gradle.properties` 中当前默认 `squartor.fastDev=false`（`CI=true` 自动忽略）。仅在本地迭代时可临时改 `true` 跳过 R8 / `lintVital*` / `ArtProfile` 并仅打 `arm64-v8a`（保留正式签名与 `isDebuggable=false`），**正式提交/发版前务必保持 `false`**。
 - 若直接走 WSL 命令行，所有命令加 `timeout`，禁止 `find /`、`grep -r /`、交互式命令与无终点日志流。
 
 ### 验签与装包
@@ -69,8 +69,8 @@
 ### 本轮已完成并装包
 1. **设置 →「关于 SQuartor」黑闪、顶栏交接与排版改版**：`SettingsScreen.kt` 改用实时 RenderNode 过渡消除 Android 16 HWUI 离屏黑闪；`SettingsAboutSubPage.kt` 按新排版改版（「日志与配置」保留在子页）；`SettingsAndStatsComposeTest.kt` 已同步更新。
 2. **在读页 WebDAV 同步按钮不转圈**：`MainAppShell.kt` 改用 `LaunchedEffect` 收集 `viewModel.isSyncing` 写入 `homeSearchFlipHost.isSyncingState`；`MainTopRightCapsule.kt` 清理死代码并补齐转圈轨道样式。
-3. **全局氛围光统一与 3D 翻转迭代（当前工作区处于改造版，待用户最终拍板是否保留/微调）**：涉及 `MainChromeAndDockHost.kt`、`MainTabsHost.kt`、`MainAppShell.kt`、`MainSharedTopBar.kt`、`SharedPreBlurredBackdrop.kt`、`SettingsScreen.kt`、`ReadingNowScreen.kt`、`ReadingNowBackdrop.kt`、`ReadingNowOnlineComicSearchFace.kt`、`ShelfScreen.kt`、`StatsScreen.kt`、`StatsAnnotationsWall.kt`、`StatsPosterWallHud.kt`。
-4. **本地快速构建开关**：`android/gradle.properties` + `android/app/build.gradle.kts` 新增 `squartor.fastDev=true`（提交/发版前改回 `false`）。
+3. **全局氛围光统一与 3D 翻转**：已恢复 3D 翻转期 `rootBackdrop` 实时录制、`rootPreBlur` 连续烘焙、二级胶囊实时模糊、弹簧曲线、随抬升动态圆角、扫光厚边及落位脏标记/缓存释放，消除红线违例与旧帧残留。
+4. **本地快速构建开关**：`android/gradle.properties` 已复位为 `squartor.fastDev=false`，并通过全量单测与 R8 正式包验签。
 
 ### 尚未开始的待办项
 1. **阅读器「书籍信息弹窗 ↔ 在线详情页」双封面重影与关闭错位**（`ReaderBookInfoPanel.kt`、`ReaderOverlayChrome.kt`、`MainAppShell.kt`、`MainModalsAndHelpers.kt`、`OnlineComicDetailPage.kt`）。

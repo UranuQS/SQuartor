@@ -1315,7 +1315,7 @@ fun ShelfScreen(
                     }
                     .drawWithContent {
                         this@drawWithContent.drawContent()
-                        if (useShelfTopPreBlur && shelfStageVitroBackdrop != null) {
+                        if (useShelfTopPreBlur) {
                             val searchOpenFrac = searchExpandAnim.value.coerceIn(0f, 1f)
                             val topRegionFraction = if (targetSearchVisible || searchOpenFrac > 0.01f) 0.36f else 0.24f
                             val topSig = (((((if (palette.isLight) 1L else 0L) * 31L +

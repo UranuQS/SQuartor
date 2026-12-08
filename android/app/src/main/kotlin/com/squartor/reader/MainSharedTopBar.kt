@@ -1222,7 +1222,7 @@ private fun SharedSecondaryMorphCapsule(
                     isInteractive = false,
                     showContrastBorder = false,
                     shadowScale = 1f,
-                    suspendVitroBlur = powerSave || suspended || chromeBackdrop == null || isTab03DFlipState.value,
+                    suspendVitroBlur = powerSave || suspended || chromeBackdrop == null,
                     showFingerHighlight = false,
                 ),
         )

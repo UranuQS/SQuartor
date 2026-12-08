@@ -1486,13 +1486,14 @@ internal fun extractNovelExploreMatrix(
     )
 }
 
-private val ESJ_LIST_CODE_REGEX = Regex("""list-([0-9]+(?:-[0-9]+)?)(?=/|\.html|$)""", RegexOption.IGNORE_CASE)
-private val ESJ_TAGS_PREFIX_REGEX = Regex("""/tags(?:-[0-9]+(?:-[0-9]+)?)?/""", RegexOption.IGNORE_CASE)
+private val MATRIX_LIST_CODE_REGEX = Regex("""list-([0-9]+(?:-[0-9]+)?)(?=/|\.html|$)""", RegexOption.IGNORE_CASE)
+private val MATRIX_TAGS_PREFIX_REGEX = Regex("""(^|/)tags(?:-[0-9]+(?:-[0-9]+)?)?/""", RegexOption.IGNORE_CASE)
 
 /**
- * Builds a server-side search URL override for matrix sources like ESJ Zone whose explore URLs
- * encode `(partition, sort)` via `/list-{code}/` and whose search URL uses `/tags/` or `/tags-{code}/`.
- * Reads `{code}` directly from the user's installed source `exploreKinds` with zero hardcoded IDs.
+ * Builds a server-side search URL override for 2D matrix sources whose explore URLs
+ * encode `(partition, sort)` via `/list-{code}/` and whose own `searchUrl` template uses
+ * `/tags/` (or relative `tags/`). Reads `{code}` directly from the installed source's
+ * `exploreKinds` and rewrites only the source's own `searchUrl` with zero hardcoded domains.
  */
 internal fun buildMatrixSearchUrlOverride(
     src: LegadoBookSource,
@@ -1500,24 +1501,11 @@ internal fun buildMatrixSearchUrlOverride(
 ): String? {
     val baseSearch = src.searchUrl.trim()
     if (baseSearch.isBlank()) return null
-    val codeMatch = ESJ_LIST_CODE_REGEX.find(selectedExploreKindUrl) ?: return null
+    val codeMatch = MATRIX_LIST_CODE_REGEX.find(selectedExploreKindUrl) ?: return null
     val code = codeMatch.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
-    if (ESJ_TAGS_PREFIX_REGEX.containsMatchIn(baseSearch)) {
-        return ESJ_TAGS_PREFIX_REGEX.replaceFirst(baseSearch, "/tags-$code/")
-    }
-    // Handle ESJ Zone sources whose `searchUrl` uses `@js:` or relative `tags/{{key}}/` without leading slash
-    val isEsjHost = src.bookSourceUrl.contains("esjzone", ignoreCase = true) ||
-        baseSearch.contains("esjzone", ignoreCase = true) ||
-        selectedExploreKindUrl.contains("esjzone", ignoreCase = true)
-    if (isEsjHost) {
-        val origin = src.bookSourceUrl.trim().trimEnd('/')
-        return if (origin.startsWith("http", ignoreCase = true)) {
-            "$origin/tags-$code/{{key}}/"
-        } else {
-            "/tags-$code/{{key}}/"
-        }
-    }
-    return null
+    val prefixMatch = MATRIX_TAGS_PREFIX_REGEX.find(baseSearch) ?: return null
+    val leadingSlash = prefixMatch.groupValues.getOrNull(1).orEmpty()
+    return MATRIX_TAGS_PREFIX_REGEX.replaceFirst(baseSearch, "${leadingSlash}tags-$code/")
 }
 
 internal data class NovelDirectorySection(
