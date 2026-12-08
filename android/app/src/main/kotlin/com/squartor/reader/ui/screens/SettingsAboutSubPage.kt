@@ -554,31 +554,27 @@ internal fun AboutSubPage(
                         }
                     }
 
-                    // Dual Equal-Width Liquid Glass Action Pills: [ 检查更新 ] | [ 更新日志 ]
+                    // Dual Equal-Width Action Cards unified with HyperOsUnifiedGlassSheet below: [ 检查更新 ] | [ 更新日志 ]
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // Left Pill: Check Update
-                        Box(
+                        // Left Action: Check Update
+                        HyperOsUnifiedGlassSheet(
+                            palette = palette,
+                            heroAccentColor = heroPrimary,
+                            cornerRadius = 22.dp,
+                            interactiveDrag = true,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
-                                .vitroInteractiveCard(
-                                    shape = CircleShape,
-                                    variant = Ios27GlassVariant.Chrome,
-                                    palette = palette,
-                                    style = style,
-                                    backdrop = sharedBackdrop,
-                                    disableVitroBackdrop = sharedBackdrop == null,
-                                    tintOverride = accentColor.copy(alpha = if (isLight) 0.16f else 0.22f),
-                                    showFloatingCapsuleChrome = true,
-                                    verticalOnly = false,
-                                    maxPullDp = 10.dp,
-                                    pressScaleTarget = 1.03f,
-                                    onClick = {
-                                        if (updatePillState == UpdatePillState.Checking) return@vitroInteractiveCard
+                                .height(46.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable {
+                                        if (updatePillState == UpdatePillState.Checking) return@clickable
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         updatePillState = UpdatePillState.Checking
                                         scope.launch {
@@ -593,134 +589,131 @@ internal fun AboutSubPage(
                                             }
                                         }
                                     },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            AnimatedContent(
-                                targetState = updatePillState,
-                                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                                label = "aboutV2UpdatePill",
-                            ) { state ->
-                                when (state) {
-                                    UpdatePillState.Idle -> {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.SystemUpdateAlt,
-                                                contentDescription = null,
-                                                tint = badgeIconTint,
-                                                modifier = Modifier.size(17.dp),
-                                            )
-                                            Text(
-                                                text = "检查更新",
-                                                color = badgeIconTint,
-                                                style = opticalCenteredButtonTextStyle(14.5.sp, FontWeight.SemiBold),
-                                                maxLines = 1,
-                                            )
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AnimatedContent(
+                                    targetState = updatePillState,
+                                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                    label = "aboutV2UpdatePill",
+                                ) { state ->
+                                    when (state) {
+                                        UpdatePillState.Idle -> {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.SystemUpdateAlt,
+                                                    contentDescription = null,
+                                                    tint = badgeIconTint,
+                                                    modifier = Modifier.size(17.dp),
+                                                )
+                                                Text(
+                                                    text = "检查更新",
+                                                    color = badgeIconTint,
+                                                    style = opticalCenteredButtonTextStyle(14.5.sp, FontWeight.SemiBold),
+                                                    maxLines = 1,
+                                                )
+                                            }
                                         }
-                                    }
-                                    UpdatePillState.Checking -> {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(14.dp),
-                                                strokeWidth = 1.8.dp,
-                                                color = badgeIconTint,
-                                            )
-                                            Text(
-                                                text = "正在检查...",
-                                                color = badgeIconTint,
-                                                style = opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
-                                                maxLines = 1,
-                                            )
+                                        UpdatePillState.Checking -> {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(14.dp),
+                                                    strokeWidth = 1.8.dp,
+                                                    color = badgeIconTint,
+                                                )
+                                                Text(
+                                                    text = "正在检查...",
+                                                    color = badgeIconTint,
+                                                    style = opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                                                    maxLines = 1,
+                                                )
+                                            }
                                         }
-                                    }
-                                    UpdatePillState.UpToDate -> {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = null,
-                                                tint = badgeIconTint,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                            Text(
-                                                text = "已是最新",
-                                                color = badgeIconTint,
-                                                style = opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
-                                                maxLines = 1,
-                                            )
+                                        UpdatePillState.UpToDate -> {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = badgeIconTint,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Text(
+                                                    text = "已是最新",
+                                                    color = badgeIconTint,
+                                                    style = opticalCenteredButtonTextStyle(14.sp, FontWeight.SemiBold),
+                                                    maxLines = 1,
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // Right Pill: Changelog (also container-transform origin for AboutChildPage.Changelog)
+                        // Right Action: Changelog (container-transform origin for AboutChildPage.Changelog)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(46.dp)
-                                .then(childMorph.originCardBoundsModifier(AboutOriginCard.Changelog))
-                                .then(childMorph.originCardContentCaptureModifier(AboutOriginCard.Changelog))
-                                .then(childMorph.originCardHiddenAlphaModifier(AboutOriginCard.Changelog))
-                                .vitroInteractiveCard(
-                                    shape = CircleShape,
-                                    variant = Ios27GlassVariant.Chrome,
-                                    palette = palette,
-                                    style = style,
-                                    backdrop = sharedBackdrop,
-                                    disableVitroBackdrop = sharedBackdrop == null,
-                                    tintOverride = if (isLight) {
-                                        Color.White.copy(alpha = 0.62f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.08f)
-                                    },
-                                    showFloatingCapsuleChrome = true,
-                                    verticalOnly = false,
-                                    maxPullDp = 10.dp,
-                                    pressScaleTarget = 1.03f,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        childMorph.open(AboutChildPage.Changelog)
-                                        if (!isFetchingChangelog) {
-                                            isFetchingChangelog = true
-                                            scope.launch {
-                                                val remote = withContext(Dispatchers.IO) {
-                                                    fetchGithubReleaseHistory(aboutVersionName)
-                                                }
-                                                if (!remote.isNullOrEmpty()) {
-                                                    changelogEntries = remote
-                                                }
-                                                isFetchingChangelog = false
-                                            }
-                                        }
-                                    },
-                                ),
-                            contentAlignment = Alignment.Center,
+                                .then(childMorph.originCardBoundsModifier(AboutOriginCard.Changelog)),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            HyperOsUnifiedGlassSheet(
+                                palette = palette,
+                                heroAccentColor = heroPrimary,
+                                cornerRadius = 22.dp,
+                                interactiveDrag = true,
+                                contentDrawModifier = childMorph.originCardContentCaptureModifier(AboutOriginCard.Changelog),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(childMorph.originCardHiddenAlphaModifier(AboutOriginCard.Changelog)),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.History,
-                                    contentDescription = null,
-                                    tint = palette.text,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                                Text(
-                                    text = "更新日志",
-                                    color = palette.text,
-                                    style = opticalCenteredButtonTextStyle(14.5.sp, FontWeight.SemiBold),
-                                    maxLines = 1,
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            childMorph.open(AboutChildPage.Changelog)
+                                            if (!isFetchingChangelog) {
+                                                isFetchingChangelog = true
+                                                scope.launch {
+                                                    val remote = withContext(Dispatchers.IO) {
+                                                        fetchGithubReleaseHistory(aboutVersionName)
+                                                    }
+                                                    if (!remote.isNullOrEmpty()) {
+                                                        changelogEntries = remote
+                                                    }
+                                                    isFetchingChangelog = false
+                                                }
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.History,
+                                            contentDescription = null,
+                                            tint = palette.text,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                        Text(
+                                            text = "更新日志",
+                                            color = palette.text,
+                                            style = opticalCenteredButtonTextStyle(14.5.sp, FontWeight.SemiBold),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

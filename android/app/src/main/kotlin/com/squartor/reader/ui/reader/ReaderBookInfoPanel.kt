@@ -942,7 +942,14 @@ internal fun ReaderBookInfoSheet(
                                 .clip(CircleShape)
                                 .background(glass.pill)
                                 .glassPressable(
-                                    onClick = { onOpenComicDetail(coverBoundsInRoot, sheetBoundsInRoot) },
+                                    onClick = {
+                                        val effectiveCoverRect = if (collapseT < 0.85f) {
+                                            coverBoundsInRoot
+                                        } else {
+                                            androidx.compose.ui.geometry.Rect.Zero
+                                        }
+                                        onOpenComicDetail(effectiveCoverRect, sheetBoundsInRoot)
+                                    },
                                     shape = CircleShape,
                                     tier = GlassPressTier.Orb,
                                     haptic = HapticFeedbackType.TextHandleMove,

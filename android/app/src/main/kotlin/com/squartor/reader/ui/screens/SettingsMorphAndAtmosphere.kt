@@ -337,50 +337,6 @@ internal fun SettingsFastPropertyMorphOverlay(
                 },
         )
     }
-    // Crisp specular rim + subtle contrast hairline along morph outline (never stretches corners!)
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawBehind {
-                if (hideForPrep || size.width <= 1f || size.height <= 1f) return@drawBehind
-                val t = pushPopAnim.value.coerceIn(0f, 1f)
-                val isClosingNow = isClosingProvider()
-                val subAlpha = if (!isClosingNow) {
-                    settingsMorphSmooth01(((t - 0.06f) / 0.18f).coerceIn(0f, 1f))
-                } else {
-                    settingsMorphSmooth01(((t - 0.16f) / 0.48f).coerceIn(0f, 1f))
-                }
-                val midFlightFactor = settingsMorphSmooth01((t / 0.16f).coerceIn(0f, 1f))
-                val edgeWeight = (1f - subAlpha) * midFlightFactor
-                if (edgeWeight <= 0.005f) return@drawBehind
-                val w = size.width
-                val h = size.height
-                val o = clampMorphBounds(morphOrigin, w, h)
-                val curLeft = o.left * (1f - t)
-                val curTop = o.top * (1f - t)
-                val curW = ((o.right + (w - o.right) * t) - curLeft).coerceAtLeast(1f)
-                val curH = ((o.bottom + (h - o.bottom) * t) - curTop).coerceAtLeast(1f)
-                val curCorner = (cardOriginCornerPx + (screenCornerRadiusPx - cardOriginCornerPx) * settingsMorphSmooth01(t))
-                    .coerceIn(0f, minOf(curW, curH) * 0.5f)
-                if (isLightPalette) {
-                    drawRoundRect(
-                        color = Color.Black.copy(alpha = 0.065f * edgeWeight),
-                        topLeft = Offset(curLeft, curTop),
-                        size = Size(curW, curH),
-                        cornerRadius = CornerRadius(curCorner, curCorner),
-                        style = Stroke(width = 1.dp.toPx()),
-                    )
-                }
-                val rimAlpha = edgeWeight * (if (isLightPalette) 0.58f else 0.18f)
-                drawRoundRect(
-                    color = Color.White.copy(alpha = rimAlpha),
-                    topLeft = Offset(curLeft, curTop),
-                    size = Size(curW, curH),
-                    cornerRadius = CornerRadius(curCorner, curCorner),
-                    style = Stroke(width = 0.8.dp.toPx()),
-                )
-            },
-    )
 }
 
 
@@ -547,10 +503,9 @@ internal object SettingsAtmosphereGlowBitmapCache {
 }
 
 /**
- * 设置页氛围光背景：与主舞台完全同参数的顶部线性天光 + 深色模式底部 Dock 氛围光。
+ * 设置页氛围光背景：顶部线性天光（无底部 Dock 氛围光，保持设置页底部干净纯色）。
  * 1/4 分辨率抖动烘焙后，可见背景、玻璃预模糊与 Hero 过渡共用同一张位图。
  */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsThemeAtmosphereGlow(
     palette: AppPalette,
@@ -559,10 +514,6 @@ internal fun SettingsThemeAtmosphereGlow(
 ) {
     val isLight = palette.isLight
     val baseCanvas = iosSettingsCanvasBackground(palette)
-    val navBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-    val dockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom)
-    val density = LocalDensity.current
-    val bottomGlowHeightPx = with(density) { (dockBottom + 160.dp).roundToPx() }
 
     Box(
         modifier = Modifier
@@ -579,7 +530,7 @@ internal fun SettingsThemeAtmosphereGlow(
                     isLight = isLight,
                     topGlowHeightPx = topGlowHeightPx,
                     bottomGlowColor = accentColor,
-                    bottomGlowHeightPx = bottomGlowHeightPx,
+                    bottomGlowHeightPx = 0,
                 )
                 drawImage(
                     image = bmp,

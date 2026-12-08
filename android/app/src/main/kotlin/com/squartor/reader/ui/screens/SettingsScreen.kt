@@ -1595,19 +1595,6 @@ fun SettingsScreen(
                                                     }
                                                     drawLayer(morphContainerLayer)
                                                 }
-                                                // Crisp specular rim along morph outline (never stretches corners!)
-                                                if (activeSlot != SettingsCardSlot.TopHeroBanner && subAlpha < 0.996f) {
-                                                    val rimAlpha = (1f - subAlpha) * (if (palette.isLight) 0.42f else 0.16f)
-                                                    if (rimAlpha > 0.005f) {
-                                                        drawRoundRect(
-                                                            color = Color.White.copy(alpha = rimAlpha),
-                                                            topLeft = Offset(curLeft, curTop),
-                                                            size = Size(curW, curH),
-                                                            cornerRadius = CornerRadius(curCorner, curCorner),
-                                                            style = Stroke(width = 0.8.dp.toPx()),
-                                                        )
-                                                    }
-                                                }
                                             } else {
                                                 subPageFrozenLayer.alpha = 1f
                                                 drawLayer(subPageFrozenLayer)
@@ -1824,40 +1811,6 @@ fun SettingsScreen(
                                         },
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .drawBehind {
-                                        if (size.width <= 1f || size.height <= 1f) return@drawBehind
-                                        val t = pushPopAnim.value.coerceIn(0f, 1f)
-                                        val isClosingNow = activeSubPage == null
-                                        val subAlpha = if (!isClosingNow) {
-                                            settingsMorphSmooth01(((t - 0.06f) / 0.20f).coerceIn(0f, 1f))
-                                        } else {
-                                            settingsMorphSmooth01(((t - 0.16f) / 0.48f).coerceIn(0f, 1f))
-                                        }
-                                        val midFlightFactor = settingsMorphSmooth01((t / 0.16f).coerceIn(0f, 1f))
-                                        val edgeWeight = (1f - subAlpha) * midFlightFactor
-                                        if (edgeWeight <= 0.005f) return@drawBehind
-                                        val w = size.width
-                                        val h = size.height
-                                        val o = clampMorphBounds(morphOrigin, w, h)
-                                        val curLeft = o.left * (1f - t)
-                                        val curTop = o.top * (1f - t)
-                                        val curW = ((o.right + (w - o.right) * t) - curLeft).coerceAtLeast(1f)
-                                        val curH = ((o.bottom + (h - o.bottom) * t) - curTop).coerceAtLeast(1f)
-                                        val curCorner = (cardOriginCornerPx + (screenCornerRadiusPx - cardOriginCornerPx) * settingsMorphSmooth01(t))
-                                            .coerceIn(0f, minOf(curW, curH) * 0.5f)
-                                        val rimAlpha = edgeWeight * (if (palette.isLight) 0.58f else 0.18f)
-                                        drawRoundRect(
-                                            color = Color.White.copy(alpha = rimAlpha),
-                                            topLeft = Offset(curLeft, curTop),
-                                            size = Size(curW, curH),
-                                            cornerRadius = CornerRadius(curCorner, curCorner),
-                                            style = Stroke(width = 0.85.dp.toPx()),
-                                        )
-                                    },
-                            )
                         }
 
                         // Layer C (100% GPU-Property-Only Morph Player for Open transitions):
