@@ -188,11 +188,11 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
-import com.squartor.reader.ui.glass.DualFaceFlipLightingMode
 import com.squartor.reader.ui.glass.applyDualFace3DFlipTransform
 import com.squartor.reader.ui.glass.drawDualFaceFlipBottomGlow
 import com.squartor.reader.ui.glass.drawDualFaceFlipCachedFace
 import com.squartor.reader.ui.glass.drawDualFaceFlipStageBackdrop
+import com.squartor.reader.ui.glass.drawDualFaceFlipSubtleBevelLighting
 import com.squartor.reader.ui.glass.drawDualFaceFlipTopSkylight
 import com.squartor.reader.ui.glass.dualFace3DFlipAnimationSpec
 import com.squartor.reader.ui.glass.dualFaceFlipParkWhenHidden
@@ -1384,7 +1384,6 @@ fun StatsScreen(
                                         expectedSignature = 0,
                                         densityVal = density,
                                         visuals = flipVisuals,
-                                        lightingMode = DualFaceFlipLightingMode.SubtleBevel,
                                     ) {
                                         drawRect(statsCanvasBg)
                                         if (activeUnits.isEmpty()) {
@@ -1449,6 +1448,17 @@ fun StatsScreen(
                                 }
                             }
                         }
+                        // Crisp whisper-subtle bevel shading + hairline rim (zero muddy fade-out / milky wash!)
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .drawBehind {
+                                    drawDualFaceFlipSubtleBevelLighting(
+                                        progress = wallFlipProgressState.value,
+                                        isFrontFace = true,
+                                    )
+                                },
+                        )
                     }
 
                     // Back face (AnnotationsWall): 2A Specular 3D Card Flip +90° -> 0°
@@ -1482,7 +1492,6 @@ fun StatsScreen(
                                             expectedSignature = 0,
                                             densityVal = density,
                                             visuals = flipVisuals,
-                                            lightingMode = DualFaceFlipLightingMode.SubtleBevel,
                                         ) {
                                             drawRect(statsCanvasBg)
                                             drawDualFaceFlipTopSkylight(flipVisuals)
@@ -1530,6 +1539,16 @@ fun StatsScreen(
                                     onFilteredItemsChanged = stableOnFilteredItemsChanged,
                                 )
                             }
+                            Spacer(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .drawBehind {
+                                        drawDualFaceFlipSubtleBevelLighting(
+                                            progress = wallFlipProgressState.value,
+                                            isFrontFace = false,
+                                        )
+                                    },
+                            )
                         }
                     }
                 }

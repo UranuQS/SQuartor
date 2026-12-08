@@ -1646,8 +1646,9 @@ internal fun MainReaderComicDetailOverlaySlot(
             pendingChapterIndexByBookId = homeSearchFlipHost.pendingChapterIndexByBookIdState.value,
             availableShelves = availableShelves,
             onHeroSlotStateChanged = { hiddenKey, slotAlpha ->
+                // Whole-sheet container morph never peels/hides the underlying Book Info cover.
                 homeSearchFlipHost.standaloneDetailHideCoverState.value =
-                    hiddenKey != null && slotAlpha < 0.5f
+                    standaloneLaunch.originContainerRect == null && hiddenKey != null && slotAlpha < 0.5f
             },
             onOpenChapterInReader = { _, chIdx, _ ->
                 homeSearchFlipHost.onJumpOpenReaderToChapter?.invoke(chIdx)
