@@ -3492,7 +3492,7 @@ internal object SettingsAtmosphereGlowBitmapCache {
         if (!isLight && bottomGlowHeightPx > 1) {
             val botHeight = (bottomGlowHeightPx * verticalScale).coerceIn(1f, h)
             val botTop = (h - botHeight).coerceAtLeast(0f)
-            val botPeakAlpha = 0.22f
+            val botPeakAlpha = 0.085f
             paint.shader = android.graphics.LinearGradient(
                 0f,
                 botTop,
@@ -3528,9 +3528,6 @@ internal fun SettingsThemeAtmosphereGlow(
 ) {
     val isLight = palette.isLight
     val baseCanvas = iosSettingsCanvasBackground(palette)
-    val bottomGlowColor = remember(palette.primary, palette.primarySoft) {
-        lerpColor(palette.primary, palette.primarySoft, 0.35f)
-    }
     val navBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
     val dockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom)
     val density = LocalDensity.current
@@ -3550,7 +3547,7 @@ internal fun SettingsThemeAtmosphereGlow(
                     accentColor = accentColor,
                     isLight = isLight,
                     topGlowHeightPx = topGlowHeightPx,
-                    bottomGlowColor = bottomGlowColor,
+                    bottomGlowColor = accentColor,
                     bottomGlowHeightPx = bottomGlowHeightPx,
                 )
                 drawImage(

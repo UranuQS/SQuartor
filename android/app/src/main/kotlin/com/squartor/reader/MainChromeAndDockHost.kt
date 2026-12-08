@@ -39,6 +39,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -1140,7 +1141,7 @@ internal fun MainSharedTopWaterfallAmbientProducer(
             }
             DitheredDockBottomThemeGlow(
                 accentColor = unifiedBottomGlowColor,
-                peakAlpha = 0.22f,
+                peakAlpha = 0.085f,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -1199,7 +1200,16 @@ internal fun MainTabSlideOverlayLayer(
                     val isSlide = isTrans && tabCoord.isSlidingState.value &&
                         fromT != toT && (fromT == 0 || toT == 0)
                     if (showSharedTopWaterfallState.value && isSlide && waterfallSlideCache.recorded) {
-                        drawLayer(waterfallSlideLayer)
+                        if (!palette.isLight) {
+                            // Dark mode: ReadingNowTopWaterfallAmbient fills 0.67h..1.00h with solid
+                            // unifiedDarkCanvas, which would otherwise occlude the stationary bottom
+                            // DitheredDockBottomThemeGlow during tab slides and pop it back on settle.
+                            clipRect(bottom = size.height * 0.68f) {
+                                drawLayer(waterfallSlideLayer)
+                            }
+                        } else {
+                            drawLayer(waterfallSlideLayer)
+                        }
                     }
                 },
         )

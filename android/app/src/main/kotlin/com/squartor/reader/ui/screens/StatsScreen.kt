@@ -1127,8 +1127,8 @@ fun StatsScreen(
         } else {
             Brush.verticalGradient(
                 0.00f to Color.Transparent,
-                0.56f to flipBottomGlowColor.copy(alpha = 0.22f * 0.34f),
-                1.00f to flipBottomGlowColor.copy(alpha = 0.22f),
+                0.56f to flipBottomGlowColor.copy(alpha = 0.085f * 0.34f),
+                1.00f to flipBottomGlowColor.copy(alpha = 0.085f),
                 startY = 0f,
                 endY = flipBottomGlowPx.coerceAtLeast(1f),
             )
