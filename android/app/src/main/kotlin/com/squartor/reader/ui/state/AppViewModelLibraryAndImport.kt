@@ -404,6 +404,7 @@ internal fun AppViewModel.deleteBooksImpl(ids: Set<String>) {
         for (id in ids) {
             pendingBookPatches.remove(id)
         }
+        syncPendingChapterOverlayLocked()
         val currentBooks = consumePendingPatchesLocked(_books.value)
         toDelete = currentBooks.filter { it.id in ids }
         if (toDelete.isEmpty()) return

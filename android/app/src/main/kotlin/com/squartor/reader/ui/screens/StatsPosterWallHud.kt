@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -353,6 +355,8 @@ internal fun EmptyPosterWallState(
     fallbackResumeBook: BookEntry?,
     palette: AppPalette,
     isDark: Boolean,
+    topInset: Dp = 0.dp,
+    bottomGlowHeightDp: Dp = 200.dp,
     onSwitchToAll: () -> Unit,
     onOpenBookWithBounds: (BookEntry, Rect?) -> Unit,
 ) {
@@ -362,19 +366,45 @@ internal fun EmptyPosterWallState(
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "emptyWallPlaceholderAlpha",
     )
-    // Solid full-height palette.background guarantees `effectiveBackdrop` stays 100% clean white/dark
-    // all the way to the bottom edge (preventing dark-gray lower-half panel & dark Mini-Dock in Light mode!)
+    val canvasBg = palette.unifiedCanvasBackground
+    val topSkylightBrush = remember(palette.primary, palette.isLight) {
+        val peakAlpha = if (palette.isLight) 0.085f else 0.095f
+        Brush.verticalGradient(
+            0.00f to palette.primary.copy(alpha = peakAlpha),
+            0.52f to palette.primary.copy(alpha = peakAlpha * 0.36f),
+            1.00f to Color.Transparent,
+        )
+    }
+    // Unified open-canvas background (#0A0B0F dark / #F5F5F7 light) + top skylight + bottom dock
+    // dithered theme glow matching Shelf, Online Browse, and AnnotationsWall 1:1 (UI_DESIGN_SPEC §9.1).
     Box(
-        contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
-            .padding(28.dp),
+            .background(canvasBg),
     ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(topInset + 10.dp + 44.dp + 120.dp)
+                .background(topSkylightBrush),
+        )
+        if (isDark) {
+            DitheredDockBottomThemeGlow(
+                accentColor = palette.primary,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(bottomGlowHeightDp),
+            )
+        }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.graphicsLayer { alpha = contentAlpha },
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(28.dp)
+                .graphicsLayer { alpha = contentAlpha },
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

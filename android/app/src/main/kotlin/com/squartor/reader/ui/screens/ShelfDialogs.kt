@@ -134,6 +134,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.scale
@@ -2384,7 +2385,22 @@ internal fun ShelfSearchFilterSlot(
                         modifier = Modifier
                             .fillMaxWidth()
                             .zIndex(1f)
-                            .clipToBounds()
+                            .drawWithContent {
+                                val frac = searchExpandAnim.value.coerceIn(0f, 1f)
+                                if (frac < 0.999f) {
+                                    val bottomBleedPx = 20.dp.toPx() * frac
+                                    clipRect(
+                                        left = -40.dp.toPx(),
+                                        top = 0f,
+                                        right = size.width + 40.dp.toPx(),
+                                        bottom = size.height + bottomBleedPx,
+                                    ) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                } else {
+                                    drawContent()
+                                }
+                            }
                             .layout { measurable, constraints ->
                                 val placeable = measurable.measure(constraints)
                                 val frac = searchExpandAnim.value.coerceIn(0f, 1f)
@@ -2417,6 +2433,7 @@ internal fun ShelfSearchFilterSlot(
                                         state = null,
                                         interactionSource = null,
                                         showContrastBorder = false,
+                                        shadowScale = 1f,
                                         suspendVitroBlur = suspendBlurState.value,
                                         showFingerHighlight = false,
                                     )

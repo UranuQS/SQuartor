@@ -113,6 +113,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -894,80 +895,88 @@ internal fun BoxScope.SharedTopChromeBar(
                 this@drawWithContent.drawContent()
             },
     ) {
-    Row(
+    val topBarDensity = LocalDensity.current
+    var topBarInnerWidthPx by remember { mutableIntStateOf(0) }
+    var topBarLeftPillWidthPx by remember { mutableIntStateOf(0) }
+    val tab0FrontVisibleWidthPxState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val topBarFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    val topBarHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val updatesPillFactorState = remember(
+        topBarFlipHost,
+        activeChromeTabState,
+        isTabPagerTransitioningState,
+        transitionFromTabState,
+        transitionToTabState,
+        transitionProgressState,
+    ) {
+        derivedStateOf {
+            if (topBarFlipHost == null || !topBarFlipHost.onlineComicEnabledState.value) {
+                return@derivedStateOf 0f
+            }
+            val flipAlpha = (1f - (topBarFlipHost.flipProgressState.floatValue / 0.25f)).coerceIn(0f, 1f)
+            if (flipAlpha <= 0.001f) return@derivedStateOf 0f
+            val tabFactor = if (isTabPagerTransitioningState.value) {
+                val from = transitionFromTabState.value
+                val to = transitionToTabState.value
+                val p = (transitionProgressState?.value ?: 0f).coerceIn(0f, 1f)
+                when {
+                    from == 0 && to == 0 -> 1f
+                    from == 0 && to != 0 -> (1f - p * 1.45f).coerceIn(0f, 1f)
+                    from != 0 && to == 0 -> ((p - 0.30f) / 0.70f).coerceIn(0f, 1f)
+                    else -> 0f
+                }
+            } else {
+                if (activeChromeTabState.value == 0) 1f else 0f
+            }
+            (tabFactor * flipAlpha).coerceIn(0f, 1f)
+        }
+    }
+    // Boolean composition gate: prevents continuous 144Hz recomposition of SharedTopChromeBar
+    // while updatesPillFactor animates 1f <-> 0f during 3D Flip & Tab Slide!
+    val showUpdatesPill by remember(updatesPillFactorState) {
+        derivedStateOf { updatesPillFactorState.value > 0.01f }
+    }
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp)
+            .onSizeChanged { if (it.width > 0) topBarInnerWidthPx = it.width }
             .height(topPillHeight),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        // 左侧常驻形变标题胶囊（覆盖 在读 / 书架 / 多选 / 统计 / 系列钻取；多选退出统一由右下角 Dock `[×]` 承接）：
         Row(
-            modifier = Modifier.weight(1f, fill = false),
+            modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            SharedTopLeftTitlePill(
-                host = host,
-                activeChromeTabState = activeChromeTabState,
-                visibleState = visibleState,
-                suspended = suspended,
-                isTabPagerTransitioningState = isTabPagerTransitioningState,
-                transitionFromTabState = transitionFromTabState,
-                transitionToTabState = transitionToTabState,
-                transitionProgressState = transitionProgressState,
-                isLight = isLight,
-                powerSave = powerSave,
-                palette = palette,
-                readingStyle = readingStyle,
-                chromeBackdrop = chromeBackdrop,
-                topPillHeight = topPillHeight,
-                springDriver = springDriver,
-            )
-        }
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        // 右侧区域：SharedTopRightActionCapsule 内部占固定最大宽（~134dp）且日夜圆球贴最右 44dp；
-        // 用 Box(CenterEnd) 把「追更」胶囊直接锚定在距右边缘 `topPillHeight + 8.dp` 处，紧挨右上角昼夜圆钮！
-        val topBarFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
-        val topBarHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-        val updatesPillFactorState = remember(
-            topBarFlipHost,
-            activeChromeTabState,
-            isTabPagerTransitioningState,
-            transitionFromTabState,
-            transitionToTabState,
-            transitionProgressState,
-        ) {
-            derivedStateOf {
-                if (topBarFlipHost == null) return@derivedStateOf 0f
-                val flipAlpha = (1f - (topBarFlipHost.flipProgressState.floatValue / 0.25f)).coerceIn(0f, 1f)
-                if (flipAlpha <= 0.001f || topBarFlipHost.isSearchFaceState.value) return@derivedStateOf 0f
-                val tabFactor = if (isTabPagerTransitioningState.value) {
-                    val from = transitionFromTabState.value
-                    val to = transitionToTabState.value
-                    val p = (transitionProgressState?.value ?: 0f).coerceIn(0f, 1f)
-                    when {
-                        from == 0 && to == 0 -> 1f
-                        from == 0 && to != 0 -> (1f - p * 1.45f).coerceIn(0f, 1f)
-                        from != 0 && to == 0 -> ((p - 0.30f) / 0.70f).coerceIn(0f, 1f)
-                        else -> 0f
-                    }
-                } else {
-                    if (activeChromeTabState.value == 0) 1f else 0f
-                }
-                (tabFactor * flipAlpha).coerceIn(0f, 1f)
+            // 左侧常驻形变标题胶囊（覆盖 在读 / 书架 / 多选 / 统计 / 系列钻取；多选退出统一由右下角 Dock `[×]` 承接）：
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .onSizeChanged { if (it.width > 0) topBarLeftPillWidthPx = it.width },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SharedTopLeftTitlePill(
+                    host = host,
+                    activeChromeTabState = activeChromeTabState,
+                    visibleState = visibleState,
+                    suspended = suspended,
+                    isTabPagerTransitioningState = isTabPagerTransitioningState,
+                    transitionFromTabState = transitionFromTabState,
+                    transitionToTabState = transitionToTabState,
+                    transitionProgressState = transitionProgressState,
+                    isLight = isLight,
+                    powerSave = powerSave,
+                    palette = palette,
+                    readingStyle = readingStyle,
+                    chromeBackdrop = chromeBackdrop,
+                    topPillHeight = topPillHeight,
+                    springDriver = springDriver,
+                    tab0FrontVisibleWidthPxState = tab0FrontVisibleWidthPxState,
+                )
             }
-        }
-        // Boolean composition gate: prevents continuous 144Hz recomposition of SharedTopChromeBar
-        // while updatesPillFactor animates 1f <-> 0f during 3D Flip & Tab Slide!
-        val showUpdatesPill by remember(updatesPillFactorState) {
-            derivedStateOf { updatesPillFactorState.value > 0.01f }
-        }
-        Box(
-            contentAlignment = Alignment.CenterEnd,
-        ) {
+
+            Spacer(modifier = Modifier.width(8.dp))
+
             // 右侧常驻形变功能胶囊：[☀/🌙/◐] 44dp 圆球 ↔ [🔍 ≡ ⋯] 132dp 合并胶囊 ↔ [按单本/按系列 | 🖼] 统计合并胶囊
             SharedTopRightActionCapsule(
                 host = host,
@@ -986,8 +995,10 @@ internal fun BoxScope.SharedTopChromeBar(
                 topPillHeight = topPillHeight,
                 springDriver = springDriver,
             )
+        }
 
-            if (showUpdatesPill && topBarFlipHost != null) {
+        // 「追更」悬浮胶囊作为外层 Box 的同级兄弟锚定在左右胶囊正中（对称 8.dp 间距，零布局回环挤压）
+        if (showUpdatesPill && topBarFlipHost != null) {
                 val updatesCount = topBarFlipHost.comicUpdatesCountState.intValue
                 val hasUpdates = updatesCount > 0
                 val usesUpdatesGlass = com.squartor.reader.ui.glass.LocalSurfaceMaterialMode.current.usesRealtimeBackdrop && !powerSave
@@ -995,20 +1006,26 @@ internal fun BoxScope.SharedTopChromeBar(
                     com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
                     com.squartor.reader.ui.glass.LabWaterfallMode.Off
                 val tab0Wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
-                val shelfThreeIconCapsuleWidthDp = (3 * 40 + 2 * 2 + 8).dp // 132.dp, matches Shelf [ 🔍  ☰  ··· ]
                 val updatesGapDp = 8.dp
-                val updatesPillWidthDp = (shelfThreeIconCapsuleWidthDp - topPillHeight - updatesGapDp).coerceAtLeast(76.dp)
+                // Use SharedTopLeftTitlePill's true visible Tab-0 pill width (`tab0FrontWidthPx`),
+                // NOT its wider monotonically-locked Vitro morph Box width (`topBarLeftPillWidthPx`),
+                // so the gaps to the left pill and right theme orb are strictly symmetric (8.dp each).
+                val visibleLeftPillPx = tab0FrontVisibleWidthPxState.floatValue
+                    .takeIf { it > 0.5f } ?: topBarLeftPillWidthPx.toFloat()
+                val updatesPillWidthDp = if (topBarInnerWidthPx > 0 && visibleLeftPillPx > 0.5f) {
+                    val availDp = with(topBarDensity) {
+                        (topBarInnerWidthPx - visibleLeftPillPx).toDp()
+                    } - topPillHeight - updatesGapDp * 2
+                    availDp.coerceIn(72.dp, 200.dp)
+                } else {
+                    108.dp
+                }
                 val updatesAccentColor = if (isLight) {
                     if (useTab0WashInk) com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette) else palette.primary
                 } else {
                     lerpColor(palette.primarySoft, Color.White, 0.10f)
                 }
                 val updatesNormalColor = if (useTab0WashInk) Color.White.copy(alpha = 0.96f) else palette.text.copy(alpha = 0.92f)
-                val updatesContentColor by animateColorAsState(
-                    targetValue = if (hasUpdates) updatesAccentColor else updatesNormalColor,
-                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                    label = "updatesPillContentColor",
-                )
                 val isolatedUpdatesBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(chromeBackdrop)
                 Box(
                     contentAlignment = Alignment.Center,
@@ -1041,7 +1058,7 @@ internal fun BoxScope.SharedTopChromeBar(
                             backdrop = if (powerSave || suspended) null else isolatedUpdatesBackdrop,
                             disableVitroBackdrop = powerSave || suspended || chromeBackdrop == null,
                             showFloatingCapsuleChrome = false,
-                            showFloatingCapsuleShadow = false,
+                            showFloatingCapsuleShadow = true,
                             verticalOnly = false,
                             maxPullDp = 16.dp,
                             pressScaleTarget = 1.06f,
@@ -1075,17 +1092,17 @@ internal fun BoxScope.SharedTopChromeBar(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.5.dp),
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(20.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Update,
                                 contentDescription = null,
-                                tint = updatesContentColor,
-                                modifier = Modifier.size(17.5.dp),
+                                tint = updatesNormalColor,
+                                modifier = Modifier.size(19.5.dp),
                             )
                             if (hasUpdates) {
                                 Box(
@@ -1100,12 +1117,12 @@ internal fun BoxScope.SharedTopChromeBar(
                         }
                         Text(
                             text = "追更",
-                            color = updatesContentColor,
-                            fontSize = 14.5.sp,
+                            color = updatesNormalColor,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             style = androidx.compose.ui.text.TextStyle(
-                                shadow = if (useTab0WashInk && !hasUpdates) washLegibleTextShadow(tab0Wash, subtle = true) else null,
+                                shadow = if (useTab0WashInk) washLegibleTextShadow(tab0Wash, subtle = true) else null,
                                 platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
                             ),
                         )
@@ -1113,7 +1130,6 @@ internal fun BoxScope.SharedTopChromeBar(
                 }
             }
         }
-    }
 
     // 在读足迹卡 ↔ 书架筛选条一镜到底形变大卡片
     val homeShelfMorphState = LocalHomeShelfMorphState.current
@@ -1290,6 +1306,9 @@ private fun SharedSecondaryMorphCapsule(
                     0f
                 }
                 translationY = effectiveOffsetDp.dp.toPx()
+                // ModulateAlpha avoids HWUI offscreen saveLayer clipping at [0, 0, w, 44dp] the instant
+                // alpha drops below 1f during Tab slides, preserving the capsule's outer AGSL drop shadow!
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
             },
     ) {
         // Persistent single 44dp Vitro Liquid Glass outer capsule — stays stationary during Tab 0 (Comic) <-> Tab 1 (Shelf)!
@@ -1307,10 +1326,10 @@ private fun SharedSecondaryMorphCapsule(
                     palette = palette,
                     style = readingStyle,
                     variant = Ios27GlassVariant.Chrome,
-                    backdrop = if (powerSave || suspended) null else isolatedSecondaryBackdrop,
+                    backdrop = if (powerSave) null else isolatedSecondaryBackdrop,
                     isInteractive = false,
                     showContrastBorder = false,
-                    shadowScale = 0f,
+                    shadowScale = 1f,
                     suspendVitroBlur = powerSave || suspended || chromeBackdrop == null,
                     showFingerHighlight = false,
                 ),

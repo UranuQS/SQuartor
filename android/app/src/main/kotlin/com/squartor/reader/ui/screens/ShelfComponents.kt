@@ -138,6 +138,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import com.squartor.reader.ui.glass.displayAppZh
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -641,63 +643,143 @@ internal fun CoverSkeletonShimmer(palette: AppPalette) {
     )
 }
 
+/**
+ * Unified editorial typographic hardcover placeholder cover shared across the ENTIRE app:
+ * Local TXT, coverless EPUB/MOBI, Shelf, ReadingNow, Hero Flight, Online Browse, and Online Detail.
+ * Deterministic 6-hue muted editorial gradient + subtle left book-spine crease + centered title
+ * + optional subtle bottom author caption (100% pixel-identical across Hero handoff & local/online).
+ */
+@Composable
+internal fun UnifiedTypographicBookCover(
+    title: String,
+    author: String = "",
+    palette: AppPalette,
+    isCompact: Boolean = false,
+    fontSize: androidx.compose.ui.unit.TextUnit? = null,
+    lineHeight: androidx.compose.ui.unit.TextUnit? = null,
+    maxLines: Int = if (isCompact) 2 else 3,
+    contentPadding: Dp? = null,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = !palette.isLight
+    val displayTitle = remember(title) { cleanBookTitle(title).ifBlank { "未命名作品" } }.displayAppZh()
+    val displayAuthor = remember(author) {
+        val clean = author.trim()
+        if (clean.isEmpty() || clean == "未知" || clean == "未知作者") "" else clean
+    }.displayAppZh()
+    val topColor = remember(palette.primary, isDark) {
+        if (isDark) {
+            lerpColor(Color(0xFF20232C), palette.primary, 0.24f)
+        } else {
+            lerpColor(Color(0xFFF6F7FA), palette.primary, 0.14f)
+        }
+    }
+    val bottomColor = remember(palette.primary, isDark) {
+        if (isDark) {
+            lerpColor(Color(0xFF13151C), palette.primary, 0.15f)
+        } else {
+            lerpColor(Color(0xFFECEFF4), palette.primary, 0.23f)
+        }
+    }
+    val spineLineColor = if (isDark) {
+        Color.White.copy(alpha = 0.095f)
+    } else {
+        palette.primary.copy(alpha = 0.16f)
+    }
+    val inkColor = if (isDark) {
+        Color(0xFFEDF0F6).copy(alpha = 0.90f)
+    } else {
+        lerpColor(Color(0xFF1D222B), palette.primary, 0.18f).copy(alpha = 0.88f)
+    }
+    val authorInkColor = if (isDark) {
+        Color(0xFFEDF0F6).copy(alpha = 0.54f)
+    } else {
+        lerpColor(Color(0xFF1D222B), palette.primary, 0.14f).copy(alpha = 0.52f)
+    }
+    val resolvedFontSize = fontSize ?: if (isCompact) 10.sp else 11.5.sp
+    val resolvedLineHeight = lineHeight ?: if (isCompact) 13.5.sp else 16.sp
+    val resolvedPad = contentPadding ?: if (isCompact) 6.dp else 9.dp
+    val showAuthor = !isCompact && displayAuthor.isNotEmpty()
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Brush.linearGradient(colors = listOf(topColor, bottomColor)))
+            .drawBehind {
+                val creaseX = (size.width * 0.085f).coerceIn(4.dp.toPx(), 12.dp.toPx())
+                drawLine(
+                    color = spineLineColor,
+                    start = Offset(creaseX, 0f),
+                    end = Offset(creaseX, size.height),
+                    strokeWidth = 1.dp.toPx(),
+                )
+            }
+            .padding(
+                start = resolvedPad + (if (isCompact) 2.5.dp else 4.dp),
+                end = resolvedPad,
+                top = resolvedPad,
+                bottom = resolvedPad,
+            ),
+    ) {
+        Text(
+            text = displayTitle,
+            color = inkColor,
+            fontSize = resolvedFontSize,
+            lineHeight = resolvedLineHeight,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(bottom = if (showAuthor) 12.dp else 0.dp),
+        )
+        if (showAuthor) {
+            Text(
+                text = displayAuthor,
+                color = authorInkColor,
+                fontSize = 9.5.sp,
+                lineHeight = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 1.dp),
+            )
+        }
+    }
+}
+
 @Composable
 internal fun TypographicCoverPlaceholder(
     book: BookEntry,
     palette: AppPalette,
     isCompact: Boolean,
+    isLarge: Boolean = false,
 ) {
-    val displayTitle = remember(book.title) { cleanBookTitle(book.title) }
-    val isSingleAsciiToken = remember(displayTitle) {
-        displayTitle.isNotEmpty() && displayTitle.none { it.isWhitespace() || it.code > 127 }
-    }
-    val spineColor = CoverAssetCache.getAmbientColor(book, 0, palette).copy(alpha = 0.65f)
-    val spineWidth = if (isCompact) 3.5.dp else 5.dp
-    val coverBgBrush = if (palette.isLight) LIGHT_FALLBACK_COVER_BRUSH else DARK_FALLBACK_COVER_BRUSH
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(coverBgBrush),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .width(spineWidth)
-                .background(spineColor),
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(
-                    start = spineWidth + (if (isCompact) 5.dp else 7.dp),
-                    top = if (isCompact) 8.dp else 12.dp,
-                    end = if (isCompact) 5.dp else 8.dp,
-                    bottom = if (isCompact) 6.dp else 10.dp,
-                ),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = displayTitle,
-                color = palette.text,
-                fontSize = if (isCompact) 10.5.sp else 12.sp,
-                lineHeight = if (isCompact) 13.5.sp else 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = if (isCompact) 2 else if (isSingleAsciiToken) 1 else 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            if (!isCompact && book.author.isNotBlank()) {
-                Text(
-                    text = book.author,
-                    color = palette.muted,
-                    fontSize = 9.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
+    UnifiedTypographicBookCover(
+        title = book.title,
+        author = book.author,
+        palette = palette,
+        isCompact = isCompact,
+        fontSize = when {
+            isCompact -> 10.sp
+            isLarge -> 13.5.sp
+            else -> 12.sp
+        },
+        lineHeight = when {
+            isCompact -> 13.5.sp
+            isLarge -> 18.5.sp
+            else -> 16.5.sp
+        },
+        maxLines = if (isCompact) 2 else 4,
+        contentPadding = when {
+            isCompact -> 6.dp
+            isLarge -> 12.dp
+            else -> 9.dp
+        },
+    )
 }
 
 internal val AlwaysZeroFloatProvider: () -> Float = { 0f }
@@ -932,8 +1014,13 @@ internal fun ShelfUnifiedActionPillButton(
             AnimatedContent(
                 targetState = icon,
                 transitionSpec = {
-                    (fadeIn(tween(150)) + scaleIn(initialScale = 0.72f, animationSpec = tween(170))) togetherWith
-                        (fadeOut(tween(110)) + scaleOut(targetScale = 0.72f, animationSpec = tween(110)))
+                    (fadeIn(tween(170, easing = FastOutSlowInEasing)) +
+                        scaleIn(
+                            initialScale = 0.62f,
+                            animationSpec = spring(dampingRatio = 0.64f, stiffness = 520f),
+                        )) togetherWith
+                        (fadeOut(tween(105, easing = FastOutSlowInEasing)) +
+                            scaleOut(targetScale = 0.68f, animationSpec = tween(105)))
                 },
                 label = "unifiedPillIconAnim",
             ) { targetIcon ->

@@ -2255,7 +2255,6 @@ fun ShelfScreen(
                 selectedShelf = selectedShelf,
                 onSelectShelf = { shelf ->
                     selectedShelf = shelf
-                    selectedTab = DEFAULT_SHELF_NAME
                     batchDeleteArmed = false
                     forceSelectionMode = false
                     selectedBookIds = emptySet()

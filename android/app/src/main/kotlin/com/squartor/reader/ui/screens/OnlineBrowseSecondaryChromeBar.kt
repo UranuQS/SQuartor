@@ -1,0 +1,582 @@
+package com.squartor.reader.ui.screens
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import com.squartor.reader.LocalSharedTopChromeHost
+import com.squartor.reader.comic.VeneraSourceRecord
+import com.squartor.reader.model.AppPalette
+import com.squartor.reader.novel.LegadoBookSource
+import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.LocalRootHandlesStatusBarScrim
+import com.squartor.reader.ui.glass.StatusBarEdgeVeil
+import com.squartor.reader.ui.glass.displayAppZh
+import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.ios27GlassSurface
+import io.github.itshedimisawi.vitro.GlassBackdrop
+import kotlin.math.roundToInt
+
+/**
+ * Layer 1.5 (`StatusBarEdgeVeil`) + Layer 2 Floating Vitro Liquid Glass Secondary Chrome:
+ * Search Bar slot, Recent Searches Strip slot, and Scheme 3A 44dp Pagination Bar
+ * (`⊞ 分类 ⌄ | 第 1 页 ⌄ | 下一页 ›`, hosted in SharedTopChromeHost when present or inline fallback).
+ */
+@Composable
+internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
+    topInset: Dp,
+    headerBaseTop: Dp,
+    canvasBg: Color,
+    accentOnGlass: Color,
+    palette: AppPalette,
+    browseMode: OnlineBrowseMode,
+    searchExpanded: Boolean,
+    searchQuery: String,
+    searchHistory: List<String>,
+    showRecentStrip: Boolean,
+    showPaginationBar: Boolean,
+    searchExpandAnim: Animatable<Float, AnimationVector1D>,
+    recentStripExpandAnim: Animatable<Float, AnimationVector1D>,
+    paginationBarExpandAnim: Animatable<Float, AnimationVector1D>,
+    searchSlotFullHeightDp: Dp,
+    recentStripFullHeightDp: Dp,
+    focusRequester: FocusRequester,
+    effectiveWallBackdrop: GlassBackdrop?,
+    suspendLocalGlass: Boolean,
+    t2sEnabled: Boolean,
+    activeExploreSource: VeneraSourceRecord?,
+    activeTagCategory: ActiveTagCategoryState?,
+    explorePage: Int,
+    exploreLoadedMaxPage: Int = explorePage,
+    exploreMaxPage: Int?,
+    exploreHasMore: Boolean,
+    exploreLoading: Boolean,
+    activeNovelSource: LegadoBookSource?,
+    novelController: OnlineLightNovelBrowseController,
+    isContinuousScrollFlow: Boolean = false,
+    continuousTagPage: Int = 1,
+    categoryAnchorVisibilityProvider: () -> Float,
+    pageJumpAnchorVisibilityProvider: () -> Float,
+    onCategoryAnchorRectPlaced: (Rect) -> Unit,
+    onPageJumpAnchorRectPlaced: (Rect) -> Unit,
+    onSearchQueryChanged: (String) -> Unit,
+    onSubmitSearch: () -> Unit,
+    onRunHistorySearch: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    onCategoryClick: () -> Unit,
+    onPageJumpClick: () -> Unit,
+    onGoToPage: (Int) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val readingStyle = LocalReadingStyle.current
+    val isDark = !palette.isLight
+
+    // ── Layer 1.5: StatusBarEdgeVeil (1:1 ShelfScreen.kt:1706-1717) ──
+    if (!LocalRootHandlesStatusBarScrim.current) {
+        StatusBarEdgeVeil(
+            topInset = topInset,
+            palette = palette,
+            extraFadeDp = 36.dp,
+            surfaceColor = canvasBg,
+            peakAlphaOverride = if (palette.isLight) 0.42f else 0.38f,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .zIndex(1.1f),
+        )
+    }
+
+    // Transparent tap-absorbing band over the status bar + top capsule strip: absorbs stray clicks
+    // in gaps between/around top capsules so scrolled-up books peeking behind the chrome never open
+    // accidentally, while leaving vertical scroll drags completely untouched!
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .fillMaxWidth()
+            .height(headerBaseTop + if (showPaginationBar || searchExpanded) 56.dp else 8.dp)
+            .zIndex(1.5f)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
+    )
+
+    // ── Layer 2: Floating Real Vitro Liquid Glass Secondary Chrome (1:1 IDENTICAL across Comic & LightNovel!) ──
+    Column(
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .fillMaxWidth()
+            .padding(top = headerBaseTop)
+            .zIndex(2f),
+    ) {
+        // 2a. Scheme 1A Clean Search Bar (1:1 ShelfSearchFilterSlot dimensions, NO duplicate inner `×`!)
+        val showSearchSlot = searchExpanded || searchExpandAnim.value > 0.001f
+        if (showSearchSlot) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawWithContent {
+                        val frac = searchExpandAnim.value.coerceIn(0f, 1f)
+                        if (frac < 0.999f) {
+                            val bottomBleedPx = 20.dp.toPx() * frac
+                            clipRect(
+                                left = -40.dp.toPx(),
+                                top = 0f,
+                                right = size.width + 40.dp.toPx(),
+                                bottom = size.height + bottomBleedPx,
+                            ) {
+                                this@drawWithContent.drawContent()
+                            }
+                        } else {
+                            drawContent()
+                        }
+                    }
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        val frac = searchExpandAnim.value.coerceIn(0f, 1f)
+                        val visibleHeight = (placeable.height * frac).roundToInt().coerceAtLeast(0)
+                        layout(placeable.width, visibleHeight) {
+                            placeable.placeRelative(0, visibleHeight - placeable.height)
+                        }
+                    },
+            ) {
+                val searchInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 0.dp, start = 20.dp, end = 20.dp)
+                        .graphicsLayer {
+                            alpha = (searchExpandAnim.value / 0.85f).coerceIn(0f, 1f)
+                        },
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .ios27GlassSurface(
+                                shape = CircleShape,
+                                palette = palette,
+                                style = readingStyle,
+                                variant = Ios27GlassVariant.Chrome,
+                                backdrop = effectiveWallBackdrop,
+                                isInteractive = false,
+                                showContrastBorder = false,
+                                shadowScale = 1f,
+                                suspendVitroBlur = suspendLocalGlass,
+                                showFingerHighlight = false,
+                            )
+                            .clickable(
+                                interactionSource = searchInteraction,
+                                indication = null,
+                                onClick = { runCatching { focusRequester.requestFocus() } },
+                            )
+                            .padding(horizontal = 15.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = palette.text.copy(alpha = if (isDark) 0.65f else 0.56f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                AnimatedContent(
+                                    targetState = browseMode,
+                                    transitionSpec = {
+                                        val dir = if (targetState == OnlineBrowseMode.LightNovel) 1 else -1
+                                        (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                                            slideInVertically(tween(200, easing = FastOutSlowInEasing)) { h -> dir * (h / 2) }) togetherWith
+                                            (fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                                                slideOutVertically(tween(130, easing = FastOutSlowInEasing)) { h -> -dir * (h / 2) })
+                                    },
+                                    label = "searchPlaceholderModeMorph",
+                                ) { modeNow ->
+                                    Text(
+                                        text = if (modeNow == OnlineBrowseMode.LightNovel) {
+                                            "搜索全部轻小说书源…"
+                                        } else {
+                                            "搜索全部书源、车号或链接…"
+                                        },
+                                        color = palette.text.copy(alpha = if (isDark) 0.52f else 0.45f),
+                                        fontSize = 13.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = onSearchQueryChanged,
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = palette.text,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                cursorBrush = SolidColor(accentOnGlass),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2b. Compact Single-Row Recent Searches Strip (smooth lockstep expand -> ZERO twitch!)
+        val showRecentSlot = showRecentStrip || recentStripExpandAnim.value > 0.001f
+        if (showRecentSlot) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawWithContent {
+                        val frac = recentStripExpandAnim.value.coerceIn(0f, 1f)
+                        if (frac < 0.999f) {
+                            val bottomBleedPx = 16.dp.toPx() * frac
+                            clipRect(
+                                left = -40.dp.toPx(),
+                                top = 0f,
+                                right = size.width + 40.dp.toPx(),
+                                bottom = size.height + bottomBleedPx,
+                            ) {
+                                this@drawWithContent.drawContent()
+                            }
+                        } else {
+                            drawContent()
+                        }
+                    }
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        val frac = recentStripExpandAnim.value.coerceIn(0f, 1f)
+                        val visibleHeight = (placeable.height * frac).roundToInt().coerceAtLeast(0)
+                        layout(placeable.width, visibleHeight) {
+                            placeable.placeRelative(0, visibleHeight - placeable.height)
+                        }
+                    },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 0.dp)
+                        .height(30.dp)
+                        .graphicsLayer {
+                            alpha = (recentStripExpandAnim.value / 0.85f).coerceIn(0f, 1f)
+                        }
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp),
+                ) {
+                    searchHistory.forEach { kw ->
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(30.dp)
+                                .glassPressable(
+                                    onClick = { onRunHistorySearch(kw) },
+                                    shape = CircleShape,
+                                    tier = GlassPressTier.CapsuleItem,
+                                    isDarkSurface = isDark,
+                                )
+                                .ios27GlassSurface(
+                                    shape = CircleShape,
+                                    palette = palette,
+                                    style = readingStyle,
+                                    variant = Ios27GlassVariant.SubtlePill,
+                                    backdrop = effectiveWallBackdrop,
+                                    isInteractive = false,
+                                    showContrastBorder = false,
+                                    suspendVitroBlur = suspendLocalGlass,
+                                    showFingerHighlight = false,
+                                )
+                                .padding(horizontal = 12.dp),
+                        ) {
+                            Text(
+                                text = kw.displayAppZh(),
+                                color = palette.text,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(30.dp)
+                            .glassPressable(
+                                onClick = onClearHistory,
+                                shape = CircleShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                isDarkSurface = isDark,
+                            )
+                            .padding(horizontal = 8.dp),
+                    ) {
+                        Text(
+                            text = "清空",
+                            color = palette.muted.copy(alpha = 0.75f),
+                            fontSize = 11.5.sp,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2c. Scheme 3A: 44dp Liquid Glass Pagination Bar (`⊞ 分类 ⌄ | 第 1 页 ⌄ | 下一页 ›`),
+        //     hosted in SharedTopChromeBar (OUTSIDE pageLayers!) so Tab 0 (Comic/Novel) <-> Tab 1 (Shelf)
+        //     morphs in-place just like the top capsules! Falls back to inline rendering if standalone.
+        val sharedTopChromeHost = LocalSharedTopChromeHost.current
+        val renderPaginationSlot = showPaginationBar || paginationBarExpandAnim.value > 0.001f
+        val isNovelMode = browseMode == OnlineBrowseMode.LightNovel
+        val activePagedCat = if (!isNovelMode && !searchExpanded) activeTagCategory else null
+        val novelKindLabel = buildCompactNovelCategoryAnchorLabel(novelController.activeKind, t2sEnabled)
+        val barPage = if (isNovelMode) {
+            if (isContinuousScrollFlow) novelController.continuousVisiblePage else novelController.explorePage
+        } else if (activePagedCat != null) {
+            if (isContinuousScrollFlow) continuousTagPage else activePagedCat.page
+        } else {
+            explorePage
+        }
+        val barMaxPage = if (isNovelMode) null else (activePagedCat?.maxPage ?: exploreMaxPage)
+        val barHasMore = if (isNovelMode) {
+            novelController.exploreHasMore || (isContinuousScrollFlow && barPage < novelController.explorePage)
+        } else if (activePagedCat != null) {
+            activePagedCat.hasMore || (isContinuousScrollFlow && barPage < activePagedCat.page)
+        } else {
+            exploreHasMore || (isContinuousScrollFlow && barPage < exploreLoadedMaxPage)
+        }
+        val barLoading = if (isNovelMode) (novelController.kindsLoading || novelController.exploreLoading) else (activePagedCat?.loading ?: exploreLoading)
+        val barCategoryLabel = if (isNovelMode) novelKindLabel else buildCompactCategoryAnchorLabel(activePagedCat, t2sEnabled)
+        val barCategoryActive = if (isNovelMode) (novelController.activeKind != null) else (activePagedCat != null)
+        val barCategoryIsRanking = if (isNovelMode) {
+            novelController.activeKind?.title?.let { isRankingLabel(it) } == true
+        } else {
+            activePagedCat != null && (
+                activePagedCat.isDedicatedRanking ||
+                    isRankingLabel(activePagedCat.category) ||
+                    isRankingLabel(activePagedCat.displayLabel)
+                )
+        }
+        val hasSecondaryBarTarget = if (isNovelMode) {
+            activeNovelSource != null
+        } else {
+            activePagedCat != null || activeExploreSource != null
+        }
+        if (sharedTopChromeHost != null) {
+            val latestBarPage = rememberUpdatedState(barPage)
+            val latestBarMaxPage = rememberUpdatedState(barMaxPage)
+            val latestBarHasMore = rememberUpdatedState(barHasMore)
+            val latestBarLoading = rememberUpdatedState(barLoading)
+            val latestBarCatLabel = rememberUpdatedState(barCategoryLabel)
+            val latestBarCatActive = rememberUpdatedState(barCategoryActive)
+            val latestBarCatIsRanking = rememberUpdatedState(barCategoryIsRanking)
+            val latestGoToBarPage = rememberUpdatedState(onGoToPage)
+            val latestOnCategoryClick = rememberUpdatedState(onCategoryClick)
+            val latestOnPageJumpClick = rememberUpdatedState(onPageJumpClick)
+            val latestOnCategoryAnchorRectPlaced = rememberUpdatedState(onCategoryAnchorRectPlaced)
+            val latestOnPageJumpAnchorRectPlaced = rememberUpdatedState(onPageJumpAnchorRectPlaced)
+            val latestCategoryVisProvider = rememberUpdatedState(categoryAnchorVisibilityProvider)
+            val latestPageJumpVisProvider = rememberUpdatedState(pageJumpAnchorVisibilityProvider)
+            val stableComicSecondarySlot = remember(sharedTopChromeHost) {
+                @Composable { livePalette: AppPalette ->
+                    val curPage = latestBarPage.value
+                    val curMax = latestBarMaxPage.value
+                    val curHasMore = latestBarHasMore.value
+                    val curLoading = latestBarLoading.value
+                    ComicPaginationBarInnerContent(
+                        currentPage = curPage,
+                        maxPage = curMax,
+                        hasNextPage = curHasMore,
+                        isLoading = curLoading,
+                        palette = livePalette,
+                        categoryLabel = latestBarCatLabel.value,
+                        categoryActive = latestBarCatActive.value,
+                        categoryIsRanking = latestBarCatIsRanking.value,
+                        leftVisibilityProvider = { latestCategoryVisProvider.value() },
+                        centerVisibilityProvider = { latestPageJumpVisProvider.value() },
+                        onLeftPillPlaced = { rect -> latestOnCategoryAnchorRectPlaced.value(rect) },
+                        onCategoryClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnCategoryClick.value()
+                        },
+                        onNextPage = {
+                            if (curHasMore && !curLoading) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                latestGoToBarPage.value(curPage + 1)
+                            }
+                        },
+                        onCenterPillPlaced = { rect -> latestOnPageJumpAnchorRectPlaced.value(rect) },
+                        onCenterClick = {
+                            if (curPage > 1 || curHasMore || (curMax != null && curMax > 1)) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                latestOnPageJumpClick.value()
+                            }
+                        },
+                    )
+                }
+            }
+            val stableComicOffsetProvider = remember(searchExpandAnim, recentStripExpandAnim) {
+                {
+                    searchSlotFullHeightDp.value * searchExpandAnim.value.coerceIn(0f, 1f) +
+                        recentStripFullHeightDp.value * recentStripExpandAnim.value.coerceIn(0f, 1f)
+                }
+            }
+            val stableComicAlphaProvider = remember(paginationBarExpandAnim) {
+                { paginationBarExpandAnim.value.coerceIn(0f, 1f) }
+            }
+            val comicSecondaryVisible = renderPaginationSlot && hasSecondaryBarTarget
+            SideEffect {
+                if (sharedTopChromeHost.tab0ComicSecondaryBarContent !== stableComicSecondarySlot) {
+                    sharedTopChromeHost.tab0ComicSecondaryBarContent = stableComicSecondarySlot
+                }
+                sharedTopChromeHost.tab0ComicSecondaryBarVisible = comicSecondaryVisible
+                sharedTopChromeHost.tab0ComicSecondaryBarOffsetYDpProvider = stableComicOffsetProvider
+                sharedTopChromeHost.tab0ComicSecondaryBarAlphaProvider = stableComicAlphaProvider
+            }
+            DisposableEffect(sharedTopChromeHost) {
+                onDispose {
+                    sharedTopChromeHost.tab0ComicSecondaryBarContent = null
+                    sharedTopChromeHost.tab0ComicSecondaryBarVisible = false
+                    sharedTopChromeHost.tab0ComicSecondaryBarOffsetYDpProvider = null
+                    sharedTopChromeHost.tab0ComicSecondaryBarAlphaProvider = null
+                }
+            }
+        } else if (renderPaginationSlot && hasSecondaryBarTarget) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawWithContent {
+                        val frac = paginationBarExpandAnim.value.coerceIn(0f, 1f)
+                        if (frac < 0.999f) {
+                            val bottomBleedPx = 20.dp.toPx() * frac
+                            clipRect(
+                                left = -40.dp.toPx(),
+                                top = 0f,
+                                right = size.width + 40.dp.toPx(),
+                                bottom = size.height + bottomBleedPx,
+                            ) {
+                                this@drawWithContent.drawContent()
+                            }
+                        } else {
+                            drawContent()
+                        }
+                    }
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        val frac = paginationBarExpandAnim.value.coerceIn(0f, 1f)
+                        val visibleHeight = (placeable.height * frac).roundToInt().coerceAtLeast(0)
+                        layout(placeable.width, visibleHeight) {
+                            placeable.placeRelative(0, visibleHeight - placeable.height)
+                        }
+                    },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                        .graphicsLayer {
+                            alpha = (paginationBarExpandAnim.value / 0.85f).coerceIn(0f, 1f)
+                        },
+                ) {
+                    ComicLiquidPaginationBar(
+                        currentPage = barPage,
+                        maxPage = barMaxPage,
+                        hasNextPage = barHasMore,
+                        isLoading = barLoading,
+                        palette = palette,
+                        backdrop = effectiveWallBackdrop,
+                        suspendBlur = suspendLocalGlass,
+                        categoryLabel = barCategoryLabel,
+                        categoryActive = barCategoryActive,
+                        categoryIsRanking = barCategoryIsRanking,
+                        leftVisibilityProvider = categoryAnchorVisibilityProvider,
+                        centerVisibilityProvider = pageJumpAnchorVisibilityProvider,
+                        onLeftPillPlaced = onCategoryAnchorRectPlaced,
+                        onCategoryClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onCategoryClick()
+                        },
+                        onNextPage = {
+                            if (barHasMore && !barLoading) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onGoToPage(barPage + 1)
+                            }
+                        },
+                        onCenterPillPlaced = onPageJumpAnchorRectPlaced,
+                        onCenterClick = {
+                            if (barPage > 1 || barHasMore || (barMaxPage != null && barMaxPage > 1)) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPageJumpClick()
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}

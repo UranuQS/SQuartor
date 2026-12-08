@@ -1023,7 +1023,9 @@ class BugfixAndPerformanceRegressionTest {
         val afterFontSize = globalCommittedStyles.last().fontSize
         assertTrue("First drag must increase fontSize above 18f, got $afterFontSize", afterFontSize > 18f)
 
-        // Drag #2 immediately on Font Weight BEFORE effectiveStyle reflects Drag #1
+        // Drill into 「版式精调」 subpage and drag #2 immediately on Font Weight BEFORE effectiveStyle reflects Drag #1
+        composeRule.onNodeWithContentDescription("版式精调").performClick()
+        composeRule.waitForIdle()
         val fwMinus = composeRule.onNodeWithContentDescription("减少字重").getUnclippedBoundsInRoot()
         val fwPlus = composeRule.onNodeWithContentDescription("增加字重").getUnclippedBoundsInRoot()
         val fwMidX = with(density) { ((fwMinus.right + fwPlus.left) * 0.5f).toPx() }
@@ -1046,6 +1048,18 @@ class BugfixAndPerformanceRegressionTest {
         assertTrue(
             "Second rapid drag must also apply fontWeightValue increase, got ${secondCommit.fontWeightValue}",
             secondCommit.fontWeightValue > 400,
+        )
+
+        // Return from 「版式精调」 back to Home, then open 「文本与交互」 to verify drill-down navigation
+        composeRule.onNodeWithContentDescription("返回阅读版式主页").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("文本与交互").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("双语日文：仅译文").performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            com.squartor.reader.model.JapaneseTextDisplayMode.hide,
+            globalCommittedStyles.last().japaneseTextDisplayMode,
         )
     }
 
@@ -2472,5 +2486,459 @@ class BugfixAndPerformanceRegressionTest {
         } finally {
             vm.shutdownForTest()
         }
+    }
+
+    @Test
+    fun onlineExtensions_defaultDisabledAndRoundTripInReadingStyleJson() {
+        val defaults = ReadingStyle()
+        assertFalse("Online comic extension must default to OFF", defaults.onlineComicExtensionEnabled)
+        assertFalse("Online novel extension must default to OFF", defaults.onlineNovelExtensionEnabled)
+        assertFalse("anyOnlineExtensionEnabled must default to OFF", defaults.anyOnlineExtensionEnabled)
+
+        val enabledComic = defaults.copy(onlineComicExtensionEnabled = true)
+        assertTrue(enabledComic.anyOnlineExtensionEnabled)
+        val roundTripped = ReadingStyle.fromJson(enabledComic.toJson())
+        assertTrue(roundTripped.onlineComicExtensionEnabled)
+        assertFalse(roundTripped.onlineNovelExtensionEnabled)
+
+        val enabledBoth = defaults.copy(onlineComicExtensionEnabled = true, onlineNovelExtensionEnabled = true)
+        val roundTrippedBoth = ReadingStyle.fromJson(enabledBoth.toJson())
+        assertTrue(roundTrippedBoth.onlineComicExtensionEnabled)
+        assertTrue(roundTrippedBoth.onlineNovelExtensionEnabled)
+        assertTrue(roundTrippedBoth.anyOnlineExtensionEnabled)
+    }
+
+    @Test
+    fun readerIllustrationChapterReflow_preservesCurrentImagePageWhenTitlePagePrecedesImages() {
+        // Reproduces Wenku8 "插图" chapter: Page 0 carries heading text ("插图", charOffset 0..2),
+        // Pages 1..17 are pure ImageSlice sharing identical startCharOffset = 2.
+        val pages = buildList {
+            add(
+                com.squartor.reader.ui.reader.ComposedPage(
+                    chapterIndex = 14,
+                    chapterTitle = "插图",
+                    pageIndex = 0,
+                    totalPagesInChapter = 18,
+                    elements = listOf(
+                        com.squartor.reader.ui.reader.PageElement.TextSlice(
+                            text = "插图",
+                            isTitle = true,
+                            yOffset = 0f,
+                            height = 60f,
+                            startCharOffset = 0,
+                            endCharOffset = 2,
+                        ),
+                    ),
+                    plainSnippet = "插图",
+                    startCharOffset = 0,
+                    endCharOffset = 2,
+                ),
+            )
+            for (i in 1..17) {
+                add(
+                    com.squartor.reader.ui.reader.ComposedPage(
+                        chapterIndex = 14,
+                        chapterTitle = "插图",
+                        pageIndex = i,
+                        totalPagesInChapter = 18,
+                        elements = listOf(
+                            com.squartor.reader.ui.reader.PageElement.ImageSlice(
+                                imageSrc = "sq-webnovel-img://src/img_$i.jpg",
+                                yOffset = 0f,
+                                height = 1200f,
+                                startCharOffset = 2,
+                                endCharOffset = 2,
+                            ),
+                        ),
+                        plainSnippet = "",
+                        startCharOffset = 2,
+                        endCharOffset = 2,
+                    ),
+                )
+            }
+        }
+        val anchorOnPage6Of18 = com.squartor.reader.ui.reader.ReaderLivePageAnchor(
+            chapterIndex = 14,
+            pageIndexInChapter = 5,
+            startCharOffset = 2,
+            leadImageSrc = "sq-webnovel-img://src/img_5.jpg",
+            isImageOnlyPage = true,
+        )
+        assertEquals(
+            "Background image decode reflow on an illustration page must stay on img_5 (index 5), never teleport to page 1",
+            5,
+            com.squartor.reader.ui.reader.resolveReflowTargetPageIndex(
+                pages = pages,
+                liveAnchor = anchorOnPage6Of18,
+                chapterIndex = 14,
+                fallbackAnchorOffset = 2,
+                fallbackPageIndex = 1,
+            ),
+        )
+        // If an earlier page shifted by +1 during reflow, leadImageSrc still locates the exact illustration!
+        val shiftedPages = listOf(pages.first()) + pages
+        assertEquals(
+            6,
+            com.squartor.reader.ui.reader.resolveReflowTargetPageIndex(
+                pages = shiftedPages,
+                liveAnchor = anchorOnPage6Of18,
+                chapterIndex = 14,
+                fallbackAnchorOffset = 2,
+                fallbackPageIndex = 1,
+            ),
+        )
+        // Mixed image-leading page (image + short caption sharing preceding page's startCharOffset):
+        // startsWithImage = true still anchors strictly to the illustration page rather than jumping back!
+        val mixedPages = listOf(
+            com.squartor.reader.ui.reader.ComposedPage(
+                chapterIndex = 0,
+                chapterTitle = "序章",
+                pageIndex = 0,
+                totalPagesInChapter = 3,
+                elements = emptyList(),
+                plainSnippet = "序章",
+                startCharOffset = 0,
+                endCharOffset = 40,
+            ),
+            com.squartor.reader.ui.reader.ComposedPage(
+                chapterIndex = 0,
+                chapterTitle = "序章",
+                pageIndex = 1,
+                totalPagesInChapter = 3,
+                elements = listOf(
+                    com.squartor.reader.ui.reader.PageElement.ImageSlice(
+                        imageSrc = "sq-webnovel-img://esj/illus_1.jpg",
+                        yOffset = 0f,
+                        height = 900f,
+                        startCharOffset = 40,
+                        endCharOffset = 40,
+                    ),
+                ),
+                plainSnippet = "插图说明",
+                startCharOffset = 40,
+                endCharOffset = 48,
+            ),
+            com.squartor.reader.ui.reader.ComposedPage(
+                chapterIndex = 0,
+                chapterTitle = "序章",
+                pageIndex = 2,
+                totalPagesInChapter = 3,
+                elements = listOf(
+                    com.squartor.reader.ui.reader.PageElement.ImageSlice(
+                        imageSrc = "sq-webnovel-img://esj/illus_2.jpg",
+                        yOffset = 0f,
+                        height = 900f,
+                        startCharOffset = 40,
+                        endCharOffset = 40,
+                    ),
+                ),
+                plainSnippet = "后续段落",
+                startCharOffset = 40,
+                endCharOffset = 90,
+            ),
+        )
+        val anchorOnMixedIllus2 = com.squartor.reader.ui.reader.ReaderLivePageAnchor(
+            chapterIndex = 0,
+            pageIndexInChapter = 2,
+            startCharOffset = 40,
+            leadImageSrc = "sq-webnovel-img://esj/illus_2.jpg",
+            isImageOnlyPage = false,
+            startsWithImage = true,
+        )
+        assertEquals(
+            2,
+            com.squartor.reader.ui.reader.resolveReflowTargetPageIndex(
+                pages = mixedPages,
+                liveAnchor = anchorOnMixedIllus2,
+                chapterIndex = 0,
+                fallbackAnchorOffset = 40,
+                fallbackPageIndex = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun continuousScrollPageTracker_updatesVisiblePageOnScrollBackAndFindsLoadedPageStart() {
+        val boundaries = listOf(
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 1, startIndex = 0),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 2, startIndex = 20),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 3, startIndex = 40),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 4, startIndex = 60),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 5, startIndex = 80),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 6, startIndex = 100),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 7, startIndex = 120),
+        )
+        // Scrolling down to page 7 then all the way back to top updates visible page accurately
+        assertEquals(7, com.squartor.reader.ui.screens.resolveVisibleContinuousPage(124, boundaries, fallbackPage = 7))
+        assertEquals(4, com.squartor.reader.ui.screens.resolveVisibleContinuousPage(65, boundaries, fallbackPage = 7))
+        assertEquals(2, com.squartor.reader.ui.screens.resolveVisibleContinuousPage(20, boundaries, fallbackPage = 7))
+        assertEquals(1, com.squartor.reader.ui.screens.resolveVisibleContinuousPage(19, boundaries, fallbackPage = 7))
+        assertEquals(1, com.squartor.reader.ui.screens.resolveVisibleContinuousPage(0, boundaries, fallbackPage = 7))
+
+        // Jumping back to Page 1 from Page 7 locates startIndex 0 inside the loaded stream
+        assertEquals(0, com.squartor.reader.ui.screens.findContinuousPageStartIndex(1, boundaries))
+        assertEquals(40, com.squartor.reader.ui.screens.findContinuousPageStartIndex(3, boundaries))
+        assertEquals(null, com.squartor.reader.ui.screens.findContinuousPageStartIndex(8, boundaries))
+
+        // Grid3 dock alignment spacer at slot 9 round-trips logical <-> grid index cleanly
+        assertEquals(8, com.squartor.reader.ui.screens.toContinuousGridIndex(8, hasDockAlignSpacer = true))
+        assertEquals(10, com.squartor.reader.ui.screens.toContinuousGridIndex(9, hasDockAlignSpacer = true))
+        assertEquals(9, com.squartor.reader.ui.screens.toLogicalFeedIndex(10, hasDockAlignSpacer = true))
+        assertEquals(0, com.squartor.reader.ui.screens.toLogicalFeedIndex(0, hasDockAlignSpacer = true))
+    }
+
+    @Test
+    fun bookInfoPanel_neverMisclassifiesOnlineLightNovelAsComicOrGallery() {
+        assertFalse(
+            "Online webNovel with 235 remote chapters and 0 local cached chars must NOT be classified as comic/gallery",
+            com.squartor.reader.ui.reader.isImageDominantBookForInfoPanel(
+                format = BookFormat.webNovel,
+                hasRemoteNovelMeta = true,
+                hasExtendedMeta = false,
+                totalChars = 0,
+                chapterCount = 235,
+            ),
+        )
+        assertTrue(
+            "Online webComic must be classified as image-dominant",
+            com.squartor.reader.ui.reader.isImageDominantBookForInfoPanel(
+                format = BookFormat.webComic,
+                hasRemoteNovelMeta = false,
+                hasExtendedMeta = false,
+                totalChars = 0,
+                chapterCount = 12,
+            ),
+        )
+        assertTrue(
+            "Local pure-image EPUB with extendedMeta and 0 chars remains image-dominant",
+            com.squartor.reader.ui.reader.isImageDominantBookForInfoPanel(
+                format = BookFormat.epub,
+                hasRemoteNovelMeta = false,
+                hasExtendedMeta = true,
+                totalChars = 0,
+                chapterCount = 180,
+            ),
+        )
+    }
+
+    @Test
+    fun japaneseTextDisplayMode_roundTripsInReadingStyleAndBookOverrideJson() {
+        val base = ReadingStyle()
+        assertEquals(com.squartor.reader.model.JapaneseTextDisplayMode.normal, base.japaneseTextDisplayMode)
+        assertFalse(base.dimJapaneseText)
+        assertFalse(base.hideJapaneseText)
+
+        val dimStyle = base.withJapaneseTextDisplayMode(com.squartor.reader.model.JapaneseTextDisplayMode.dim)
+        assertEquals(com.squartor.reader.model.JapaneseTextDisplayMode.dim, dimStyle.japaneseTextDisplayMode)
+        assertTrue(dimStyle.dimJapaneseText)
+        assertFalse(dimStyle.hideJapaneseText)
+
+        val hideStyle = base.withJapaneseTextDisplayMode(com.squartor.reader.model.JapaneseTextDisplayMode.hide)
+        assertEquals(com.squartor.reader.model.JapaneseTextDisplayMode.hide, hideStyle.japaneseTextDisplayMode)
+        assertFalse(hideStyle.dimJapaneseText)
+        assertTrue(hideStyle.hideJapaneseText)
+
+        val roundTrippedStyle = ReadingStyle.fromJson(hideStyle.toJson())
+        assertEquals(com.squartor.reader.model.JapaneseTextDisplayMode.hide, roundTrippedStyle.japaneseTextDisplayMode)
+        assertTrue(roundTrippedStyle.hideJapaneseText)
+        assertFalse(roundTrippedStyle.dimJapaneseText)
+
+        val override = hideStyle.toBookReadingOverride()
+        assertEquals(1, override.diffCountAgainst(base))
+        val roundTrippedOverride = BookReadingOverride.fromJson(override.toJson())!!
+        assertTrue(roundTrippedOverride.hideJapaneseText)
+        assertFalse(roundTrippedOverride.dimJapaneseText)
+        val applied = base.applyOverride(roundTrippedOverride)
+        assertEquals(com.squartor.reader.model.JapaneseTextDisplayMode.hide, applied.japaneseTextDisplayMode)
+    }
+
+    @Test
+    fun onlineBrowseOptions_persistViewModeFlowBrowseModeAndSourcesAcrossColdStart() {
+        val app = RuntimeEnvironment.getApplication()
+        val host1 = com.squartor.reader.ui.screens.HomeSearchFlipHost(app)
+        host1.syncExtensionEnabled(comicEnabled = true, novelEnabled = true)
+        host1.setViewMode(com.squartor.reader.ui.screens.OnlineComicViewMode.List)
+        host1.setFeedBrowseFlow(com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.ContinuousScroll)
+        host1.setBrowseMode(com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel)
+        com.squartor.reader.ui.screens.saveComicSourceKey(app, "copy_manga")
+        com.squartor.reader.ui.screens.saveNovelSourceUrl(app, "https://example.invalid/source")
+
+        // Simulate fresh cold start with a brand-new HomeSearchFlipHost instance
+        val host2 = com.squartor.reader.ui.screens.HomeSearchFlipHost(app)
+        assertEquals(com.squartor.reader.ui.screens.OnlineComicViewMode.List, host2.viewModeState.value)
+        assertEquals(com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.ContinuousScroll, host2.feedBrowseFlowState.value)
+        assertEquals(com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel, host2.browseModeState.value)
+        assertEquals("copy_manga", com.squartor.reader.ui.screens.loadSavedComicSourceKey(app))
+        assertEquals("https://example.invalid/source", com.squartor.reader.ui.screens.loadSavedNovelSourceUrl(app))
+    }
+
+    @Test
+    fun resolveTopContentRowMaxLogicalIndex_reportsPage2ImmediatelyOnNonMultipleOf3PageBoundary() {
+        // Simulate ESJ Zone 20 items/page with Row-4 dock align spacer at grid index 9:
+        // Page 1 = logical 0..19, Page 2 = logical 20..39 (grid 21 = col 2 of Row 6).
+        val boundaries = listOf(
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 1, startIndex = 0),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 2, startIndex = 20),
+        )
+        val jumpedToPage2Visible = listOf(
+            // Row 5 peeking behind top chrome (midpoint < 0)
+            Triple(16, -240, 220),
+            Triple(17, -240, 220),
+            Triple(18, -240, 220),
+            // Row 6 aligned at offset.y = 0: col 0 & 1 are Page 1 (logical 18, 19), col 2 is Page 2 (logical 20)
+            Triple(19, 0, 220),
+            Triple(20, 0, 220),
+            Triple(21, 0, 220),
+            // Row 7 below
+            Triple(22, 232, 220),
+        )
+        val topLogicalOnJump = com.squartor.reader.ui.screens.resolveTopContentRowMaxLogicalIndex(
+            visibleItems = jumpedToPage2Visible,
+            hasDockAlignSpacer = true,
+        )
+        assertEquals(20, topLogicalOnJump)
+        assertEquals(
+            2,
+            com.squartor.reader.ui.screens.resolveVisibleContinuousPage(topLogicalOnJump!!, boundaries, fallbackPage = 1),
+        )
+
+        // Scrolling back up to Row 5 (all Page 1 items) switches cleanly back to Page 1
+        val scrolledUpToRow5 = listOf(
+            Triple(16, 0, 220),
+            Triple(17, 0, 220),
+            Triple(18, 0, 220),
+            Triple(19, 232, 220),
+        )
+        val topLogicalRow5 = com.squartor.reader.ui.screens.resolveTopContentRowMaxLogicalIndex(
+            visibleItems = scrolledUpToRow5,
+            hasDockAlignSpacer = true,
+        )
+        assertEquals(17, topLogicalRow5)
+        assertEquals(
+            1,
+            com.squartor.reader.ui.screens.resolveVisibleContinuousPage(topLogicalRow5!!, boundaries, fallbackPage = 1),
+        )
+
+        // Row-4 dock align spacer at grid index 9 must be skipped when sitting at offset.y = 0
+        val spacerAtTop = listOf(
+            Triple(9, 0, 36),
+            Triple(10, 48, 220),
+            Triple(11, 48, 220),
+            Triple(12, 48, 220),
+        )
+        assertEquals(
+            11,
+            com.squartor.reader.ui.screens.resolveTopContentRowMaxLogicalIndex(
+                visibleItems = spacerAtTop,
+                hasDockAlignSpacer = true,
+            ),
+        )
+    }
+
+    @Test
+    fun veneraHttpClient_classifiesConnectionAbortAndTransientErrorsAsRetryable() {
+        assertTrue(
+            com.squartor.reader.comic.VeneraHttpClient.isRetryableTransportAbort(
+                java.net.SocketException("Software caused connection abort"),
+            ),
+        )
+        assertTrue(
+            com.squartor.reader.comic.VeneraHttpClient.isRetryableTransportAbort(
+                java.io.EOFException("unexpected end of stream"),
+            ),
+        )
+        assertTrue(
+            com.squartor.reader.comic.VeneraHttpClient.isRetryableTransportAbort(
+                javax.net.ssl.SSLException("Connection reset by peer"),
+            ),
+        )
+        assertFalse(
+            com.squartor.reader.comic.VeneraHttpClient.isRetryableTransportAbort(
+                java.net.UnknownHostException("Unable to resolve host"),
+            ),
+        )
+    }
+
+    @Test
+    fun findQuotedParentComment_matchesAcrossStrippedSpacesAndTraditionalSimplified() {
+        val comments = listOf(
+            com.squartor.reader.comic.VeneraComicComment(
+                id = "c1",
+                userName = "伊尔森",
+                content = "学院的新人警卫非同寻常 之前站里有不知道为什么译者删了，是中世纪警卫队长的同作者 写得比上一本还好，孩子很想看😭",
+            ),
+            com.squartor.reader.comic.VeneraComicComment(
+                id = "c2",
+                userName = "Raphael9022",
+                content = "> 學院的新人警衛非同尋常之前站裡有不知道為什麼譯者刪了，是中世紀警衛隊長的同作者寫得比上一本還好，孩子很想看😭\n有韩文名字或者原站链接吗？",
+            ),
+        )
+        val parsed = comments.map { com.squartor.reader.ui.screens.parseQuotedCommentBody(it.content) }
+        val match = com.squartor.reader.ui.screens.findQuotedParentComment(
+            comments = comments,
+            parsedBodies = parsed,
+            currentIdx = 1,
+            quotedText = parsed[1].quotedText!!,
+        )
+        assertNotNull("Quote must still match parent comment when spaces differ or Trad/Simp differs", match)
+        assertEquals(0, match!!.index)
+        assertEquals("伊尔森", match.userName)
+    }
+
+    @Test
+    fun coverlessCurtainTopPx_preservesNormalRowsAndClipsBehindTopChrome() {
+        // Normal row below the search bar / top chrome (`startTop >= chromeClearance`) stays strictly linear
+        assertEquals(
+            600f,
+            com.squartor.reader.ui.screens.computeCoverlessCurtainTopPx(
+                startTop = 600f,
+                startBottom = 920f,
+                progress = 0f,
+                topChromeClearancePx = 420f,
+            ),
+            0.01f,
+        )
+        assertEquals(
+            300f,
+            com.squartor.reader.ui.screens.computeCoverlessCurtainTopPx(
+                startTop = 600f,
+                startBottom = 920f,
+                progress = 0.5f,
+                topChromeClearancePx = 420f,
+            ),
+            0.01f,
+        )
+        // Row scrolled partially behind the search bar (`startTop = 260 < 420 < startBottom = 580`)
+        // expands to full screen at p=1 and lands clipped right below the search bar (420px) at p=0
+        assertEquals(
+            0f,
+            com.squartor.reader.ui.screens.computeCoverlessCurtainTopPx(
+                startTop = 260f,
+                startBottom = 580f,
+                progress = 1f,
+                topChromeClearancePx = 420f,
+            ),
+            0.01f,
+        )
+        assertEquals(
+            420f,
+            com.squartor.reader.ui.screens.computeCoverlessCurtainTopPx(
+                startTop = 260f,
+                startBottom = 580f,
+                progress = 0f,
+                topChromeClearancePx = 420f,
+            ),
+            0.01f,
+        )
+    }
+
+    @Test
+    fun veneraHttpClient_tracksPerHostHttp1FallbackPreferenceWithTtl() {
+        val host = "stall-test.example.invalid"
+        val t0 = 1_000_000L
+        assertFalse(com.squartor.reader.comic.VeneraHttpClient.isHostPreferringHttp1(host, nowMs = t0))
+        com.squartor.reader.comic.VeneraHttpClient.markHostPreferHttp1(host, nowMs = t0)
+        assertTrue(com.squartor.reader.comic.VeneraHttpClient.isHostPreferringHttp1(host, nowMs = t0 + 12L * 60L * 60_000L))
+        assertFalse(com.squartor.reader.comic.VeneraHttpClient.isHostPreferringHttp1(host, nowMs = t0 + 25L * 60L * 60_000L))
     }
 }

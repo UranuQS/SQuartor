@@ -9,12 +9,22 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +46,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -76,6 +87,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -111,7 +123,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.squartor.reader.comic.VeneraBuiltinSources
 import com.squartor.reader.comic.VeneraBackupImporter
 import com.squartor.reader.comic.VeneraImportOptions
 import com.squartor.reader.comic.VeneraImportProgress
@@ -122,6 +133,9 @@ import com.squartor.reader.comic.VeneraSourceRecord
 import com.squartor.reader.comic.VeneraSourceRepository
 import com.squartor.reader.HeroMotionSpec
 import com.squartor.reader.model.AppPalette
+import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.novel.LegadoBookSource
+import com.squartor.reader.novel.LegadoSourceRepository
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.Ios27GlassToggle
@@ -135,9 +149,13 @@ import com.squartor.reader.ui.glass.glassPressable
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -148,6 +166,11 @@ private enum class ComicSourcesChildPage {
     Repositories,
 }
 
+private enum class SettingsSourceKindTab {
+    Comic,
+    LightNovel,
+}
+
 private enum class ComicSourcesOriginCard {
     SourceManagement,
 }
@@ -155,27 +178,343 @@ private enum class ComicSourcesOriginCard {
 private fun ComicSourcesChildPage.originCard(): ComicSourcesOriginCard =
     ComicSourcesOriginCard.SourceManagement
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ComicSourcesSubPage(
+private fun OnlineExtensionsToggleSection(
+    style: ReadingStyle,
+    onUpdateStyle: (ReadingStyle) -> Unit,
+    palette: AppPalette,
+) {
+    IosSettingsSection(
+        header = "在线扩展",
+        footer = "开启后在「在读」解锁在线入口；全关时零后台运行",
+        palette = palette,
+        showFingerHighlight = false,
+    ) {
+        CompactExtensionToggleRow(
+            title = "在线漫画扩展",
+            subtitle = "漫画探索、搜索、书源订阅与追更",
+            checked = style.onlineComicExtensionEnabled,
+            palette = palette,
+            onCheckedChange = { enabled ->
+                onUpdateStyle(style.copy(onlineComicExtensionEnabled = enabled))
+            },
+        )
+        SettingsRowDivider(palette)
+        CompactExtensionToggleRow(
+            title = "在线轻小说扩展",
+            subtitle = "兼容 Legado JSON、分卷目录与插图流式阅读",
+            checked = style.onlineNovelExtensionEnabled,
+            palette = palette,
+            onCheckedChange = { enabled ->
+                onUpdateStyle(style.copy(onlineNovelExtensionEnabled = enabled))
+            },
+        )
+    }
+}
+
+@Composable
+private fun CompactExtensionToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    palette: AppPalette,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .padding(horizontal = 16.dp, vertical = 7.dp),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+            modifier = Modifier
+                .weight(1f)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                ) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCheckedChange(!checked)
+                },
+        ) {
+            Text(
+                text = title,
+                color = palette.text,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                color = palette.muted,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Ios27GlassToggle(
+            checked = checked,
+            onCheckedChange = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCheckedChange(it)
+            },
+            palette = palette,
+        )
+    }
+}
+
+@Composable
+private fun ExtensionsDisabledSubPage(
+    style: ReadingStyle,
+    onUpdateStyle: (ReadingStyle) -> Unit,
     palette: AppPalette,
     onBack: () -> Unit,
 ) {
+    SubPageScaffold(
+        title = "扩展与书源",
+        palette = palette,
+        onBack = onBack,
+        sectionSpacing = 10.dp,
+        headerGap = 8.dp,
+        bottomPadding = 12.dp,
+    ) {
+        OnlineExtensionsToggleSection(
+            style = style,
+            onUpdateStyle = onUpdateStyle,
+            palette = palette,
+        )
+        IosSettingsSection(
+            header = "说明",
+            palette = palette,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            showFingerHighlight = false,
+        ) {
+            Text(
+                text = "应用不内置任何第三方书源与默认仓库链接。开启对应扩展后，可在「书源管理」中订阅书源仓库或导入本地书源；关闭扩展不会删除已加入书架的记录与阅读统计。",
+                color = palette.muted,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSourceTypeSegmentedPill(
+    selectedTab: SettingsSourceKindTab,
+    comicLabel: String,
+    novelLabel: String,
+    onSelectTab: (SettingsSourceKindTab) -> Unit,
+    palette: AppPalette,
+    accent: Color,
+) {
+    val haptics = LocalHapticFeedback.current
+    val isDark = !palette.isLight
+    val trackBg = if (isDark) Color.White.copy(alpha = 0.075f) else Color.Black.copy(alpha = 0.055f)
+    val thumbBg = if (isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.92f)
+    val thumbBorder = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.06f)
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .clip(CircleShape)
+            .background(trackBg)
+            .padding(3.dp),
+    ) {
+        val halfWidth = maxWidth / 2
+        val thumbOffset by animateDpAsState(
+            targetValue = if (selectedTab == SettingsSourceKindTab.Comic) 0.dp else halfWidth,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 440f),
+            label = "settingsSourceKindSegThumb",
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffset)
+                .width(halfWidth)
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(thumbBg)
+                .border(0.6.dp, thumbBorder, CircleShape),
+        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            val comicSelected = selectedTab == SettingsSourceKindTab.Comic
+            val comicColor by animateColorAsState(
+                targetValue = if (comicSelected) (if (isDark) palette.text else accent) else palette.muted,
+                animationSpec = tween(180),
+                label = "settingsSourceKindComicText",
+            )
+            val novelColor by animateColorAsState(
+                targetValue = if (!comicSelected) (if (isDark) palette.text else accent) else palette.muted,
+                animationSpec = tween(180),
+                label = "settingsSourceKindNovelText",
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        if (!comicSelected) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectTab(SettingsSourceKindTab.Comic)
+                        }
+                    },
+            ) {
+                Text(
+                    text = comicLabel,
+                    color = comicColor,
+                    fontSize = 13.sp,
+                    fontWeight = if (comicSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        if (comicSelected) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectTab(SettingsSourceKindTab.LightNovel)
+                        }
+                    },
+            ) {
+                Text(
+                    text = novelLabel,
+                    color = novelColor,
+                    fontSize = 13.sp,
+                    fontWeight = if (!comicSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DisabledExtensionInlinePrompt(
+    title: String,
+    description: String,
+    accent: Color,
+    palette: AppPalette,
+    onEnable: () -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val isDark = !palette.isLight
+    IosSettingsSection(
+        palette = palette,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        showFingerHighlight = false,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = title,
+                color = palette.text,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = description,
+                color = palette.muted,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .height(34.dp)
+                    .glassPressable(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onEnable()
+                        },
+                        shape = CircleShape,
+                        tier = GlassPressTier.CapsuleItem,
+                        isDarkSurface = isDark,
+                    )
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = if (isDark) 0.22f else 0.14f))
+                    .border(0.6.dp, accent.copy(alpha = 0.36f), CircleShape)
+                    .padding(horizontal = 16.dp),
+            ) {
+                Text(
+                    text = "立即开启",
+                    color = accent,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ComicSourcesSubPage(
+    style: ReadingStyle,
+    onUpdateStyle: (ReadingStyle) -> Unit,
+    palette: AppPalette,
+    onBack: () -> Unit,
+) {
+    val anyExtensionEnabled = style.onlineComicExtensionEnabled || style.onlineNovelExtensionEnabled
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val readingStyle = LocalReadingStyle.current
     val isDark = !palette.isLight
-    val repo = remember(context) { VeneraSourceRepository.getInstance(context) }
+    val comicRepo = remember(context, style.onlineComicExtensionEnabled) {
+        if (style.onlineComicExtensionEnabled) VeneraSourceRepository.getInstance(context) else null
+    }
+    val novelRepo = remember(context, style.onlineNovelExtensionEnabled) {
+        if (style.onlineNovelExtensionEnabled) LegadoSourceRepository.getInstance(context) else null
+    }
     val settingsHostBridge = LocalSettingsHostBridge.current
-    val veneraImporter = remember(context, repo) { VeneraBackupImporter(context, repo) }
-    val sources by repo.sources.collectAsState()
-    val repoUrls by repo.repoUrls.collectAsState()
-    val cachedRepoEntries by repo.cachedRepoEntries.collectAsState()
-    val uiMsg by repo.uiMessages.collectAsState()
+    val veneraImporter = remember(context, comicRepo) {
+        comicRepo?.let { VeneraBackupImporter(context, it) }
+    }
+    val emptyComicSourcesFlow = remember { MutableStateFlow<List<VeneraSourceRecord>>(emptyList()) }
+    val emptyStringListFlow = remember { MutableStateFlow<List<String>>(emptyList()) }
+    val emptyRepoEntriesFlow = remember { MutableStateFlow<List<VeneraRepoIndexEntry>>(emptyList()) }
+    val emptyNullableStringFlow = remember { MutableStateFlow<String?>(null) }
+    val emptyNovelSourcesFlow = remember { MutableStateFlow<List<LegadoBookSource>>(emptyList()) }
+
+    val sources by (comicRepo?.sources ?: emptyComicSourcesFlow).collectAsState()
+    val repoUrls by (comicRepo?.repoUrls ?: emptyStringListFlow).collectAsState()
+    val cachedRepoEntries by (comicRepo?.cachedRepoEntries ?: emptyRepoEntriesFlow).collectAsState()
+    val uiMsg by (comicRepo?.uiMessages ?: emptyNullableStringFlow).collectAsState()
+
+    val novelSources by (novelRepo?.sources ?: emptyNovelSourcesFlow).collectAsState()
+    val novelRepoUrls by (novelRepo?.repoUrls ?: emptyStringListFlow).collectAsState()
+    var novelUrlOrJsonInput by remember { mutableStateOf("") }
+    var novelLoginTargetSource by remember { mutableStateOf<LegadoBookSource?>(null) }
+    var novelEditUrlTargetSource by remember { mutableStateOf<LegadoBookSource?>(null) }
+    var novelLoginStateVersion by remember { mutableIntStateOf(0) }
+    var selectedSourceTab by remember(style.onlineComicExtensionEnabled, style.onlineNovelExtensionEnabled) {
+        mutableStateOf(
+            if (style.onlineComicExtensionEnabled) SettingsSourceKindTab.Comic
+            else SettingsSourceKindTab.LightNovel,
+        )
+    }
 
     val defaultRepoUrl = remember(repoUrls) {
-        repoUrls.firstOrNull()?.takeIf { it.isNotBlank() } ?: VeneraBuiltinSources.VENERA_OFFICIAL_REPO_URL
+        repoUrls.firstOrNull()?.takeIf { it.isNotBlank() }.orEmpty()
     }
     var inputUrl by remember { mutableStateOf(defaultRepoUrl) }
     var busyMessage by remember { mutableStateOf<String?>(null) }
@@ -232,6 +571,7 @@ internal fun ComicSourcesSubPage(
     fun startVeneraImport() {
         val session = veneraImportSession ?: return
         val bridge = settingsHostBridge ?: return
+        val importer = veneraImporter ?: return
         val options = VeneraImportOptions(
             importSources = importVeneraSources,
             importFavorites = importVeneraFavorites,
@@ -247,7 +587,7 @@ internal fun ComicSourcesSubPage(
         veneraImportProgress = null
         veneraImportJob = scope.launch {
             try {
-                val imported = veneraImporter.import(
+                val imported = importer.import(
                     session = session,
                     options = options,
                     existingBooks = bridge.books,
@@ -260,7 +600,7 @@ internal fun ComicSourcesSubPage(
                 session.close()
                 if (veneraImportSession === session) veneraImportSession = null
                 statusIsError = false
-                statusMessage = "Venera 数据导入完成"
+                statusMessage = "漫画备份数据导入完成"
             } catch (cancelled: CancellationException) {
                 if (!veneraCancelRequested) {
                     throw cancelled
@@ -287,10 +627,11 @@ internal fun ComicSourcesSubPage(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        val importer = veneraImporter ?: return@rememberLauncherForActivityResult
         scope.launch {
-            busyMessage = "正在读取 Venera 备份…"
+            busyMessage = "正在读取漫画备份…"
             statusMessage = null
-            runCatching { veneraImporter.inspect(uri) }
+            runCatching { importer.inspect(uri) }
                 .onSuccess { session ->
                     veneraImportSession?.close()
                     veneraImportSession = session
@@ -302,28 +643,26 @@ internal fun ComicSourcesSubPage(
                 }
                 .onFailure { err ->
                     statusIsError = true
-                    statusMessage = "无法读取 Venera 备份：${err.message ?: "未知错误"}"
+                    statusMessage = "无法读取漫画备份：${err.message ?: "未知错误"}"
                 }
             busyMessage = null
         }
     }
 
-    // Open-and-ready: seed built-ins + auto-fetch Venera official index on enter (1:1 like Venera)
-    LaunchedEffect(repo) {
-        repo.seedBuiltinSourcesIfNeeded()
-        if (repo.cachedRepoEntries.value.isEmpty()) {
-            val targetUrl = repo.repoUrls.value.firstOrNull()?.takeIf { it.isNotBlank() }
-                ?: VeneraBuiltinSources.VENERA_OFFICIAL_REPO_URL
-            busyMessage = "正在拉取 Venera 书源列表…"
-            runCatching { repo.fetchRepoIndex(targetUrl) }
+    // Only auto-refresh a user-configured repository index; never contact any hardcoded third-party URL.
+    LaunchedEffect(comicRepo) {
+        val activeComicRepo = comicRepo ?: return@LaunchedEffect
+        if (activeComicRepo.cachedRepoEntries.value.isEmpty()) {
+            val targetUrl = activeComicRepo.repoUrls.value.firstOrNull()?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+            busyMessage = "正在拉取书源仓库列表…"
+            runCatching { activeComicRepo.fetchRepoIndex(targetUrl) }
                 .onSuccess { entries ->
                     fetchedRepoEntries = entries
                     fetchedRepoTitle = targetUrl
-                    if (repo.repoUrls.value.isEmpty()) repo.addRepoUrl(targetUrl)
                 }
                 .onFailure { err ->
                     statusIsError = true
-                    statusMessage = "拉取官方源列表失败：${err.message}"
+                    statusMessage = "拉取书源仓库失败：${err.message}"
                 }
             busyMessage = null
         }
@@ -345,6 +684,7 @@ internal fun ComicSourcesSubPage(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        val activeComicRepo = comicRepo ?: return@rememberLauncherForActivityResult
         scope.launch {
             busyMessage = "正在导入本地书源脚本…"
             statusMessage = null
@@ -353,7 +693,7 @@ internal fun ComicSourcesSubPage(
                     context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                         ?: throw IllegalStateException("无法读取所选文件")
                 }
-                repo.installFromScript(script)
+                activeComicRepo.installFromScript(script)
             }.onSuccess { rec ->
                 statusIsError = false
                 statusMessage = "已导入书源「${rec.name}」v${rec.version}"
@@ -365,11 +705,77 @@ internal fun ComicSourcesSubPage(
         }
     }
 
+    val novelJsonFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val activeNovelRepo = novelRepo ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            busyMessage = "正在导入本地轻小说书源…"
+            statusMessage = null
+            runCatching {
+                val text = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: throw IllegalStateException("无法读取所选文件")
+                }
+                activeNovelRepo.importSourcesFromJsonText(text)
+            }.onSuccess { count ->
+                statusIsError = false
+                statusMessage = "已成功导入 $count 个轻小说书源"
+            }.onFailure { err ->
+                statusIsError = true
+                statusMessage = "导入失败：${err.message ?: "JSON 格式错误"}"
+            }
+            busyMessage = null
+        }
+    }
+
+    // Smart hub picker accepting both Comic `.js` scripts and Light Novel Legado `.json` files
+    val localUnifiedSourcePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            busyMessage = "正在识别并导入本地书源…"
+            statusMessage = null
+            runCatching {
+                val rawText = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: throw IllegalStateException("无法读取所选文件")
+                }
+                val trimmed = rawText.trim().removePrefix("\uFEFF")
+                if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                    if (!style.onlineNovelExtensionEnabled) {
+                        onUpdateStyle(style.copy(onlineNovelExtensionEnabled = true))
+                    }
+                    val targetNovelRepo = novelRepo ?: LegadoSourceRepository.getInstance(context)
+                    val count = targetNovelRepo.importSourcesFromJsonText(trimmed)
+                    "已成功导入 $count 个轻小说书源"
+                } else {
+                    if (!style.onlineComicExtensionEnabled) {
+                        onUpdateStyle(style.copy(onlineComicExtensionEnabled = true))
+                    }
+                    val targetComicRepo = comicRepo ?: VeneraSourceRepository.getInstance(context)
+                    val rec = targetComicRepo.installFromScript(rawText)
+                    "已导入漫画书源「${rec.name}」v${rec.version}"
+                }
+            }.onSuccess { msg ->
+                statusIsError = false
+                statusMessage = msg
+            }.onFailure { err ->
+                statusIsError = true
+                statusMessage = "导入失败：${err.message ?: "文件格式无法识别"}"
+            }
+            busyMessage = null
+        }
+    }
+
     val accent = if (palette.isLight) palette.primary else palette.primarySoft
     val fieldBg = if (palette.isLight) Color(0xFF141C2E).copy(alpha = 0.055f) else Color.White.copy(alpha = 0.08f)
     val rimCol = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.07f)
 
     fun handleFetchOrInstallUrl(rawUrl: String) {
+        val activeComicRepo = comicRepo ?: return
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) return
         scope.launch {
@@ -377,7 +783,7 @@ internal fun ComicSourcesSubPage(
             if (trimmed.endsWith(".js", ignoreCase = true)) {
                 busyMessage = "正在下载并安装书源…"
                 runCatching {
-                    repo.installFromUrl(trimmed)
+                    activeComicRepo.installFromUrl(trimmed)
                 }.onSuccess { rec ->
                     inputUrl = ""
                     statusIsError = false
@@ -387,10 +793,10 @@ internal fun ComicSourcesSubPage(
                     statusMessage = "安装失败：${err.message}"
                 }
             } else {
-                busyMessage = "正在拉取 Venera 书源索引…"
+                busyMessage = "正在拉取书源仓库索引…"
                 runCatching {
-                    val entries = repo.fetchRepoIndex(trimmed)
-                    repo.addRepoUrl(trimmed)
+                    val entries = activeComicRepo.fetchRepoIndex(trimmed)
+                    activeComicRepo.addRepoUrl(trimmed)
                     entries
                 }.onSuccess { entries ->
                     fetchedRepoEntries = entries
@@ -401,6 +807,41 @@ internal fun ComicSourcesSubPage(
                     statusIsError = true
                     statusMessage = "拉取失败：${err.message}"
                 }
+            }
+            busyMessage = null
+        }
+    }
+
+    fun handleSubmitNovelUrlOrJson(raw: String) {
+        val activeNovelRepo = novelRepo ?: return
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return
+        scope.launch {
+            statusMessage = null
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                busyMessage = "正在解析轻小说书源 JSON…"
+                runCatching { activeNovelRepo.importSourcesFromJsonText(trimmed) }
+                    .onSuccess { count ->
+                        novelUrlOrJsonInput = ""
+                        statusIsError = false
+                        statusMessage = "已成功导入 $count 个轻小说书源"
+                    }
+                    .onFailure { err ->
+                        statusIsError = true
+                        statusMessage = "解析失败：${err.message ?: "格式错误"}"
+                    }
+            } else {
+                busyMessage = "正在订阅轻小说书源链接…"
+                runCatching { activeNovelRepo.importSourcesFromUrl(trimmed) }
+                    .onSuccess { count ->
+                        novelUrlOrJsonInput = ""
+                        statusIsError = false
+                        statusMessage = "已同步 $count 个轻小说书源"
+                    }
+                    .onFailure { err ->
+                        statusIsError = true
+                        statusMessage = "订阅失败：${err.message ?: "网络或格式错误"}"
+                    }
             }
             busyMessage = null
         }
@@ -596,18 +1037,29 @@ internal fun ComicSourcesSubPage(
         enabled = activeChildPage != null &&
             activeSettingsSource == null &&
             activeAuthSource == null &&
-            activeWebviewAuthSource == null,
+            activeWebviewAuthSource == null &&
+            novelLoginTargetSource == null &&
+            novelEditUrlTargetSource == null,
     ) {
         closeChildPage()
     }
 
-    val enabledCount = remember(sources) { sources.count { it.enabled } }
-    val loggedInCount = remember(sources) { sources.count { it.hasAccount && it.isLoggedIn } }
+    val comicEnabledCount = remember(sources) { sources.count { it.enabled } }
+    val comicLoggedInCount = remember(sources) { sources.count { it.hasAccount && it.isLoggedIn } }
+    val novelEnabledCount = remember(novelSources) { novelSources.count { it.enabled } }
+    val novelLoggedInCount = remember(novelSources, novelLoginStateVersion, novelRepo) {
+        novelRepo?.let { r -> novelSources.count { r.hasSavedLoginState(it.bookSourceUrl) } } ?: 0
+    }
+    val totalInstalledCount = sources.size + novelSources.size
+    val totalEnabledCount = comicEnabledCount + novelEnabledCount
+    val totalLoggedInCount = comicLoggedInCount + novelLoggedInCount
+    val totalRepoCount = repoUrls.size + novelRepoUrls.size
 
     fun handleBatchCheckUpdates() {
         if (busyMessage != null) return
-        val updatable = sources.filter { it.updateUrl.isNotBlank() }
-        if (updatable.isEmpty()) {
+        val updatableComics = if (comicRepo != null) sources.filter { it.updateUrl.isNotBlank() } else emptyList()
+        val syncableNovelUrls = if (novelRepo != null) novelRepoUrls else emptyList()
+        if (updatableComics.isEmpty() && syncableNovelUrls.isEmpty()) {
             batchUpdateSummary = "暂无可更新源"
             return
         }
@@ -617,23 +1069,32 @@ internal fun ComicSourcesSubPage(
             statusMessage = null
             var updated = 0
             var failed = 0
-            for (src in updatable) {
-                val prevVer = src.version
-                runCatching { repo.installFromUrl(src.updateUrl, src.repoUrl, src.description) }
-                    .onSuccess { rec -> if (rec.version != prevVer) updated++ }
-                    .onFailure { failed++ }
+            if (comicRepo != null) {
+                for (src in updatableComics) {
+                    val prevVer = src.version
+                    runCatching { comicRepo.installFromUrl(src.updateUrl, src.repoUrl, src.description) }
+                        .onSuccess { rec -> if (rec.version != prevVer) updated++ }
+                        .onFailure { failed++ }
+                }
+            }
+            if (novelRepo != null) {
+                for (savedUrl in syncableNovelUrls) {
+                    runCatching { novelRepo.syncSourcesFromUrl(savedUrl) }
+                        .onSuccess { changed -> if (changed > 0) updated += changed }
+                        .onFailure { failed++ }
+                }
             }
             busyMessage = null
             batchUpdateSummary = when {
-                updated > 0 -> "已更新 $updated 个"
-                failed > 0 -> "$failed 个检查失败"
+                updated > 0 -> "已同步 $updated 项"
+                failed > 0 -> "$failed 项检查失败"
                 else -> "均为最新"
             }
             statusIsError = failed > 0 && updated == 0
             statusMessage = when {
-                updated > 0 -> "已更新 $updated 个书源"
-                failed > 0 -> "有 $failed 个书源更新检查失败"
-                else -> "全部 ${updatable.size} 个书源均为最新版本"
+                updated > 0 -> "已更新 / 同步 $updated 项书源"
+                failed > 0 -> "有 $failed 项书源更新检查失败"
+                else -> "全部书源均为最新版本"
             }
         }
     }
@@ -732,174 +1193,227 @@ internal fun ComicSourcesSubPage(
             ) {
                 // ── Plan A: Single-Screen Zero-Scroll Overview Hub ──
                 SubPageScaffold(
-                    title = "书源与账号",
+                    title = "扩展与书源",
                     palette = palette,
                     onBack = onBack,
-                    sectionSpacing = 12.dp,
-                    headerGap = 10.dp,
-                    bottomPadding = 16.dp,
+                    sectionSpacing = 10.dp,
+                    headerGap = 8.dp,
+                    bottomPadding = 12.dp,
                     catalogGlassEnv = hubGlassEnv,
                 ) {
-                    // 1. Compact Liquid Glass Status Overview Card
-                    val emeraldCol = if (isDark) Color(0xFF7AD4A6) else Color(0xFF1E9B63)
-                    IosSettingsSection(
+                    OnlineExtensionsToggleSection(
+                        style = style,
+                        onUpdateStyle = onUpdateStyle,
                         palette = palette,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                        showFingerHighlight = false,
+                    )
+
+                    AnimatedVisibility(
+                        visible = !anyExtensionEnabled,
+                        enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                        exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
+                        label = "extensionsDisabledNoteAnim",
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth(),
+                        IosSettingsSection(
+                            header = "说明",
+                            palette = palette,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                            showFingerHighlight = false,
                         ) {
-                            ComicSourceHubStatCell(
-                                value = sources.size.toString(),
-                                label = "已装书源",
-                                valueColor = palette.text,
-                                mutedColor = palette.muted,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(0.6.dp)
-                                    .height(34.dp)
-                                    .background(palette.text.copy(alpha = if (isDark) 0.10f else 0.08f)),
-                            )
-                            ComicSourceHubStatCell(
-                                value = enabledCount.toString(),
-                                label = "当前启用",
-                                valueColor = accent,
-                                mutedColor = palette.muted,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(0.6.dp)
-                                    .height(34.dp)
-                                    .background(palette.text.copy(alpha = if (isDark) 0.10f else 0.08f)),
-                            )
-                            ComicSourceHubStatCell(
-                                value = loggedInCount.toString(),
-                                label = "已登录账号",
-                                valueColor = emeraldCol,
-                                mutedColor = palette.muted,
-                                modifier = Modifier.weight(1f),
+                            Text(
+                                text = "应用不内置任何第三方书源与默认仓库链接。开启对应扩展后，可在「书源管理」中订阅书源仓库或导入本地书源；关闭扩展不会删除已加入书架的记录与阅读统计。",
+                                color = palette.muted,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
                             )
                         }
-                        if (busyMessage != null || !statusMessage.isNullOrBlank() || !uiMsg.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth(),
+                    }
+
+                    AnimatedVisibility(
+                        visible = anyExtensionEnabled,
+                        enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                        exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
+                        label = "extensionsActiveHubAnim",
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // 1. Compact Liquid Glass Status Overview Card (Comic + Light Novel aggregated)
+                            val emeraldCol = if (isDark) Color(0xFF7AD4A6) else Color(0xFF1E9B63)
+                            IosSettingsSection(
+                                palette = palette,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 11.dp),
+                                showFingerHighlight = false,
                             ) {
-                                if (busyMessage != null) {
-                                    CircularProgressIndicator(
-                                        color = accent,
-                                        strokeWidth = 1.8.dp,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    ComicSourceHubStatCell(
+                                        value = totalInstalledCount.toString(),
+                                        label = "已装书源",
+                                        valueColor = palette.text,
+                                        mutedColor = palette.muted,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Box(
                                         modifier = Modifier
-                                            .padding(end = 6.dp)
-                                            .size(12.dp),
+                                            .width(0.6.dp)
+                                            .height(30.dp)
+                                            .background(palette.text.copy(alpha = if (isDark) 0.10f else 0.08f)),
+                                    )
+                                    ComicSourceHubStatCell(
+                                        value = totalEnabledCount.toString(),
+                                        label = "当前启用",
+                                        valueColor = accent,
+                                        mutedColor = palette.muted,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .width(0.6.dp)
+                                            .height(30.dp)
+                                            .background(palette.text.copy(alpha = if (isDark) 0.10f else 0.08f)),
+                                    )
+                                    ComicSourceHubStatCell(
+                                        value = totalLoggedInCount.toString(),
+                                        label = "已登录账号",
+                                        valueColor = emeraldCol,
+                                        mutedColor = palette.muted,
+                                        modifier = Modifier.weight(1f),
                                     )
                                 }
-                                Text(
-                                    text = busyMessage ?: statusMessage ?: uiMsg.orEmpty(),
-                                    color = if (statusIsError && busyMessage == null && statusMessage != null) Color(0xFFE5484D) else palette.muted,
-                                    fontSize = 11.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
+                                // Only animate explicit in-page hub progress/status messages (never flash
+                                // stale global `comicRepo.uiMessages` left over from earlier browse/JS toasts!).
+                                val hubFooterMessage = busyMessage ?: statusMessage?.takeIf { it.isNotBlank() }
+                                AnimatedVisibility(
+                                    visible = hubFooterMessage != null,
+                                    enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                                    exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
+                                    label = "hubOverviewFooterAnim",
+                                ) {
+                                    Column {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            if (busyMessage != null) {
+                                                CircularProgressIndicator(
+                                                    color = accent,
+                                                    strokeWidth = 1.8.dp,
+                                                    modifier = Modifier
+                                                        .padding(end = 6.dp)
+                                                        .size(12.dp),
+                                                )
+                                            }
+                                            Text(
+                                                text = hubFooterMessage.orEmpty(),
+                                                color = if (statusIsError && busyMessage == null && statusMessage != null) Color(0xFFE5484D) else palette.muted,
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 2. Section 1: 书源管理 (unified Comic + Light Novel secondary subpages)
+                            IosSettingsSection(
+                                header = "书源管理",
+                                palette = palette,
+                                showFingerHighlight = false,
+                                sheetModifier = originCardSheetModifier(ComicSourcesOriginCard.SourceManagement),
+                                sheetContentDrawModifier = originCardContentCaptureModifier(
+                                    ComicSourcesOriginCard.SourceManagement,
+                                ),
+                            ) {
+                                ComicSourcesHubNavRow(
+                                    title = "已安装书源",
+                                    trailingText = "$totalInstalledCount 个",
+                                    icon = Icons.Rounded.Extension,
+                                    iconTint = accent,
+                                    palette = palette,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        openChildPage(ComicSourcesChildPage.Installed)
+                                    },
+                                )
+                                SettingsRowDivider(palette)
+                                ComicSourcesHubNavRow(
+                                    title = "书源仓库与获取",
+                                    trailingText = if (totalRepoCount == 0) "未订阅" else "$totalRepoCount 个仓库",
+                                    icon = Icons.Rounded.Language,
+                                    iconTint = Color(0xFF7DA8F0),
+                                    palette = palette,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        openChildPage(ComicSourcesChildPage.Repositories)
+                                    },
+                                )
+                            }
+
+                            // 3. Section 2: 快捷操作
+                            IosSettingsSection(
+                                header = "快捷操作",
+                                palette = palette,
+                                showFingerHighlight = false,
+                            ) {
+                                ComicSourcesHubNavRow(
+                                    title = "导入兼容漫画备份",
+                                    trailingText = ".venera",
+                                    icon = Icons.Rounded.FolderOpen,
+                                    iconTint = accent,
+                                    palette = palette,
+                                    enabled = style.onlineComicExtensionEnabled && busyMessage == null && settingsHostBridge != null,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        veneraBackupPicker.launch(
+                                            arrayOf(
+                                                "application/octet-stream",
+                                                "application/zip",
+                                                "application/x-venera",
+                                                "*/*",
+                                            ),
+                                        )
+                                    },
+                                )
+                                SettingsRowDivider(palette)
+                                ComicSourcesHubNavRow(
+                                    title = "导入本地书源",
+                                    trailingText = ".js / .json",
+                                    icon = Icons.Rounded.Add,
+                                    iconTint = Color(0xFFE6B27A),
+                                    palette = palette,
+                                    enabled = busyMessage == null,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        localUnifiedSourcePicker.launch(
+                                            arrayOf(
+                                                "application/json",
+                                                "text/javascript",
+                                                "application/javascript",
+                                                "text/plain",
+                                                "*/*",
+                                            ),
+                                        )
+                                    },
+                                )
+                                SettingsRowDivider(palette)
+                                ComicSourcesHubNavRow(
+                                    title = "检查全部书源更新",
+                                    trailingText = batchUpdateSummary ?: "",
+                                    icon = Icons.Rounded.Refresh,
+                                    iconTint = Color(0xFFB593F0),
+                                    palette = palette,
+                                    showChevron = false,
+                                    enabled = busyMessage == null,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        handleBatchCheckUpdates()
+                                    },
                                 )
                             }
                         }
-                    }
-
-                    // 2. Section 1: 书源管理
-                    IosSettingsSection(
-                        header = "书源管理",
-                        footer = "管理书源开关、源设置、版本更新，或订阅新仓库",
-                        palette = palette,
-                        showFingerHighlight = false,
-                        sheetModifier = originCardSheetModifier(ComicSourcesOriginCard.SourceManagement),
-                        sheetContentDrawModifier = originCardContentCaptureModifier(
-                            ComicSourcesOriginCard.SourceManagement,
-                        ),
-                    ) {
-                        ComicSourcesHubNavRow(
-                            title = "已安装书源",
-                            trailingText = "${sources.size} 个",
-                            icon = Icons.Rounded.Extension,
-                            iconTint = accent,
-                            palette = palette,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                openChildPage(ComicSourcesChildPage.Installed)
-                            },
-                        )
-                        SettingsRowDivider(palette)
-                        ComicSourcesHubNavRow(
-                            title = "书源仓库与获取",
-                            trailingText = if (repoUrls.size > 1) "${repoUrls.size} 个仓库" else "Venera 官方",
-                            icon = Icons.Rounded.Language,
-                            iconTint = Color(0xFF7DA8F0),
-                            palette = palette,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                openChildPage(ComicSourcesChildPage.Repositories)
-                            },
-                        )
-                    }
-
-                    // 3. Section 2: 快捷操作
-                    IosSettingsSection(
-                        header = "快捷操作",
-                        palette = palette,
-                        showFingerHighlight = false,
-                    ) {
-                        ComicSourcesHubNavRow(
-                            title = "导入 Venera 数据",
-                            trailingText = ".venera",
-                            icon = Icons.Rounded.FolderOpen,
-                            iconTint = accent,
-                            palette = palette,
-                            enabled = busyMessage == null && settingsHostBridge != null,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                veneraBackupPicker.launch(
-                                    arrayOf(
-                                        "application/octet-stream",
-                                        "application/zip",
-                                        "application/x-venera",
-                                        "*/*",
-                                    ),
-                                )
-                            },
-                        )
-                        SettingsRowDivider(palette)
-                        ComicSourcesHubNavRow(
-                            title = "导入本地 .js 书源",
-                            trailingText = "",
-                            icon = Icons.Rounded.Add,
-                            iconTint = Color(0xFFE6B27A),
-                            palette = palette,
-                            enabled = busyMessage == null,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                jsFilePicker.launch(arrayOf("text/javascript", "application/javascript", "text/plain", "*/*"))
-                            },
-                        )
-                        SettingsRowDivider(palette)
-                        ComicSourcesHubNavRow(
-                            title = "检查全部书源更新",
-                            trailingText = batchUpdateSummary ?: "",
-                            icon = Icons.Rounded.Refresh,
-                            iconTint = Color(0xFFB593F0),
-                            palette = palette,
-                            showChevron = false,
-                            enabled = busyMessage == null,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                handleBatchCheckUpdates()
-                            },
-                        )
                     }
                 }
             }
@@ -932,11 +1446,25 @@ internal fun ComicSourcesSubPage(
                 val activeMenuOwnerKey = (menuTargetSource ?: menuLastSource)?.key
                 val activeBackdrop = resolvedSheetBackdrop ?: LocalVitroBackdrop.current
 
+                LaunchedEffect(selectedSourceTab) {
+                    menuTargetSource = null
+                }
+
                 SubPageScaffold(
                     title = "已安装书源",
                     palette = palette,
                     onBack = { closeChildPage() },
+                    sectionSpacing = 14.dp,
                 ) {
+                    SettingsSourceTypeSegmentedPill(
+                        selectedTab = selectedSourceTab,
+                        comicLabel = "漫画（${sources.size}）",
+                        novelLabel = "轻小说（${novelSources.size}）",
+                        onSelectTab = { selectedSourceTab = it },
+                        palette = palette,
+                        accent = accent,
+                    )
+
                     if (busyMessage != null || !statusMessage.isNullOrBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -961,152 +1489,213 @@ internal fun ComicSourcesSubPage(
                         }
                     }
 
-                    IosSettingsSection(
-                        header = "已安装（${sources.size}）",
-                        footer = if (sources.isNotEmpty()) "点击书源行或「···」展开源设置、账号、更新与移除" else null,
-                        palette = palette,
-                    ) {
-                        if (sources.isEmpty()) {
-                            Text(
-                                text = "尚未安装漫画书源。请前往「书源仓库与获取」一键安装，或直接导入本地 .js 脚本。",
-                                color = palette.muted,
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            )
-                        } else {
-                            sources.forEachIndexed { idx, src ->
-                                if (idx > 0) SettingsRowDivider(palette)
-                                var rowMoreAnchor by remember(src.key) { mutableStateOf(Rect.Zero) }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 60.dp)
-                                        .glassPressable(
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                menuAnchorRect = rowMoreAnchor
-                                                menuTargetSource = src
-                                            },
-                                            shape = RoundedCornerShape(0.dp),
-                                            tier = GlassPressTier.Row,
-                                            isDarkSurface = isDark,
-                                        )
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                ) {
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                        modifier = Modifier.weight(1f),
+                    AnimatedContent(
+                        targetState = selectedSourceTab,
+                        transitionSpec = {
+                            val dir = if (targetState == SettingsSourceKindTab.LightNovel) 1 else -1
+                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 8 * dir })
+                                .togetherWith(
+                                    fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+                                        slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 10 * dir },
+                                )
+                        },
+                        label = "installedSourcesTypeSwitch",
+                    ) { activeTab ->
+                        when (activeTab) {
+                            SettingsSourceKindTab.Comic -> {
+                                val activeComicRepo = comicRepo
+                                if (!style.onlineComicExtensionEnabled || activeComicRepo == null) {
+                                    DisabledExtensionInlinePrompt(
+                                        title = "在线漫画扩展已关闭",
+                                        description = "开启后即可管理漫画书源、登录账号与追更。",
+                                        accent = accent,
+                                        palette = palette,
+                                        onEnable = {
+                                            onUpdateStyle(style.copy(onlineComicExtensionEnabled = true))
+                                        },
+                                    )
+                                } else {
+                                    IosSettingsSection(
+                                        header = "已安装（${sources.size}）",
+                                        footer = if (sources.isNotEmpty()) "点击书源行或「···」展开源设置、账号、更新与移除" else null,
+                                        palette = palette,
                                     ) {
-                                        Text(
-                                            text = src.name,
-                                            color = palette.text,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
+                                        if (sources.isEmpty()) {
                                             Text(
-                                                text = "v${src.version} · ${src.key}",
+                                                text = "尚未安装漫画书源。请前往「书源仓库与获取」一键安装，或直接导入本地 .js 脚本。",
                                                 color = palette.muted,
-                                                fontSize = 11.5.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                                fontSize = 13.sp,
+                                                lineHeight = 19.sp,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                                             )
-                                            if (src.hasAccount) {
-                                                if (src.isLoggedIn) {
+                                        } else {
+                                            sources.forEachIndexed { idx, src ->
+                                                if (idx > 0) SettingsRowDivider(palette)
+                                                var rowMoreAnchor by remember(src.key) { mutableStateOf(Rect.Zero) }
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = 60.dp)
+                                                        .glassPressable(
+                                                            onClick = {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                menuAnchorRect = rowMoreAnchor
+                                                                menuTargetSource = src
+                                                            },
+                                                            shape = RoundedCornerShape(0.dp),
+                                                            tier = GlassPressTier.Row,
+                                                            isDarkSurface = isDark,
+                                                        )
+                                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                                ) {
+                                                    Column(
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                        modifier = Modifier.weight(1f),
+                                                    ) {
+                                                        Text(
+                                                            text = src.name,
+                                                            color = palette.text,
+                                                            fontSize = 15.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                        ) {
+                                                            Text(
+                                                                text = "v${src.version} · ${src.key}",
+                                                                color = palette.muted,
+                                                                fontSize = 11.5.sp,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                            if (src.hasAccount) {
+                                                                if (src.isLoggedIn) {
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .size(6.dp)
+                                                                            .clip(CircleShape)
+                                                                            .background(emeraldCol),
+                                                                    )
+                                                                    Text(
+                                                                        text = "已登录",
+                                                                        color = emeraldCol,
+                                                                        fontSize = 11.5.sp,
+                                                                        fontWeight = FontWeight.Medium,
+                                                                        maxLines = 1,
+                                                                    )
+                                                                } else {
+                                                                    Text(
+                                                                        text = "· 未登录",
+                                                                        color = palette.muted.copy(alpha = 0.8f),
+                                                                        fontSize = 11.5.sp,
+                                                                        maxLines = 1,
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    val isMenuOwner = activeMenuOwnerKey == src.key
+                                                    val rowOrbVisibility by rememberUpdatedState(if (isMenuOwner) menuOrbVisibility else 1f)
+                                                    val rowOrbLandScale = remember(src.key) { Animatable(1f) }
+                                                    LaunchedEffect(src.key, powerSave) {
+                                                        var armed = false
+                                                        snapshotFlow { rowOrbVisibility < 0.15f }
+                                                            .distinctUntilChanged()
+                                                            .collect { hidden ->
+                                                                if (hidden) {
+                                                                    armed = true
+                                                                } else if (armed) {
+                                                                    armed = false
+                                                                    if (!powerSave) {
+                                                                        rowOrbLandScale.snapTo(0.84f)
+                                                                        rowOrbLandScale.animateTo(
+                                                                            targetValue = 1f,
+                                                                            animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
+                                                                            initialVelocity = 1.6f,
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
                                                     Box(
+                                                        contentAlignment = Alignment.Center,
                                                         modifier = Modifier
-                                                            .size(6.dp)
+                                                            .size(30.dp)
+                                                            .onGloballyPositioned { coords ->
+                                                                if (coords.isAttached) rowMoreAnchor = coords.boundsInRoot()
+                                                            }
+                                                            .graphicsLayer {
+                                                                alpha = rowOrbVisibility.coerceIn(0f, 1f)
+                                                                val s = rowOrbLandScale.value
+                                                                scaleX = s
+                                                                scaleY = s
+                                                            }
+                                                            .glassPressable(
+                                                                onClick = {
+                                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    menuAnchorRect = rowMoreAnchor
+                                                                    menuTargetSource = src
+                                                                },
+                                                                shape = CircleShape,
+                                                                tier = GlassPressTier.Orb,
+                                                                isDarkSurface = isDark,
+                                                            )
                                                             .clip(CircleShape)
-                                                            .background(emeraldCol),
-                                                    )
-                                                    Text(
-                                                        text = "已登录",
-                                                        color = emeraldCol,
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                        maxLines = 1,
-                                                    )
-                                                } else {
-                                                    Text(
-                                                        text = "· 未登录",
-                                                        color = palette.muted.copy(alpha = 0.8f),
-                                                        fontSize = 11.5.sp,
-                                                        maxLines = 1,
+                                                            .background(palette.text.copy(alpha = if (isDark) 0.07f else 0.055f)),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.MoreHoriz,
+                                                            contentDescription = "书源操作",
+                                                            tint = palette.muted,
+                                                            modifier = Modifier.size(17.dp),
+                                                        )
+                                                    }
+                                                    Ios27GlassToggle(
+                                                        checked = src.enabled,
+                                                        onCheckedChange = { enabled ->
+                                                            activeComicRepo.setSourceEnabled(src.key, enabled)
+                                                        },
+                                                        palette = palette,
                                                     )
                                                 }
                                             }
                                         }
                                     }
-                                    val isMenuOwner = activeMenuOwnerKey == src.key
-                                    val rowOrbVisibility by rememberUpdatedState(if (isMenuOwner) menuOrbVisibility else 1f)
-                                    val rowOrbLandScale = remember(src.key) { Animatable(1f) }
-                                    LaunchedEffect(src.key, powerSave) {
-                                        var armed = false
-                                        snapshotFlow { rowOrbVisibility < 0.15f }
-                                            .distinctUntilChanged()
-                                            .collect { hidden ->
-                                                if (hidden) {
-                                                    armed = true
-                                                } else if (armed) {
-                                                    armed = false
-                                                    if (!powerSave) {
-                                                        rowOrbLandScale.snapTo(0.84f)
-                                                        rowOrbLandScale.animateTo(
-                                                            targetValue = 1f,
-                                                            animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
-                                                            initialVelocity = 1.6f,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                    }
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .onGloballyPositioned { coords ->
-                                                if (coords.isAttached) rowMoreAnchor = coords.boundsInRoot()
-                                            }
-                                            .graphicsLayer {
-                                                alpha = rowOrbVisibility.coerceIn(0f, 1f)
-                                                val s = rowOrbLandScale.value
-                                                scaleX = s
-                                                scaleY = s
-                                            }
-                                            .glassPressable(
-                                                onClick = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    menuAnchorRect = rowMoreAnchor
-                                                    menuTargetSource = src
-                                                },
-                                                shape = CircleShape,
-                                                tier = GlassPressTier.Orb,
-                                                isDarkSurface = isDark,
-                                            )
-                                            .clip(CircleShape)
-                                            .background(palette.text.copy(alpha = if (isDark) 0.07f else 0.055f)),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MoreHoriz,
-                                            contentDescription = "书源操作",
-                                            tint = palette.muted,
-                                            modifier = Modifier.size(17.dp),
-                                        )
-                                    }
-                                    Ios27GlassToggle(
-                                        checked = src.enabled,
-                                        onCheckedChange = { enabled ->
-                                            repo.setSourceEnabled(src.key, enabled)
-                                        },
+                                }
+                            }
+
+                            SettingsSourceKindTab.LightNovel -> {
+                                val activeNovelRepo = novelRepo
+                                if (!style.onlineNovelExtensionEnabled || activeNovelRepo == null) {
+                                    DisabledExtensionInlinePrompt(
+                                        title = "在线轻小说扩展已关闭",
+                                        description = "开启后即可管理兼容 Legado JSON 的轻小说书源与账号登录态。",
+                                        accent = accent,
                                         palette = palette,
+                                        onEnable = {
+                                            onUpdateStyle(style.copy(onlineNovelExtensionEnabled = true))
+                                        },
+                                    )
+                                } else {
+                                    SettingsNovelInstalledSourcesContent(
+                                        repo = activeNovelRepo,
+                                        sources = novelSources,
+                                        loginStateVersion = novelLoginStateVersion,
+                                        palette = palette,
+                                        backdrop = activeBackdrop,
+                                        onOpenLogin = { novelLoginTargetSource = it },
+                                        onEditUrl = { novelEditUrlTargetSource = it },
+                                        onRemoveSource = { s ->
+                                            activeNovelRepo.removeSource(s.bookSourceUrl)
+                                            statusIsError = false
+                                            statusMessage = "已移除「${s.bookSourceName}」"
+                                        },
                                     )
                                 }
                             }
@@ -1115,8 +1704,9 @@ internal fun ComicSourcesSubPage(
                 }
 
                 val popoverSrc = menuTargetSource ?: menuLastSource
-                val popoverItems = remember(popoverSrc, busyMessage) {
+                val popoverItems = remember(popoverSrc, busyMessage, comicRepo) {
                     val s = popoverSrc ?: return@remember emptyList()
+                    val activeComicRepo = comicRepo ?: return@remember emptyList()
                     buildList {
                         if (s.settingsSchema.isNotEmpty()) {
                             add(
@@ -1144,7 +1734,7 @@ internal fun ComicSourcesSubPage(
                                     onClick = {
                                         scope.launch {
                                             busyMessage = "正在更新「${s.name}」…"
-                                            runCatching { repo.installFromUrl(s.updateUrl, s.repoUrl, s.description) }
+                                            runCatching { activeComicRepo.installFromUrl(s.updateUrl, s.repoUrl, s.description) }
                                                 .onSuccess {
                                                     statusIsError = false
                                                     statusMessage = "「${it.name}」已更新到 v${it.version}"
@@ -1167,7 +1757,7 @@ internal fun ComicSourcesSubPage(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     scope.launch {
-                                        repo.removeSource(s.key)
+                                        activeComicRepo.removeSource(s.key)
                                         statusIsError = false
                                         statusMessage = "已移除「${s.name}」"
                                     }
@@ -1198,333 +1788,385 @@ internal fun ComicSourcesSubPage(
                     onBack = { closeChildPage() },
                     sectionSpacing = 14.dp,
                 ) {
-                    // Floating borderless URL input capsule directly on page canvas (ZERO outer card nesting!)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.CenterStart,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .clip(CircleShape)
-                                .background(if (isDark) Color.White.copy(alpha = 0.075f) else Color.Black.copy(alpha = 0.05f))
-                                .border(0.6.dp, rimCol, CircleShape)
-                                .padding(horizontal = 15.dp),
-                        ) {
-                            if (inputUrl.isEmpty()) {
-                                Text(
-                                    text = "粘贴 index.json 或 .js 书源链接",
-                                    color = palette.muted.copy(alpha = 0.65f),
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            BasicTextField(
-                                value = inputUrl,
-                                onValueChange = { inputUrl = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = palette.text, fontSize = 13.sp),
-                                cursorBrush = SolidColor(accent),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        val canSubmit = inputUrl.isNotBlank() && busyMessage == null
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(42.dp)
-                                .glassPressable(
-                                    onClick = { handleFetchOrInstallUrl(inputUrl) },
-                                    shape = CircleShape,
-                                    tier = GlassPressTier.CapsuleItem,
-                                    enabled = canSubmit,
-                                    isDarkSurface = isDark,
-                                )
-                                .clip(CircleShape)
-                                .background(
-                                    if (canSubmit) accent.copy(alpha = if (isDark) 0.22f else 0.14f)
-                                    else palette.text.copy(alpha = if (isDark) 0.06f else 0.04f),
-                                )
-                                .border(
-                                    0.6.dp,
-                                    if (canSubmit) accent.copy(alpha = 0.36f) else rimCol,
-                                    CircleShape,
-                                )
-                                .padding(horizontal = 16.dp),
-                        ) {
-                            Text(
-                                text = if (inputUrl.trim().endsWith(".js", ignoreCase = true)) "安装" else "刷新",
-                                color = if (canSubmit) accent else palette.muted,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-
-                    val bannerMsg = busyMessage ?: statusMessage ?: uiMsg
-                    if (!bannerMsg.isNullOrBlank()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
-                        ) {
-                            if (busyMessage != null) {
-                                CircularProgressIndicator(
-                                    color = accent,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                            Text(
-                                text = bannerMsg,
-                                color = if (statusIsError && busyMessage == null && statusMessage != null) Color(0xFFE5484D) else accent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
-                    }
-
-                    // Flat single-layer IosSettingsSection for saved repos & quick shortcuts (ZERO inner cards!)
-                    IosSettingsSection(
-                        header = "书源仓库（${repoUrls.size}）",
+                    SettingsSourceTypeSegmentedPill(
+                        selectedTab = selectedSourceTab,
+                        comicLabel = "漫画（${repoUrls.size}）",
+                        novelLabel = "轻小说（${novelRepoUrls.size}）",
+                        onSelectTab = { selectedSourceTab = it },
                         palette = palette,
-                    ) {
-                        repoUrls.forEachIndexed { idx, savedUrl ->
-                            if (idx > 0) SettingsRowDivider(palette)
-                            val isOfficial = savedUrl.contains("venera-configs", ignoreCase = true)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 54.dp)
-                                    .glassPressable(
-                                        onClick = { handleFetchOrInstallUrl(savedUrl) },
-                                        shape = RoundedCornerShape(0.dp),
-                                        tier = GlassPressTier.Row,
-                                        enabled = busyMessage == null,
-                                        isDarkSurface = isDark,
-                                    )
-                                    .padding(horizontal = 16.dp, vertical = 9.dp),
-                            ) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(
-                                        text = if (isOfficial) "Venera 官方源库" else savedUrl.substringAfter("://").substringBefore('/'),
-                                        color = palette.text,
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = savedUrl,
-                                        color = palette.muted,
-                                        fontSize = 11.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "刷新仓库",
-                                    tint = palette.muted,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "移除仓库",
-                                    tint = palette.muted.copy(alpha = 0.78f),
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable { repo.removeRepoUrl(savedUrl) },
-                                )
-                            }
-                        }
-                        if (repoUrls.isNotEmpty()) SettingsRowDivider(palette)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
-                                .glassPressable(
-                                    onClick = {
-                                        handleFetchOrInstallUrl(VeneraBuiltinSources.VENERA_OFFICIAL_REPO_URL)
-                                    },
-                                    shape = RoundedCornerShape(0.dp),
-                                    tier = GlassPressTier.Row,
-                                    enabled = busyMessage == null,
-                                    isDarkSurface = isDark,
-                                )
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                        ) {
-                            Text(
-                                text = "同步 Venera 官方源库",
-                                color = accent,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = palette.muted.copy(alpha = 0.62f),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        SettingsRowDivider(palette)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
-                                .glassPressable(
-                                    onClick = {
-                                        jsFilePicker.launch(arrayOf("text/javascript", "application/javascript", "text/plain", "*/*"))
-                                    },
-                                    shape = RoundedCornerShape(0.dp),
-                                    tier = GlassPressTier.Row,
-                                    enabled = busyMessage == null,
-                                    isDarkSurface = isDark,
-                                )
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                        ) {
-                            Text(
-                                text = "从本地导入 .js 脚本",
-                                color = palette.text,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = palette.muted.copy(alpha = 0.62f),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
+                        accent = accent,
+                    )
 
-                    // Flat single-layer IosSettingsSection for fetched catalog entries (ZERO inner gray boxes!)
-                    if (fetchedRepoEntries.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp),
-                            ) {
-                                Text(
-                                    text = "可安装书源（${fetchedRepoEntries.size}）",
-                                    color = palette.muted,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.weight(1f),
+                    AnimatedContent(
+                        targetState = selectedSourceTab,
+                        transitionSpec = {
+                            val dir = if (targetState == SettingsSourceKindTab.LightNovel) 1 else -1
+                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 8 * dir })
+                                .togetherWith(
+                                    fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+                                        slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 10 * dir },
                                 )
-                                Text(
-                                    text = "收起",
-                                    color = accent,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.clickable { fetchedRepoEntries = emptyList() },
-                                )
-                            }
-                            IosSettingsSection(
-                                palette = palette,
-                            ) {
-                                fetchedRepoEntries.forEachIndexed { idx, entry ->
-                                    if (idx > 0) SettingsRowDivider(palette)
-                                    val installed = sources.firstOrNull {
-                                        it.updateUrl == entry.resolvedScriptUrl || it.name == entry.name
-                                    }
-                                    val isLatest = installed != null && installed.version == entry.version
-                                    val btnLabel = when {
-                                        installed == null -> "安装"
-                                        installed.version != entry.version -> "更新"
-                                        else -> "已安装"
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 52.dp)
-                                            .glassPressable(
-                                                onClick = {
-                                                    scope.launch {
-                                                        busyMessage = "正在安装「${entry.name}」…"
-                                                        statusMessage = null
-                                                        runCatching {
-                                                            repo.installFromUrl(
-                                                                scriptUrl = entry.resolvedScriptUrl,
-                                                                repoUrl = fetchedRepoTitle,
-                                                                description = entry.description,
-                                                            )
-                                                        }.onSuccess { rec ->
-                                                            statusIsError = false
-                                                            statusMessage = "已安装「${rec.name}」v${rec.version}"
-                                                        }.onFailure { err ->
-                                                            statusIsError = true
-                                                            statusMessage = "安装「${entry.name}」失败：${err.message}"
-                                                        }
-                                                        busyMessage = null
-                                                    }
-                                                },
-                                                shape = RoundedCornerShape(0.dp),
-                                                tier = GlassPressTier.Row,
-                                                enabled = busyMessage == null,
-                                                isDarkSurface = isDark,
-                                            )
-                                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    ) {
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                                            modifier = Modifier.weight(1f),
+                        },
+                        label = "repoSourcesTypeSwitch",
+                    ) { activeTab ->
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            when (activeTab) {
+                                SettingsSourceKindTab.Comic -> {
+                                    val activeComicRepo = comicRepo
+                                    if (!style.onlineComicExtensionEnabled || activeComicRepo == null) {
+                                        DisabledExtensionInlinePrompt(
+                                            title = "在线漫画扩展已关闭",
+                                            description = "开启后即可订阅漫画书源仓库或导入本地 .js 脚本。",
+                                            accent = accent,
+                                            palette = palette,
+                                            onEnable = {
+                                                onUpdateStyle(style.copy(onlineComicExtensionEnabled = true))
+                                            },
+                                        )
+                                    } else {
+                                        // Floating borderless URL input capsule directly on page canvas (ZERO outer card nesting!)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            Box(
+                                                contentAlignment = Alignment.CenterStart,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(42.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isDark) Color.White.copy(alpha = 0.075f) else Color.Black.copy(alpha = 0.05f))
+                                                    .border(0.6.dp, rimCol, CircleShape)
+                                                    .padding(horizontal = 15.dp),
                                             ) {
-                                                Text(
-                                                    text = entry.name,
-                                                    color = palette.text,
-                                                    fontSize = 14.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    text = "v${entry.version}",
-                                                    color = palette.muted,
-                                                    fontSize = 11.5.sp,
-                                                    maxLines = 1,
+                                                if (inputUrl.isEmpty()) {
+                                                    Text(
+                                                        text = "粘贴 index.json 或 .js 书源链接",
+                                                        color = palette.muted.copy(alpha = 0.65f),
+                                                        fontSize = 13.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                BasicTextField(
+                                                    value = inputUrl,
+                                                    onValueChange = { inputUrl = it },
+                                                    singleLine = true,
+                                                    textStyle = TextStyle(color = palette.text, fontSize = 13.sp),
+                                                    cursorBrush = SolidColor(accent),
+                                                    modifier = Modifier.fillMaxWidth(),
                                                 )
                                             }
-                                            if (entry.description.isNotBlank()) {
+                                            val canSubmit = inputUrl.isNotBlank() && busyMessage == null
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .height(42.dp)
+                                                    .glassPressable(
+                                                        onClick = { handleFetchOrInstallUrl(inputUrl) },
+                                                        shape = CircleShape,
+                                                        tier = GlassPressTier.CapsuleItem,
+                                                        enabled = canSubmit,
+                                                        isDarkSurface = isDark,
+                                                    )
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (canSubmit) accent.copy(alpha = if (isDark) 0.22f else 0.14f)
+                                                        else palette.text.copy(alpha = if (isDark) 0.06f else 0.04f),
+                                                    )
+                                                    .border(
+                                                        0.6.dp,
+                                                        if (canSubmit) accent.copy(alpha = 0.36f) else rimCol,
+                                                        CircleShape,
+                                                    )
+                                                    .padding(horizontal = 16.dp),
+                                            ) {
                                                 Text(
-                                                    text = entry.description,
-                                                    color = palette.muted,
-                                                    fontSize = 11.5.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
+                                                    text = if (inputUrl.trim().endsWith(".js", ignoreCase = true)) "安装" else "刷新",
+                                                    color = if (canSubmit) accent else palette.muted,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
                                                 )
                                             }
                                         }
-                                        Text(
-                                            text = btnLabel,
-                                            color = if (isLatest) palette.muted.copy(alpha = 0.72f) else accent,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isLatest) FontWeight.Normal else FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            softWrap = false,
+
+                                        val bannerMsg = busyMessage ?: statusMessage ?: uiMsg
+                                        if (!bannerMsg.isNullOrBlank()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 4.dp),
+                                            ) {
+                                                if (busyMessage != null) {
+                                                    CircularProgressIndicator(
+                                                        color = accent,
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(14.dp),
+                                                    )
+                                                }
+                                                Text(
+                                                    text = bannerMsg,
+                                                    color = if (statusIsError && busyMessage == null && statusMessage != null) Color(0xFFE5484D) else accent,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                            }
+                                        }
+
+                                        // Flat single-layer IosSettingsSection for saved repos & quick shortcuts (ZERO inner cards!)
+                                        IosSettingsSection(
+                                            header = "书源仓库（${repoUrls.size}）",
+                                            palette = palette,
+                                        ) {
+                                            repoUrls.forEachIndexed { idx, savedUrl ->
+                                                if (idx > 0) SettingsRowDivider(palette)
+                                                val displayHost = savedUrl.substringAfter("://").substringBefore('/').ifBlank { savedUrl }
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = 54.dp)
+                                                        .glassPressable(
+                                                            onClick = { handleFetchOrInstallUrl(savedUrl) },
+                                                            shape = RoundedCornerShape(0.dp),
+                                                            tier = GlassPressTier.Row,
+                                                            enabled = busyMessage == null,
+                                                            isDarkSurface = isDark,
+                                                        )
+                                                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                                                ) {
+                                                    Column(
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                        modifier = Modifier.weight(1f),
+                                                    ) {
+                                                        Text(
+                                                            text = displayHost,
+                                                            color = palette.text,
+                                                            fontSize = 14.5.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Text(
+                                                            text = savedUrl,
+                                                            color = palette.muted,
+                                                            fontSize = 11.5.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Refresh,
+                                                        contentDescription = "刷新仓库",
+                                                        tint = palette.muted,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "移除仓库",
+                                                        tint = palette.muted.copy(alpha = 0.78f),
+                                                        modifier = Modifier
+                                                            .size(16.dp)
+                                                            .clickable { activeComicRepo.removeRepoUrl(savedUrl) },
+                                                    )
+                                                }
+                                            }
+                                            if (repoUrls.isEmpty()) {
+                                                Text(
+                                                    text = "暂未添加书源仓库，可在上方粘贴 index.json 仓库链接或直接导入本地 .js 脚本。",
+                                                    color = palette.muted,
+                                                    fontSize = 13.sp,
+                                                    lineHeight = 18.sp,
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                                )
+                                            }
+                                            SettingsRowDivider(palette)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .defaultMinSize(minHeight = 48.dp)
+                                                    .glassPressable(
+                                                        onClick = {
+                                                            jsFilePicker.launch(arrayOf("text/javascript", "application/javascript", "text/plain", "*/*"))
+                                                        },
+                                                        shape = RoundedCornerShape(0.dp),
+                                                        tier = GlassPressTier.Row,
+                                                        enabled = busyMessage == null,
+                                                        isDarkSurface = isDark,
+                                                    )
+                                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                            ) {
+                                                Text(
+                                                    text = "从本地导入 .js 脚本",
+                                                    color = palette.text,
+                                                    fontSize = 14.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ChevronRight,
+                                                    contentDescription = null,
+                                                    tint = palette.muted.copy(alpha = 0.62f),
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+
+                                        // Flat single-layer IosSettingsSection for fetched catalog entries (ZERO inner gray boxes!)
+                                        if (fetchedRepoEntries.isNotEmpty()) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 12.dp),
+                                                ) {
+                                                    Text(
+                                                        text = "可安装书源（${fetchedRepoEntries.size}）",
+                                                        color = palette.muted,
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    Text(
+                                                        text = "收起",
+                                                        color = accent,
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        modifier = Modifier.clickable { fetchedRepoEntries = emptyList() },
+                                                    )
+                                                }
+                                                IosSettingsSection(
+                                                    palette = palette,
+                                                ) {
+                                                    fetchedRepoEntries.forEachIndexed { idx, entry ->
+                                                        if (idx > 0) SettingsRowDivider(palette)
+                                                        val installed = sources.firstOrNull {
+                                                            it.updateUrl == entry.resolvedScriptUrl || it.name == entry.name
+                                                        }
+                                                        val isLatest = installed != null && installed.version == entry.version
+                                                        val btnLabel = when {
+                                                            installed == null -> "安装"
+                                                            installed.version != entry.version -> "更新"
+                                                            else -> "已安装"
+                                                        }
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .defaultMinSize(minHeight = 52.dp)
+                                                                .glassPressable(
+                                                                    onClick = {
+                                                                        scope.launch {
+                                                                            busyMessage = "正在安装「${entry.name}」…"
+                                                                            statusMessage = null
+                                                                            runCatching {
+                                                                                activeComicRepo.installFromUrl(
+                                                                                    scriptUrl = entry.resolvedScriptUrl,
+                                                                                    repoUrl = fetchedRepoTitle,
+                                                                                    description = entry.description,
+                                                                                )
+                                                                            }.onSuccess { rec ->
+                                                                                statusIsError = false
+                                                                                statusMessage = "已安装「${rec.name}」v${rec.version}"
+                                                                            }.onFailure { err ->
+                                                                                statusIsError = true
+                                                                                statusMessage = "安装「${entry.name}」失败：${err.message}"
+                                                                            }
+                                                                            busyMessage = null
+                                                                        }
+                                                                    },
+                                                                    shape = RoundedCornerShape(0.dp),
+                                                                    tier = GlassPressTier.Row,
+                                                                    enabled = busyMessage == null,
+                                                                    isDarkSurface = isDark,
+                                                                )
+                                                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                                        ) {
+                                                            Column(
+                                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                                modifier = Modifier.weight(1f),
+                                                            ) {
+                                                                Row(
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                                ) {
+                                                                    Text(
+                                                                        text = entry.name,
+                                                                        color = palette.text,
+                                                                        fontSize = 14.5.sp,
+                                                                        fontWeight = FontWeight.SemiBold,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis,
+                                                                    )
+                                                                    Text(
+                                                                        text = "v${entry.version}",
+                                                                        color = palette.muted,
+                                                                        fontSize = 11.5.sp,
+                                                                        maxLines = 1,
+                                                                    )
+                                                                }
+                                                                if (entry.description.isNotBlank()) {
+                                                                    Text(
+                                                                        text = entry.description,
+                                                                        color = palette.muted,
+                                                                        fontSize = 11.5.sp,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis,
+                                                                    )
+                                                                }
+                                                            }
+                                                            Text(
+                                                                text = btnLabel,
+                                                                color = if (isLatest) palette.muted.copy(alpha = 0.72f) else accent,
+                                                                fontSize = 13.sp,
+                                                                fontWeight = if (isLatest) FontWeight.Normal else FontWeight.SemiBold,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                SettingsSourceKindTab.LightNovel -> {
+                                    val activeNovelRepo = novelRepo
+                                    if (!style.onlineNovelExtensionEnabled || activeNovelRepo == null) {
+                                        DisabledExtensionInlinePrompt(
+                                            title = "在线轻小说扩展已关闭",
+                                            description = "开启后即可粘贴 Legado .json 链接、JSON 文本或导入本地 .json 书源。",
+                                            accent = accent,
+                                            palette = palette,
+                                            onEnable = {
+                                                onUpdateStyle(style.copy(onlineNovelExtensionEnabled = true))
+                                            },
+                                        )
+                                    } else {
+                                        SettingsNovelReposAndImportContent(
+                                            repoUrls = novelRepoUrls,
+                                            sourcesCount = novelSources.size,
+                                            enabledCount = novelEnabledCount,
+                                            urlOrJsonInput = novelUrlOrJsonInput,
+                                            onUrlOrJsonInputChange = { novelUrlOrJsonInput = it },
+                                            busyMessage = busyMessage,
+                                            statusMessage = statusMessage,
+                                            statusIsError = statusIsError,
+                                            palette = palette,
+                                            onSubmitUrlOrJson = ::handleSubmitNovelUrlOrJson,
+                                            onRemoveRepoUrl = { savedUrl -> activeNovelRepo.removeRepoUrl(savedUrl) },
+                                            onPickLocalJson = {
+                                                novelJsonFilePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                            },
                                         )
                                     }
                                 }
@@ -1572,48 +2214,90 @@ internal fun ComicSourcesSubPage(
         }
     }
 
-    // Apple iOS 26 Live Liquid Glass InWindowVitroBottomSheet: Per-source Settings
-    VeneraSourceSettingsSheet(
-        visible = activeSettingsSource != null,
-        source = activeSettingsSource ?: lastSettingsSource,
-        repo = repo,
-        palette = palette,
-        backdrop = resolvedSheetBackdrop,
-        onDismiss = { activeSettingsSource = null },
-    )
+    // Apple iOS 26 Live Liquid Glass InWindowVitroBottomSheet: Per-source Settings / Account / WebView
+    if (comicRepo != null) {
+        VeneraSourceSettingsSheet(
+            visible = activeSettingsSource != null,
+            source = activeSettingsSource ?: lastSettingsSource,
+            repo = comicRepo,
+            palette = palette,
+            backdrop = resolvedSheetBackdrop,
+            onDismiss = { activeSettingsSource = null },
+        )
 
-    // Apple iOS 26 Live Liquid Glass InWindowVitroBottomSheet: Per-source Account Login / Cookie / Logout
-    val liveAuthSource = (activeAuthSource ?: lastAuthSource)?.let { src ->
-        sources.firstOrNull { it.key == src.key } ?: src
+        val liveAuthSource = (activeAuthSource ?: lastAuthSource)?.let { src ->
+            sources.firstOrNull { it.key == src.key } ?: src
+        }
+        VeneraSourceAccountSheet(
+            visible = activeAuthSource != null,
+            source = liveAuthSource,
+            repo = comicRepo,
+            palette = palette,
+            backdrop = resolvedSheetBackdrop,
+            onOpenWebviewLogin = {
+                val target = liveAuthSource
+                activeAuthSource = null
+                if (target != null) activeWebviewAuthSource = target
+            },
+            onDismiss = { activeAuthSource = null },
+        )
+
+        VeneraWebviewLoginSheet(
+            visible = activeWebviewAuthSource != null,
+            source = activeWebviewAuthSource ?: lastWebviewAuthSource,
+            repo = comicRepo,
+            palette = palette,
+            backdrop = resolvedSheetBackdrop,
+            onSuccess = { srcName ->
+                activeWebviewAuthSource = null
+                statusIsError = false
+                statusMessage = "「$srcName」WebView 登录成功"
+            },
+            onDismiss = { activeWebviewAuthSource = null },
+        )
     }
-    VeneraSourceAccountSheet(
-        visible = activeAuthSource != null,
-        source = liveAuthSource,
-        repo = repo,
-        palette = palette,
-        backdrop = resolvedSheetBackdrop,
-        onOpenWebviewLogin = {
-            val target = liveAuthSource
-            activeAuthSource = null
-            if (target != null) activeWebviewAuthSource = target
-        },
-        onDismiss = { activeAuthSource = null },
-    )
 
-    // Apple iOS 26 Live Liquid Glass InWindowVitroBottomSheet: In-app WebView Login
-    VeneraWebviewLoginSheet(
-        visible = activeWebviewAuthSource != null,
-        source = activeWebviewAuthSource ?: lastWebviewAuthSource,
-        repo = repo,
-        palette = palette,
-        backdrop = resolvedSheetBackdrop,
-        onSuccess = { srcName ->
-            activeWebviewAuthSource = null
-            statusIsError = false
-            statusMessage = "「$srcName」WebView 登录成功"
-        },
-        onDismiss = { activeWebviewAuthSource = null },
-    )
+    if (novelRepo != null) {
+        SettingsNovelSourceModalsHost(
+            repo = novelRepo,
+            loginTargetSource = novelLoginTargetSource,
+            editUrlTargetSource = novelEditUrlTargetSource,
+            palette = palette,
+            backdrop = resolvedSheetBackdrop,
+            onSourceUrlUpdated = { updatedSrc ->
+                novelLoginTargetSource = updatedSrc
+                novelLoginStateVersion++
+                statusIsError = false
+                statusMessage = "已切换「${updatedSrc.bookSourceName}」源地址为 ${updatedSrc.bookSourceUrl}"
+            },
+            onLoginSuccess = { msg ->
+                novelLoginStateVersion++
+                statusIsError = false
+                statusMessage = msg
+                novelLoginTargetSource = null
+            },
+            onLoginStateCleared = {
+                novelLoginStateVersion++
+                statusIsError = false
+                statusMessage = "已清除登录态"
+            },
+            onDismissLogin = { novelLoginTargetSource = null },
+            onSaveEditedUrl = { targetSrc, newUrl ->
+                novelRepo.updateSourceUrl(targetSrc.bookSourceUrl, newUrl)
+                    .onSuccess { updated ->
+                        novelLoginStateVersion++
+                        statusIsError = false
+                        statusMessage = "已将「${updated.bookSourceName}」源地址更新为 ${updated.bookSourceUrl}"
+                        novelEditUrlTargetSource = null
+                    }
+                    .onFailure { err ->
+                        statusIsError = true
+                        statusMessage = err.message ?: "修改源地址失败"
+                    }
+            },
+            onDismissEditUrl = { novelEditUrlTargetSource = null },
+        )
+    }
 
     VeneraImportSheet(
         visible = showVeneraImportSheet,
@@ -1699,7 +2383,7 @@ private fun ComicSourcesHubNavRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 52.dp)
+            .defaultMinSize(minHeight = 46.dp)
             .background(pressBackground)
             .clickable(
                 enabled = enabled,
@@ -1707,7 +2391,7 @@ private fun ComicSourcesHubNavRow(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -1890,7 +2574,7 @@ private fun VeneraImportSheet(
                 )
             }
             Text(
-                text = "导入 Venera 数据",
+                text = "导入兼容漫画备份",
                 color = palette.text,
                 style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(17.sp, FontWeight.Bold),
                 maxLines = 1,
@@ -2472,6 +3156,10 @@ private fun VeneraSourceSettingsSheet(
             }
         }
         var callbackStatus by remember(target.key) { mutableStateOf<String?>(null) }
+        val optionProbeRttMs = remember(target.key) { mutableStateMapOf<String, Long?>() }
+        val optionProbingKeys = remember(target.key) { mutableStateMapOf<String, Boolean>() }
+        val domainProbeRttMs = remember(target.key) { mutableStateMapOf<String, Long?>() }
+        var domainProbing by remember(target.key) { mutableStateOf(false) }
 
         // Apple iOS 26 3-segment Sheet Header
         Box(
@@ -2558,8 +3246,65 @@ private fun VeneraSourceSettingsSheet(
                             label = "srcSettingSegSlide_${item.key}",
                         )
                         val segThumbBg = if (isDark) accent.copy(alpha = 0.24f) else accent.copy(alpha = 0.16f)
+                        val probeTargets = remember(visibleOpts) {
+                            visibleOpts.mapNotNull { opt ->
+                                val probeUrl = com.squartor.reader.comic.VeneraHttpClient.extractProbeUrl(opt.value)
+                                    ?: com.squartor.reader.comic.VeneraHttpClient.extractProbeUrl(opt.text)
+                                probeUrl?.let { opt.value to it }
+                            }
+                        }
+                        val isProbingThis = optionProbingKeys[item.key] == true
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(text = item.title, color = palette.muted, fontSize = 12.5.sp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(text = item.title, color = palette.muted, fontSize = 12.5.sp)
+                                if (probeTargets.size >= 2) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(accent.copy(alpha = if (isDark) 0.18f else 0.12f))
+                                            .clickable(enabled = !isProbingThis) {
+                                                optionProbingKeys[item.key] = true
+                                                scope.launch {
+                                                    try {
+                                                        val results = coroutineScope {
+                                                            probeTargets.map { (optVal, probeUrl) ->
+                                                                async {
+                                                                    optVal to repo.probeEndpointLatencyMs(probeUrl)
+                                                                }
+                                                            }.awaitAll()
+                                                        }
+                                                        results.forEach { (optVal, ms) ->
+                                                            optionProbeRttMs["${item.key}::$optVal"] = ms
+                                                        }
+                                                        val best = results
+                                                            .filter { it.second != null }
+                                                            .minByOrNull { it.second!! }
+                                                        if (best != null && best.first != cur) {
+                                                            savedValues[item.key] = best.first
+                                                            repo.saveSourceSetting(target.key, item.key, best.first)
+                                                            callbackStatus = "已切换最快线路 (${best.second}ms)"
+                                                        }
+                                                    } finally {
+                                                        optionProbingKeys[item.key] = false
+                                                    }
+                                                }
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                                    ) {
+                                        Text(
+                                            text = if (isProbingThis) "测速中…" else "一键测速选优",
+                                            color = accent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
                             if (visibleOpts.isNotEmpty()) {
                                 BoxWithConstraints(
                                     modifier = Modifier
@@ -2583,6 +3328,14 @@ private fun VeneraSourceSettingsSheet(
                                     Row(modifier = Modifier.fillMaxSize()) {
                                         visibleOpts.forEach { opt ->
                                             val selected = cur == opt.value
+                                            val probeKey = "${item.key}::${opt.value}"
+                                            val hasProbe = optionProbeRttMs.containsKey(probeKey)
+                                            val rttMs = optionProbeRttMs[probeKey]
+                                            val optLabel = if (hasProbe) {
+                                                if (rttMs != null) "${opt.text} ${rttMs}ms" else "${opt.text} ×"
+                                            } else {
+                                                opt.text
+                                            }
                                             val labelColor by animateColorAsState(
                                                 targetValue = if (selected) accent else palette.text,
                                                 animationSpec = tween(durationMillis = 160),
@@ -2606,9 +3359,9 @@ private fun VeneraSourceSettingsSheet(
                                                     .padding(horizontal = 6.dp),
                                             ) {
                                                 Text(
-                                                    text = opt.text,
+                                                    text = optLabel,
                                                     color = labelColor,
-                                                    fontSize = 12.sp,
+                                                    fontSize = if (hasProbe) 11.sp else 12.sp,
                                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -2674,6 +3427,85 @@ private fun VeneraSourceSettingsSheet(
                             fieldBg = fieldBg,
                             accent = accent,
                         )
+                    }
+                }
+            }
+
+            if (target.linkDomains.isNotEmpty()) {
+                val uniqueDomains = remember(target.linkDomains) {
+                    target.linkDomains.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(6)
+                }
+                if (uniqueDomains.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(text = "源域名连通性", color = palette.muted, fontSize = 12.5.sp)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = if (isDark) 0.18f else 0.12f))
+                                    .clickable(enabled = !domainProbing) {
+                                        domainProbing = true
+                                        scope.launch {
+                                            try {
+                                                val res = coroutineScope {
+                                                    uniqueDomains.map { dom ->
+                                                        async { dom to repo.probeEndpointLatencyMs(dom) }
+                                                    }.awaitAll()
+                                                }
+                                                res.forEach { (dom, ms) -> domainProbeRttMs[dom] = ms }
+                                            } finally {
+                                                domainProbing = false
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = if (domainProbing) "测速中…" else "检测延迟",
+                                    color = accent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        if (domainProbeRttMs.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                uniqueDomains.forEach { dom ->
+                                    if (domainProbeRttMs.containsKey(dom)) {
+                                        val ms = domainProbeRttMs[dom]
+                                        val badgeColor = when {
+                                            ms == null -> Color(0xFFE5534B)
+                                            ms < 300L -> Color(0xFF2EA043)
+                                            ms < 900L -> Color(0xFFD29922)
+                                            else -> Color(0xFFE5534B)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(fieldBg)
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        ) {
+                                            Text(
+                                                text = if (ms != null) "$dom · ${ms}ms" else "$dom · 超时",
+                                                color = badgeColor,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

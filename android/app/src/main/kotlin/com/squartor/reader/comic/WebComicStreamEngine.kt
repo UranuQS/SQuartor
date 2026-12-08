@@ -62,8 +62,8 @@ object WebComicStreamEngine {
             }
         }
         val firstUrl = urls.firstOrNull()?.takeIf { it.isNotBlank() } ?: return null
-        val file = runCatching {
-            repo.fetchAndCacheComicPage(
+        val display = runCatching {
+            repo.fetchComicPageForDisplay(
                 sourceKey = sourceKey,
                 comicId = comicId,
                 epId = epId.ifBlank { "default" },
@@ -71,8 +71,8 @@ object WebComicStreamEngine {
                 imageUrl = firstUrl,
             )
         }.getOrNull() ?: return null
-        val decoded = runCatching {
-            decodeHardwareImageFile(file = file, maxEdgePx = 1600)
+        val decoded = display.hardwareBitmap?.takeIf { !it.isRecycled } ?: runCatching {
+            decodeHardwareImageFile(file = display.file, maxEdgePx = 1600)
         }.getOrNull() ?: return null
         if (prefetchedFirstPageBitmaps.size >= 8) {
             prefetchedFirstPageBitmaps.keys.firstOrNull()?.let { prefetchedFirstPageBitmaps.remove(it) }
@@ -167,6 +167,27 @@ object WebComicStreamEngine {
                 ),
             )
         }
+    }
+
+    /**
+     * Zero-copy display resolver for `sq-webcomic://` pages: returns either a direct GPU-resident
+     * unscrambled `Bitmap.Config.HARDWARE` copy (0ms JPEG re-decode) or the cached disk [File].
+     */
+    internal suspend fun resolveComicPageForDisplay(
+        imageUri: String,
+        context: Context? = null,
+    ): VeneraSourceRepository.ComicPageDisplayResult? {
+        val parsed = parseImageUri(imageUri) ?: return null
+        val repo = resolveRepo(context) ?: return null
+        return runCatching {
+            repo.fetchComicPageForDisplay(
+                sourceKey = parsed.sourceKey,
+                comicId = parsed.comicId,
+                epId = parsed.epId,
+                pageIndex = parsed.pageIndex,
+                imageUrl = parsed.imageUrl,
+            )
+        }.getOrNull()
     }
 
     /**

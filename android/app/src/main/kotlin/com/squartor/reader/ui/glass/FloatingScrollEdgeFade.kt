@@ -14,11 +14,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.HeroSeriesModalEdgeFadeHolder
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import org.intellij.lang.annotations.Language
 
@@ -217,12 +226,18 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
     keepEffectMounted: Boolean = false,
 ): Modifier = composed {
     val powerSave = LocalPowerSaveMode.current
+    val isRobolectric = remember { "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) }
     val useShader = !powerSave && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val shader = remember(useShader) {
         if (useShader) RuntimeShader(AGSL_UNIFIED_SCROLL_EDGE_VEIL) else null
     }
     val effectCache = remember { UnifiedScrollEdgeEffectCache() }
+    val topBandEffectCache = remember { UnifiedScrollEdgeEffectCache() }
+    val bottomBandEffectCache = remember { UnifiedScrollEdgeEffectCache() }
     val dstInCache = remember { FloatingEdgeDstInCache() }
+    val sourceContentLayer = rememberGraphicsLayer()
+    val topBandLayer = rememberGraphicsLayer()
+    val bottomBandLayer = rememberGraphicsLayer()
 
     this
         .graphicsLayer {
@@ -240,22 +255,34 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
             val needFade = enabled &&
                 size.height > 1f &&
                 (hasActiveStrength || (keepEffectMounted && shader != null))
-            if (!needFade) {
+            val h = size.height
+            val rawTopStart = topFadeStart.toPx().coerceIn(0f, h * 0.25f)
+            val rawTopEnd = topFadeEnd.toPx()
+                .coerceAtLeast(rawTopStart + 1f)
+                .coerceAtMost(if (enableBottom) h * 0.45f else h * 0.65f)
+            val rawBotEnd = (h - bottomFadeInset.toPx()).coerceAtLeast(rawTopEnd + 2f)
+            val rawBotStart = (rawBotEnd - bottomFadeSpan.toPx())
+                .coerceAtLeast(if (enableTop) h * 0.52f else rawTopEnd + 1f)
+                .coerceAtMost(rawBotEnd - 1f)
+            val blurPx = maxBlur.toPx().coerceAtLeast(0f)
+            val topBandNeedPx = if (enableTop && topStrength > 0.01f) rawTopEnd + blurPx + 4f else 0f
+            val botBandNeedPx = if (enableBottom && bottomStrength > 0.01f) (h - rawBotStart) + blurPx + 4f else 0f
+            // Tall containers (Shelf, Online Feed, full-screen lists): split into tiny top/bottom
+            // AGSL edge bands (~10% of screen) + zero-FBO direct middle (~90% of screen), avoiding
+            // a 10.4MB 1080x2400 offscreen RenderEffect FBO on every 144Hz scroll/flip frame.
+            val useBandSplit = shader != null &&
+                !isRobolectric &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                offsetYPx == 0f &&
+                enabled &&
+                h > 1f &&
+                (topBandNeedPx + botBandNeedPx) < h * 0.65f
+            if (!needFade || useBandSplit) {
                 renderEffect = null
                 compositingStrategy = CompositingStrategy.Auto
             } else if (shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val h = size.height
                 val tEn = if (enableTop) 1f else 0f
                 val bEn = if (enableBottom) 1f else 0f
-                val rawTopStart = topFadeStart.toPx().coerceIn(0f, h * 0.25f)
-                val rawTopEnd = topFadeEnd.toPx()
-                    .coerceAtLeast(rawTopStart + 1f)
-                    .coerceAtMost(if (enableBottom) h * 0.45f else h * 0.65f)
-                val rawBotEnd = (h - bottomFadeInset.toPx()).coerceAtLeast(rawTopEnd + 2f)
-                val rawBotStart = (rawBotEnd - bottomFadeSpan.toPx())
-                    .coerceAtLeast(if (enableTop) h * 0.52f else rawTopEnd + 1f)
-                    .coerceAtMost(rawBotEnd - 1f)
-                val blurPx = maxBlur.toPx().coerceAtLeast(0f)
                 val topQuant = (topStrength * 40f).roundToInt().coerceIn(0, 40)
                 val bottomQuant = (bottomStrength * 40f).roundToInt().coerceIn(0, 40)
 
@@ -282,7 +309,6 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
             }
         }
         .drawWithContent {
-            drawContent()
             val topStrength = if (enableTop) {
                 (topStrengthProvider?.invoke() ?: strength).coerceIn(0f, 1f)
             } else {
@@ -293,21 +319,147 @@ internal fun Modifier.unifiedScrollEdgeBlurFade(
             } else {
                 0f
             }
+            val h = size.height
+            val wPx = ceil(size.width).toInt().coerceAtLeast(1)
+            val hPx = ceil(h).toInt().coerceAtLeast(1)
+            val topActive = enabled && enableTop && topStrength > 0.01f
+            val botActive = enabled && enableBottom && bottomStrength > 0.01f
+            val rawTopStart = topFadeStart.toPx().coerceIn(0f, h * 0.25f)
+            val rawTopEnd = topFadeEnd.toPx()
+                .coerceAtLeast(rawTopStart + 1f)
+                .coerceAtMost(if (enableBottom) h * 0.45f else h * 0.65f)
+            val rawBotEnd = (h - bottomFadeInset.toPx()).coerceAtLeast(rawTopEnd + 2f)
+            val rawBotStart = (rawBotEnd - bottomFadeSpan.toPx())
+                .coerceAtLeast(if (enableTop) h * 0.52f else rawTopEnd + 1f)
+                .coerceAtMost(rawBotEnd - 1f)
+            val blurPx = maxBlur.toPx().coerceAtLeast(0f)
+            val blurPadPx = ceil(blurPx + 4f).toInt().coerceAtLeast(4)
+            val topBandNeedPx = if (topActive) rawTopEnd + blurPadPx.toFloat() else 0f
+            val botBandNeedPx = if (botActive) (h - rawBotStart) + blurPadPx.toFloat() else 0f
+            val canBandSplit = shader != null &&
+                !isRobolectric &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                offsetYPx == 0f &&
+                enabled &&
+                h > 2f &&
+                wPx >= 2 &&
+                (topBandNeedPx + botBandNeedPx) < h * 0.65f &&
+                drawContext.canvas.nativeCanvas.isHardwareAccelerated
+
+            if (canBandSplit) {
+                if (!topActive && !botActive) {
+                    drawContent()
+                    return@drawWithContent
+                }
+                val topSplitY = if (topActive) ceil(rawTopEnd).toInt().coerceIn(2, hPx) else 0
+                val botSplitY = if (botActive) floor(rawBotStart).toInt().coerceIn(topSplitY, hPx) else hPx
+
+                // Record child display list ONCE (CompositingStrategy.Auto = 0 Offscreen FBO).
+                sourceContentLayer.clip = false
+                sourceContentLayer.renderEffect = null
+                sourceContentLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                sourceContentLayer.record(size = IntSize(wPx, hPx)) {
+                    this@drawWithContent.drawContent()
+                }
+
+                // 1) Middle 80-90% of screen: zero offscreen FBO, zero AGSL shader!
+                if (botSplitY > topSplitY) {
+                    clipRect(
+                        left = 0f,
+                        top = topSplitY.toFloat(),
+                        right = size.width,
+                        bottom = botSplitY.toFloat(),
+                    ) {
+                        drawLayer(sourceContentLayer)
+                    }
+                }
+
+                // 2) Top edge band only (~9-12% of screen): identical 13-tap radial blur + S-curve fade.
+                if (topActive && topSplitY > 0) {
+                    val topRecordH = (topSplitY + blurPadPx).coerceIn(2, hPx)
+                    val topQuant = (topStrength * 40f).roundToInt().coerceIn(0, 40)
+                    topBandLayer.clip = true
+                    topBandLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    topBandLayer.renderEffect = topBandEffectCache.getOrCreate(
+                        shader = shader,
+                        offsetY = 0f,
+                        height = topRecordH.toFloat(),
+                        topEnabled = 1f,
+                        topStart = rawTopStart,
+                        topEnd = rawTopEnd,
+                        bottomEnabled = 0f,
+                        bottomStart = topRecordH.toFloat(),
+                        bottomEnd = topRecordH.toFloat(),
+                        maxBlur = blurPx,
+                        topStrengthQuant = topQuant,
+                        quantTopStrength = topQuant / 40f,
+                        bottomStrengthQuant = 0,
+                        quantBottomStrength = 0f,
+                    )
+                    topBandLayer.record(size = IntSize(wPx, topRecordH)) {
+                        drawLayer(sourceContentLayer)
+                    }
+                    clipRect(
+                        left = 0f,
+                        top = 0f,
+                        right = size.width,
+                        bottom = topSplitY.toFloat(),
+                    ) {
+                        drawLayer(topBandLayer)
+                    }
+                }
+
+                // 3) Bottom edge band only (~8-10% of screen): identical 13-tap radial blur + S-curve fade.
+                if (botActive && botSplitY < hPx) {
+                    val botRecordTop = (botSplitY - blurPadPx).coerceAtLeast(0)
+                    val botRecordH = (hPx - botRecordTop).coerceAtLeast(2)
+                    val bottomQuant = (bottomStrength * 40f).roundToInt().coerceIn(0, 40)
+                    val localBotStart = (rawBotStart - botRecordTop.toFloat()).coerceIn(0f, (botRecordH - 1).toFloat())
+                    val localBotEnd = (rawBotEnd - botRecordTop.toFloat()).coerceIn(localBotStart + 1f, botRecordH.toFloat())
+                    bottomBandLayer.clip = true
+                    bottomBandLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    bottomBandLayer.renderEffect = bottomBandEffectCache.getOrCreate(
+                        shader = shader,
+                        offsetY = 0f,
+                        height = botRecordH.toFloat(),
+                        topEnabled = 0f,
+                        topStart = 0f,
+                        topEnd = 0f,
+                        bottomEnabled = 1f,
+                        bottomStart = localBotStart,
+                        bottomEnd = localBotEnd,
+                        maxBlur = blurPx,
+                        topStrengthQuant = 0,
+                        quantTopStrength = 0f,
+                        bottomStrengthQuant = bottomQuant,
+                        quantBottomStrength = bottomQuant / 40f,
+                    )
+                    bottomBandLayer.record(size = IntSize(wPx, botRecordH)) {
+                        translate(left = 0f, top = -botRecordTop.toFloat()) {
+                            drawLayer(sourceContentLayer)
+                        }
+                    }
+                    clipRect(
+                        left = 0f,
+                        top = botSplitY.toFloat(),
+                        right = size.width,
+                        bottom = size.height,
+                    ) {
+                        translate(left = 0f, top = botRecordTop.toFloat()) {
+                            drawLayer(bottomBandLayer)
+                        }
+                    }
+                }
+                return@drawWithContent
+            }
+
+            drawContent()
             val needFallback = enabled &&
                 (enableTop || enableBottom) &&
                 shader == null &&
                 size.height > 2f &&
                 (topStrength > 0.01f || bottomStrength > 0.01f)
             if (needFallback) {
-                val h = size.height
-                val rawTopStart = topFadeStart.toPx().coerceIn(0f, h * 0.25f)
-                val rawTopEnd = topFadeEnd.toPx()
-                    .coerceAtLeast(rawTopStart + 1f)
-                    .coerceAtMost(if (enableBottom) h * 0.45f else h * 0.65f)
-                val rawBotEnd = (h - bottomFadeInset.toPx()).coerceAtLeast(rawTopEnd + 2f)
-                val rawBotStart = (rawBotEnd - bottomFadeSpan.toPx())
-                    .coerceAtLeast(if (enableTop) h * 0.52f else rawTopEnd + 1f)
-                    .coerceAtMost(rawBotEnd - 1f)
 
                 val cachedBrush = dstInCache.brush
                 val brush = if (

@@ -194,7 +194,7 @@ internal class ShelfBookGridPagerHandle {
 /**
  * 书架三列画廊分页容器（3×3 = 9 本/页，支持可打断竖向跟手翻页与欠阻尼弹簧吸附）。
  */
-private fun shelfTopScrollEdgeSpec(topInset: Dp): ScrollEdgeSpec = ScrollEdgeSpec(
+internal fun shelfTopScrollEdgeSpec(topInset: Dp): ScrollEdgeSpec = ScrollEdgeSpec(
     kind = EdgeVeilKind.SheetTop,
     topFadeStart = (topInset * 0.22f).coerceAtLeast(6.dp),
     topFadeEnd = topInset + 38.dp,

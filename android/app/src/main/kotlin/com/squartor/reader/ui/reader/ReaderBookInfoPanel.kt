@@ -229,8 +229,15 @@ internal fun ReaderBookInfoSheet(
     } else {
         book.pureTextCharCount?.takeIf { it > 0 } ?: totalChars
     }
-    val isImageDominantBook = (extendedMeta != null && totalChars == 0 && book.chapters.isNotEmpty()) ||
-        (book.chapters.size >= 15 && totalChars < book.chapters.size * 25)
+    val isWebNovelBook = book.format == com.squartor.reader.model.BookFormat.webNovel ||
+        book.remoteNovelMeta != null
+    val isImageDominantBook = isImageDominantBookForInfoPanel(
+        format = book.format,
+        hasRemoteNovelMeta = book.remoteNovelMeta != null,
+        hasExtendedMeta = extendedMeta != null,
+        totalChars = totalChars,
+        chapterCount = book.chapters.size,
+    )
 
     val overallProgress = book.progress.toFloat().coerceIn(0f, 1f)
     val canEstimateSpeed = !isImageDominantBook && totalReadSeconds >= 60L && pureChars > 0
@@ -602,6 +609,9 @@ internal fun ReaderBookInfoSheet(
                         val etaText = if (isImageDominantBook) {
                             val remainPages = (book.chapters.size - currentChapterIndex - 1).coerceAtLeast(0)
                             if (remainPages > 0) "漫画 / 图集 · 剩余 $remainPages 页" else "漫画 / 图集 · 已读至末页"
+                        } else if (isWebNovelBook && totalChars <= 0) {
+                            val remainChapters = (book.chapters.size - currentChapterIndex - 1).coerceAtLeast(0)
+                            if (remainChapters > 0) "在线轻小说 · 剩余 $remainChapters 章" else "在线轻小说 · 已读至末章"
                         } else if (!canEstimateSpeed) {
                             "再读一会儿开始估算阅读速度"
                         } else {
@@ -644,6 +654,14 @@ internal fun ReaderBookInfoSheet(
                                 glass = glass,
                                 modifier = Modifier.weight(1f),
                             )
+                        } else if (isWebNovelBook && charsPerMinute == null) {
+                            BookMetricColumn(
+                                value = "第 ${(currentChapterIndex + 1).coerceIn(1, book.chapters.size.coerceAtLeast(1))} 章",
+                                label = "当前章节",
+                                caption = null,
+                                glass = glass,
+                                modifier = Modifier.weight(1f),
+                            )
                         } else {
                             BookMetricColumn(
                                 value = charsPerMinute?.toString() ?: "—",
@@ -665,6 +683,14 @@ internal fun ReaderBookInfoSheet(
                                 value = "${book.chapters.size} 页",
                                 label = "全书页数",
                                 caption = "漫画 / 图集",
+                                glass = glass,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else if (isWebNovelBook && totalChars <= 0) {
+                            BookMetricColumn(
+                                value = "${book.chapters.size} 章",
+                                label = "全书章节",
+                                caption = "在线轻小说",
                                 glass = glass,
                                 modifier = Modifier.weight(1f),
                             )
@@ -920,7 +946,7 @@ internal fun ReaderBookInfoSheet(
                                     tier = GlassPressTier.Orb,
                                     haptic = HapticFeedbackType.TextHandleMove,
                                     isDarkSurface = glass.dark,
-                                    contentDescription = "查看漫画详情",
+                                    contentDescription = if (isWebNovelBook) "查看轻小说详情" else "查看漫画详情",
                                 ),
                         ) {
                             Icon(
@@ -1052,4 +1078,21 @@ private fun BookMetaKeyValueRow(
                 .horizontalRightEdgeFadeMask(),
         )
     }
+}
+
+internal fun isImageDominantBookForInfoPanel(
+    format: com.squartor.reader.model.BookFormat,
+    hasRemoteNovelMeta: Boolean,
+    hasExtendedMeta: Boolean,
+    totalChars: Int,
+    chapterCount: Int,
+): Boolean {
+    if (format == com.squartor.reader.model.BookFormat.webNovel || hasRemoteNovelMeta) return false
+    if (format == com.squartor.reader.model.BookFormat.webComic ||
+        format == com.squartor.reader.model.BookFormat.cbz
+    ) {
+        return true
+    }
+    return (hasExtendedMeta && totalChars == 0 && chapterCount > 0) ||
+        (chapterCount >= 15 && totalChars < chapterCount * 25)
 }

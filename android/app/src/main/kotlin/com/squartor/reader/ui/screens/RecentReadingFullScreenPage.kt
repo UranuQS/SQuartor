@@ -69,8 +69,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -170,6 +176,10 @@ fun RecentReadingFullScreenPage(
     onRemoveRecentBooks: (Set<String>) -> Unit,
     recentHiddenBeforeMillis: Long = 0L,
     recentHiddenBookIds: Set<String> = emptySet(),
+    activeReaderBookId: String? = null,
+    retainedReaderBookId: String? = null,
+    retiringHeroBookIds: List<String> = emptyList(),
+    onCommitPendingReorder: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -247,10 +257,53 @@ fun RecentReadingFullScreenPage(
         exitSelection()
     }
 
+    // Coordinate post-Reader return choreography 1:1 with Shelf (`retiringHeroFlights`):
+    // 1) Keep list order frozen across Reader open AND the entire closing Hero return flight
+    //    (`retiringHeroBookIds.isNotEmpty()`), because `activeReaderBookId` & `retainedReaderBookId`
+    //    turn null on Frame 0 of the closing flight while `heroSlotAlpha` is still 0f!
+    // 2) Once the Hero cover has 100% landed in its original slot (`alpha == 1f`), either:
+    //    - Glide directly to slot 0 if already near top of Today on screen 1; OR
+    //    - Smoothly dissolve the card IN PLACE (250ms) and keep it hidden until the reordered
+    //      list arrives (zero 1-frame pop-back), so every neighbor card visibly glides forward!
+    val readerOrHeroActive = activeReaderBookId != null ||
+        retainedReaderBookId != null ||
+        retiringHeroBookIds.isNotEmpty()
+    var lastReturnedBookId by remember { mutableStateOf<String?>(null) }
+    var reorderHoldActive by remember { mutableStateOf(false) }
+    var dissolvingBookId by remember { mutableStateOf<String?>(null) }
+    val activeFirstVisibleIndexRef = remember { intArrayOf(0) }
+    val activeFirstVisibleOffsetRef = remember { intArrayOf(0) }
+    var pendingAnchorRestore by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    if (readerOrHeroActive) {
+        val currentId = activeReaderBookId ?: retainedReaderBookId ?: retiringHeroBookIds.lastOrNull()
+        if (currentId != null) lastReturnedBookId = currentId
+        reorderHoldActive = true
+        dissolvingBookId = null
+        pendingAnchorRestore = null
+    }
+    val frozenShelfHolder = remember { arrayOf(shelfBooks) }
+    val frozenTransientHolder = remember { arrayOf(recentTransientBooks) }
+    if (!reorderHoldActive || frozenShelfHolder[0].isEmpty()) {
+        frozenShelfHolder[0] = shelfBooks
+    }
+    if (!reorderHoldActive || frozenTransientHolder[0].isEmpty()) {
+        frozenTransientHolder[0] = recentTransientBooks
+    }
+    val effectiveShelfBooks = frozenShelfHolder[0]
+    val effectiveTransientBooks = frozenTransientHolder[0]
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (reorderHoldActive) {
+                onCommitPendingReorder()
+            }
+        }
+    }
+
     // Merge shelf read books + non-shelf transient online comics into chronological buckets
     val allItems = remember(
-        shelfBooks,
-        recentTransientBooks,
+        effectiveShelfBooks,
+        effectiveTransientBooks,
         bookStats,
         recentHiddenBeforeMillis,
         recentHiddenBookIds,
@@ -258,10 +311,10 @@ fun RecentReadingFullScreenPage(
         val zone = ZoneId.systemDefault()
         val todayDate = LocalDate.now(zone)
         val weekCutoffDate = todayDate.minusDays(6)
-        val shelfIds = shelfBooks.mapTo(HashSet()) { it.id }
+        val shelfIds = effectiveShelfBooks.mapTo(HashSet()) { it.id }
 
         val merged = buildList {
-            shelfBooks.forEach { book ->
+            effectiveShelfBooks.forEach { book ->
                 if (book.lastReadAtMillis != null || book.progress > 0.0) {
                     val ts = book.lastReadAtMillis ?: book.importedAtMillis
                     // 「选择书籍删除」：按书籍 ID 隐藏书架记录，不动书籍 / 进度 / 书架 / 统计。
@@ -287,7 +340,7 @@ fun RecentReadingFullScreenPage(
                     )
                 }
             }
-            recentTransientBooks.forEach { book ->
+            effectiveTransientBooks.forEach { book ->
                 if (book.id !in shelfIds) {
                     val ts = book.lastReadAtMillis ?: book.importedAtMillis
                     val date = Instant.ofEpochMilli(ts.coerceAtLeast(0L)).atZone(zone).toLocalDate()
@@ -314,6 +367,50 @@ fun RecentReadingFullScreenPage(
             compareByDescending<RecentReadingItemModel> { it.timestampMillis }
                 .thenByDescending { it.book.progress },
         )
+    }
+
+    LaunchedEffect(readerOrHeroActive) {
+        if (readerOrHeroActive || !reorderHoldActive) return@LaunchedEffect
+        val targetId = lastReturnedBookId
+        val targetIdx = if (targetId != null) allItems.indexOfFirst { it.book.id == targetId } else -1
+        val targetItem = allItems.getOrNull(targetIdx)
+        val alreadyTopToday = targetIdx == 0 && targetItem?.bucket == RecentReadingBucket.Today
+        if (targetId == null || targetItem == null || alreadyTopToday || powerSave) {
+            dissolvingBookId = null
+            reorderHoldActive = false
+            onCommitPendingReorder()
+            return@LaunchedEffect
+        }
+        val nearVisibleTop = activeFirstVisibleIndexRef[0] == 0 &&
+            targetItem.bucket == RecentReadingBucket.Today &&
+            targetIdx in 1..5
+        if (nearVisibleTop) {
+            delay(160L)
+            reorderHoldActive = false
+            onCommitPendingReorder()
+        } else {
+            // Hero cover is now 100% landed and visible (`alpha == 1f`). Hold 120ms so landing
+            // feels grounded, then dissolve IN PLACE over 250ms before committing reorder!
+            delay(120L)
+            dissolvingBookId = targetId
+            delay(260L)
+            val savedFirstIdx = activeFirstVisibleIndexRef[0]
+            val savedFirstOff = activeFirstVisibleOffsetRef[0]
+            if (savedFirstIdx > 0) {
+                pendingAnchorRestore = savedFirstIdx to savedFirstOff
+            }
+            reorderHoldActive = false
+            onCommitPendingReorder()
+            // Keep `dissolvingBookId` held until the promoted book actually leaves its old slot
+            // (so it NEVER flashes back to alpha = 1f for 1 frame before LazyGrid reorders).
+            withTimeoutOrNull(320L) {
+                snapshotFlow {
+                    val idxNow = allItems.indexOfFirst { it.book.id == targetId }
+                    idxNow != targetIdx
+                }.first { it }
+            }
+            dissolvingBookId = null
+        }
     }
 
     val shelfCount = remember(allItems) { allItems.count { it.isOnShelf } }
@@ -410,6 +507,34 @@ fun RecentReadingFullScreenPage(
                     }
                 }
                 val gridState = rememberLazyGridState()
+                SideEffect {
+                    activeFirstVisibleIndexRef[0] = gridState.firstVisibleItemIndex
+                    activeFirstVisibleOffsetRef[0] = gridState.firstVisibleItemScrollOffset
+                }
+                LaunchedEffect(allItems, pendingAnchorRestore) {
+                    val restore = pendingAnchorRestore ?: return@LaunchedEffect
+                    if (!reorderHoldActive) {
+                        val (savedIdx, savedOff) = restore
+                        if (savedIdx > 0 && gridState.firstVisibleItemIndex == 0 && !gridState.isScrollInProgress) {
+                            gridState.scrollToItem(savedIdx, savedOff)
+                        }
+                        pendingAnchorRestore = null
+                    }
+                }
+                val leadingBucketName = pageSections.firstOrNull()?.first?.name
+                var prevLeadingBucketName by remember(tabFilter, listMode) { mutableStateOf(leadingBucketName) }
+                LaunchedEffect(leadingBucketName) {
+                    val prev = prevLeadingBucketName
+                    prevLeadingBucketName = leadingBucketName
+                    // When reading a Week/Earlier book promotes it into a newly created Today bucket
+                    // above the previously anchored header while the user is resting near the top,
+                    // keep index 0 in view so the card visibly glides into Today instead of scrolling offscreen.
+                    if (prev != null && leadingBucketName != null && prev != leadingBucketName &&
+                        gridState.firstVisibleItemIndex <= 2 && !gridState.isScrollInProgress
+                    ) {
+                        gridState.scrollToItem(0, 0)
+                    }
+                }
                 val overscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
                 val cols = if (listMode) 1 else 3
 
@@ -470,6 +595,11 @@ fun RecentReadingFullScreenPage(
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
+                                            .animateItem(
+                                                fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                                fadeOutSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                                                placementSpec = spring(dampingRatio = 0.86f, stiffness = 340f),
+                                            )
                                             .fillMaxWidth()
                                             .padding(
                                                 top = if (secIdx == 0) 2.dp else 12.dp,
@@ -494,14 +624,40 @@ fun RecentReadingFullScreenPage(
 
                                 items(
                                     count = sectionItems.size,
-                                    key = { idx -> "${bucket.name}_${sectionItems[idx].book.id}" },
+                                    // Globally unique key across buckets so promoting a Week/Earlier book
+                                    // into Today preserves identity and animates smoothly to the top!
+                                    key = { idx -> sectionItems[idx].book.id },
                                 ) { idx ->
                                     val model = sectionItems[idx]
                                     val isSelected = model.book.id in selectedVisibleIds
-                                    val itemModifier = Modifier.animateItem(
-                                        fadeOutSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                                        placementSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
-                                    )
+                                    val isDissolvingCard = dissolvingBookId == model.book.id
+                                    val dissolveProgress = remember(model.book.id) { Animatable(1f) }
+                                    LaunchedEffect(isDissolvingCard) {
+                                        if (isDissolvingCard) {
+                                            dissolveProgress.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                                            )
+                                        } else {
+                                            dissolveProgress.snapTo(1f)
+                                        }
+                                    }
+                                    val itemModifier = Modifier
+                                        .animateItem(
+                                            fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                            fadeOutSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                                            placementSpec = spring(dampingRatio = 0.80f, stiffness = 300f),
+                                        )
+                                        .graphicsLayer {
+                                            val p = dissolveProgress.value.coerceIn(0f, 1f)
+                                            if (p < 0.999f) {
+                                                alpha = p
+                                                val s = 0.84f + 0.16f * p
+                                                scaleX = s
+                                                scaleY = s
+                                                translationY = -(1f - p) * 16.dp.toPx()
+                                            }
+                                        }
                                     if (listMode) {
                                         RecentReadingListRow(
                                             model = model,
@@ -1153,6 +1309,7 @@ private fun RecentReadingGridCard(
                 onLongClick = { onLongPress(coverBoundsRef[0]) },
             ),
     ) {
+        val heroSlotAlphaProvider = com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha.current
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1161,6 +1318,7 @@ private fun RecentReadingGridCard(
                     val s = pressScaleAnim.value
                     scaleX = s
                     scaleY = s
+                    alpha = heroSlotAlphaProvider(book.id).coerceIn(0f, 1f)
                 }
                 .onGloballyPositioned { coords ->
                     if (coords.isAttached) coverBoundsRef[0] = coords.boundsInRoot()
@@ -1305,9 +1463,13 @@ private fun RecentReadingListRow(
                 )
                 .padding(vertical = 10.dp),
         ) {
+            val heroSlotAlphaProvider = com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha.current
             Box(
                 modifier = Modifier
                     .size(width = 58.dp, height = 78.dp)
+                    .graphicsLayer {
+                        alpha = heroSlotAlphaProvider(book.id).coerceIn(0f, 1f)
+                    }
                     .onGloballyPositioned { coords ->
                         if (coords.isAttached) coverBoundsRef[0] = coords.boundsInRoot()
                     }

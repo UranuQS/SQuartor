@@ -63,6 +63,20 @@ object ChapterTextProvider {
                 }
             }
             BookFormat.pdf, BookFormat.cbz, BookFormat.webComic -> emptyList()
+            BookFormat.webNovel -> {
+                val raw = com.squartor.reader.novel.WebNovelStreamEngine.readChapterBlocks(book, ch)
+                raw.map {
+                    ReaderBlockItem(
+                        kind = it.kind,
+                        text = it.text,
+                        imageSrc = it.imageSrc,
+                        inlineSpans = it.inlineSpans,
+                        align = it.align,
+                        noIndent = it.noIndent,
+                        imageSizeHint = it.imageSizeHint,
+                    )
+                }
+            }
             BookFormat.txt -> {
                 val txtContent = TxtStreamEngine.readChapterText(
                     chapter = ch,

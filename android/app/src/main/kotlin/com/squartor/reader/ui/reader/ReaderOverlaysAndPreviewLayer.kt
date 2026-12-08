@@ -310,9 +310,14 @@ internal fun ReaderBookDataEffects(
         if (needsGalleryScan && interaction.bookImages == null && !interaction.isLoadingBookImages) {
             interaction.isLoadingBookImages = true
             try {
-                interaction.bookImages = withContext(Dispatchers.IO) {
-                    BookSearchAndGalleryEngine.listBookImages(book)
+                val finalImages = withContext(Dispatchers.IO) {
+                    BookSearchAndGalleryEngine.streamBookImages(book) { partial ->
+                        withContext(Dispatchers.Main) {
+                            interaction.bookImages = partial
+                        }
+                    }
                 }
+                interaction.bookImages = finalImages
             } finally {
                 interaction.isLoadingBookImages = false
             }
@@ -622,7 +627,11 @@ internal fun BoxScope.ReaderChromeMountHost(
             } else {
                 val existing = contentState.chapterBlocksMap[chIdx] ?: ReaderPreloadCache.getBlocks(book.id, chIdx)
                 val blocks = existing ?: withContext(Dispatchers.IO) {
-                    loadChapterBlocks(book, chIdx).also { ReaderPreloadCache.putBlocks(book.id, chIdx, it) }
+                    loadChapterBlocks(book, chIdx).also { loaded ->
+                        if (!com.squartor.reader.novel.WebNovelStreamEngine.isTransientLoadError(loaded)) {
+                            ReaderPreloadCache.putBlocks(book.id, chIdx, loaded)
+                        }
+                    }
                 }
                 blocks.firstNotNullOfOrNull { b ->
                     b.imageSrc?.takeIf { it.isNotBlank() }

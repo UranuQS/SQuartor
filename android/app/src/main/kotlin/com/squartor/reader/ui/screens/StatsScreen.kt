@@ -1457,7 +1457,7 @@ fun StatsScreen(
                                                 frontFlipCacheLayer.compositingStrategy =
                                                     androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
                                                 frontFlipCacheLayer.record(size = sz) {
-                                                    drawRect(palette.background)
+                                                    drawRect(if (activeUnits.isEmpty()) palette.unifiedCanvasBackground else palette.background)
                                                     this@drawWithContent.drawContent()
                                                 }
                                                 flipCacheState.frontRecorded = true
@@ -1488,6 +1488,8 @@ fun StatsScreen(
                                         },
                                         palette = palette,
                                         isDark = isDark,
+                                        topInset = topInset,
+                                        bottomGlowHeightDp = mainDockBottom + 146.dp,
                                         onSwitchToAll = stableOnSwitchToAll,
                                         onOpenBookWithBounds = stableOnOpenEmptyBook,
                                     )

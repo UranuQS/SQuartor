@@ -188,6 +188,22 @@ enum class StatsEchoCoverFilter(
 
 enum class AppearanceOverride { none, light, dark }
 
+enum class JapaneseTextDisplayMode(val label: String) {
+    normal("原样"),
+    dim("淡化"),
+    hide("仅译文");
+
+    companion object {
+        fun fromName(name: String?, legacyDim: Boolean = false, legacyHide: Boolean = false): JapaneseTextDisplayMode =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
+                ?: when {
+                    legacyHide -> hide
+                    legacyDim -> dim
+                    else -> normal
+                }
+    }
+}
+
 @Immutable
 data class BookReadingOverride(
     val fontSize: Float,
@@ -199,6 +215,7 @@ data class BookReadingOverride(
     val verticalMargin: Float,
     val firstLineIndent: Boolean,
     val dimJapaneseText: Boolean,
+    val hideJapaneseText: Boolean = false,
     val verticalWriting: Boolean = false,
     val fontName: String,
     val fontPath: String?,
@@ -217,7 +234,7 @@ data class BookReadingOverride(
         if (abs(pageMargin - global.pageMargin) > 0.01f) count++
         if (abs(verticalMargin - global.verticalMargin) > 0.01f) count++
         if (firstLineIndent != global.firstLineIndent) count++
-        if (dimJapaneseText != global.dimJapaneseText) count++
+        if (dimJapaneseText != global.dimJapaneseText || hideJapaneseText != global.hideJapaneseText) count++
         if (verticalWriting != global.verticalWriting) count++
         val normFontName = fontName.trim()
         val globalFontName = global.fontName?.trim().orEmpty()
@@ -240,6 +257,7 @@ data class BookReadingOverride(
         put("verticalMargin", verticalMargin.toDouble())
         put("firstLineIndent", firstLineIndent)
         put("dimJapaneseText", dimJapaneseText)
+        put("hideJapaneseText", hideJapaneseText)
         put("verticalWriting", verticalWriting)
         put("fontName", fontName)
         put("fontPath", fontPath ?: JSONObject.NULL)
@@ -266,6 +284,7 @@ data class BookReadingOverride(
                 verticalMargin = json.optDouble("verticalMargin", 48.0).toFloat().coerceIn(4f, 96f),
                 firstLineIndent = json.optBoolean("firstLineIndent", true),
                 dimJapaneseText = json.optBoolean("dimJapaneseText", false),
+                hideJapaneseText = json.optBoolean("hideJapaneseText", false),
                 verticalWriting = json.optBoolean("verticalWriting", false),
                 fontName = rawFontName,
                 fontPath = rawFontPath,
@@ -629,6 +648,7 @@ data class ReadingStyle(
     val shelfBrowseMode: String = "PagedFlip",
     val firstLineIndent: Boolean = true,
     val dimJapaneseText: Boolean = false,
+    val hideJapaneseText: Boolean = false,
     val verticalWriting: Boolean = false,
     val pageTurnAnimation: Boolean = false,
     val fontWeightValue: Int = 400,
@@ -660,7 +680,25 @@ data class ReadingStyle(
     val hideR18InWaterfall: Boolean = false,
     val seriesDrawerGridMode: Boolean = true,
     val statsGroupBySeries: Boolean = false,
+    val onlineComicExtensionEnabled: Boolean = false,
+    val onlineNovelExtensionEnabled: Boolean = false,
 ) {
+    val anyOnlineExtensionEnabled: Boolean
+        get() = onlineComicExtensionEnabled || onlineNovelExtensionEnabled
+
+    val japaneseTextDisplayMode: JapaneseTextDisplayMode
+        get() = when {
+            hideJapaneseText -> JapaneseTextDisplayMode.hide
+            dimJapaneseText -> JapaneseTextDisplayMode.dim
+            else -> JapaneseTextDisplayMode.normal
+        }
+
+    fun withJapaneseTextDisplayMode(mode: JapaneseTextDisplayMode): ReadingStyle = when (mode) {
+        JapaneseTextDisplayMode.normal -> copy(dimJapaneseText = false, hideJapaneseText = false)
+        JapaneseTextDisplayMode.dim -> copy(dimJapaneseText = true, hideJapaneseText = false)
+        JapaneseTextDisplayMode.hide -> copy(dimJapaneseText = false, hideJapaneseText = true)
+    }
+
     val fontWeight: FontWeight
         get() = FontWeight(fontWeightValue.coerceIn(100, 900))
 
@@ -702,6 +740,7 @@ data class ReadingStyle(
             verticalMargin = override.verticalMargin,
             firstLineIndent = override.firstLineIndent,
             dimJapaneseText = override.dimJapaneseText,
+            hideJapaneseText = override.hideJapaneseText,
             verticalWriting = override.verticalWriting,
             fontName = override.fontName.takeIf { it.isNotBlank() },
             fontPath = override.fontPath?.takeIf { it.isNotBlank() },
@@ -723,6 +762,7 @@ data class ReadingStyle(
         verticalMargin = verticalMargin,
         firstLineIndent = firstLineIndent,
         dimJapaneseText = dimJapaneseText,
+        hideJapaneseText = hideJapaneseText,
         verticalWriting = verticalWriting,
         fontName = fontName.orEmpty(),
         fontPath = fontPath?.takeIf { it.isNotBlank() },
@@ -803,6 +843,7 @@ data class ReadingStyle(
         put("shelfBrowseMode", shelfBrowseMode)
         put("firstLineIndent", firstLineIndent)
         put("dimJapaneseText", dimJapaneseText)
+        put("hideJapaneseText", hideJapaneseText)
         put("verticalWriting", verticalWriting)
         put("pageTurnAnimation", pageTurnAnimation)
         put("fontWeightValue", fontWeightValue)
@@ -835,6 +876,8 @@ data class ReadingStyle(
         put("hideR18InWaterfall", hideR18InWaterfall)
         put("seriesDrawerGridMode", seriesDrawerGridMode)
         put("statsGroupBySeries", statsGroupBySeries)
+        put("onlineComicExtensionEnabled", onlineComicExtensionEnabled)
+        put("onlineNovelExtensionEnabled", onlineNovelExtensionEnabled)
     }
 
     companion object {
@@ -903,6 +946,7 @@ data class ReadingStyle(
                 shelfBrowseMode = obj.optString("shelfBrowseMode").ifBlank { "PagedFlip" },
                 firstLineIndent = obj.optBoolean("firstLineIndent", true),
                 dimJapaneseText = obj.optBoolean("dimJapaneseText", false),
+                hideJapaneseText = obj.optBoolean("hideJapaneseText", false),
                 verticalWriting = obj.optBoolean("verticalWriting", false),
                 pageTurnAnimation = obj.optBoolean("pageTurnAnimation", false),
                 fontWeightValue = obj.optInt("fontWeightValue", 400).coerceIn(100, 900),
@@ -967,6 +1011,8 @@ data class ReadingStyle(
                 hideR18InWaterfall = obj.optBoolean("hideR18InWaterfall", false),
                 seriesDrawerGridMode = obj.optBoolean("seriesDrawerGridMode", true),
                 statsGroupBySeries = obj.optBoolean("statsGroupBySeries", false),
+                onlineComicExtensionEnabled = obj.optBoolean("onlineComicExtensionEnabled", false),
+                onlineNovelExtensionEnabled = obj.optBoolean("onlineNovelExtensionEnabled", false),
             )
         }
 

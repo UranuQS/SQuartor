@@ -83,8 +83,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             // 有正式密钥就用正式密钥，保证每次发版签名指纹一致、可覆盖升级；
             // 没有则回退 debug，仅用于本地调试。
             signingConfig = if (hasReleaseSigning) {
@@ -110,6 +114,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jsoup:jsoup:1.18.3")
     implementation("io.github.dokar3:quickjs-kt:1.0.18")
     implementation("io.github.itshedimisawi:vitro:0.1.0")

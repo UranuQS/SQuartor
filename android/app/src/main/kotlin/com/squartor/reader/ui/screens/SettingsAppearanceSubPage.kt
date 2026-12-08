@@ -272,14 +272,8 @@ internal fun AppearanceAndGlassSubPage(
             )
             AnimatedVisibility(
                 visible = style.brightnessMode == AppBrightnessMode.scheduled,
-                enter = expandVertically(
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
-                    expandFrom = Alignment.Top,
-                ) + fadeIn(tween(160)),
-                exit = shrinkVertically(
-                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
-                    shrinkTowards = Alignment.Top,
-                ) + fadeOut(tween(120)),
+                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SettingsRowDivider(palette)
@@ -321,8 +315,8 @@ internal fun AppearanceAndGlassSubPage(
             )
             AnimatedVisibility(
                 visible = style.themeColorSource == ThemeColorSource.custom,
-                enter = fadeIn(tween(200)) + expandVertically(),
-                exit = fadeOut(tween(150)) + shrinkVertically(),
+                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SettingsRowDivider(palette)
@@ -394,14 +388,8 @@ internal fun AppearanceAndGlassSubPage(
             )
             AnimatedVisibility(
                 visible = showBlurSlider,
-                enter = expandVertically(
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
-                    expandFrom = Alignment.Top,
-                ) + fadeIn(tween(160)),
-                exit = shrinkVertically(
-                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
-                    shrinkTowards = Alignment.Top,
-                ) + fadeOut(tween(120)),
+                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SettingsRowDivider(palette)

@@ -638,6 +638,8 @@ internal object VeneraJsBootstrap {
             settingsSchema: settingsList,
             searchOptions: searchOpts,
             explorePages: explorePages,
+            hasThumbnailLoadHook: Boolean(src.comic && typeof src.comic.onThumbnailLoad === "function"),
+            hasImageLoadHook: Boolean(src.comic && typeof src.comic.onImageLoad === "function"),
         });
     };
 
@@ -896,49 +898,63 @@ internal object VeneraJsBootstrap {
         const out = [];
         let maxPage = null;
         if (res) {
+            const parseMaxPage = (raw) => {
+                if (raw == null) return null;
+                const parsed = Number(raw);
+                return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+            };
+            const collectEntry = (entry) => {
+                if (!entry) return;
+                if (Array.isArray(entry)) {
+                    for (const c of entry) {
+                        collectEntry(c);
+                    }
+                } else if (typeof entry === "object" && Array.isArray(entry.comics)) {
+                    for (const c of entry.comics) {
+                        const norm = _normalizeComic(c);
+                        if (norm && norm.id) out.push(norm);
+                    }
+                } else if (typeof entry === "object" && entry.id != null && String(entry.id).trim() !== "") {
+                    const norm = _normalizeComic(entry);
+                    if (norm && norm.id) out.push(norm);
+                }
+            };
             if (Array.isArray(res.comics)) {
                 for (const c of res.comics) {
                     const norm = _normalizeComic(c);
-                    if (norm) out.push(norm);
+                    if (norm && norm.id) out.push(norm);
                 }
-                if (res.maxPage != null) {
-                    const parsedMax = Number(res.maxPage);
-                    if (Number.isFinite(parsedMax) && parsedMax > 0) {
-                        maxPage = parsedMax;
-                    }
+                maxPage = parseMaxPage(res.maxPage);
+            } else if (Array.isArray(res.data)) {
+                // type: "mixed" (e.g. nhentai): { data: [{ title, comics: [...] }, ...] | [Comic[], ...], maxPage }
+                maxPage = parseMaxPage(res.maxPage) || 1;
+                for (const part of res.data) {
+                    collectEntry(part);
                 }
             } else if (Array.isArray(res)) {
                 // multiPartPage: [{ title, comics: [...] }, ...] or direct Comic[]
                 maxPage = 1;
                 for (const part of res) {
-                    if (part && Array.isArray(part.comics)) {
-                        for (const c of part.comics) {
-                            const norm = _normalizeComic(c);
-                            if (norm) out.push(norm);
-                        }
-                    } else if (part && typeof part === "object" && (part.id != null || part.title != null)) {
-                        const norm = _normalizeComic(part);
-                        if (norm) out.push(norm);
-                    }
+                    collectEntry(part);
                 }
             } else if (res instanceof Map || typeof res === "object") {
                 // singlePageWithMultiPart: { "Part A": [Comic, ...], ... }
-                maxPage = 1;
+                maxPage = parseMaxPage(res.maxPage) || 1;
                 for (const [, val] of _mapOrObjToEntries(res)) {
                     if (Array.isArray(val)) {
                         for (const c of val) {
-                            const norm = _normalizeComic(c);
-                            if (norm) out.push(norm);
+                            collectEntry(c);
                         }
                     }
                 }
             }
         }
-        // Deduplicate by comic id while preserving order
+        // Deduplicate by comic id while preserving order; reject empty-id wrapper objects so
+        // section headers or malformed entries can never leak into LazyGrid keys.
         const seen = new Set();
         const deduped = [];
         for (const item of out) {
-            const k = item.id || item.title;
+            const k = (item.id || "").trim();
             if (!k || seen.has(k)) continue;
             seen.add(k);
             deduped.push(item);

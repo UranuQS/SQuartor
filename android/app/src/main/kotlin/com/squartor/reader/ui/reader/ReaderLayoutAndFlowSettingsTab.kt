@@ -75,10 +75,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.squartor.reader.data.ChineseScriptConversionMode
 import com.squartor.reader.model.AppPalette
+import com.squartor.reader.model.JapaneseTextDisplayMode
 import com.squartor.reader.model.ReadingFlowMode
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.GlassPressTier
@@ -97,7 +100,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun ReaderSettingsLayoutTab(
+internal fun ReaderSettingsLayoutSubpage(
     effectiveStyle: ReadingStyle,
     displayStyle: ReadingStyle,
     palette: AppPalette,
@@ -111,13 +114,29 @@ internal fun ReaderSettingsLayoutTab(
     setDraggingControl: (ReaderLensControlId, Boolean) -> Unit,
 ) {
     val view = LocalView.current
+    val fontWeightLabel = remember(displayStyle.fontWeightValue) {
+        val snapped = ((displayStyle.fontWeightValue / 100f).roundToInt() * 100).coerceIn(100, 900)
+        when (snapped) {
+            100 -> "极细 (100)"
+            200 -> "特细 (200)"
+            300 -> "细体 (300)"
+            400 -> "常规 (400)"
+            500 -> "中等 (500)"
+            600 -> "半粗 (600)"
+            700 -> "粗体 (700)"
+            800 -> "特粗 (800)"
+            900 -> "浓黑 (900)"
+            else -> "$snapped"
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 2.dp, bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(top = 1.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        // 1.1 One-tap typography presets [紧凑] [标准] [舒展] with mini line-spacing glyphs
+        // 1. One-tap typography presets [紧凑] [标准] [舒展]
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -141,7 +160,34 @@ internal fun ReaderSettingsLayoutTab(
             }
         }
 
-        // 1.2 Line Height slider (Fixed-page snapshot preview during drag, zero re-pagination until lift)
+        // 2. Font Weight slider (moved here so all 5 precision typography sliders sit cleanly together)
+        ReaderSheetSliderRow(
+            label = "字重",
+            valueLabel = fontWeightLabel,
+            value = displayStyle.fontWeightValue.toFloat(),
+            min = 100f,
+            max = 900f,
+            step = 100f,
+            palette = palette,
+            glass = glass,
+            enabled = isInteractive,
+            isActivelyDragging = activeDraggingControl == ReaderLensControlId.FontWeight,
+            continuousWhileDragging = true,
+            onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.FontWeight, dragging) },
+            onDragValueChange = { raw ->
+                val quant = ReaderTypographyDragDraft.quantizeDragWeight(raw.roundToInt())
+                updateTypographyDraft { it.copy(fontWeightValue = quant) }
+            },
+            onValueChange = { next ->
+                val stepped = ((next / 100f).roundToInt() * 100).coerceIn(100, 900)
+                updateOverridableStyle { it.copy(fontWeightValue = stepped) }
+            },
+            modifier = Modifier.graphicsLayer {
+                alpha = if (activeDraggingControl == ReaderLensControlId.FontWeight) 1f else ghostOthersAlpha
+            },
+        )
+
+        // 3. Line Height slider
         ReaderSheetSliderRow(
             label = "行距",
             valueLabel = String.format(Locale.US, "%.2f", displayStyle.lineHeight),
@@ -168,7 +214,7 @@ internal fun ReaderSettingsLayoutTab(
             },
         )
 
-        // 1.3 Paragraph Spacing slider (Fixed-page snapshot preview during drag, zero re-pagination until lift)
+        // 4. Paragraph Spacing slider
         ReaderSheetSliderRow(
             label = "段距",
             valueLabel = "${displayStyle.paragraphSpacing.roundToInt()}",
@@ -195,7 +241,7 @@ internal fun ReaderSettingsLayoutTab(
             },
         )
 
-        // 1.4 Letter Spacing slider (Fixed-page snapshot preview during drag, zero re-pagination until lift)
+        // 5. Letter Spacing slider
         ReaderSheetSliderRow(
             label = "字距",
             valueLabel = String.format(Locale.US, "%.1f", displayStyle.letterSpacing),
@@ -222,7 +268,7 @@ internal fun ReaderSettingsLayoutTab(
             },
         )
 
-        // 1.5 Page Margin slider (Fixed-page snapshot preview during drag, zero re-pagination until lift)
+        // 6. Page Margin slider
         ReaderSheetSliderRow(
             label = "页边距",
             valueLabel = "${displayStyle.pageMargin.roundToInt()}",
@@ -249,12 +295,13 @@ internal fun ReaderSettingsLayoutTab(
             },
         )
 
-        // 1.6 Spacious 2-column toggles (首行缩进 + 淡化日文) + full-width 文字竖排 card
+        // 7. Paired toggles: [首行缩进] + [文字竖排]
         Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(top = 2.dp)
                 .graphicsLayer { alpha = ghostOthersAlpha },
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ReaderMiniToggleChip(
                 title = "首行缩进",
@@ -268,22 +315,7 @@ internal fun ReaderSettingsLayoutTab(
                 modifier = Modifier.weight(1f),
             )
             ReaderMiniToggleChip(
-                title = "淡化日文",
-                checked = effectiveStyle.dimJapaneseText,
-                palette = palette,
-                glass = glass,
-                enabled = isInteractive,
-                onCheckedChange = { checked ->
-                    updateOverridableStyle { it.copy(dimJapaneseText = checked) }
-                },
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        Box(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = ghostOthersAlpha }) {
-            ReaderCompactSwitchPill(
                 title = "文字竖排",
-                subtitle = "右起左翻传统直排 · 支持覆盖 / 平移 / 仿真 / 滚动",
                 checked = effectiveStyle.verticalWriting,
                 palette = palette,
                 glass = glass,
@@ -291,18 +323,19 @@ internal fun ReaderSettingsLayoutTab(
                 onCheckedChange = { checked ->
                     updateOverridableStyle { it.copy(verticalWriting = checked) }
                 },
+                modifier = Modifier.weight(1f),
             )
         }
     }
 }
 
 @Composable
-internal fun ReaderSettingsFlowTab(
+internal fun ReaderSettingsPrefsSubpage(
     isMangaMode: Boolean,
-    powerSave: Boolean,
     globalStyle: ReadingStyle,
     effectiveStyle: ReadingStyle,
     palette: AppPalette,
+    themeSwatchColor: Color,
     accentTint: Color,
     glass: ReaderGlassColors,
     isInteractive: Boolean,
@@ -313,39 +346,78 @@ internal fun ReaderSettingsFlowTab(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 2.dp, bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp),
+            .padding(top = 1.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        // 2.1 Four illustrated page-turn cards with one-shot selection micro-animation
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val flowCards = listOf(
-                ReadingFlowMode.cover to "覆盖",
-                ReadingFlowMode.slide to "平移",
-                ReadingFlowMode.curl to "仿真",
-                ReadingFlowMode.scroll to "滚动",
+        if (isMangaMode) {
+            ReaderSettingsSectionHeader(title = "背景与外观", glass = glass)
+            ReaderPaperSwatchesRow(
+                effectiveStyle = effectiveStyle,
+                palette = palette,
+                themeSwatchColor = themeSwatchColor,
+                accentTint = accentTint,
+                glass = glass,
+                isInteractive = isInteractive,
+                updateOverridableStyle = updateOverridableStyle,
             )
-            flowCards.forEach { (mode, label) ->
-                ReaderPageTurnIllustrationCard(
-                    mode = mode,
-                    label = label,
-                    selected = effectiveStyle.readingFlow == mode,
-                    accentTint = accentTint,
-                    glass = glass,
-                    enabled = isInteractive,
-                    powerSave = powerSave,
-                    onClick = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        updateOverridableStyle { it.copy(readingFlow = mode) }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            ReaderMiniToggleChip(
+                title = "日夜纸张自动联动",
+                checked = effectiveStyle.autoNightPaper,
+                palette = palette,
+                glass = glass,
+                enabled = isInteractive,
+                onCheckedChange = { checked ->
+                    updateOverridableStyle { it.copy(autoNightPaper = checked) }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ReaderOverlayOpacitySliderRow(
+                globalStyle = globalStyle,
+                palette = palette,
+                glass = glass,
+                isInteractive = isInteractive,
+                updateGlobalOnlyStyle = updateGlobalOnlyStyle,
+            )
+
+            Spacer(modifier = Modifier.height(2.dp))
+            ReaderSettingsSectionHeader(title = "翻页操控与屏幕", glass = glass)
+        } else {
+            ReaderSettingsSectionHeader(title = "文本与语言", glass = glass)
+            val activeScriptMode = ChineseScriptConversionMode.fromStorageKey(globalStyle.chineseScriptMode)
+            ReaderInlineSegmentedRow(
+                title = "繁简转换",
+                options = listOf(
+                    ChineseScriptConversionMode.Original to "原文",
+                    ChineseScriptConversionMode.ToSimplified to "简体",
+                    ChineseScriptConversionMode.ToTraditional to "繁体",
+                ),
+                selected = activeScriptMode,
+                accentTint = accentTint,
+                glass = glass,
+                enabled = isInteractive,
+                onSelect = { mode ->
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    updateGlobalOnlyStyle { it.copy(chineseScriptMode = mode.storageKey) }
+                },
+            )
+            ReaderInlineSegmentedRow(
+                title = "双语日文",
+                options = JapaneseTextDisplayMode.entries.map { it to it.label },
+                selected = effectiveStyle.japaneseTextDisplayMode,
+                accentTint = accentTint,
+                glass = glass,
+                enabled = isInteractive,
+                onSelect = { mode ->
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    updateOverridableStyle { it.withJapaneseTextDisplayMode(mode) }
+                },
+            )
+
+            Spacer(modifier = Modifier.height(2.dp))
+            ReaderSettingsSectionHeader(title = "翻页操控", glass = glass)
         }
 
-        // 2.2 Tap page turn + spring-collapsed reverse tap
+        // Tap page turn + spring-collapsed reverse tap
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -364,14 +436,8 @@ internal fun ReaderSettingsFlowTab(
 
             AnimatedVisibility(
                 visible = globalStyle.tapPageTurnEnabled,
-                enter = expandVertically(
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f),
-                    expandFrom = Alignment.Top,
-                ) + fadeIn(tween(180)),
-                exit = shrinkVertically(
-                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 480f),
-                    shrinkTowards = Alignment.Top,
-                ) + fadeOut(tween(130)),
+                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
             ) {
                 ReaderCompactSwitchPill(
                     title = "反转点击翻页",
@@ -392,7 +458,7 @@ internal fun ReaderSettingsFlowTab(
             }
         }
 
-        // 2.3 Volume key page turn + spring-collapsed reverse volume key
+        // Volume key page turn + spring-collapsed reverse volume key
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -411,14 +477,8 @@ internal fun ReaderSettingsFlowTab(
 
             AnimatedVisibility(
                 visible = globalStyle.volumeKeyPageTurn,
-                enter = expandVertically(
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f),
-                    expandFrom = Alignment.Top,
-                ) + fadeIn(tween(180)),
-                exit = shrinkVertically(
-                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 480f),
-                    shrinkTowards = Alignment.Top,
-                ) + fadeOut(tween(130)),
+                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
             ) {
                 ReaderCompactSwitchPill(
                     title = "反转音量键方向",
@@ -435,10 +495,13 @@ internal fun ReaderSettingsFlowTab(
             }
         }
 
-        // 2.35 Keep screen on while reading (moved from Settings Bento into Reader Aa)
-        ReaderCompactSwitchPill(
+        if (!isMangaMode) {
+            Spacer(modifier = Modifier.height(2.dp))
+            ReaderSettingsSectionHeader(title = "阅读环境", glass = glass)
+        }
+
+        ReaderMiniToggleChip(
             title = "阅读时屏幕常亮",
-            subtitle = "保持屏幕常亮，避免阅读中途自动息屏",
             checked = globalStyle.keepScreenOn,
             palette = palette,
             glass = glass,
@@ -446,45 +509,118 @@ internal fun ReaderSettingsFlowTab(
             onCheckedChange = { checked ->
                 updateGlobalOnlyStyle { it.copy(keepScreenOn = checked) }
             },
+            modifier = Modifier.fillMaxWidth(),
         )
 
-        // 2.4 Overlay opacity slider (local live preview during drag -> zero full-app recomposition; commits once on release)
-        val liveOpacityState = LocalLiveReaderOverlayOpacityState.current
-        val liveOverride = liveOpacityState?.floatValue?.takeIf { !it.isNaN() }
-        val opacityVal = (liveOverride ?: globalStyle.readerOverlayOpacity).coerceIn(0f, 1f)
-        ReaderSheetSliderRow(
-            label = "浮层背景不透明度",
-            valueLabel = if (opacityVal >= 0.995f) "100%（实心）" else "${(opacityVal * 100f).roundToInt()}%",
-            value = opacityVal,
-            min = 0f,
-            max = 1f,
-            step = 0.05f,
-            palette = palette,
-            glass = glass,
-            enabled = isInteractive,
-            onValueChange = { next ->
-                val stepped = ((next * 20f).roundToInt() / 20f).coerceIn(0f, 1f)
-                liveOpacityState?.floatValue = Float.NaN
+        if (!isMangaMode) {
+            ReaderOverlayOpacitySliderRow(
+                globalStyle = globalStyle,
+                palette = palette,
+                glass = glass,
+                isInteractive = isInteractive,
+                updateGlobalOnlyStyle = updateGlobalOnlyStyle,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ReaderSettingsSectionHeader(
+    title: String,
+    glass: ReaderGlassColors,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = title,
+        color = glass.muted,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        modifier = modifier.padding(start = 4.dp, top = 2.dp),
+    )
+}
+
+@Composable
+internal fun ReaderOverlayOpacitySliderRow(
+    globalStyle: ReadingStyle,
+    palette: AppPalette,
+    glass: ReaderGlassColors,
+    isInteractive: Boolean,
+    updateGlobalOnlyStyle: ((ReadingStyle) -> ReadingStyle) -> Unit,
+) {
+    val liveOpacityState = LocalLiveReaderOverlayOpacityState.current
+    val liveOverride = liveOpacityState?.floatValue?.takeIf { !it.isNaN() }
+    val opacityVal = (liveOverride ?: globalStyle.readerOverlayOpacity).coerceIn(0f, 1f)
+    ReaderSheetSliderRow(
+        label = "浮层背景不透明度",
+        valueLabel = if (opacityVal >= 0.995f) "100%（实心）" else "${(opacityVal * 100f).roundToInt()}%",
+        value = opacityVal,
+        min = 0f,
+        max = 1f,
+        step = 0.05f,
+        palette = palette,
+        glass = glass,
+        enabled = isInteractive,
+        onValueChange = { next ->
+            val stepped = ((next * 20f).roundToInt() / 20f).coerceIn(0f, 1f)
+            liveOpacityState?.floatValue = Float.NaN
+            updateGlobalOnlyStyle { it.copy(readerOverlayOpacity = stepped) }
+        },
+        onDragValueChange = { next ->
+            val stepped = ((next * 20f).roundToInt() / 20f).coerceIn(0f, 1f)
+            if (liveOpacityState != null) {
+                liveOpacityState.floatValue = stepped
+            } else {
                 updateGlobalOnlyStyle { it.copy(readerOverlayOpacity = stepped) }
-            },
-            onDragValueChange = { next ->
-                val stepped = ((next * 20f).roundToInt() / 20f).coerceIn(0f, 1f)
-                if (liveOpacityState != null) {
-                    liveOpacityState.floatValue = stepped
-                } else {
-                    updateGlobalOnlyStyle { it.copy(readerOverlayOpacity = stepped) }
+            }
+        },
+        onDragActiveChanged = { active ->
+            if (!active && liveOpacityState != null) {
+                val finalVal = liveOpacityState.floatValue.takeIf { !it.isNaN() }
+                liveOpacityState.floatValue = Float.NaN
+                if (finalVal != null) {
+                    updateGlobalOnlyStyle { it.copy(readerOverlayOpacity = finalVal) }
                 }
-            },
-            onDragActiveChanged = { active ->
-                if (!active && liveOpacityState != null) {
-                    val finalVal = liveOpacityState.floatValue.takeIf { !it.isNaN() }
-                    liveOpacityState.floatValue = Float.NaN
-                    if (finalVal != null) {
-                        updateGlobalOnlyStyle { it.copy(readerOverlayOpacity = finalVal) }
-                    }
-                }
-            },
+            }
+        },
+    )
+}
+
+@Composable
+internal fun ReaderPageTurnFlowStrip(
+    selectedFlow: ReadingFlowMode,
+    accentTint: Color,
+    glass: ReaderGlassColors,
+    enabled: Boolean,
+    powerSave: Boolean,
+    onSelectFlow: (ReadingFlowMode) -> Unit,
+    cardHeight: Dp = 80.dp,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val flowCards = listOf(
+            ReadingFlowMode.cover to "覆盖",
+            ReadingFlowMode.slide to "平移",
+            ReadingFlowMode.curl to "仿真",
+            ReadingFlowMode.scroll to "滚动",
         )
+        flowCards.forEach { (mode, label) ->
+            ReaderPageTurnIllustrationCard(
+                mode = mode,
+                label = label,
+                selected = selectedFlow == mode,
+                accentTint = accentTint,
+                glass = glass,
+                enabled = enabled,
+                powerSave = powerSave,
+                cardHeight = cardHeight,
+                onClick = { onSelectFlow(mode) },
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
@@ -572,6 +708,7 @@ private fun ReaderPageTurnIllustrationCard(
     enabled: Boolean,
     powerSave: Boolean,
     onClick: () -> Unit,
+    cardHeight: Dp = 80.dp,
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(16.dp)
@@ -607,9 +744,9 @@ private fun ReaderPageTurnIllustrationCard(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
-            .height(80.dp)
+            .height(cardHeight)
             .glassPressable(
                 onClick = onClick,
                 shape = cardShape,
@@ -621,12 +758,12 @@ private fun ReaderPageTurnIllustrationCard(
             )
             .clip(cardShape)
             .background(fill)
-            .padding(horizontal = 6.dp, vertical = 8.dp),
+            .padding(horizontal = 6.dp, vertical = 7.dp),
     ) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(42.dp),
+                .weight(1f),
         ) {
             val t = demoProgress.value
             val strokePx = 1.3.dp.toPx()
@@ -777,7 +914,79 @@ private fun ReaderPageTurnIllustrationCard(
 }
 
 @Composable
-private fun ReaderMiniToggleChip(
+internal fun <T> ReaderInlineSegmentedRow(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    accentTint: Color,
+    glass: ReaderGlassColors,
+    enabled: Boolean,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bg = if (glass.dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f)
+    val trackBg = if (glass.dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.055f)
+    val selectedFill = if (glass.dark) accentTint.copy(alpha = 0.24f) else accentTint.copy(alpha = 0.14f)
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .clip(shape)
+            .background(bg)
+            .padding(start = 11.dp, end = 6.dp),
+    ) {
+        Text(
+            text = title,
+            color = glass.text.copy(alpha = 0.90f),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(trackBg)
+                .padding(2.dp),
+        ) {
+            options.forEach { (value, label) ->
+                val isSelected = selected == value
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSelected) selectedFill else Color.Transparent)
+                        .glassPressable(
+                            onClick = { onSelect(value) },
+                            shape = RoundedCornerShape(8.dp),
+                            tier = GlassPressTier.CapsuleItem,
+                            enabled = enabled,
+                            haptic = null,
+                            isDarkSurface = glass.dark,
+                            contentDescription = "$title：$label",
+                        )
+                        .padding(horizontal = 10.dp),
+                ) {
+                    Text(
+                        text = label,
+                        color = if (isSelected) accentTint else glass.text.copy(alpha = 0.72f),
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ReaderMiniToggleChip(
     title: String,
     checked: Boolean,
     palette: AppPalette,

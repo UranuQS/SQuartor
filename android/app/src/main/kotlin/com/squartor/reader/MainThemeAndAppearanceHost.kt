@@ -431,6 +431,29 @@ internal fun rememberMainStartupPreload(
     )
 }
 
+internal fun resolveSystemWallpaperSeedColor(
+    context: android.content.Context,
+    isLight: Boolean,
+): Color? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val dynamic = runCatching {
+            if (isLight) dynamicLightColorScheme(context).primary else dynamicDarkColorScheme(context).primary
+        }.getOrNull()
+        if (dynamic != null) return dynamic
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+        val wpPrimary = runCatching {
+            android.app.WallpaperManager.getInstance(context)
+                .getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)
+                ?.primaryColor
+                ?.toArgb()
+                ?.let { Color(it) }
+        }.getOrNull()
+        if (wpPrimary != null) return wpPrimary
+    }
+    return null
+}
+
 @Stable
 internal class MainThemeAppearanceBundle(
     val isSystemDark: Boolean,
@@ -479,39 +502,27 @@ internal fun rememberMainThemeAndAppearance(
     // 启动即预热深浅两套 Monet 动态取色种子，切换深浅主题帧零阻塞读取，避免再跑一遍 dynamic*ColorScheme；
     // 若冷启动加载完真实 style 后需要动态种子，则在首次真实帧同步解析，避免开屏淡出 80ms 后整屏色温跳闪。
     var cachedDynamicLightSeed by remember(context) {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                runCatching { dynamicLightColorScheme(context).primary }.getOrNull()
-            } else null,
-        )
+        mutableStateOf(resolveSystemWallpaperSeedColor(context, isLight = true))
     }
     var cachedDynamicDarkSeed by remember(context) {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                runCatching { dynamicDarkColorScheme(context).primary }.getOrNull()
-            } else null,
-        )
+        mutableStateOf(resolveSystemWallpaperSeedColor(context, isLight = false))
     }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        (style.themeColorSource == ThemeColorSource.wallpaper || style.themeColorSource == ThemeColorSource.bookCover)
-    ) {
+    if (style.themeColorSource == ThemeColorSource.wallpaper || style.themeColorSource == ThemeColorSource.bookCover) {
         if (isLight && cachedDynamicLightSeed == null) {
-            cachedDynamicLightSeed = runCatching { dynamicLightColorScheme(context).primary }.getOrNull()
+            cachedDynamicLightSeed = resolveSystemWallpaperSeedColor(context, isLight = true)
         } else if (!isLight && cachedDynamicDarkSeed == null) {
-            cachedDynamicDarkSeed = runCatching { dynamicDarkColorScheme(context).primary }.getOrNull()
+            cachedDynamicDarkSeed = resolveSystemWallpaperSeedColor(context, isLight = false)
         }
     }
     LaunchedEffect(context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (cachedDynamicLightSeed == null) {
-                cachedDynamicLightSeed = withContext(Dispatchers.Default) {
-                    runCatching { dynamicLightColorScheme(context).primary }.getOrNull()
-                }
+        if (cachedDynamicLightSeed == null) {
+            cachedDynamicLightSeed = withContext(Dispatchers.Default) {
+                resolveSystemWallpaperSeedColor(context, isLight = true)
             }
-            if (cachedDynamicDarkSeed == null) {
-                cachedDynamicDarkSeed = withContext(Dispatchers.Default) {
-                    runCatching { dynamicDarkColorScheme(context).primary }.getOrNull()
-                }
+        }
+        if (cachedDynamicDarkSeed == null) {
+            cachedDynamicDarkSeed = withContext(Dispatchers.Default) {
+                resolveSystemWallpaperSeedColor(context, isLight = false)
             }
         }
     }
@@ -609,8 +620,9 @@ internal fun rememberMainThemeAndAppearance(
     // never leaking stale customThemeColorValue into bookCover/wallpaper and never double-normalizing.
     val targetThemeSeed = when (style.themeColorSource) {
         ThemeColorSource.bookCover -> {
+            val heroHasUsableCover = seedHeroBook != null && !CoverAssetCache.isCoverMissingOrFailed(seedHeroBook)
             val waitingForCoverExtract = liveHeroCoverColor == null &&
-                !seedHeroBook?.coverPath.isNullOrBlank() &&
+                heroHasUsableCover &&
                 lastValidBookCoverSeed != null
             when {
                 liveHeroCoverColor != null -> liveHeroCoverColor!!
@@ -902,7 +914,7 @@ internal fun rememberMainThemeAndAppearance(
             if (currentThemeColorSource == ThemeColorSource.bookCover) {
                 val hero = currentAmbientHero
                 val heroWaitingForExtract = hero != null &&
-                    !hero.coverPath.isNullOrBlank() &&
+                    !CoverAssetCache.isCoverMissingOrFailed(hero) &&
                     CoverAssetCache.getExtractedCoverColor(hero) == null
                 if (heroWaitingForExtract && lastValidBookGlowRef[0] != null) {
                     lastValidBookGlowRef[0]!!
@@ -914,7 +926,7 @@ internal fun rememberMainThemeAndAppearance(
                         CoverAssetCache.getSecondaryAmbientColor(it, 1, activePalette)
                     } ?: activePalette.primarySoft
                     (primaryGlow to secondaryGlow).also { pair ->
-                        if (hero == null || hero.coverPath.isNullOrBlank() || CoverAssetCache.getExtractedCoverColor(hero) != null) {
+                        if (hero == null || CoverAssetCache.isCoverMissingOrFailed(hero) || CoverAssetCache.getExtractedCoverColor(hero) != null) {
                             lastValidBookGlowRef[0] = pair
                         }
                     }

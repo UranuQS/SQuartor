@@ -10,7 +10,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 enum class BookFormat {
-    epub, txt, pdf, cbz, mobi, webComic;
+    epub, txt, pdf, cbz, mobi, webComic, webNovel;
 
     fun managedFileName(): String = when (this) {
         epub -> "book.epub"
@@ -19,6 +19,7 @@ enum class BookFormat {
         cbz -> "book.cbz"
         mobi -> "book.mobi"
         webComic -> "comic.json"
+        webNovel -> "novel.json"
     }
 
     companion object {
@@ -315,6 +316,7 @@ data class BookEntry(
     val finishedAtMillis: Long? = null,
     val sourceSha256: String? = null,
     val remoteComicMeta: com.squartor.reader.comic.RemoteComicMeta? = null,
+    val remoteNovelMeta: com.squartor.reader.novel.RemoteNovelMeta? = null,
 ) {
     val formatLabel: String
         get() = when (format) {
@@ -324,6 +326,7 @@ data class BookEntry(
             BookFormat.cbz -> "CBZ"
             BookFormat.mobi -> "MOBI"
             BookFormat.webComic -> "在线漫画"
+            BookFormat.webNovel -> "在线轻小说"
         }
 
     /**
@@ -392,6 +395,7 @@ data class BookEntry(
         put("finishedAt", finishedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
         put("sourceSha256", sourceSha256 ?: JSONObject.NULL)
         put("remoteComicMeta", remoteComicMeta?.toJson() ?: JSONObject.NULL)
+        put("remoteNovelMeta", remoteNovelMeta?.toJson() ?: JSONObject.NULL)
     }
 
     companion object {
@@ -475,6 +479,7 @@ data class BookEntry(
                 finishedAtMillis = if (obj.isNull("finishedAt") || !obj.has("finishedAt")) null else parseIso8601(obj.optString("finishedAt")),
                 sourceSha256 = obj.optString("sourceSha256").takeIf { it.isNotEmpty() && !obj.isNull("sourceSha256") },
                 remoteComicMeta = com.squartor.reader.comic.RemoteComicMeta.fromJson(obj.optJSONObject("remoteComicMeta")),
+                remoteNovelMeta = com.squartor.reader.novel.RemoteNovelMeta.fromJson(obj.optJSONObject("remoteNovelMeta")),
             )
         }
     }

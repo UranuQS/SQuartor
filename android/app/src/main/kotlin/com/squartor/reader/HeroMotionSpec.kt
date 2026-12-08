@@ -116,6 +116,7 @@ internal object HeroMotionSpec {
             HeroLandingSlotKind.SeriesGrid -> 12.dp
             HeroLandingSlotKind.SeriesList -> 7.dp
             HeroLandingSlotKind.ReadingNowHero -> 13.dp
+            HeroLandingSlotKind.ComicDetailCover -> 16.dp
             HeroLandingSlotKind.StatsPosterTile -> 0.dp
             HeroLandingSlotKind.AnnotationCard -> 18.dp
             HeroLandingSlotKind.Other -> {
@@ -338,6 +339,14 @@ internal fun resolveHeroSlotShadowConfig(
                 lerpColor(readingNowAmbientColor, Color.Black, 0.58f).copy(alpha = 0.56f)
             } else {
                 lerpColor(readingNowAmbientColor, Color.Black, 0.42f).copy(alpha = 0.82f)
+            },
+        )
+        HeroLandingSlotKind.ComicDetailCover -> HeroSlotShadowConfig(
+            elevationDp = if (isLight) 11f else 14f,
+            tint = if (isLight) {
+                lerpColor(readingNowAmbientColor, Color.Black, 0.44f).copy(alpha = 0.30f)
+            } else {
+                lerpColor(readingNowAmbientColor, Color.Black, 0.34f).copy(alpha = 0.48f)
             },
         )
         HeroLandingSlotKind.ShelfList -> HeroSlotShadowConfig(

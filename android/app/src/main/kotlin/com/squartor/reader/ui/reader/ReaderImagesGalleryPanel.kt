@@ -8,6 +8,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -75,6 +81,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -101,6 +108,7 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
+import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.glassPressable
@@ -152,6 +160,7 @@ internal object ReaderGalleryThumbCache {
                 src.startsWith("sq-epub://", ignoreCase = true) -> EpubStreamEngine.readEpubImageBytes(src)
                 src.startsWith("sq-cbz://", ignoreCase = true) -> com.squartor.reader.data.CbzStreamEngine.readCbzImageBytes(src)
                 src.startsWith("sq-webcomic://", ignoreCase = true) -> com.squartor.reader.comic.WebComicStreamEngine.readWebComicImageBytes(src)
+                src.startsWith("sq-webnovel-img://", ignoreCase = true) -> com.squartor.reader.novel.WebNovelStreamEngine.resolveCachedIllustrationFile(src)?.readBytes()
                 src.startsWith("sq-mobi://", ignoreCase = true) -> com.squartor.reader.data.MobiStreamEngine.readMobiImageBytes(src)
                 src.startsWith("data:image", ignoreCase = true) -> {
                     val comma = src.indexOf(',')
@@ -335,6 +344,10 @@ internal fun ReaderImagesGallerySheet(
                                     accent = selectedAccent,
                                     onOpen = { rect -> onOpenImage(item, origIndex, rect) },
                                     onJump = { onJumpToImageLocation(item) },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                        placementSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                                    ),
                                 )
                             }
                         }
@@ -372,6 +385,19 @@ internal fun ReaderImagesGallerySheet(
                                         fontWeight = FontWeight.SemiBold,
                                         style = TextStyle(fontFeatureSettings = "tnum"),
                                     )
+                                    if (isLoading) {
+                                        CircularProgressIndicator(
+                                            color = selectedAccent,
+                                            strokeWidth = 1.8.dp,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Text(
+                                            text = "扫描中",
+                                            color = glass.muted,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -466,12 +492,16 @@ private fun GalleryWaterfallCard(
     accent: Color,
     onOpen: (Rect?) -> Unit,
     onJump: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    var bitmap by remember(item.imageSrc) { mutableStateOf(ReaderGalleryThumbCache.get(item.imageSrc)) }
+    val powerSave = LocalPowerSaveMode.current
+    val initialCached = remember(item.imageSrc) { ReaderGalleryThumbCache.get(item.imageSrc) }
+    var bitmap by remember(item.imageSrc) { mutableStateOf(initialCached) }
     var aspect by remember(item.imageSrc) {
         mutableStateOf(ReaderGalleryThumbCache.getAspect(item.imageSrc) ?: 0.72f)
     }
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val revealProgress = remember(item.imageSrc) { Animatable(if (initialCached != null) 1f else 0f) }
 
     LaunchedEffect(item.imageSrc) {
         if (bitmap == null) {
@@ -484,12 +514,30 @@ private fun GalleryWaterfallCard(
             }
         }
     }
+    LaunchedEffect(item.imageSrc, bitmap != null, powerSave) {
+        if (bitmap != null && revealProgress.value < 0.999f) {
+            if (powerSave) {
+                revealProgress.snapTo(1f)
+            } else {
+                revealProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                )
+            }
+        }
+    }
+    val smoothAspect by animateFloatAsState(
+        targetValue = aspect,
+        animationSpec = if (powerSave) tween(0) else spring(dampingRatio = 0.90f, stiffness = 420f),
+        label = "galleryCardAspect",
+    )
 
     val cardShape = RoundedCornerShape(18.dp)
     val placeholderBg = if (glass.dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
+    val shimmerHi = if (glass.dark) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.68f)
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(cardShape)
             .background(placeholderBg),
@@ -497,7 +545,7 @@ private fun GalleryWaterfallCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(aspect)
+                .aspectRatio(smoothAspect)
                 .onGloballyPositioned { coords = it }
                 .glassPressable(
                     onClick = {
@@ -513,19 +561,61 @@ private fun GalleryWaterfallCard(
             contentAlignment = Alignment.Center,
         ) {
             val img = bitmap
+            if (img == null || revealProgress.value < 0.999f) {
+                val shimmerPhase = if (!powerSave && img == null) {
+                    val inf = rememberInfiniteTransition(label = "galleryThumbShimmer")
+                    inf.animateFloat(
+                        initialValue = -0.5f,
+                        targetValue = 1.5f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1280, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart,
+                        ),
+                        label = "galleryThumbShimmerPhase",
+                    ).value
+                } else {
+                    Float.NaN
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            if (!shimmerPhase.isNaN()) {
+                                val w = size.width.coerceAtLeast(1f)
+                                val sx = w * shimmerPhase - w * 0.5f
+                                drawRect(
+                                    brush = Brush.linearGradient(
+                                        listOf(Color.Transparent, shimmerHi, Color.Transparent),
+                                        start = Offset(sx, 0f),
+                                        end = Offset(sx + w, size.height),
+                                    ),
+                                )
+                            }
+                        },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Collections,
+                        contentDescription = null,
+                        tint = glass.subtle.copy(alpha = 0.45f * (1f - revealProgress.value).coerceIn(0f, 1f)),
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
             if (img != null) {
                 Image(
                     bitmap = img,
                     contentDescription = item.altText.ifBlank { item.chapterTitle },
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.Collections,
-                    contentDescription = null,
-                    tint = glass.subtle.copy(alpha = 0.5f),
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val t = revealProgress.value.coerceIn(0f, 1f)
+                            alpha = t
+                            val s = 0.97f + 0.03f * t
+                            scaleX = s
+                            scaleY = s
+                        },
                 )
             }
 

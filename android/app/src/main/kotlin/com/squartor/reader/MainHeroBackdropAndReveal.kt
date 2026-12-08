@@ -618,6 +618,8 @@ internal fun HeroBackdropPrebakedShadowLayer(
     heroExpandY: Animatable<Float, AnimationVector1D>,
     resolveCloseSeriesStackFade: () -> Float,
     resolveCoverBoxState: (FloatArray) -> Boolean,
+    resolveLandingClipRect: (() -> Rect?)? = null,
+    landingClipCornerPx: Float = 0f,
 ) {
     remember { PrebakedOuterShadow.getBitmap() }
     val slotElevPx = with(rootDensity) { slotShadowConfig.elevationDp.dp.toPx() }
@@ -625,6 +627,7 @@ internal fun HeroBackdropPrebakedShadowLayer(
     val slotTint = if (slotElevPx >= 0.5f) slotShadowConfig.tint else Color.Transparent
     val flightTint = if (isLight) Color.Black.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.44f)
     val scratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
+    val clipPath = remember { Path() }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -636,7 +639,7 @@ internal fun HeroBackdropPrebakedShadowLayer(
                 val fullyExpanded = tx >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD &&
                     ty >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
                 if (fullyExpanded) return@drawBehind
-                val riseBlend = heroFlightSmoothstep01((tAvg - 0.10f) / 0.22f)
+                val riseBlend = heroFlightSmoothstep01((tAvg - 0.06f) / 0.50f)
                 val fullScreenFade = 1f - heroFlightSmoothstep01((tAvg - 0.86f) / 0.12f)
                 val stackFade = resolveCloseSeriesStackFade()
                 val curElevPx = heroFlightLerpFloat(slotElevPx, flightElevPx, riseBlend) * fullScreenFade * stackFade
@@ -644,17 +647,50 @@ internal fun HeroBackdropPrebakedShadowLayer(
                 if (curElevPx <= 0.1f || shadowAlpha <= 0.003f) return@drawBehind
                 val curTint = lerpColor(slotTint, flightTint, riseBlend)
                 resolveCoverBoxState(scratch)
-                drawHeroSlotPrebakedShadow(
-                    scope = this,
-                    left = scratch[HeroGeo.HOST_LEFT],
-                    top = scratch[HeroGeo.HOST_TOP],
-                    width = scratch[HeroGeo.HOST_W],
-                    height = scratch[HeroGeo.HOST_H],
-                    elevationPx = curElevPx,
-                    tint = curTint,
-                    alpha = shadowAlpha,
-                    cornerRadiusPx = scratch[HeroGeo.HOST_CORNER],
-                )
+                val clipTarget = if (tAvg < 0.28f) resolveLandingClipRect?.invoke() else null
+                if (clipTarget != null && clipTarget.width > 1f && clipTarget.height > 1f) {
+                    val clipT = heroFlightSmoothstep01((tAvg / 0.28f).coerceIn(0f, 1f))
+                    val cLeft = heroFlightLerpFloat(clipTarget.left, 0f, clipT)
+                    val cTop = heroFlightLerpFloat(clipTarget.top, 0f, clipT)
+                    val cRight = heroFlightLerpFloat(clipTarget.right, size.width, clipT)
+                    val cBottom = heroFlightLerpFloat(clipTarget.bottom, size.height, clipT)
+                    val cRad = heroFlightLerpFloat(landingClipCornerPx, 0f, clipT)
+                    clipPath.rewind()
+                    clipPath.addRoundRect(
+                        RoundRect(
+                            left = cLeft,
+                            top = cTop,
+                            right = cRight,
+                            bottom = cBottom,
+                            cornerRadius = CornerRadius(cRad, cRad),
+                        ),
+                    )
+                    clipPath(clipPath) {
+                        drawHeroSlotPrebakedShadow(
+                            scope = this,
+                            left = scratch[HeroGeo.HOST_LEFT],
+                            top = scratch[HeroGeo.HOST_TOP],
+                            width = scratch[HeroGeo.HOST_W],
+                            height = scratch[HeroGeo.HOST_H],
+                            elevationPx = curElevPx,
+                            tint = curTint,
+                            alpha = shadowAlpha,
+                            cornerRadiusPx = scratch[HeroGeo.HOST_CORNER],
+                        )
+                    }
+                } else {
+                    drawHeroSlotPrebakedShadow(
+                        scope = this,
+                        left = scratch[HeroGeo.HOST_LEFT],
+                        top = scratch[HeroGeo.HOST_TOP],
+                        width = scratch[HeroGeo.HOST_W],
+                        height = scratch[HeroGeo.HOST_H],
+                        elevationPx = curElevPx,
+                        tint = curTint,
+                        alpha = shadowAlpha,
+                        cornerRadiusPx = scratch[HeroGeo.HOST_CORNER],
+                    )
+                }
             },
     )
 }
@@ -1246,6 +1282,24 @@ internal fun readBookChapterBlocksSync(targetBook: BookEntry, chIdx: Int): List<
         BookFormat.webComic -> {
             val blocks = if (ch != null) {
                 com.squartor.reader.comic.WebComicStreamEngine.readChapterBlocks(targetBook, ch)
+            } else {
+                emptyList()
+            }
+            blocks.map {
+                ReaderBlockItem(
+                    kind = it.kind,
+                    text = it.text,
+                    imageSrc = it.imageSrc,
+                    inlineSpans = it.inlineSpans,
+                    align = it.align,
+                    noIndent = it.noIndent,
+                    imageSizeHint = it.imageSizeHint,
+                )
+            }
+        }
+        BookFormat.webNovel -> {
+            val blocks = if (ch != null) {
+                com.squartor.reader.novel.WebNovelStreamEngine.readChapterBlocks(targetBook, ch)
             } else {
                 emptyList()
             }

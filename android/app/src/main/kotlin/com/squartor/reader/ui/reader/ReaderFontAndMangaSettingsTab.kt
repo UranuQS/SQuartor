@@ -27,9 +27,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -61,6 +65,7 @@ import com.squartor.reader.model.readerPalettes
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.glassPressable
 import java.io.File
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -79,14 +84,8 @@ internal fun ReaderSettingsBookOverrideBanner(
     val view = LocalView.current
     AnimatedVisibility(
         visible = hasBookOverride && !scopeBannerDismissed,
-        enter = expandVertically(
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-            expandFrom = Alignment.Top,
-        ) + fadeIn(tween(durationMillis = 160, easing = FastOutSlowInEasing)),
-        exit = shrinkVertically(
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-            shrinkTowards = Alignment.Top,
-        ) + fadeOut(tween(durationMillis = 130, easing = FastOutSlowInEasing)),
+        enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+        exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
     ) {
         val stripBg = if (glass.dark) {
             accentTint.copy(alpha = 0.11f)
@@ -235,8 +234,9 @@ internal fun ReaderSettingsBookOverrideBanner(
 }
 
 @Composable
-internal fun ReaderSettingsFontAndMangaTab(
+internal fun ReaderSettingsHomePage(
     isMangaMode: Boolean,
+    powerSave: Boolean,
     globalStyle: ReadingStyle,
     effectiveStyle: ReadingStyle,
     displayStyle: ReadingStyle,
@@ -249,38 +249,25 @@ internal fun ReaderSettingsFontAndMangaTab(
     activeDraggingControl: ReaderLensControlId?,
     ghostOthersAlpha: Float,
     onImportFontClick: (() -> Unit)?,
+    onNavigate: (ReaderSettingsRoute) -> Unit,
     updateOverridableStyle: ((ReadingStyle) -> ReadingStyle) -> Unit,
     updateTypographyDraft: ((ReaderTypographyDragDraft) -> ReaderTypographyDragDraft) -> Unit,
     setDraggingControl: (ReaderLensControlId, Boolean) -> Unit,
     updateGlobalOnlyStyle: ((ReadingStyle) -> ReadingStyle) -> Unit,
 ) {
     val view = LocalView.current
-    val haptic = LocalHapticFeedback.current
-    val latestEffectiveStyle by rememberUpdatedState(effectiveStyle)
-    val fontWeightLabel = remember(displayStyle.fontWeightValue) {
-        val snapped = ((displayStyle.fontWeightValue / 100f).roundToInt() * 100).coerceIn(100, 900)
-        when (snapped) {
-            100 -> "极细 (100)"
-            200 -> "特细 (200)"
-            300 -> "细体 (300)"
-            400 -> "常规 (400)"
-            500 -> "中等 (500)"
-            600 -> "半粗 (600)"
-            700 -> "粗体 (700)"
-            800 -> "特粗 (800)"
-            900 -> "浓黑 (900)"
-            else -> "$snapped"
-        }
-    }
+    val liveOpacityState = LocalLiveReaderOverlayOpacityState.current
+    val liveOverride = liveOpacityState?.floatValue?.takeIf { !it.isNaN() }
+    val opacityPct = "${((liveOverride ?: globalStyle.readerOverlayOpacity).coerceIn(0f, 1f) * 100f).roundToInt()}%"
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 1.dp, bottom = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (isMangaMode) {
-            // Manga P2-1/2/3 Controls: AGSL Anime4K Enhance + Liquid Glass Loupe + RTL + Dual-Page Spread
+            // Manga Home: Anime4K Enhance + Loupe + Dual RTL/Spread + Flow Cards + Paper & Controls subpage
             val enhancePreset = MangaEnhancePreset.fromStorageKey(globalStyle.mangaEnhancePreset)
             val cardBg = if (glass.dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f)
             Column(
@@ -345,52 +332,89 @@ internal fun ReaderSettingsFontAndMangaTab(
                 },
             )
 
-            ReaderCompactSwitchPill(
-                title = "日漫右翻 (RTL)",
-                subtitle = "左侧点击与右滑进入下一页，贴合日漫习惯",
-                checked = globalStyle.mangaRtlEnabled,
-                palette = palette,
-                glass = glass,
-                enabled = isInteractive,
-                onCheckedChange = { checked ->
-                    updateGlobalOnlyStyle { it.copy(mangaRtlEnabled = checked) }
-                },
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                ReaderMiniToggleChip(
+                    title = "日漫右翻",
+                    checked = globalStyle.mangaRtlEnabled,
+                    palette = palette,
+                    glass = glass,
+                    enabled = isInteractive,
+                    onCheckedChange = { checked ->
+                        updateGlobalOnlyStyle { it.copy(mangaRtlEnabled = checked) }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                ReaderMiniToggleChip(
+                    title = "横屏双页",
+                    checked = globalStyle.mangaDoublePageLandscape,
+                    palette = palette,
+                    glass = glass,
+                    enabled = isInteractive,
+                    onCheckedChange = { checked ->
+                        updateGlobalOnlyStyle { it.copy(mangaDoublePageLandscape = checked) }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
 
-            ReaderCompactSwitchPill(
-                title = "横屏智能双页",
-                subtitle = "横屏自动拼接双页，跨页大图与封面保持单页",
-                checked = globalStyle.mangaDoublePageLandscape,
-                palette = palette,
-                glass = glass,
-                enabled = isInteractive,
-                onCheckedChange = { checked ->
-                    updateGlobalOnlyStyle { it.copy(mangaDoublePageLandscape = checked) }
-                },
-            )
-        } else {
-            // 0.1 Horizontal scrollable font strip (each font renders in its own typeface + [+导入])
-            ReaderFontHorizontalStrip(
-                activeFontPath = effectiveStyle.fontPath,
-                importedFonts = importedFonts,
+            ReaderPageTurnFlowStrip(
+                selectedFlow = effectiveStyle.readingFlow,
                 accentTint = accentTint,
                 glass = glass,
                 enabled = isInteractive,
-                onSelectSystemDefault = {
+                powerSave = powerSave,
+                cardHeight = 72.dp,
+                onSelectFlow = { mode ->
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    updateOverridableStyle { it.copy(fontName = null, fontPath = null) }
+                    updateOverridableStyle { it.copy(readingFlow = mode) }
                 },
-                onSelectFont = { font ->
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    updateOverridableStyle { it.copy(fontName = font.name, fontPath = font.path) }
-                },
-                onImportFontClick = onImportFontClick,
+            )
+
+            val paperLabel = readerBackgroundLabel(effectiveStyle.readerBackground)
+            val turnLabel = if (globalStyle.tapPageTurnEnabled) "点击翻页" else "手势翻页"
+            ReaderSubpageNavRow(
+                icon = Icons.Rounded.Tune,
+                title = "纸张与操控偏好",
+                summary = "$paperLabel · $turnLabel · $opacityPct",
+                accentTint = accentTint,
+                glass = glass,
+                enabled = isInteractive,
+                onClick = { onNavigate(ReaderSettingsRoute.Prefs) },
+            )
+        } else {
+            // Novel Home: Paper swatches + Auto-night + FontSize slider + Font strip + Flow cards + 2 drill-down rows
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer { alpha = ghostOthersAlpha },
-            )
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                ReaderPaperSwatchesRow(
+                    effectiveStyle = effectiveStyle,
+                    palette = palette,
+                    themeSwatchColor = themeSwatchColor,
+                    accentTint = accentTint,
+                    glass = glass,
+                    isInteractive = isInteractive,
+                    updateOverridableStyle = updateOverridableStyle,
+                )
 
-            // 0.2 Font Size slider (Fixed-page snapshot preview during drag, zero re-pagination until lift)
+                ReaderMiniToggleChip(
+                    title = "日夜纸张自动联动",
+                    checked = effectiveStyle.autoNightPaper,
+                    palette = palette,
+                    glass = glass,
+                    enabled = isInteractive,
+                    onCheckedChange = { checked ->
+                        updateOverridableStyle { it.copy(autoNightPaper = checked) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
             ReaderSheetSliderRow(
                 label = "字号",
                 valueLabel = "${displayStyle.fontSize.roundToInt()}",
@@ -417,187 +441,268 @@ internal fun ReaderSettingsFontAndMangaTab(
                 },
             )
 
-            // 0.3 Font Weight slider (Fixed-page snapshot preview during drag, zero re-pagination until lift)
-            ReaderSheetSliderRow(
-                label = "字重",
-                valueLabel = fontWeightLabel,
-                value = displayStyle.fontWeightValue.toFloat(),
-                min = 100f,
-                max = 900f,
-                step = 100f,
-                palette = palette,
+            ReaderFontHorizontalStrip(
+                activeFontPath = effectiveStyle.fontPath,
+                importedFonts = importedFonts,
+                accentTint = accentTint,
                 glass = glass,
                 enabled = isInteractive,
-                isActivelyDragging = activeDraggingControl == ReaderLensControlId.FontWeight,
-                continuousWhileDragging = true,
-                onDragActiveChanged = { dragging -> setDraggingControl(ReaderLensControlId.FontWeight, dragging) },
-                onDragValueChange = { raw ->
-                    val quant = ReaderTypographyDragDraft.quantizeDragWeight(raw.roundToInt())
-                    updateTypographyDraft { it.copy(fontWeightValue = quant) }
+                onSelectSystemDefault = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    updateOverridableStyle { it.copy(fontName = null, fontPath = null) }
                 },
-                onValueChange = { next ->
-                    val stepped = ((next / 100f).roundToInt() * 100).coerceIn(100, 900)
-                    updateOverridableStyle { it.copy(fontWeightValue = stepped) }
+                onSelectFont = { font ->
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    updateOverridableStyle { it.copy(fontName = font.name, fontPath = font.path) }
                 },
-                modifier = Modifier.graphicsLayer {
-                    alpha = if (activeDraggingControl == ReaderLensControlId.FontWeight) 1f else ghostOthersAlpha
-                },
+                onImportFontClick = onImportFontClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = ghostOthersAlpha },
             )
-        }
 
-        // 0.4 Paper Swatches + Auto Night Paper Linkage
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer { alpha = ghostOthersAlpha },
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = ghostOthersAlpha },
             ) {
-                val paperOptions = listOf(
-                    ReaderBackgroundId.paper to "米白",
-                    ReaderBackgroundId.green to "纯白",
-                    ReaderBackgroundId.warm to "暖棕",
-                    ReaderBackgroundId.black to "纯黑",
-                    ReaderBackgroundId.theme to "主题",
+                ReaderPageTurnFlowStrip(
+                    selectedFlow = effectiveStyle.readingFlow,
+                    accentTint = accentTint,
+                    glass = glass,
+                    enabled = isInteractive,
+                    powerSave = powerSave,
+                    cardHeight = 72.dp,
+                    onSelectFlow = { mode ->
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        updateOverridableStyle { it.copy(readingFlow = mode) }
+                    },
                 )
-                paperOptions.forEach { (bgId, bgLabel) ->
-                    val swatchColor = if (bgId == ReaderBackgroundId.theme) {
-                        themeSwatchColor
-                    } else {
-                        readerPalettes[bgId]?.background ?: glass.innerCard
-                    }
-                    val selected = effectiveStyle.readerBackground == bgId
-                    val swatchShape = RoundedCornerShape(12.dp)
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier
-                            .glassPressable(
-                                onClick = {
-                                    val turnOffAutoNight = (glass.dark || !palette.isLight) &&
-                                        latestEffectiveStyle.autoNightPaper &&
-                                        (bgId == ReaderBackgroundId.paper || bgId == ReaderBackgroundId.green)
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    updateOverridableStyle { cur ->
-                                        cur.copy(
-                                            readerBackground = bgId,
-                                            autoNightPaper = if (turnOffAutoNight) false else cur.autoNightPaper,
-                                        )
-                                    }
-                                },
-                                shape = swatchShape,
-                                tier = GlassPressTier.CapsuleItem,
-                                enabled = isInteractive,
-                                haptic = null,
-                                isDarkSurface = glass.dark,
-                                contentDescription = bgLabel,
-                            )
-                            .padding(horizontal = 5.dp, vertical = 2.dp),
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(swatchColor)
-                                .then(
-                                    if (selected) {
-                                        Modifier.border(
-                                            width = 2.2.dp,
-                                            color = accentTint,
-                                            shape = CircleShape,
-                                        )
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                        ) {
-                            if (selected) {
-                                val checkTint = if (swatchColor.luminance() < 0.5f) Color.White else Color(0xFF1D1D1F)
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = checkTint,
-                                    modifier = Modifier.size(15.dp),
+            }
+
+            val presetLabel = ReaderTypographyPreset.entries.firstOrNull { it.matches(effectiveStyle) }?.label ?: "自定义"
+            val lineHeightSummary = String.format(Locale.US, "%.2f×", effectiveStyle.lineHeight)
+            val directionLabel = if (effectiveStyle.verticalWriting) "竖排" else "横排"
+            val activeScriptLabel = when (ChineseScriptConversionMode.fromStorageKey(globalStyle.chineseScriptMode)) {
+                ChineseScriptConversionMode.Original -> "原文"
+                ChineseScriptConversionMode.ToSimplified -> "简体"
+                ChineseScriptConversionMode.ToTraditional -> "繁体"
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = ghostOthersAlpha },
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                ReaderSubpageNavRow(
+                    icon = Icons.AutoMirrored.Rounded.FormatAlignLeft,
+                    title = "版式精调",
+                    summary = "$presetLabel · $lineHeightSummary · $directionLabel",
+                    accentTint = accentTint,
+                    glass = glass,
+                    enabled = isInteractive,
+                    onClick = { onNavigate(ReaderSettingsRoute.Layout) },
+                )
+                ReaderSubpageNavRow(
+                    icon = Icons.Rounded.Tune,
+                    title = "文本与交互",
+                    summary = "$activeScriptLabel · ${effectiveStyle.japaneseTextDisplayMode.label} · $opacityPct",
+                    accentTint = accentTint,
+                    glass = glass,
+                    enabled = isInteractive,
+                    onClick = { onNavigate(ReaderSettingsRoute.Prefs) },
+                )
+            }
+        }
+    }
+}
+
+internal fun readerBackgroundLabel(bgId: ReaderBackgroundId): String = when (bgId) {
+    ReaderBackgroundId.paper -> "米白"
+    ReaderBackgroundId.green -> "纯白"
+    ReaderBackgroundId.warm -> "暖棕"
+    ReaderBackgroundId.black -> "纯黑"
+    ReaderBackgroundId.theme -> "主题"
+}
+
+@Composable
+internal fun ReaderPaperSwatchesRow(
+    effectiveStyle: ReadingStyle,
+    palette: AppPalette,
+    themeSwatchColor: Color,
+    accentTint: Color,
+    glass: ReaderGlassColors,
+    isInteractive: Boolean,
+    updateOverridableStyle: ((ReadingStyle) -> ReadingStyle) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    val latestEffectiveStyle by rememberUpdatedState(effectiveStyle)
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        val paperOptions = listOf(
+            ReaderBackgroundId.paper to "米白",
+            ReaderBackgroundId.green to "纯白",
+            ReaderBackgroundId.warm to "暖棕",
+            ReaderBackgroundId.black to "纯黑",
+            ReaderBackgroundId.theme to "主题",
+        )
+        paperOptions.forEach { (bgId, bgLabel) ->
+            val swatchColor = if (bgId == ReaderBackgroundId.theme) {
+                themeSwatchColor
+            } else {
+                readerPalettes[bgId]?.background ?: glass.innerCard
+            }
+            val selected = effectiveStyle.readerBackground == bgId
+            val swatchShape = RoundedCornerShape(12.dp)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier
+                    .glassPressable(
+                        onClick = {
+                            val turnOffAutoNight = (glass.dark || !palette.isLight) &&
+                                latestEffectiveStyle.autoNightPaper &&
+                                (bgId == ReaderBackgroundId.paper || bgId == ReaderBackgroundId.green)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            updateOverridableStyle { cur ->
+                                cur.copy(
+                                    readerBackground = bgId,
+                                    autoNightPaper = if (turnOffAutoNight) false else cur.autoNightPaper,
                                 )
                             }
-                        }
-                        Text(
-                            text = bgLabel,
-                            color = if (selected) glass.text else glass.muted,
-                            fontSize = 10.5.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        )
-                    }
-                }
-            }
-
-            ReaderCompactSwitchPill(
-                title = "日夜纸张自动联动",
-                subtitle = "夜间自动切换为暖棕或纯黑纸张",
-                checked = effectiveStyle.autoNightPaper,
-                palette = palette,
-                glass = glass,
-                enabled = isInteractive,
-                onCheckedChange = { checked ->
-                    updateOverridableStyle { it.copy(autoNightPaper = checked) }
-                },
-            )
-
-            // Novel-only P2-4: Offline Lossless TC <-> SC Script Converter
-            if (!isMangaMode) {
-                val activeScriptMode = ChineseScriptConversionMode.fromStorageKey(globalStyle.chineseScriptMode)
-                val scriptCardBg = if (glass.dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(scriptCardBg)
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "繁简转换",
-                            color = glass.text,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = "词级无损互转 · 保留标注位置",
-                            color = glass.muted,
-                            fontSize = 10.5.sp,
-                            maxLines = 1,
-                        )
-                    }
-                    ReaderLiquidSegmentedPill(
-                        options = listOf(
-                            ChineseScriptConversionMode.Original to "原文",
-                            ChineseScriptConversionMode.ToSimplified to "简体",
-                            ChineseScriptConversionMode.ToTraditional to "繁体",
-                        ),
-                        selected = activeScriptMode,
-                        onSelect = { mode ->
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            updateGlobalOnlyStyle { it.copy(chineseScriptMode = mode.storageKey) }
                         },
-                        palette = palette,
-                        glass = glass,
+                        shape = swatchShape,
+                        tier = GlassPressTier.CapsuleItem,
                         enabled = isInteractive,
-                        modifier = Modifier.fillMaxWidth(),
+                        haptic = null,
+                        isDarkSurface = glass.dark,
+                        contentDescription = bgLabel,
                     )
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(swatchColor)
+                        .then(
+                            if (selected) {
+                                Modifier.border(
+                                    width = 2.2.dp,
+                                    color = accentTint,
+                                    shape = CircleShape,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    if (selected) {
+                        val checkTint = if (swatchColor.luminance() < 0.5f) Color.White else Color(0xFF1D1D1F)
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = checkTint,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
                 }
+                Text(
+                    text = bgLabel,
+                    color = if (selected) glass.text else glass.muted,
+                    fontSize = 10.5.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                )
             }
         }
+    }
+}
+
+@Composable
+internal fun ReaderSubpageNavRow(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    accentTint: Color,
+    glass: ReaderGlassColors,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cardShape = RoundedCornerShape(14.dp)
+    val cardFill = if (glass.dark) Color.White.copy(alpha = 0.085f) else Color.White.copy(alpha = 0.72f)
+    val iconTileFill = if (glass.dark) accentTint.copy(alpha = 0.22f) else accentTint.copy(alpha = 0.13f)
+    var summaryOverflow by remember(summary) { mutableStateOf(false) }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .glassPressable(
+                onClick = onClick,
+                shape = cardShape,
+                tier = GlassPressTier.Row,
+                enabled = enabled,
+                haptic = null,
+                isDarkSurface = glass.dark,
+                contentDescription = title,
+            )
+            .clip(cardShape)
+            .background(cardFill)
+            .padding(start = 10.dp, end = 8.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(iconTileFill),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentTint,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(
+            text = title,
+            color = glass.text,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Box(
+            contentAlignment = Alignment.CenterEnd,
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                text = summary,
+                color = glass.muted,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                onTextLayout = { summaryOverflow = it.didOverflowWidth || it.hasVisualOverflow },
+                modifier = Modifier.readerRightEdgeFadeMask(enabled = summaryOverflow, fadeWidthDp = 14.dp),
+            )
+        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = glass.muted.copy(alpha = 0.78f),
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

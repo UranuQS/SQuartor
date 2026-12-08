@@ -1316,10 +1316,12 @@ class ShelfScreenComposeTest {
         composeRule.waitForIdle()
 
         // Filter bar counts immediately scope to "科幻" shelf: 全部 3 / 在读 1 / 未读 2
+        // AND switching shelves preserves the current "在读" tab (must NOT auto-switch to "全部"!)
         composeRule.onNodeWithText("全部 3").assertIsDisplayed()
         composeRule.onNodeWithText("在读 1").assertIsDisplayed()
         composeRule.onNodeWithText("未读 2").assertIsDisplayed()
         composeRule.onNodeWithText("科幻书1").assertIsDisplayed()
+        composeRule.onAllNodesWithText("科幻书2").assertCountEquals(0)
     }
 
     @Test

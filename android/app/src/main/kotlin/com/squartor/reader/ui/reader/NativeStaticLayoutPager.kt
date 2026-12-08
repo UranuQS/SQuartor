@@ -28,6 +28,7 @@ import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.applyAlpha
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.buildPageSnippet
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.computeFootnoteBadgeRect
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.computeJapaneseParagraphDimFlags
+import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.computeJapaneseParagraphHideFlags
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.footnoteRectLocal
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.isBlankOrFullwidthSpace
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.normalizeAndExpandBlocks
@@ -648,14 +649,19 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                 }
             }
 
-            // Pre-scan chapter paragraphs once when `dimJapaneseText` is active so bilingual CN/JP pairing
-            // can also detect pure-kanji / short Japanese lines accurately with zero false positives on CN books.
-            val chapterJapaneseDimFlags: BooleanArray? = if (style.dimJapaneseText) {
+            // Pre-scan chapter paragraphs once when `hideJapaneseText` or `dimJapaneseText` is active so bilingual
+            // CN/JP pairing can accurately dim or hide Japanese originals with zero false positives on pure-CN/JP books.
+            val needJapaneseParagraphScan = style.hideJapaneseText || style.dimJapaneseText
+            var chapterJapaneseDimFlags: BooleanArray? = null
+            var chapterJapaneseHideFlags: BooleanArray? = null
+            if (needJapaneseParagraphScan) {
                 val allParaTexts = ArrayList<String>(expandedBlocks.size * 2)
+                val allParaIsTitle = ArrayList<Boolean>(expandedBlocks.size * 2)
                 for (blk in expandedBlocks) {
                     val kl = blk.kind.trim().lowercase()
                     val imgBlk = kl == "image" || (!blk.imageSrc.isNullOrBlank() && blk.text.isBlank())
                     if (imgBlk) continue
+                    val titleBlk = kl == "title"
                     val norm = blk.text.replace("\r\n", "\n").replace('\r', '\n')
                     val lines = if (!norm.contains('\n')) listOf(norm) else norm.split('\n')
                     for (line in lines) {
@@ -663,12 +669,18 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                         while (s < line.length && isBlankOrFullwidthSpace(line[s])) s++
                         var e = line.length
                         while (e > s && isBlankOrFullwidthSpace(line[e - 1])) e--
-                        if (e > s) allParaTexts.add(line.substring(s, e))
+                        if (e > s) {
+                            allParaTexts.add(line.substring(s, e))
+                            allParaIsTitle.add(titleBlk)
+                        }
                     }
                 }
-                computeJapaneseParagraphDimFlags(allParaTexts)
-            } else {
-                null
+                if (style.hideJapaneseText) {
+                    val titleMask = BooleanArray(allParaIsTitle.size) { allParaIsTitle[it] }
+                    chapterJapaneseHideFlags = computeJapaneseParagraphHideFlags(allParaTexts, titleMask)
+                } else if (style.dimJapaneseText) {
+                    chapterJapaneseDimFlags = computeJapaneseParagraphDimFlags(allParaTexts)
+                }
             }
             var chapterParaScanIndex = 0
 
@@ -798,6 +810,13 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                     }
                     if (endTrim <= leadTrim) continue
                     val trimmed = rawPara.substring(leadTrim, endTrim)
+                    // Keep chapterLogicalOffset stable across Normal/Dim/Hide toggles so reading anchor & bookmarks stay exact.
+                    val paraBaseOffset = chapterLogicalOffset
+                    chapterLogicalOffset += trimmed.length + 1
+                    val paraIdxInChapter = chapterParaScanIndex++
+                    if (!isTitle && style.hideJapaneseText && (chapterJapaneseHideFlags?.getOrNull(paraIdxInChapter) == true)) {
+                        continue
+                    }
 
                     val shouldIndent = !isTitle &&
                         !block.noIndent &&
@@ -842,12 +861,8 @@ class NativeStaticLayoutPager(private val appContext: Context? = null) {
                         }
                         logicalOffsetAtKinsokuIdx[kinsokuText.length] = logicalCount
                     }
-                    val paraBaseOffset = chapterLogicalOffset
-                    chapterLogicalOffset += trimmed.length + 1
-
-                    val paraIdxInChapter = chapterParaScanIndex++
                     val kernAdjustments = computeCjkKernAdjustments(kinsokuText)
-                    val dimJapanese = !isTitle && style.dimJapaneseText &&
+                    val dimJapanese = !isTitle && !style.hideJapaneseText && style.dimJapaneseText &&
                         (chapterJapaneseDimFlags?.getOrNull(paraIdxInChapter) == true)
                     val quoteDimAlpha = if (isQuote && !dimJapanese) 0.88f else 1f
 

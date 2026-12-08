@@ -7,6 +7,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -322,13 +323,35 @@ internal fun MainReaderHeroOverlay(
         launchAnnotationJumpTargetState = launchAnnotationJumpTargetState,
     )
     val (screenW, screenH) = resolveRootSizePx()
-    BackHandler(enabled = retainedReaderBookIdState.value != null) {
+    val homeFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    var doubleBackClosingDetail by remember(retainedReaderBookIdState.value) { mutableStateOf(false) }
+    val doubleBackDetailFadeAlpha by animateFloatAsState(
+        targetValue = if (doubleBackClosingDetail) 0f else 1f,
+        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+        label = "doubleBackDetailReaderFade",
+    )
+    val canForwardDoubleBackToSeries = activeReaderBookIdState.value == null &&
+        launchedFromSeriesSheetState.value &&
+        selectedTabState.intValue == 1 &&
+        shelfSeriesSheetOpenState.value
+    val canForwardDoubleBackToDetail = activeReaderBookIdState.value == null &&
+        homeFlipHost != null &&
+        homeFlipHost.detailPageOverlayContentState.value != null &&
+        homeFlipHost.detailPageBackEnabledState.value
+    BackHandler(
+        enabled = activeReaderBookIdState.value != null ||
+            canForwardDoubleBackToSeries ||
+            canForwardDoubleBackToDetail,
+    ) {
         val currentActiveId = activeReaderBookIdState.value
         if (currentActiveId != null) {
             viewModel.closeActiveBook(currentActiveId)
             activeReaderBookIdState.value = null
-        } else if (launchedFromSeriesSheetState.value && selectedTabState.intValue == 1 && shelfSeriesSheetOpenState.value) {
+        } else if (canForwardDoubleBackToSeries) {
             shelfDismissSeriesRef[0]?.invoke()
+        } else if (canForwardDoubleBackToDetail) {
+            doubleBackClosingDetail = true
+            homeFlipHost?.detailPageDismissRequestState?.value?.invoke()
         }
     }
 
@@ -349,7 +372,7 @@ internal fun MainReaderHeroOverlay(
                     )
                     val settledOnOtherTab = !tabCoord.isTransitioningState.value &&
                         tabCoord.settledTabState.intValue != originTab
-                    alpha = if (settledOnOtherTab) 0f else 1f
+                    alpha = if (settledOnOtherTab) 0f else doubleBackDetailFadeAlpha
                 } else {
                     translationX = 0f
                     alpha = 1f
@@ -383,6 +406,7 @@ internal fun MainReaderHeroOverlay(
                     HeroLandingSlotKind.SeriesGrid -> 12.dp
                     HeroLandingSlotKind.SeriesList -> 7.dp
                     HeroLandingSlotKind.ReadingNowHero -> 13.dp
+                    HeroLandingSlotKind.ComicDetailCover -> 16.dp
                     HeroLandingSlotKind.StatsPosterTile -> 0.dp
                     HeroLandingSlotKind.AnnotationCard -> launchAnnotationSpecState?.value?.cornerDp ?: 18.dp
                     HeroLandingSlotKind.Other -> {
@@ -745,7 +769,16 @@ internal fun MainReaderHeroOverlay(
 
             val isMangaTargetBook = readerBook.format == com.squartor.reader.model.BookFormat.webComic ||
                 com.squartor.reader.data.BookMangaDetector.isMangaBook(readerBook)
-            val targetCoverCornerPx = if (isMangaTargetBook) 0f else with(rootDensity) { 10.dp.toPx() }
+            val liveSeamlessTargetRect = seamlessState.liveCoverTargetRect
+            val isFullBleedTopMangaTarget = isMangaTargetBook &&
+                liveSeamlessTargetRect != null &&
+                liveSeamlessTargetRect.top <= 4f &&
+                liveSeamlessTargetRect.width >= screenW * 0.98f
+            val targetCoverCornerPx = when {
+                isFullBleedTopMangaTarget -> deviceCornerPx
+                isMangaTargetBook -> 0f
+                else -> with(rootDensity) { 10.dp.toPx() }
+            }
             val showcaseCornerPx = with(rootDensity) { 12.dp.toPx() }
             val frameGeometry = remember(readerBook.id, fitW, fitH, startRect, startCornerPx, deviceCornerPx) {
                 HeroFrameGeometry()
@@ -788,8 +821,13 @@ internal fun MainReaderHeroOverlay(
                 val glowColor = shelfGlowAccent ?: (if (isLight) Color(0xFF64748B) else Color(0xFF94A3B8))
                 ColorFilter.tint(glowColor)
             }
-            val slotAmbientColor = remember(effectiveLandingBook.id, readerCoverVersionTick, palette) {
-                CoverAssetCache.getAmbientColor(effectiveLandingBook, 0, palette)
+            val activeDetailAuraPrimary = if (effectiveLandingSlotKind == HeroLandingSlotKind.ComicDetailCover) {
+                homeFlipHost?.activeDetailAuraPrimaryState?.value
+            } else {
+                null
+            }
+            val slotAmbientColor = remember(effectiveLandingBook.id, readerCoverVersionTick, palette, activeDetailAuraPrimary) {
+                activeDetailAuraPrimary ?: CoverAssetCache.getAmbientColor(effectiveLandingBook, 0, palette)
             }
             val slotShadowConfig = remember(effectiveLandingSlotKind, isLight, slotAmbientColor) {
                 resolveHeroSlotShadowConfig(
@@ -801,6 +839,9 @@ internal fun MainReaderHeroOverlay(
 
             // [0.8] 预烘焙纯外缘柔和投影九宫格（置于外框卡片之下）
             if (!heroPowerSave && (!launchedFromSeriesSheetState.value || isDoubleBackSeriesClosing)) {
+                val heroCardPadPx = with(rootDensity) { 13.dp.toPx() }
+                val heroCardCornerPx = with(rootDensity) { 22.dp.toPx() }
+                val heroCardMarginPx = with(rootDensity) { 20.dp.toPx() }
                 HeroBackdropPrebakedShadowLayer(
                     rootDensity = rootDensity,
                     isLight = isLight,
@@ -809,6 +850,20 @@ internal fun MainReaderHeroOverlay(
                     heroExpandY = heroExpandY,
                     resolveCloseSeriesStackFade = resolveCloseSeriesStackFade,
                     resolveCoverBoxState = resolveCoverBoxState,
+                    resolveLandingClipRect = if (effectiveLandingSlotKind == HeroLandingSlotKind.ReadingNowHero) {
+                        {
+                            val sr = resolveLiveStartRect()
+                            Rect(
+                                left = (sr.left - heroCardPadPx).coerceAtLeast(0f),
+                                top = (sr.top - heroCardPadPx).coerceAtLeast(0f),
+                                right = (screenW - heroCardMarginPx).coerceAtLeast(sr.right + heroCardPadPx),
+                                bottom = (sr.bottom + heroCardPadPx).coerceAtMost(screenH),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    landingClipCornerPx = heroCardCornerPx,
                 )
             }
 

@@ -4,10 +4,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -45,8 +47,11 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -54,6 +59,7 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.LocalHomeShelfMorphState
 import com.squartor.reader.ShelfMorphCoverAnchor
@@ -65,7 +71,11 @@ import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.state.BookImportArrival
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.math.sign
+import kotlin.math.sqrt
 import kotlin.math.tanh
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -74,9 +84,141 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+internal const val VERTICAL_PAGE_FLIP_SPRING_STIFFNESS = 460f
+private const val VERTICAL_PAGE_FLIP_FLICK_THRESHOLD = 0.55f
+private const val VERTICAL_PAGE_FLIP_DISTANCE_THRESHOLD = 0.16f
+private const val VERTICAL_PAGE_FLIP_MAX_LAUNCH_VELOCITY = 4.2f
+private const val VERTICAL_PAGE_FLIP_IDLE_DECAY_START_MS = 36L
+private const val VERTICAL_PAGE_FLIP_IDLE_ZERO_MS = 80L
+
 /**
- * Interruptible vertical drag-to-flip & spring page-snap controller shared by
- * [ShelfBookGridPager] (tanh rubber-band edge) and [ShelfListVerticalPager] (0.28x edge resistance).
+ * Decays stale VelocityTracker velocity when the user pauses their finger before lifting.
+ * Compose's VelocityTracker computes velocity relative to the last move sample, so a pause before
+ * ACTION_UP would otherwise replay stale pre-pause momentum as an unexpected post-lift fling.
+ */
+internal fun applyVerticalPageFlipLiftIdleDecay(
+    vPages: Float,
+    liftIdleMs: Long,
+): Float = when {
+    liftIdleMs <= VERTICAL_PAGE_FLIP_IDLE_DECAY_START_MS -> vPages
+    liftIdleMs >= VERTICAL_PAGE_FLIP_IDLE_ZERO_MS -> 0f
+    else -> {
+        val factor = (VERTICAL_PAGE_FLIP_IDLE_ZERO_MS - liftIdleMs).toFloat() /
+            (VERTICAL_PAGE_FLIP_IDLE_ZERO_MS - VERTICAL_PAGE_FLIP_IDLE_DECAY_START_MS).toFloat()
+        vPages * factor
+    }
+}
+
+/**
+ * Resolves the target page index on vertical paged-flip drag release.
+ * - Handles direction reversals cleanly (dragging toward N+1 then flicking back cancels to N).
+ * - Handles mid-flight interruption cleanly using per-gesture displacement (`curPos - dragStartPos`)
+ *   instead of only distance from `dragStartPage`.
+ * - Supports >0.5-page drags naturally without snapping backwards across multiple pages.
+ */
+internal fun resolveVerticalPageFlipTarget(
+    dragStartPos: Float,
+    curPos: Float,
+    vPages: Float,
+    maxPageIndex: Int,
+): Int {
+    if (maxPageIndex <= 0) return 0
+    val basePage = dragStartPos.roundToInt().coerceIn(0, maxPageIndex)
+    val deltaFromBase = curPos - basePage.toFloat()
+    val dragDelta = curPos - dragStartPos
+
+    if (abs(deltaFromBase) >= 0.5f) {
+        return when {
+            vPages > VERTICAL_PAGE_FLIP_FLICK_THRESHOLD -> ceil(curPos).toInt().coerceIn(0, maxPageIndex)
+            vPages < -VERTICAL_PAGE_FLIP_FLICK_THRESHOLD -> floor(curPos).toInt().coerceIn(0, maxPageIndex)
+            else -> curPos.roundToInt().coerceIn(0, maxPageIndex)
+        }
+    }
+
+    if (vPages > VERTICAL_PAGE_FLIP_FLICK_THRESHOLD) {
+        return if (curPos < basePage.toFloat() - 0.04f && dragDelta < 0f) {
+            basePage
+        } else {
+            (basePage + 1).coerceAtMost(maxPageIndex)
+        }
+    }
+    if (vPages < -VERTICAL_PAGE_FLIP_FLICK_THRESHOLD) {
+        return if (curPos > basePage.toFloat() + 0.04f && dragDelta > 0f) {
+            basePage
+        } else {
+            (basePage - 1).coerceAtLeast(0)
+        }
+    }
+
+    return when {
+        dragDelta > VERTICAL_PAGE_FLIP_DISTANCE_THRESHOLD &&
+            deltaFromBase > VERTICAL_PAGE_FLIP_DISTANCE_THRESHOLD &&
+            vPages >= -0.20f -> (basePage + 1).coerceAtMost(maxPageIndex)
+        dragDelta < -VERTICAL_PAGE_FLIP_DISTANCE_THRESHOLD &&
+            deltaFromBase < -VERTICAL_PAGE_FLIP_DISTANCE_THRESHOLD &&
+            vPages <= 0.20f -> (basePage - 1).coerceAtLeast(0)
+        else -> curPos.roundToInt().coerceIn(0, maxPageIndex)
+    }
+}
+
+/**
+ * Conditions release velocity for a critically damped vertical page-flip spring:
+ * - Applies the exact chain-rule slope of boundary rubber-banding (`tanh` or linear 0.28x) so releasing
+ *   at the first/last page never launches the page faster than the finger was moving it.
+ * - Bounds inward velocity to `omegaN * |remaining|` (and a 4.2 pages/s cap) so the critically damped
+ *   spring mathematically never overshoots or bounces past the target page.
+ * - Heavily damps outward velocity (pushing into a boundary wall or tiny reverse jitter) to avoid
+ *   abnormal slingshot inertia after lift.
+ */
+internal fun computeVerticalPageFlipLaunchVelocity(
+    rawPos: Float,
+    curPos: Float,
+    targetPage: Int,
+    maxPageIndex: Int,
+    vPages: Float,
+    useTanhOverscroll: Boolean,
+    stiffness: Float = VERTICAL_PAGE_FLIP_SPRING_STIFFNESS,
+): Float {
+    val maxP = maxPageIndex.toFloat().coerceAtLeast(0f)
+    val boundarySlope = when {
+        rawPos < 0f -> if (useTanhOverscroll) {
+            val th = tanh((-rawPos) / 0.36f)
+            (0.5f * (1f - th * th)).coerceIn(0.02f, 0.5f)
+        } else {
+            0.28f
+        }
+        rawPos > maxP -> if (useTanhOverscroll) {
+            val th = tanh((rawPos - maxP) / 0.36f)
+            (0.5f * (1f - th * th)).coerceIn(0.02f, 0.5f)
+        } else {
+            0.28f
+        }
+        else -> 1f
+    }
+    val effectiveV = vPages * boundarySlope
+    val remaining = targetPage.toFloat() - curPos
+    if (abs(remaining) <= 0.0005f) return 0f
+
+    val omegaN = sqrt(stiffness.coerceAtLeast(1f))
+    return if (effectiveV * remaining > 0f) {
+        val maxNoOvershoot = minOf(VERTICAL_PAGE_FLIP_MAX_LAUNCH_VELOCITY, omegaN * abs(remaining))
+        val mag = abs(effectiveV).coerceAtMost(maxNoOvershoot)
+        if (remaining > 0f) mag else -mag
+    } else {
+        val pushingBoundaryWall = (targetPage == 0 && curPos <= 0f && effectiveV < 0f) ||
+            (targetPage == maxPageIndex && curPos >= maxP && effectiveV > 0f)
+        val dampedMag = if (pushingBoundaryWall) {
+            (abs(effectiveV) * 0.18f).coerceAtMost(0.35f)
+        } else {
+            (abs(effectiveV) * 0.25f).coerceAtMost(0.45f)
+        }
+        if (effectiveV >= 0f) dampedMag else -dampedMag
+    }
+}
+
+/**
+ * Interruptible vertical drag-to-flip & critically-damped spring page-snap controller shared by
+ * [ShelfBookGridPager], [ShelfListVerticalPager], and [OnlineBrowseVerticalSnapPager].
  */
 internal class ShelfBookGridPageFlipController(
     val pagePosAnim: Animatable<Float, AnimationVector1D>,
@@ -98,8 +240,9 @@ internal fun rememberShelfBookGridPageFlipController(
     val scope = rememberCoroutineScope()
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val pagePosAnim = remember(handle) { Animatable(handle.settledPage.toFloat()) }
-    var activeFlipJob by remember { mutableStateOf<Job?>(null) }
-    var activeFlipToken by remember { mutableIntStateOf(0) }
+    var activeFlipJob by remember(handle) { mutableStateOf<Job?>(null) }
+    var activeFlipToken by remember(handle) { mutableIntStateOf(0) }
+    val latestMaxPageIndex by rememberUpdatedState(maxPageIndex)
     val latestOnVisualStateChanged by rememberUpdatedState(onVisualStateChanged)
 
     LaunchedEffect(totalPages, isActiveRenderTarget) {
@@ -121,7 +264,7 @@ internal fun rememberShelfBookGridPageFlipController(
         targetPage: Int,
         initialVelocityPagesPerSec: Float = 0f,
     ) {
-        val clampedTarget = targetPage.coerceIn(0, maxPageIndex)
+        val clampedTarget = targetPage.coerceIn(0, latestMaxPageIndex)
         val oldPage = handle.settledPage
         val myToken = ++activeFlipToken
         activeFlipJob?.cancel()
@@ -135,10 +278,13 @@ internal fun rememberShelfBookGridPageFlipController(
                 handle.isDraggingOrRebounding = true
                 pagePosAnim.animateTo(
                     targetValue = clampedTarget.toFloat(),
-                    initialVelocity = initialVelocityPagesPerSec.coerceIn(-6f, 6f),
+                    initialVelocity = initialVelocityPagesPerSec.coerceIn(
+                        -VERTICAL_PAGE_FLIP_MAX_LAUNCH_VELOCITY,
+                        VERTICAL_PAGE_FLIP_MAX_LAUNCH_VELOCITY,
+                    ),
                     animationSpec = spring(
-                        dampingRatio = 0.82f,
-                        stiffness = 440f,
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = VERTICAL_PAGE_FLIP_SPRING_STIFFNESS,
                         visibilityThreshold = 0.001f,
                     ),
                 )
@@ -168,19 +314,21 @@ internal fun rememberShelfBookGridPageFlipController(
         }
     }
 
-    return ShelfBookGridPageFlipController(
-        pagePosAnim = pagePosAnim,
-        scope = scope,
-        touchSlop = touchSlop,
-        cancelActiveFlipForDrag = {
-            activeFlipToken++
-            activeFlipJob?.cancel()
-            activeFlipJob = null
-            handle.transitioningFromPage = null
-            handle.isDraggingOrRebounding = true
-        },
-        animateToPage = ::animateToPage,
-    )
+    return remember(handle, scope, touchSlop) {
+        ShelfBookGridPageFlipController(
+            pagePosAnim = pagePosAnim,
+            scope = scope,
+            touchSlop = touchSlop,
+            cancelActiveFlipForDrag = {
+                activeFlipToken++
+                activeFlipJob?.cancel()
+                activeFlipJob = null
+                handle.transitioningFromPage = null
+                handle.isDraggingOrRebounding = true
+            },
+            animateToPage = ::animateToPage,
+        )
+    }
 }
 
 internal fun Modifier.shelfBookGridVerticalPageFlipGesture(
@@ -190,29 +338,79 @@ internal fun Modifier.shelfBookGridVerticalPageFlipGesture(
     controller: ShelfBookGridPageFlipController,
     latestPagePitchPxProvider: () -> Float,
     useTanhOverscroll: Boolean,
-): Modifier = this.pointerInput(totalPages) {
+): Modifier = this.pointerInput(handle, controller, totalPages, maxPageIndex, useTanhOverscroll) {
     if (totalPages <= 1) return@pointerInput
     val velocityTracker = VelocityTracker()
-    var dragStartPage = 0
-    var dragStartPos = 0f
-    var cumulativeDy = 0f
+    val slop = viewConfiguration.touchSlop
+    val maxFlingVelocity = viewConfiguration.maximumFlingVelocity
 
-    detectVerticalDragGestures(
-        onDragStart = {
-            controller.cancelActiveFlipForDrag()
-            dragStartPos = controller.pagePosAnim.value
-            dragStartPage = dragStartPos.roundToInt().coerceIn(0, maxPageIndex)
-            cumulativeDy = 0f
-            velocityTracker.resetTracking()
-        },
-        onVerticalDrag = { change, dragAmount ->
-            velocityTracker.addPosition(change.uptimeMillis, change.position)
-            cumulativeDy += dragAmount
-            if (abs(cumulativeDy) > controller.touchSlop * 0.4f) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        velocityTracker.resetTracking()
+        velocityTracker.addPointerInputChange(down)
+
+        val pointerId = down.id
+        var totalDx = 0f
+        var totalDy = 0f
+        var dragging = false
+        var dragStartPos = 0f
+        var dragStartPage = 0
+        var cumulativeDy = 0f
+        var lastRawPos = 0f
+        var lastMoveUptimeMs = down.uptimeMillis
+        var upUptimeMs = down.uptimeMillis
+        var cancelled = false
+
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Main)
+            val change = event.changes.firstOrNull { it.id == pointerId }
+            if (change == null) {
+                cancelled = true
+                break
+            }
+            if (!change.pressed) {
+                velocityTracker.addPointerInputChange(change)
+                upUptimeMs = change.uptimeMillis
+                cancelled = !change.changedToUpIgnoreConsumed()
+                break
+            }
+            if (!dragging && change.isConsumed) {
+                return@awaitEachGesture
+            }
+            velocityTracker.addPointerInputChange(change)
+            val dx = change.position.x - change.previousPosition.x
+            val dy = change.position.y - change.previousPosition.y
+            if (abs(dy) > 0.5f) {
+                lastMoveUptimeMs = change.uptimeMillis
+            }
+
+            if (!dragging) {
+                totalDx += dx
+                totalDy += dy
+                val absDx = abs(totalDx)
+                val absDy = abs(totalDy)
+                if (absDx > slop && absDx > absDy) {
+                    return@awaitEachGesture
+                }
+                if (absDy > slop && absDy >= absDx) {
+                    dragging = true
+                    controller.cancelActiveFlipForDrag()
+                    dragStartPos = controller.pagePosAnim.value
+                    dragStartPage = dragStartPos.roundToInt().coerceIn(0, maxPageIndex)
+                    cumulativeDy = totalDy - sign(totalDy) * slop
+                    lastRawPos = dragStartPos
+                    change.consume()
+                } else {
+                    continue
+                }
+            } else {
+                cumulativeDy += dy
                 change.consume()
             }
+
             val pitch = latestPagePitchPxProvider().coerceAtLeast(1f)
             val rawPos = dragStartPos - (cumulativeDy / pitch)
+            lastRawPos = rawPos
             val maxP = maxPageIndex.toFloat()
             val clampedPos = if (useTanhOverscroll) {
                 when {
@@ -231,24 +429,40 @@ internal fun Modifier.shelfBookGridVerticalPageFlipGesture(
             controller.scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 controller.pagePosAnim.snapTo(clampedPos)
             }
-        },
-        onDragEnd = {
-            val pitch = latestPagePitchPxProvider().coerceAtLeast(1f)
-            val vyPx = velocityTracker.calculateVelocity().y
-            val vPages = -vyPx / pitch
+        }
+
+        if (dragging) {
             val curPos = controller.pagePosAnim.value
-            val deltaFromStart = curPos - dragStartPage.toFloat()
-            val targetPage = when {
-                (deltaFromStart > 0.14f || vPages > 0.65f) && dragStartPage < maxPageIndex -> dragStartPage + 1
-                (deltaFromStart < -0.14f || vPages < -0.65f) && dragStartPage > 0 -> dragStartPage - 1
-                else -> dragStartPage
+            if (cancelled) {
+                controller.animateToPage(curPos.roundToInt().coerceIn(0, maxPageIndex), 0f)
+            } else {
+                val pitch = latestPagePitchPxProvider().coerceAtLeast(1f)
+                val vyPx = velocityTracker.calculateVelocity(
+                    Velocity(maxFlingVelocity, maxFlingVelocity),
+                ).y
+                val liftIdleMs = (upUptimeMs - lastMoveUptimeMs).coerceAtLeast(0L)
+                val vPages = applyVerticalPageFlipLiftIdleDecay(
+                    vPages = -vyPx / pitch,
+                    liftIdleMs = liftIdleMs,
+                )
+                val targetPage = resolveVerticalPageFlipTarget(
+                    dragStartPos = dragStartPos,
+                    curPos = curPos,
+                    vPages = vPages,
+                    maxPageIndex = maxPageIndex,
+                )
+                val launchVel = computeVerticalPageFlipLaunchVelocity(
+                    rawPos = lastRawPos,
+                    curPos = curPos,
+                    targetPage = targetPage,
+                    maxPageIndex = maxPageIndex,
+                    vPages = vPages,
+                    useTanhOverscroll = useTanhOverscroll,
+                )
+                controller.animateToPage(targetPage, launchVel)
             }
-            controller.animateToPage(targetPage, vPages)
-        },
-        onDragCancel = {
-            controller.animateToPage(dragStartPage, 0f)
-        },
-    )
+        }
+    }
 }
 
 /**

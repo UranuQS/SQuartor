@@ -13,9 +13,14 @@
 - **容器形态**：必须使用底部悬浮液态玻璃抽屉（`InWindowVitroBottomSheet`），圆角 `30.dp`，底部留白 `12.dp`，顶部居中保留 `36.dp × 5.dp` 胶囊抓手条（`showGrabber = true`），支持下拉手势关闭。
   - **禁止**再新增旧式居中方框弹窗（`InWindowVitroModal` + 右下角「取消 / 保存」双按钮）。
 - **Apple iOS 26 三段式顶栏（`36.dp`）**：
+  - 必须采用 `Row(spacedBy(10.dp))` 弹性排布（严禁 `Box` 写死固定 `padding` 导致宽按钮与长标题重叠遮盖）：
   - **左侧**：`34.dp` 圆形中性玻璃关闭按钮 `[×]`（取消/收起）。
-  - **居中**：`17.sp` Bold 标题文字（单行不换行）。
-  - **右侧**：`34.dp` 高度主题主色胶囊操作按钮（如 `保存`、`合并`、`创建`），无效状态下自动柔和降噪置灰。
+  - **居中**：`weight(1f)`、`TextAlign.Center`、`16.5.sp ~ 17.sp` Bold 标题文字（单行截断）。
+  - **右侧**：`34.dp` 高度主题主色胶囊操作按钮（精炼 2~3 字如 `保存`、`登录`、`合并`、`创建`），无效状态下自动柔和降噪置灰。
+- **内嵌 WebView 网页登录抽屉高度与视口规范**：
+  - 含内嵌 `WebView` 的登录/过盾抽屉，在网页页签下统一启用 `InWindowVitroBottomSheet(fillHeightSymmetric = true, enableDragToDismiss = false)`，使弹窗顶部（状态栏下 `14.dp`）与底部（导航栏上 `14.dp`）对称铺展，`WebView` 占满剩余垂直空间（`weight(1f)`），并注入通用 `dvh/dialog` 视口兜底避免现代前端模态框塌缩。
+- **已安装书源列表行统一规范（漫画 / 轻小说 1:1 统一）**：
+  - 书源设置中的漫画源与轻小说源统一采用单行 `60.dp` 列表项：左侧展示书源名 + 能力副标题与内联登录态（已登录显示 `6.dp` 翡翠绿点 `emeraldCol` + `已登录`，未登录显示 `· 未登录`），右侧统一为 `30.dp` `[···]` 圆形操作球（带 §4 落位弹性回弹）+ `Ios27GlassToggle`；点击整行或 `[···]` 弹出 `VitroGlassPopoverMenu` 统一承接「登录账号 / 账号管理」「修改源地址 / 源设置」「移除书源」，严禁在书源行下方另起一行堆叠静态登录按钮。
 - **居中封面光晕区（涉书操作适用）**：
   - 在顶栏下方居中展示书籍/系列封面缩略预览，底层叠加柔和主题色径向光晕（Radial Aura），封面带轻阴影与细描边；若支持更换封面，点击封面或下方轻胶囊即可直接调起系统选图并即时预览。
 - **全宽圆角磨砂输入槽**：
@@ -162,8 +167,8 @@ SQuartor 的视觉语言严格遵循 **Apple iOS 26 悬浮液态玻璃（Liquid 
 
 以「最近阅读」（`RecentReadingFullScreenPage.kt`）、「追更更新」（`OnlineComicUpdatesPage.kt`）与统计页「本周阅读总览」（`StatsDashboardOverlay.kt`）为视觉基准，全应用所有**全屏内容列表页**与**液态玻璃数据概览浮岛**统一遵守以下规范：
 
-### 9.1 全屏内容列表页（最近阅读 / 追更更新 / 同类书单页）
-- **开放画布与顶部天幕**：直接铺陈在统一纯净画布（`palette.unifiedCanvasBackground`，浅色纯白 / 深色 OLED 纯黑）之上，顶部叠加 `220.dp` 柔和主题色天幕渐变与 `StatusBarEdgeVeil`。
+### 9.1 全屏内容列表页与空状态画布（最近阅读 / 追更更新 / 统计空海报墙 / 同类书单页）
+- **开放画布与上下环境光**：直接铺陈在统一纯净画布（`palette.unifiedCanvasBackground`，浅色 `#F5F5F7` / 深色 `#0A0B0F`）之上，顶部叠加柔和主题色天幕渐变（`topSkylightBrush`，深色 `9.5%` / 浅色 `8.5%`）与 `StatusBarEdgeVeil`，深色模式底部统一叠加 `DitheredDockBottomThemeGlow(accentColor = palette.primary)`（严禁空状态页退化为纯黑 `#000000` 上下全黑背景）。
 - **纯净液态玻璃顶栏**：顶部左右悬浮胶囊统一使用 `44.dp` 高纯净 `Ios27GlassVariant.Chrome` 液态玻璃（配合 `rememberIsolatedVitroBackdrop` 与 `syncVitroBackdropCoordinates`），**禁止**在深/浅色下叠加浑浊灰底 `tintOverride`。
 - **严禁状态横幅灰框与逐行卡片套框**：
   - 状态提示（如检查时间、检查进度）直接融入首段分组标题右端，检查中仅在标题下方呈现 `2.dp` 主题色细进度线，**禁止**在列表顶部套灰色圆角横幅框；
@@ -182,3 +187,46 @@ SQuartor 的视觉语言严格遵循 **Apple iOS 26 悬浮液态玻璃（Liquid 
   - **禁止**使用 3 列竖线分割的 MD KPI 表格、重复堆叠同一指标，或使用居中手风琴折叠条（`展开排行 v`）堆叠长表格；
   - 推荐采用一屏空间分栏（方案 B）：上半区左列纤细大字号主指标（`FontWeight.Light` 等宽数字）+ 精炼无重复两行辅助读数，右列紧凑交互式丝绸贝塞尔光波图（峰值直接标注在波峰上方，支持划动实时联动主指标）；
   - 下半区直接以**横向真实书封画廊带**（`LazyRow` + `horizontalScrollEdgeBlurFade` 安全 AGSL 横向边缘渐隐，封面下方仅留 `2.dp` 书脊色悬浮占比细线、无灰槽）替代垂直 MD 表格，点击封面直达海报墙定位。
+
+---
+
+## 10. 在线内容发现页与详情页组件强制复用规范（漫画 / 轻小说 1:1 统一）
+
+在线漫画、在线轻小说及后续所有在线扩展内容，**严禁另起炉灶复制粘贴“表面相似”的平行 UI 页面**，必须直接复用同一套核心页面与组件管线，确保几何比例、滚动阻尼、底栏对齐、液态玻璃材质与 Hero 动效 100% 像素级一致：
+
+### 10.1 发现页与搜索页（唯一管线：`ReadingNowOnlineComicSearchFace.kt`）
+- **统一网格 / 列表滚动容器**：所有在线发现与搜索结果必须直接走 `ReadingNowOnlineComicSearchFace.kt` 内的同一套 `AnimatedContent` + `LazyVerticalGrid`：
+  - **统一越界拉伸回弹**：必须挂载 `Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)`（同时 `CompositionLocalProvider(LocalOverscrollFactory provides null)` 禁用 Android 原生拉伸），与书架页及漫画页保持完全一致的 `tanh` 阻尼手感（见 §6.1）；
+  - **三列网格底栏精确对齐**：第 3 行（前 9 项）与第 4 行之间必须插入 `Spacer(Modifier.height(row4DockAlignSpacerDp))`（`GridItemSpan(maxLineSpan)`），确保第 4 行封面顶部与底部悬浮 Dock 对齐比例与漫画页、书架页像素级一致；
+  - **统一卡片与列表行组件**：三列网格统一复用 `OnlineComicGridCard`（统一封面高宽比、`10.dp` 圆角、`ShelfBookGlowBitmapCache` 封面光晕、`drawShelfLeadCoverRestingShadow`、`0.968f` 弹簧按压缩放、`liveCoverRects` 实时归位坐标），列表模式统一复用 3-row-flush 的 `OnlineComicListRow`（严禁另写灰底圆角卡片框）；
+  - **统一翻页与过渡**：翻页复用同款水平弹簧滑切与末尾 `OnlineComicNextPageDeckCard`；加载态复用 `OnlineComicGridCardSkeleton` / `OnlineComicListRowSkeleton`；顶部复用 `topFadeOverlayBrush` 滚动渐隐遮罩；
+  - **统一顶栏下拉与三槽胶囊**：左上角 `[ • 轻小说 | <当前源> ⌄ ]` 仅列出当前模式已启用书源（漫画/轻小说切换统一归右上角模式按钮）；第二行统一复用 `SharedSecondaryMorphCapsule` 三槽液态玻璃胶囊（`⊞ <分类> ⌄ | 第 N 页 ⌄ | 下一页 ›`），分类展开面板与漫画页 `OnlineComicCategoryMorphPanelContent` 1:1 对齐：顶行直接承接无框下划线分组标签（横向安全 AGSL `horizontalScrollEdgeBlurFade`，严禁 `Offscreen + DstIn`），下方采用自适应 `FlowRow` 纯文字无框 `CircleShape` 胶囊（仅选中态显示浅色胶囊底与 `0.9.dp` 主题描边，未选中态严禁堆叠深灰矩形方框）+ `shelfTanhVerticalOverscroll`（带手势取消安全回弹）+ §7 `unifiedScrollEdgeBlurFade`。
+  - **在读顶栏「追更」胶囊对称间距与字号规范**：`Tab 0` 顶栏中间的「追更」胶囊根据左右实测宽度弹性铺展，确保与左侧 `[ • 在读 | 背景滤镜 ⌄ ]` 胶囊及右侧 `44.dp` 昼夜圆球保持对称 `8.dp` 间距；图标统一为 `19.5.dp`（与昼夜圆球图标 1:1 对齐）、文字 `15.sp` Bold。
+
+### 10.2 全屏详情页（唯一宿主：`OnlineComicDetailPage.kt`）
+- **严禁另写独立详情页文件**：在线轻小说与在线漫画必须共用同一个 `OnlineComicDetailFullScreenHost` / `OnlineComicDetailFullScreenContent`（挂载在根级 `MainOnlineComicDetailSlot`，`zIndex = 65f`，完全覆盖顶栏与底栏 Dock）：
+  - **上半区与悬浮控件 100% 原样复用**：左上角 `44.dp` 返回球必须使用 `OnlineComicDetailPage.kt` 的 `.vitroInteractiveCard(shape = CircleShape, variant = Ios27GlassVariant.Chrome, tintOverride = topOrbTint, showFloatingCapsuleChrome = true, maxPullDp = 14.dp, pressScaleTarget = 1.12f)` 且严格位于 `detailBackdrop` 同级兄弟层（杜绝 §6.5 自引用环与泛紫/灰球异常）；同时原样复用封面实景模糊头图（`OnlineComicBlurredHeaderCache`）、吸顶液态玻璃标题胶囊、左下角回顶球、居中 `138.dp × 0.71`（`16.dp` 圆角）封面、标题/元信息、羽化标签行、左 `48.dp` 圆形 `[🔖]` 书签球（复用 `OnlineComicMultiShelfSheet`）+ 右通栏 `48.dp` 主题色主按钮、开放画布折叠简介，以及全套 Hero 开合/半分辨率冻结帧/平行退场飞行池；
+  - **仅按内容形态差异化下半区目录**：
+    - 漫画模式：保持 3 列话数网格 + 单行本/连载话分组 + 区间轨 + 吐槽页签；
+    - 轻小说模式：沿用同一条 `章节目录 N` 发丝下划线头栏与 `⇅ 正序/倒序` 胶囊，下方采用**无框单列折叠分卷列表**（**所有卷/分段默认收起**，点卷头展开完整章节标题单列行，严禁外包灰框或卡片边框）。
+
+---
+
+## 11. 全应用状态切换与展开/收起「零硬切」动效红线（Mandatory Continuous Transitions）
+
+写任何新 UI 或新增任何交互状态切换时，**连续过渡动画是写第一行代码时的必选项，不是事后补丁**。除省电模式（`LocalPowerSaveMode.current == true`）外，全应用严禁裸 `if (flag)` 引发 1 帧闪现或下方元素瞬移跳位：
+
+1. **折叠 / 展开区域（分卷目录、分组列表、附加面板、简介折叠等）**：
+   - **严禁**在 `LazyColumn` / `Column` 中仅用 `if (isExpanded) { items(...) }` 硬插入/硬删除，导致子项一帧闪现、下方分组瞬移跳位；
+   - 必须使用 `AnimatedVisibility` 配合垂直幕布展开与淡入淡出：
+     - 展开：`expandVertically(animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f), expandFrom = Alignment.Top) + fadeIn(tween(220, easing = FastOutSlowInEasing))`
+     - 收起：`shrinkVertically(animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f), shrinkTowards = Alignment.Top) + fadeOut(tween(150, easing = FastOutSlowInEasing))`
+   - **超大列表性能兼顾（如单卷 70~500 章）**：首屏可见区（前 `24` 项）放进幕布 `AnimatedVisibility` 内保证开合丝滑平推，其余长尾项走 `LazyColumn` 虚拟化 `items` 并挂载 `Modifier.animateItem(fadeInSpec = tween(200), fadeOutSpec = tween(140), placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f))`；同时给所有相邻卷头/分隔线挂 `Modifier.animateItem(placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f))`，确保下方所有卷头跟手平推零跳变。
+2. **展开/收起箭头与方向图标（`⌄` / `⌃`、`›` / `⌄` 等）**：
+   - **严禁**用 `if (expanded) KeyboardArrowUp else KeyboardArrowDown` 硬切两个不同图标；
+   - 必须使用单个图标（如 `KeyboardArrowDown`）配合 `animateFloatAsState(if (expanded) 180f else 0f, spring(dampingRatio = 0.78f, stiffness = 460f))` 施加 `graphicsLayer { rotationZ = rot }` 连续旋转；颜色同步走 `animateColorAsState`。
+3. **按钮文案与排序/筛选状态切换（如 `展开 ↔ 折叠`、`正序 ↔ 倒序`、`开始阅读 ↔ 继续阅读`）**：
+   - 文案切换必须使用 `AnimatedContent`（轻柔纵滑 + 淡入淡出），按钮/文字色与分隔线透明度走 `animateColorAsState` / `animateFloatAsState`；
+   - 列表排序（如 `正序 ↔ 倒序`）或筛选条件切换必须携带平滑方向滑移 + 淡入淡出过渡（如详情页 `lowerBodyAlpha` / `lowerBodyOffsetX`），严禁无过渡瞬变。
+4. **真机验收强制录屏抽帧（禁止用静态落位图代替）**：
+   - 凡涉及展开/收起、排序切换、图标翻转或面板弹出的改动，**必须用 60fps `screenrecord` 录制完整交互过程并抽取中间过渡帧肉眼核查**，确认存在连续的高度展开、位移平推与图标旋转过程帧，严禁仅靠点击前/后两张静态截图即宣告通过。

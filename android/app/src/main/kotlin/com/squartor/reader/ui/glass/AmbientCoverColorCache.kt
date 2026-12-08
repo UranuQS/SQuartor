@@ -650,6 +650,18 @@ object CoverAssetCache {
         return colorCache[colorCacheKey(book)] ?: fallback
     }
 
+    private val failedExtractKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun isCoverMissingOrFailed(book: BookEntry?): Boolean {
+        if (book == null) return true
+        val path = book.coverPath?.takeIf { it.isNotBlank() } ?: return true
+        observeBookVersion(book.id)
+        val cKey = colorCacheKey(book)
+        if (colorCache.containsKey(cKey)) return false
+        if (cKey in failedExtractKeys) return true
+        return false
+    }
+
     fun getExtractedCoverColor(book: BookEntry?): Color? {
         if (book == null || book.coverPath.isNullOrBlank()) return null
         observeBookVersion(book.id)
@@ -1094,10 +1106,21 @@ object CoverAssetCache {
                         (!includeExtendedAssets || it.width >= 380)
                 } ?: run {
                     val file = File(path)
-                    if (!file.exists()) return@withContext false
+                    if (!file.exists()) {
+                        if (failedExtractKeys.add(cKey) && bumpTick) {
+                            notifyBooksUpdatedMain(listOf(book.id), bumpGlobalTick = true, includeHomeTick = isHomeRelevant, includeWaterfallTick = false)
+                        }
+                        return@withContext false
+                    }
                     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeFile(file.absolutePath, opts)
-                    if (opts.outWidth <= 0 || opts.outHeight <= 0) return@withContext false
+                    if (opts.outWidth <= 0 || opts.outHeight <= 0) {
+                        if (failedExtractKeys.add(cKey) && bumpTick) {
+                            notifyBooksUpdatedMain(listOf(book.id), bumpGlobalTick = true, includeHomeTick = isHomeRelevant, includeWaterfallTick = false)
+                        }
+                        return@withContext false
+                    }
+                    failedExtractKeys.remove(cKey)
                     rawCoverAspectByBookId[book.id] = (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.42f, 1.6f)
 
                     val targetW = if (includeExtendedAssets) 520 else 380
@@ -1656,7 +1679,7 @@ internal fun Bitmap.toSoftwareReadableOrSelf(): Pair<Bitmap, Boolean> {
     return this to false
 }
 
-private fun computeBoundedImageTargetSize(rawW: Int, rawH: Int, maxEdgePx: Int): Pair<Int, Int> {
+internal fun computeBoundedImageTargetSize(rawW: Int, rawH: Int, maxEdgePx: Int): Pair<Int, Int> {
     if (rawW <= 0 || rawH <= 0) return rawW to rawH
     val isTallWebtoonStrip = rawH > rawW * 3
     val capW = if (isTallWebtoonStrip) minOf(maxEdgePx, 1080) else maxEdgePx

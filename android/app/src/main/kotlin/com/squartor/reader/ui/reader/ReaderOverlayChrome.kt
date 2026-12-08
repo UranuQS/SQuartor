@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -1086,29 +1087,61 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     }
                     val openWebComicDetailAction: ((androidx.compose.ui.geometry.Rect, androidx.compose.ui.geometry.Rect) -> Unit)? =
                         remember(book, homeSearchFlipHost) {
-                            val meta = book.remoteComicMeta
-                            if (book.format == com.squartor.reader.model.BookFormat.webComic && meta != null) {
-                                { coverRect, cardRect ->
-                                    val summary = com.squartor.reader.comic.VeneraComicSummary(
-                                        sourceKey = meta.sourceKey,
-                                        sourceName = meta.sourceName,
-                                        id = meta.comicId,
-                                        title = book.title,
-                                        subtitle = book.author,
-                                        cover = meta.coverUrl,
-                                        tags = meta.tags,
-                                        description = meta.description,
-                                    )
-                                    if (homeSearchFlipHost?.standaloneDetailLaunchState?.value == null) {
-                                        homeSearchFlipHost?.onNavigateToComicDetailFromReader?.invoke(
-                                            summary,
-                                            coverRect,
-                                            cardRect,
+                            val comicMeta = book.remoteComicMeta
+                            val novelMeta = book.remoteNovelMeta
+                            when {
+                                book.format == com.squartor.reader.model.BookFormat.webComic && comicMeta != null -> {
+                                    { coverRect, cardRect ->
+                                        val summary = com.squartor.reader.comic.VeneraComicSummary(
+                                            sourceKey = comicMeta.sourceKey,
+                                            sourceName = comicMeta.sourceName,
+                                            id = comicMeta.comicId,
+                                            title = book.title,
+                                            subtitle = book.author,
+                                            cover = comicMeta.coverUrl,
+                                            tags = comicMeta.tags,
+                                            description = comicMeta.description,
                                         )
+                                        val thumbBmp = runCatching {
+                                            com.squartor.reader.ui.glass.CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
+                                        }.getOrNull()
+                                        if (homeSearchFlipHost?.standaloneDetailLaunchState?.value == null) {
+                                            homeSearchFlipHost?.onNavigateToComicDetailFromReader?.invoke(
+                                                summary,
+                                                coverRect,
+                                                cardRect,
+                                                thumbBmp,
+                                            )
+                                        }
                                     }
                                 }
-                            } else {
-                                null
+                                (book.format == com.squartor.reader.model.BookFormat.webNovel || novelMeta != null) && novelMeta != null -> {
+                                    { coverRect, cardRect ->
+                                        val novelSummary = com.squartor.reader.novel.OnlineNovelSummary(
+                                            sourceUrl = novelMeta.sourceUrl,
+                                            sourceName = novelMeta.sourceName,
+                                            bookUrl = novelMeta.bookUrl,
+                                            title = book.title,
+                                            author = book.author,
+                                            coverUrl = novelMeta.coverUrl,
+                                            intro = novelMeta.description,
+                                            tags = novelMeta.tags,
+                                            lastChapter = novelMeta.lastChapter,
+                                        )
+                                        val thumbBmp = runCatching {
+                                            com.squartor.reader.ui.glass.CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
+                                        }.getOrNull()
+                                        if (homeSearchFlipHost?.standaloneDetailLaunchState?.value == null) {
+                                            homeSearchFlipHost?.onNavigateToNovelDetailFromReader?.invoke(
+                                                novelSummary,
+                                                coverRect,
+                                                cardRect,
+                                                thumbBmp,
+                                            )
+                                        }
+                                    }
+                                }
+                                else -> null
                             }
                         }
                     ReaderBookInfoSheet(

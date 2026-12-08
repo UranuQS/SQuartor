@@ -702,18 +702,25 @@ fun ReadingNowScreen(
             }
             onVisualStateChanged()
         }
-        var hasEverMountedSearchBackFace by remember { mutableStateOf(isSearchFace) }
+        val anyOnlineExtEnabled = homeSearchFlipHost?.anyOnlineExtensionEnabled == true
+        var hasEverMountedSearchBackFace by remember { mutableStateOf(anyOnlineExtEnabled && isSearchFace) }
         // Library cards can request Comic Detail without the user ever opening the online-search
         // back face. Mount that face off-screen just long enough for its Detail request consumer to
         // run; do NOT flip the visible Home face or navigate away from the current tab.
-        val hasPendingComicDetailRequest =
+        val hasPendingComicDetailRequest = anyOnlineExtEnabled &&
             (homeSearchFlipHost?.pendingOpenDetailTokenState?.intValue ?: 0) > 0
-        if (!hasEverMountedSearchBackFace && (isSearchFace || hasPendingComicDetailRequest)) {
+        if (anyOnlineExtEnabled && !hasEverMountedSearchBackFace && (isSearchFace || hasPendingComicDetailRequest)) {
             hasEverMountedSearchBackFace = true
         }
-        // Silently pre-mount the Back face container once cold-start Tab 0 settles idle so the very
-        // first 3D flip tap never stalls Frame 0 cold-composing the 5,800-line comic screen.
-        LaunchedEffect(Unit) {
+        // Silently pre-mount the Back face container ONLY when at least one online extension is
+        // enabled; when all online extensions are OFF, keep pure local Home zero-overhead!
+        LaunchedEffect(anyOnlineExtEnabled) {
+            if (!anyOnlineExtEnabled) {
+                if (homeFlipProgressState.floatValue <= 0.0015f) {
+                    hasEverMountedSearchBackFace = false
+                }
+                return@LaunchedEffect
+            }
             if (!hasEverMountedSearchBackFace) {
                 kotlinx.coroutines.delay(950L)
                 if (!hasEverMountedSearchBackFace) {
@@ -758,6 +765,7 @@ fun ReadingNowScreen(
                 var frontSize = IntSize.Zero
                 var frontRecSize = IntSize.Zero
                 var frontSig = 0
+                var frontHadFreshWaterfall = false
                 var backRecorded = false
                 var backDirty = true
                 var backSize = IntSize.Zero
@@ -802,7 +810,14 @@ fun ReadingNowScreen(
             { book, originRect ->
                 val tracker = latestDirectLaunchTracker.value
                 if (tracker != null) {
-                    tracker(book, originRect, HeroLandingSlotKind.Other)
+                    val slotKind = if (book.format == com.squartor.reader.model.BookFormat.webComic ||
+                        book.format == com.squartor.reader.model.BookFormat.webNovel
+                    ) {
+                        HeroLandingSlotKind.ComicDetailCover
+                    } else {
+                        HeroLandingSlotKind.Other
+                    }
+                    tracker(book, originRect, slotKind)
                 } else {
                     latestOnOpenBookForSearch.value(book)
                 }
@@ -918,10 +933,13 @@ fun ReadingNowScreen(
                                     val hPx = size.height.roundToInt()
                                     if (wPx > 0 && hPx > 0) {
                                         val sz = IntSize(wPx, hPx)
+                                        val wfLayerNow = homeSearchFlipHost?.sharpWaterfallLayerProvider?.invoke()
+                                        val hasFreshWfNow = wfLayerNow != null && wfLayerNow.size.width > 0 && wfLayerNow.size.height > 0
                                         if (!flipCacheState.frontRecorded ||
                                             flipCacheState.frontDirty ||
                                             flipCacheState.frontSize != sz ||
-                                            flipCacheState.frontSig != frontFlipContentSig
+                                            flipCacheState.frontSig != frontFlipContentSig ||
+                                            (hasFreshWfNow && !flipCacheState.frontHadFreshWaterfall)
                                         ) {
                                             // 0.75x resolution during fast 3D spin (44% fewer pixels to rasterize
                                             // and sample; visually indistinguishable since the card scales to 0.875x).
@@ -934,9 +952,8 @@ fun ReadingNowScreen(
                                             frontFlipCacheLayer.record(size = recSz) {
                                                 scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
                                                     drawRect(readingCanvasBg)
-                                                    val wfLayer = homeSearchFlipHost?.sharpWaterfallLayerProvider?.invoke()
-                                                    if (wfLayer != null && wfLayer.size.width > 0 && wfLayer.size.height > 0) {
-                                                        drawLayer(wfLayer)
+                                                    if (hasFreshWfNow && wfLayerNow != null) {
+                                                        drawLayer(wfLayerNow)
                                                     }
                                                     this@drawWithContent.drawContent()
                                                 }
@@ -946,6 +963,7 @@ fun ReadingNowScreen(
                                             flipCacheState.frontSize = sz
                                             flipCacheState.frontRecSize = recSz
                                             flipCacheState.frontSig = frontFlipContentSig
+                                            flipCacheState.frontHadFreshWaterfall = hasFreshWfNow
                                         }
                                         val recSz = flipCacheState.frontRecSize
                                         if (recSz.width > 0 && recSz.height > 0 && recSz != sz) {
@@ -1489,7 +1507,7 @@ fun ReadingNowScreen(
                                             showFingerHighlight = true,
                                             isHidden = recentPillGlassHidden,
                                             showFloatingCapsuleChrome = false,
-                                            showFloatingCapsuleShadow = false,
+                                            showFloatingCapsuleShadow = true,
                                             onClick = {
                                                 recentPillHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 recentPillFlipHost?.showRecentReadingPageState?.value = true

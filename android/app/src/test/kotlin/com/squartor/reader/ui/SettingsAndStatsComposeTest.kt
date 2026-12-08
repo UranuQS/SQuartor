@@ -219,7 +219,7 @@ class SettingsAndStatsComposeTest {
         composeRule.onNodeWithText("存储空间").assertIsDisplayed()
         composeRule.onNodeWithText("WebDAV 同步").assertIsDisplayed()
         composeRule.onNodeWithText("听书与语音").assertIsDisplayed()
-        composeRule.onNodeWithText("书源与账号").assertIsDisplayed()
+        composeRule.onNodeWithText("扩展与书源").assertIsDisplayed()
 
         composeRule.onNodeWithText("外观与材质").assertIsDisplayed().performClick()
         composeRule.mainClock.advanceTimeBy(450L)

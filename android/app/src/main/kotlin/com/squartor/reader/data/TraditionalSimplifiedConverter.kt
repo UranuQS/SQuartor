@@ -117,6 +117,17 @@ object TraditionalSimplifiedConverter {
         buildTables()
     }
 
+    // Lightweight thread-safe LRU cache for short UI strings (titles, authors, tags, buttons,
+    // labels <= 160 chars) so 90+ Compose displayAppZh() calls hit O(1) on recomposition
+    // without re-scanning the CJK phrase trie or holding long book chapters in memory.
+    private const val SHORT_UI_LRU_MAX_LEN = 160
+    private const val SHORT_UI_LRU_CAPACITY = 512
+    private val toSimplifiedLruLock = Any()
+    private val toSimplifiedLru = object : LinkedHashMap<String, String>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > SHORT_UI_LRU_CAPACITY
+    }
+
     /** Number of single-character Traditional -> Simplified mappings loaded. */
     val tcToScCharCount: Int get() = tables.tcToScCharCount
 
@@ -148,6 +159,17 @@ object TraditionalSimplifiedConverter {
     /** Converts Traditional Chinese [text] to Simplified Chinese. */
     fun toSimplified(text: String): String {
         if (text.isEmpty()) return text
+        if (text.length <= SHORT_UI_LRU_MAX_LEN) {
+            synchronized(toSimplifiedLruLock) {
+                toSimplifiedLru[text]?.let { return it }
+            }
+            val t = tables
+            val converted = convertInternal(text, t.tcToScChars, t.tcToScPhrases)
+            synchronized(toSimplifiedLruLock) {
+                toSimplifiedLru[text] = converted
+            }
+            return converted
+        }
         val t = tables
         return convertInternal(text, t.tcToScChars, t.tcToScPhrases)
     }

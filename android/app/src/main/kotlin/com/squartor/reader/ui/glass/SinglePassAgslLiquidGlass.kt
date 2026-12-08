@@ -327,6 +327,7 @@ private class SingleAgslGlassDrawCache {
     var lastOutputLayer: GraphicsLayer? = null
     var lastBakeVersion: Long = -1L
     var stableFrames: Int = 0
+    var geoUniformStableFrames: Int = 0
     var bakedPostValid: Boolean = false
     var cachedEffect: ComposeRenderEffect? = null
     var uVisW: Float = Float.NaN
@@ -364,6 +365,7 @@ private class SingleAgslGlassDrawCache {
         lastOutputLayer = null
         lastBakeVersion = -1L
         stableFrames = 0
+        geoUniformStableFrames = 0
         bakedPostValid = false
         cachedEffect = null
     }
@@ -379,6 +381,7 @@ private class DockFusedAgslDrawCache {
     var lastOutputLayer: GraphicsLayer? = null
     var lastBakeVersion: Long = -1L
     var stableFrames: Int = 0
+    var geoUniformStableFrames: Int = 0
     var bakedPostValid: Boolean = false
     var cachedEffect: ComposeRenderEffect? = null
     var uF0x: Float = Float.NaN
@@ -423,6 +426,7 @@ private class DockFusedAgslDrawCache {
         lastOutputLayer = null
         lastBakeVersion = -1L
         stableFrames = 0
+        geoUniformStableFrames = 0
         bakedPostValid = false
         cachedEffect = null
     }
@@ -457,12 +461,14 @@ internal fun computeClampedBackdropSampleOrigin(
 @Composable
 internal fun Modifier.trueRefractionAgslLiquidGlass(
     shape: Shape,
-    holder: SharedPreBlurredVitroBackdrop,
+    holder: SharedPreBlurredVitroBackdrop?,
+    directBackdrop: io.github.itshedimisawi.vitro.GlassBackdrop? = null,
     glass: Glass,
     isDarkSurface: Boolean,
     shadowScale: Float = 1f,
     fallbackColorProvider: () -> Color,
     visibleWidthPxProvider: (() -> Float)? = null,
+    alignVisibleWidthRight: Boolean = false,
     suspended: Boolean = false,
     hidden: Boolean = false,
     backdropSampleRectProvider: ((LayoutCoordinates) -> Rect)? = null,
@@ -478,11 +484,13 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
     }
     var coordsVersion by remember { mutableIntStateOf(0) }
     val latestHolder by rememberUpdatedState(holder)
+    val latestDirectBackdrop by rememberUpdatedState(directBackdrop)
     val latestGlass by rememberUpdatedState(glass)
     val latestIsDark by rememberUpdatedState(isDarkSurface)
     val latestShadowScale by rememberUpdatedState(shadowScale.coerceIn(0f, 1.5f))
     val latestFallbackProvider by rememberUpdatedState(fallbackColorProvider)
     val latestVisibleWidthProvider by rememberUpdatedState(visibleWidthPxProvider)
+    val latestAlignVisibleWidthRight by rememberUpdatedState(alignVisibleWidthRight)
     val latestSuspended by rememberUpdatedState(suspended)
     val latestHidden by rememberUpdatedState(hidden)
     val latestSampleRectProvider by rememberUpdatedState(backdropSampleRectProvider)
@@ -537,7 +545,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
             @Suppress("UNUSED_EXPRESSION")
             coordsVersion
             @Suppress("UNUSED_EXPRESSION")
-            latestHolder.readyTickState.intValue
+            latestHolder?.readyTickState?.intValue
             if (latestHidden || size.width <= 1f || size.height <= 1f) return@drawBehind
             val visW = latestVisibleWidthProvider?.invoke()?.coerceIn(2f, size.width) ?: size.width
             val visH = size.height
@@ -560,13 +568,17 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
             }
 
             val h = latestHolder
-            val bCoords = h.sourceCoords
+            val directBg = latestDirectBackdrop
+            val sourceLayer = h?.outputLayer ?: readVitroBackdropLayer(directBg)
+            val bCoords = h?.sourceCoords ?: readAttachedVitroBackdropCoordinates(directBg)
             val pCoords = paneCoordsRef[0]
             val customRectProvider = latestSampleRectProvider
+            val sourceReady = if (h != null) h.hasBaked else (sourceLayer != null)
             val canRefract = shader != null &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !latestSuspended &&
-                h.hasBaked &&
+                sourceReady &&
+                sourceLayer != null &&
                 bCoords != null &&
                 bCoords.isAttached &&
                 (customRectProvider != null || (pCoords != null && pCoords.isAttached)) &&
@@ -605,7 +617,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 1f
             }
 
-            if (sampledRel != null && shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (sampledRel != null && sourceLayer != null && shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val g = latestGlass
                 val sScale = latestShadowScale
                 val shadowOp = (g.shadowOpacity * sScale).coerceIn(0f, 1f)
@@ -622,7 +634,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 val geoChanged = layerW != drawCache.lastLayerW ||
                     layerH != drawCache.lastLayerH ||
                     padPx != drawCache.lastPadPx ||
-                    drawCache.lastOutputLayer !== h.outputLayer ||
+                    drawCache.lastOutputLayer !== sourceLayer ||
                     drawCache.lastRelX.isNaN() ||
                     abs(sampledRel.x - drawCache.lastRelX) > 0.25f ||
                     abs(sampledRel.y - drawCache.lastRelY) > 0.25f ||
@@ -672,31 +684,34 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     !nearEq(drawCache.uShadO, shadowOffPx, 0.1f) ||
                     !nearEq(drawCache.uShadOp, shadowOp)
 
-                val bakeChanged = h.bakeVersion != drawCache.lastBakeVersion
+                val curBakeVersion = h?.bakeVersion ?: -1L
+                val bakeChanged = h != null && curBakeVersion != drawCache.lastBakeVersion
+                if (geoChanged || uniformsChanged) {
+                    drawCache.geoUniformStableFrames = 0
+                } else {
+                    drawCache.geoUniformStableFrames = (drawCache.geoUniformStableFrames + 1).coerceAtMost(8)
+                }
                 if (geoChanged || uniformsChanged || bakeChanged) {
                     drawCache.stableFrames = 0
                 } else {
                     drawCache.stableFrames = (drawCache.stableFrames + 1).coerceAtMost(8)
                 }
-                drawCache.lastBakeVersion = h.bakeVersion
+                drawCache.lastBakeVersion = curBakeVersion
 
-                // True HWUI post-shader Offscreen cache strictly for large static-backdrop sheets
-                // (>=150k px, e.g. SeriesModal / Reader Aa sheet) where backdrop is frozen and the
-                // 1.45M-px AGSL shader would otherwise re-run on every morph frame. Small pills that
-                // receive 28~48ms pre-blur ticks stay single-layer Auto/Offscreen to avoid FBO churn.
-                val useBakedPost = layerW * layerH >= 150_000 &&
+                // Persistent post-AGSL Offscreen texture cache ONLY for genuinely settled static
+                // backdrops (`stableFrames >= 4`, i.e., `bakeVersion` has NOT ticked for 4+ frames):
+                // - Dynamically updating backdrops (Tab 0 flowing waterfall, active scrolling) stay
+                //   in direct single-pass `Auto` mode with ZERO double-FBO RT switches or thermal load.
+                // - Truly static surfaces (idle feed, settings, modals, reader sheets) run AGSL once
+                //   and blit the cached post-shader texture at 0 shader cost with identical pixels.
+                val useBakedPost = h != null &&
                     latestVisibleWidthProvider == null &&
                     !geoChanged &&
                     !uniformsChanged &&
                     !bakeChanged &&
-                    drawCache.stableFrames >= 2
-                val targetRefractStrategy = if (!useBakedPost && !geoChanged && !uniformsChanged && !bakeChanged && drawCache.stableFrames >= 2) {
-                    LayerCompositingStrategy.Offscreen
-                } else {
-                    LayerCompositingStrategy.Auto
-                }
-                if (refractLayer.compositingStrategy != targetRefractStrategy) {
-                    refractLayer.compositingStrategy = targetRefractStrategy
+                    drawCache.stableFrames >= 4
+                if (refractLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
+                    refractLayer.compositingStrategy = LayerCompositingStrategy.Auto
                 }
 
                 if (geoChanged || bakeChanged) {
@@ -711,8 +726,8 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                             }
                             translate(left = -sampledRel.x, top = -sampledRel.y)
                         }) {
-                            val directBmp = h.directImageBitmap
-                            val directSz = h.directImageSize
+                            val directBmp = h?.directImageBitmap
+                            val directSz = h?.directImageSize ?: IntSize.Zero
                             if (directBmp != null && directSz.width > 0 && directSz.height > 0) {
                                 drawImage(
                                     image = directBmp,
@@ -720,7 +735,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                                     filterQuality = FilterQuality.Low,
                                 )
                             } else {
-                                drawLayer(h.outputLayer)
+                                drawLayer(sourceLayer)
                             }
                         }
                     }
@@ -731,14 +746,19 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     drawCache.lastRelY = sampledRel.y
                     drawCache.lastInvSx = sampledInvSx
                     drawCache.lastInvSy = sampledInvSy
-                    drawCache.lastOutputLayer = h.outputLayer
+                    drawCache.lastOutputLayer = sourceLayer
                 }
 
                 if (uniformsChanged) {
+                    val frameCenterX = if (latestAlignVisibleWidthRight) {
+                        padPx.toFloat() + (size.width - visW * 0.5f)
+                    } else {
+                        padPx.toFloat() + visW * 0.5f
+                    }
                     shader.setFloatUniform("uViewSize", layerW.toFloat(), layerH.toFloat())
                     shader.setFloatUniform(
                         "uFrame",
-                        padPx.toFloat() + visW * 0.5f,
+                        frameCenterX,
                         padPx.toFloat() + visH * 0.5f,
                         visW * 0.5f,
                         visH * 0.5f,
@@ -928,20 +948,23 @@ internal fun Modifier.trueRefractionFusedDockGlass(
     fallbackColorProvider: () -> Color,
     fallbackBorderColor: Color,
     suspended: Boolean = false,
+    shadowScaleProvider: () -> Float = { 0f },
 ): Modifier {
     val latestHolder by rememberUpdatedState(holder)
     val latestBlurLevel by rememberUpdatedState(blurLevel.coerceIn(0f, 1f))
     val latestDarkFrac by rememberUpdatedState(darkSurfaceFracProvider)
     val latestBuoyancy by rememberUpdatedState(buoyancyProvider)
+    val latestShadowScaleProvider by rememberUpdatedState(shadowScaleProvider)
     val latestAdaptiveVeil by rememberUpdatedState(adaptiveVeilProvider)
     val latestFallback by rememberUpdatedState(fallbackColorProvider)
     val latestFallbackBorder by rememberUpdatedState(fallbackBorderColor)
     val latestSuspended by rememberUpdatedState(suspended)
 
     val dockLayer = rememberGraphicsLayer()
+    val dockBakedPostLayer = rememberGraphicsLayer()
     val drawCache = remember { DockFusedAgslDrawCache() }
     val shader = remember { SharedAgslRuntimeShaderPool.fusedDual() }
-    DisposableEffect(dockLayer) {
+    DisposableEffect(dockLayer, dockBakedPostLayer) {
         onDispose {
             drawCache.reset()
         }
@@ -1061,11 +1084,17 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 val baseTint = lerpColor(lightTint, darkTint, darkFrac)
                 val adaptiveVeil = latestAdaptiveVeil()
 
-                // Match Settings Cards' shadowless crisp white perimeter in Light Mode (zero grey outer halo).
-                val shadowOp = 0f
-                val shadowRadPx = 0f
-                val shadowOffPx = 0f
-                val padPx = (2f + if (hasOrb) ceil(blendPx * 0.5f) else 0f).toInt()
+                // Optional razor-tight 2.4dp Fresnel contact edge matching Ios27GlassVariant.Chrome
+                // when enabled via shadowScaleProvider (e.g. Online Browse face A/B comparison vs Shelf).
+                val sScale = latestShadowScaleProvider().coerceIn(0f, 1.5f)
+                val shadowOp = if (appIsLight && sScale > 0.001f) (0.095f * sScale * lightFrac).coerceIn(0f, 0.25f) else 0f
+                val shadowRadPx = if (shadowOp > 0.001f) 2.4.dp.toPx() * sScale else 0f
+                val shadowOffPx = if (shadowOp > 0.001f) 0.6.dp.toPx() * sScale else 0f
+                val shadowReservePx = ceil(2.4.dp.toPx() + 0.6.dp.toPx() + 2f)
+                val padPx = maxOf(
+                    2f + if (hasOrb) ceil(blendPx * 0.5f) else 0f,
+                    shadowReservePx,
+                ).toInt()
 
                 var minX = pillCx - pillHalfW
                 var minY = pillCy - pillHalfH
@@ -1157,6 +1186,11 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     !nearEq(drawCache.uShadOp, shadowOp)
 
                 val bakeChanged = h.bakeVersion != drawCache.lastBakeVersion
+                if (geoChanged || uniformsChanged) {
+                    drawCache.geoUniformStableFrames = 0
+                } else {
+                    drawCache.geoUniformStableFrames = (drawCache.geoUniformStableFrames + 1).coerceAtMost(8)
+                }
                 if (geoChanged || uniformsChanged || bakeChanged) {
                     drawCache.stableFrames = 0
                 } else {
@@ -1164,13 +1198,9 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 }
                 drawCache.lastBakeVersion = h.bakeVersion
 
-                val targetStrategy = if (!geoChanged && !uniformsChanged && !bakeChanged && drawCache.stableFrames >= 2) {
-                    LayerCompositingStrategy.Offscreen
-                } else {
-                    LayerCompositingStrategy.Auto
-                }
-                if (dockLayer.compositingStrategy != targetStrategy) {
-                    dockLayer.compositingStrategy = targetStrategy
+                val useBakedPost = !geoChanged && !uniformsChanged && !bakeChanged && drawCache.stableFrames >= 4
+                if (dockLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
+                    dockLayer.compositingStrategy = LayerCompositingStrategy.Auto
                 }
 
                 if (geoChanged || bakeChanged) {
@@ -1251,8 +1281,29 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     dockLayer.renderEffect = eff
                 }
 
+                val drawnDockLayer = if (useBakedPost) {
+                    if (geoChanged || uniformsChanged || bakeChanged || !drawCache.bakedPostValid) {
+                        if (dockBakedPostLayer.compositingStrategy != LayerCompositingStrategy.Offscreen) {
+                            dockBakedPostLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                        }
+                        dockBakedPostLayer.clip = true
+                        dockBakedPostLayer.renderEffect = null
+                        dockBakedPostLayer.record(size = IntSize(boxW, boxH)) {
+                            drawLayer(dockLayer)
+                        }
+                        drawCache.bakedPostValid = true
+                    }
+                    dockBakedPostLayer
+                } else {
+                    if (drawCache.bakedPostValid || dockBakedPostLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
+                        drawCache.bakedPostValid = false
+                        dockBakedPostLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    }
+                    dockLayer
+                }
+
                 translate(left = boxLeft.toFloat(), top = boxTop.toFloat()) {
-                    drawLayer(dockLayer)
+                    drawLayer(drawnDockLayer)
                 }
             } else {
                 // Suspended / fallback crisp vector pill + orb

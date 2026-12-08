@@ -179,6 +179,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     settingsSubPageOpenState: MutableState<Boolean>,
     activeReaderBookIdState: State<String?>,
     retainedReaderBookIdState: State<String?>,
+    retiringHeroBookIdsState: State<List<String>> = remember { mutableStateOf(emptyList()) },
     hideDockState: State<Boolean>,
     dockOffscreenSettledState: MutableState<Boolean>,
     readerFullyOpaque: Boolean,
@@ -359,9 +360,10 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             modifier = Modifier.zIndex(28f),
         ) {
             val recentLaunchTracker = LocalBookLaunchTracker.current
+            val liveTransientRecent = recentFlipHost?.recentTransientBooksState?.value.orEmpty()
             com.squartor.reader.ui.screens.RecentReadingFullScreenPage(
                 shelfBooks = displayTabBooks,
-                recentTransientBooks = recentFlipHost?.recentTransientBooksState?.value.orEmpty(),
+                recentTransientBooks = liveTransientRecent,
                 bookStats = displayTabStats,
                 palette = palette,
                 onBack = { recentFlipHost?.showRecentReadingPageState?.value = false },
@@ -383,19 +385,31 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 },
                 recentHiddenBeforeMillis = recentHiddenBeforeMillis,
                 recentHiddenBookIds = recentHiddenBookIds,
+                activeReaderBookId = activeReaderBookIdState.value,
+                retainedReaderBookId = retainedReaderBookIdState.value,
+                retiringHeroBookIds = retiringHeroBookIdsState.value,
+                onCommitPendingReorder = {
+                    viewModel.flushPendingBookProgress(bookId = null)
+                },
             )
         }
 
-        // 追更更新全屏页（从 Tab 0 `[ • N 项更新 › ]` / `[ 追更 › ]` 胶囊推入）
-        val showComicUpdatesPage = recentFlipHost?.showComicUpdatesPageState?.value == true
+        // 追更更新全屏页（从 Tab 0 `[ • N 项更新 › ]` / `[ 追更 › ]` 胶囊推入；关闭在线漫画扩展时零后台检查）
+        val comicExtensionEnabledForUpdates = recentFlipHost?.onlineComicEnabledState?.value == true
+        val showComicUpdatesPage = comicExtensionEnabledForUpdates &&
+            recentFlipHost?.showComicUpdatesPageState?.value == true
         val updatesContext = androidx.compose.ui.platform.LocalContext.current
-        LaunchedEffect(displayTabBooks, recentFlipHost) {
+        LaunchedEffect(displayTabBooks, recentFlipHost, comicExtensionEnabledForUpdates) {
             if (recentFlipHost != null) {
-                recentFlipHost.comicUpdatesCountState.intValue =
-                    com.squartor.reader.ui.screens.OnlineComicUpdateStore.countPendingUpdates(
-                        updatesContext,
-                        displayTabBooks,
-                    )
+                if (!comicExtensionEnabledForUpdates) {
+                    recentFlipHost.comicUpdatesCountState.intValue = 0
+                } else {
+                    recentFlipHost.comicUpdatesCountState.intValue =
+                        com.squartor.reader.ui.screens.OnlineComicUpdateStore.countPendingUpdates(
+                            updatesContext,
+                            displayTabBooks,
+                        )
+                }
             }
         }
         BackHandler(enabled = showComicUpdatesPage && activeReaderBookIdState.value == null) {
@@ -1514,6 +1528,9 @@ internal fun MainReaderComicDetailOverlaySlot(
     val repo = remember(context) {
         com.squartor.reader.comic.VeneraSourceRepository.getInstance(context)
     }
+    val novelRepo = remember(context) {
+        com.squartor.reader.novel.LegadoSourceRepository.getInstance(context)
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1524,23 +1541,37 @@ internal fun MainReaderComicDetailOverlaySlot(
             isReaderOpen = false, // Detail sits ABOVE Reader, so its BackHandler intercepts Back -> shrinks back into Reader!
             flipHost = null,
             repo = repo,
+            novelRepo = novelRepo,
             palette = palette,
             libraryBooks = libraryBooks,
+            pendingChapterIndexByBookId = homeSearchFlipHost.pendingChapterIndexByBookIdState.value,
             availableShelves = availableShelves,
             onHeroSlotStateChanged = { _, _ -> },
             onOpenChapterInReader = { _, chIdx, _ ->
                 homeSearchFlipHost.onJumpOpenReaderToChapter?.invoke(chIdx)
             },
+            onOpenNovelChapterInReader = { _, chIdx, _ ->
+                homeSearchFlipHost.onJumpOpenReaderToChapter?.invoke(chIdx)
+            },
             onSaveShelves = { details, includeDefaultShelf, customShelfNames ->
                 homeSearchFlipHost.onSaveComicShelves?.invoke(details, includeDefaultShelf, customShelfNames)
+            },
+            onSaveNovelShelves = { novelDetails, includeDefaultShelf, customShelfNames ->
+                homeSearchFlipHost.onSaveNovelShelves?.invoke(novelDetails, includeDefaultShelf, customShelfNames)
             },
             onCreateShelf = { name ->
                 homeSearchFlipHost.onCreateShelf?.invoke(name)
             },
             onSearchByTag = { sourceKey, namespace, tag ->
+                val isNovelTag = namespace == "__light_novel__"
                 onDismissReaderForTagSearch()
                 selectedTabState.intValue = 0
-                homeSearchFlipHost.triggerTagSearch(tag = tag, sourceKey = sourceKey, namespace = namespace)
+                homeSearchFlipHost.triggerTagSearch(
+                    tag = tag,
+                    sourceKey = sourceKey,
+                    namespace = if (isNovelTag) "" else namespace,
+                    isLightNovel = isNovelTag,
+                )
             },
             renderInline = true,
             onDismissFinished = {

@@ -236,6 +236,7 @@ internal object ReaderPreloadCache {
             topMarginPx,
             style.firstLineIndent,
             style.dimJapaneseText,
+            style.hideJapaneseText,
             style.verticalWriting,
             style.fontPath.orEmpty(),
             contentWidthPx,
@@ -1265,6 +1266,15 @@ internal object NativeLayoutPaintAndCache {
         return false
     }
 
+    private fun hasLeadingTranslatorModifier(text: String): Boolean {
+        for (i in 0 until text.length) {
+            val ch = text[i]
+            if (ch.isWhitespace() || ch.code == 0x3000) continue
+            return Character.getType(ch) == Character.MODIFIER_LETTER.toInt()
+        }
+        return false
+    }
+
     internal fun isLikelyJapaneseParagraph(text: String): Boolean {
         return isStrongJapanese(analyzeParagraphLang(text))
     }
@@ -1273,8 +1283,8 @@ internal object NativeLayoutPaintAndCache {
      * Chapter-level bilingual Japanese paragraph detector:
      * 1. Strong single-line signals (any non-loanword kana, Japanese-exclusive Shinjitai/Kokuji, JP symbols).
      * 2. Bilingual alternating pairing inference: when the chapter clearly exhibits CN/JP alternating pairs,
-     *    pure-kanji Japanese lines (e.g. `第12話 応用編` or `第1話 序章` or pure-kanji titles/dialogues)
-     *    that immediately follow a Chinese line are accurately paired and dimmed without touching pure-Chinese books.
+     *    pure-kanji Japanese lines (e.g. `第12話 応用編`, `第1話 序章`, or T2S-converted pure-kanji lines
+     *    paired with translator-prefixed Chinese lines) are accurately paired without touching pure-Chinese books.
      */
     internal fun computeJapaneseParagraphDimFlags(paragraphs: List<String>): BooleanArray {
         val n = paragraphs.size
@@ -1282,9 +1292,12 @@ internal object NativeLayoutPaintAndCache {
         if (n == 0) return result
 
         val statsList = Array(n) { analyzeParagraphLang(paragraphs[it]) }
+        val hasLeadingMarker = BooleanArray(n) { hasLeadingTranslatorModifier(paragraphs[it]) }
         var strongJpCount = 0
         var nonJpCjkCount = 0
         var jpAfterNonJpCount = 0
+        var nonJpAfterJpCount = 0
+        var markedNonJpCount = 0
 
         for (i in 0 until n) {
             val st = statsList[i]
@@ -1297,20 +1310,44 @@ internal object NativeLayoutPaintAndCache {
                 }
             } else if (st.cjk >= 1) {
                 nonJpCjkCount++
+                if (hasLeadingMarker[i]) markedNonJpCount++
+                if (i > 0 && result[i - 1]) {
+                    nonJpAfterJpCount++
+                }
             }
         }
 
+        val adjacentPairs = maxOf(jpAfterNonJpCount, nonJpAfterJpCount)
         val isBilingualAlternating = strongJpCount >= 2 &&
             nonJpCjkCount >= 2 &&
-            jpAfterNonJpCount * 10 >= strongJpCount * 4
+            adjacentPairs * 10 >= strongJpCount * 4
         if (!isBilingualAlternating) return result
+
+        val chapterUsesTranslatorMarkers = markedNonJpCount >= 2 && markedNonJpCount * 2 >= nonJpCjkCount
 
         for (i in 1 until n) {
             if (result[i]) continue
             val cur = statsList[i]
             val prev = statsList[i - 1]
-            // Only infer Japanese when immediately following a non-Japanese Chinese line and containing no Simplified-only chars
-            if (result[i - 1] || prev.cjk == 0 || cur.scOnly > 0 || cur.visible == 0) continue
+            if (result[i - 1] || prev.cjk == 0 || cur.visible == 0) continue
+
+            // Unmarked short pure-kanji line sandwiched between translator-marked Chinese lines
+            // (handles pure-kanji JP originals even after Traditional->Simplified conversion, e.g. 放課後 -> 放课后).
+            val sandwichedUnmarkedAfterMarked = chapterUsesTranslatorMarkers &&
+                hasLeadingMarker[i - 1] &&
+                !hasLeadingMarker[i] &&
+                cur.cjk in 1..20 &&
+                (
+                    (i + 1 < n && !result[i + 1] && hasLeadingMarker[i + 1]) ||
+                        (i + 1 == n && cur.cjk <= 12)
+                    )
+            if (sandwichedUnmarkedAfterMarked) {
+                result[i] = true
+                continue
+            }
+
+            // Only infer remaining pure-kanji JP lines when containing no Simplified-only chars
+            if (cur.scOnly > 0) continue
 
             val curText = paragraphs[i]
             val prevText = paragraphs[i - 1]
@@ -1329,5 +1366,68 @@ internal object NativeLayoutPaintAndCache {
         }
 
         return result
+    }
+
+    /**
+     * Chapter-level bilingual Japanese paragraph HIDE detector (`仅译文` mode):
+     * Reuses [computeJapaneseParagraphDimFlags] and adds strict chapter-level safety guards so:
+     * - Pure Japanese novels are NEVER blanked out (requires substantial non-title Chinese body lines).
+     * - Pure Chinese novels that occasionally quote 1-2 Japanese phrases NEVER lose dialogue.
+     * - Title paragraphs are never hidden.
+     */
+    internal fun computeJapaneseParagraphHideFlags(
+        paragraphs: List<String>,
+        isTitleFlags: BooleanArray? = null,
+    ): BooleanArray {
+        val n = paragraphs.size
+        val empty = BooleanArray(n)
+        if (n == 0) return empty
+
+        val dimFlags = computeJapaneseParagraphDimFlags(paragraphs)
+        val statsList = Array(n) { analyzeParagraphLang(paragraphs[it]) }
+        var jpBodyCount = 0
+        var keepCjkBodyCount = 0
+        var jpAfterNonJpBody = 0
+        var nonJpAfterJpBody = 0
+        var prevBodyWasJp: Boolean? = null
+        var prevBodyHadCjk = false
+
+        for (i in 0 until n) {
+            if (isTitleFlags?.getOrNull(i) == true) continue
+            val isJp = dimFlags[i]
+            val hasCjk = statsList[i].cjk >= 1
+            if (isJp) {
+                jpBodyCount++
+                if (prevBodyWasJp == false && prevBodyHadCjk) {
+                    jpAfterNonJpBody++
+                }
+                prevBodyWasJp = true
+                prevBodyHadCjk = hasCjk
+            } else if (hasCjk) {
+                keepCjkBodyCount++
+                if (prevBodyWasJp == true) {
+                    nonJpAfterJpBody++
+                }
+                prevBodyWasJp = false
+                prevBodyHadCjk = true
+            }
+        }
+
+        if (jpBodyCount == 0 || keepCjkBodyCount == 0) return empty
+        // Safety guard 1: Never strip a pure-Japanese chapter (must retain meaningful Chinese translation lines)
+        if (keepCjkBodyCount * 4 < jpBodyCount) return empty
+        // Safety guard 2: Never strip scattered Japanese quotes in a pure-Chinese chapter
+        if (jpBodyCount * 5 < keepCjkBodyCount) return empty
+
+        val adjacentPairs = maxOf(jpAfterNonJpBody, nonJpAfterJpBody)
+        val isShortBilingual = (jpBodyCount + keepCjkBodyCount) <= 4 && (jpAfterNonJpBody + nonJpAfterJpBody) >= 1
+        val isAlternatingBilingual = jpBodyCount >= 2 &&
+            keepCjkBodyCount >= 2 &&
+            adjacentPairs * 10 >= jpBodyCount * 4
+        if (!isAlternatingBilingual && !isShortBilingual) return empty
+
+        return BooleanArray(n) { idx ->
+            dimFlags[idx] && isTitleFlags?.getOrNull(idx) != true
+        }
     }
 }

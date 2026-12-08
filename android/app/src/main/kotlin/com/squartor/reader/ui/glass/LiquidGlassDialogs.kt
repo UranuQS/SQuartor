@@ -1896,6 +1896,8 @@ fun InWindowVitroBottomSheet(
     verticalPadding: Dp = 16.dp,
     preferOpaqueIosSheet: Boolean = false,
     tintOverride: Color = Color.Unspecified,
+    enableDragToDismiss: Boolean = true,
+    fillHeightSymmetric: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val visibleState = remember { MutableTransitionState(false) }
@@ -1932,6 +1934,8 @@ fun InWindowVitroBottomSheet(
                         verticalPadding = verticalPadding,
                         preferOpaqueIosSheet = preferOpaqueIosSheet,
                         tintOverride = tintOverride,
+                        enableDragToDismiss = enableDragToDismiss,
+                        fillHeightSymmetric = fillHeightSymmetric,
                         content = content,
                     )
                 }
@@ -1959,6 +1963,8 @@ fun InWindowVitroBottomSheet(
         verticalPadding = verticalPadding,
         preferOpaqueIosSheet = preferOpaqueIosSheet,
         tintOverride = tintOverride,
+        enableDragToDismiss = enableDragToDismiss,
+        fillHeightSymmetric = fillHeightSymmetric,
         content = content,
     )
 }
@@ -1977,6 +1983,8 @@ private fun InWindowVitroBottomSheetCore(
     verticalPadding: Dp,
     preferOpaqueIosSheet: Boolean,
     tintOverride: Color = Color.Unspecified,
+    enableDragToDismiss: Boolean = true,
+    fillHeightSymmetric: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(enabled = visible, onBack = onDismissRequest)
@@ -2075,11 +2083,18 @@ private fun InWindowVitroBottomSheetCore(
     ) {
         Box(
             modifier = Modifier
+                .then(if (fillHeightSymmetric) Modifier.statusBarsPadding() else Modifier)
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(start = 12.dp, end = 12.dp, bottom = bottomPadding)
+                .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = if (fillHeightSymmetric) bottomPadding else 0.dp,
+                    bottom = bottomPadding,
+                )
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
+                .then(if (fillHeightSymmetric) Modifier.fillMaxHeight() else Modifier)
                 .onSizeChanged { sz ->
                     if (sz.height > 0) sheetHeightPx = sz.height.toFloat()
                 }
@@ -2101,32 +2116,38 @@ private fun InWindowVitroBottomSheetCore(
                     translationY = (1f - slideProgress) * travel + dragOffsetAnim.value.coerceAtLeast(0f)
                     alpha = alphaProgress.coerceIn(0f, 1f)
                 }
-                .pointerInput(visible) {
-                    if (!visible) return@pointerInput
-                    detectVerticalDragGestures(
-                        onVerticalDrag = { change, dragAmount ->
-                            val next = (dragOffsetAnim.value + dragAmount).coerceAtLeast(0f)
-                            if (dragAmount > 0f || dragOffsetAnim.value > 0f) {
-                                change.consume()
-                                dragScope.launch { dragOffsetAnim.snapTo(next) }
-                            }
-                        },
-                        onDragEnd = {
-                            if (dragOffsetAnim.value >= dismissThresholdPx) {
-                                latestOnDismiss()
-                            } else {
-                                dragScope.launch {
-                                    dragOffsetAnim.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 460f))
-                                }
-                            }
-                        },
-                        onDragCancel = {
-                            dragScope.launch {
-                                dragOffsetAnim.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 460f))
-                            }
-                        },
-                    )
-                }
+                .then(
+                    if (enableDragToDismiss) {
+                        Modifier.pointerInput(visible) {
+                            if (!visible) return@pointerInput
+                            detectVerticalDragGestures(
+                                onVerticalDrag = { change, dragAmount ->
+                                    val next = (dragOffsetAnim.value + dragAmount).coerceAtLeast(0f)
+                                    if (dragAmount > 0f || dragOffsetAnim.value > 0f) {
+                                        change.consume()
+                                        dragScope.launch { dragOffsetAnim.snapTo(next) }
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (dragOffsetAnim.value >= dismissThresholdPx) {
+                                        latestOnDismiss()
+                                    } else {
+                                        dragScope.launch {
+                                            dragOffsetAnim.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 460f))
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    dragScope.launch {
+                                        dragOffsetAnim.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 460f))
+                                    }
+                                },
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
                 .clickable(
                     interactionSource = cardInteraction,
                     indication = null,
@@ -2162,7 +2183,9 @@ private fun InWindowVitroBottomSheetCore(
                 LocalGlassDarkTheme provides !palette.isLight,
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (fillHeightSymmetric) Modifier.fillMaxHeight() else Modifier),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (showGrabber) {

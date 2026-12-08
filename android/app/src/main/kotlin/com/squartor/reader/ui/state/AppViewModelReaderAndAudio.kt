@@ -816,6 +816,7 @@ private fun AppViewModel.stageEarnedLastReadTimestamp(bookId: String, nowMillis:
             lastReadAtMillis = maxOf(nowMillis, existingPatch?.lastReadAtMillis ?: 0L),
             chapterPageCounts = existingPatch?.chapterPageCounts ?: emptyMap(),
         )
+        syncPendingChapterOverlayLocked()
         true
     }
     if (shelfHit) {
@@ -883,6 +884,7 @@ internal fun AppViewModel.restartReadingBookImpl(bookId: String) {
     }
     synchronized(patchLock) {
         pendingBookPatches.remove(bookId)
+        syncPendingChapterOverlayLocked()
     }
     val current = _books.value
     var changed = false
@@ -911,6 +913,7 @@ internal fun AppViewModel.markBookFinishedImpl(bookId: String) {
     val nowMillis = System.currentTimeMillis()
     synchronized(patchLock) {
         pendingBookPatches.remove(bookId)
+        syncPendingChapterOverlayLocked()
     }
     val current = _books.value
     var changed = false
@@ -986,6 +989,7 @@ internal fun AppViewModel.closeActiveBookImpl(bookId: String?) {
                     } else {
                         pendingBookPatches.remove(targetId)
                     }
+                    syncPendingChapterOverlayLocked()
                 }
             }
         }
@@ -1184,6 +1188,7 @@ internal fun AppViewModel.updateBookProgressImpl(
             lastReadAtMillis = effectiveLastReadAt,
             chapterPageCounts = nextCounts,
         )
+        syncPendingChapterOverlayLocked()
     }
 
     if (isMajorTransition && !withinCloseCoalesceWindow) {
@@ -1222,6 +1227,7 @@ internal fun AppViewModel.cacheChapterPageCountImpl(
                 lastReadAtMillis = prev?.lastReadAtMillis ?: stored.lastReadAtMillis,
                 chapterPageCounts = baseCounts + (chapterIndex to safePageCount),
             )
+            syncPendingChapterOverlayLocked()
             true
         }
     }

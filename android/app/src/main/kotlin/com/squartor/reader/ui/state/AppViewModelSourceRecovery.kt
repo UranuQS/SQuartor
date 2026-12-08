@@ -33,7 +33,11 @@ internal fun AppViewModel.checkBookSourceOnOpenImpl(bookId: String) {
     if (bookId.isBlank()) return
     val book = _books.value.firstOrNull { it.id == bookId }
     if (book != null) {
-        if (book.format == com.squartor.reader.model.BookFormat.webComic || book.remoteComicMeta != null) {
+        if (book.format == com.squartor.reader.model.BookFormat.webComic ||
+            book.remoteComicMeta != null ||
+            book.format == com.squartor.reader.model.BookFormat.webNovel ||
+            book.remoteNovelMeta != null
+        ) {
             if (_missingSourceBookId.value == bookId) _missingSourceBookId.value = null
             _sourceRecoveryInProgress.value = false
             return

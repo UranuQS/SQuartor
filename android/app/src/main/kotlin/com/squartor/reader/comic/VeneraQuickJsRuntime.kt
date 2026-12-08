@@ -12,7 +12,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.sync.Mutex
@@ -23,9 +25,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Thread-safe QuickJS runtime hosting Venera-compatible `.js` comic sources.
- * Serializes all JS evaluations on a dedicated single-thread QuickJS dispatcher while executing
- * network I/O asynchronously on `Dispatchers.IO` so JS `async/await` Promises stay non-blocking.
+ * Thread-safe QuickJS runtime hosting Venera-compatible `.js` comic sources:
+ * - Isolates each source into its own [SourceEngineSlot] so multi-source search and concurrent
+ *   source switching run in parallel with zero cross-source mutex blocking.
+ * - Routes `onThumbnailLoad` / `onImageLoad` / `onResponse` through a zero-lock bypass (when a
+ *   source defines no hook) or a dedicated fast-lane per-source `imageEngine` so slow explore /
+ *   details / search calls NEVER block cover grids or comic reader page loads.
+ * - Pools up to 3 pre-warmed QuickJS workers for `ImageLoadingConfig.modifyImage` unscrambling
+ *   instead of creating/parsing/destroying a fresh QuickJS VM on every manga page.
  */
 @OptIn(DelicateCoroutinesApi::class, ExperimentalCoroutinesApi::class)
 internal class VeneraQuickJsRuntime(
@@ -34,22 +41,188 @@ internal class VeneraQuickJsRuntime(
     private val storage: VeneraSourceStorage,
     private val onUiMessage: (String) -> Unit = {},
 ) {
-    private val jsDispatcher: CoroutineDispatcher = newSingleThreadContext("SQuartorVeneraQjs")
-    private val mutex = Mutex()
+    private class SourceEngineSlot(
+        val sourceKey: String,
+        val dispatcher: ExecutorCoroutineDispatcher,
+        val engine: QuickJs,
+        val normalizedScript: String,
+        val className: String,
+        val hasThumbnailLoadHook: Boolean,
+        val hasImageLoadHook: Boolean,
+    ) {
+        val mutex = Mutex()
+        val imageMutex = Mutex()
+        @Volatile
+        var imageDispatcher: ExecutorCoroutineDispatcher? = null
+        @Volatile
+        var imageEngine: QuickJs? = null
+
+        fun closeImageEngineLocked() {
+            runCatching { imageEngine?.close() }
+            imageEngine = null
+            runCatching { imageDispatcher?.close() }
+            imageDispatcher = null
+        }
+
+        fun closeAll() {
+            runCatching { engine.close() }
+            runCatching { dispatcher.close() }
+            closeImageEngineLocked()
+        }
+    }
+
+    private class ModifyImageWorker(
+        val dispatcher: ExecutorCoroutineDispatcher,
+        val imageStore: VeneraBitmapImageStore,
+        val engine: QuickJs,
+    ) {
+        fun close() {
+            runCatching { imageStore.releaseExcept(null) }
+            runCatching { engine.close() }
+            runCatching { dispatcher.close() }
+        }
+    }
+
     private val htmlStore = VeneraHtmlDomStore()
-    private var quickJs: QuickJs? = null
-    private val loadedScripts = LinkedHashMap<String, String>()
+    private val sourceSlots = ConcurrentHashMap<String, SourceEngineSlot>()
+    private val onResponseOwners = ConcurrentHashMap<String, SourceEngineSlot>()
     private val asyncReqSeq = AtomicInteger(1)
     private val pendingAsyncCalls = ConcurrentHashMap<Int, CompletableDeferred<String>>()
+    private val modifyWorkerPool = Channel<ModifyImageWorker>(capacity = MAX_MODIFY_WORKERS)
+    private val modifyWorkerCreated = AtomicInteger(0)
+    @Volatile
+    private var closed = false
 
-    private suspend fun ensureEngineLocked(): QuickJs {
-        quickJs?.let { return it }
-        val engine = QuickJs.create(jobDispatcher = jsDispatcher)
-        engine.evaluationTimeoutMillis = 25_000L
-        bindHostBridges(engine, imageStore = null)
+    private suspend fun createBootstrappedEngine(
+        dispatcher: CoroutineDispatcher,
+        imageStore: VeneraBitmapImageStore? = null,
+        timeoutMs: Long = 25_000L,
+    ): QuickJs {
+        val engine = QuickJs.create(jobDispatcher = dispatcher)
+        engine.evaluationTimeoutMillis = timeoutMs
+        bindHostBridges(engine, imageStore = imageStore)
         engine.evaluate<Any?>(VeneraJsBootstrap.SCRIPT)
-        quickJs = engine
         return engine
+    }
+
+    private fun requireSlot(sourceKey: String): SourceEngineSlot =
+        sourceSlots[sourceKey] ?: throw IllegalStateException("书源未加载：$sourceKey")
+
+    private suspend inline fun <T> withSourceEngine(
+        sourceKey: String,
+        timeoutMs: Long,
+        crossinline block: suspend (QuickJs) -> T,
+    ): T {
+        val slot = requireSlot(sourceKey)
+        return slot.mutex.withLock {
+            withContext(slot.dispatcher) {
+                withTimeout(timeoutMs) {
+                    block(slot.engine)
+                }
+            }
+        }
+    }
+
+    private suspend fun ensureImageEngineLocked(slot: SourceEngineSlot): Pair<ExecutorCoroutineDispatcher, QuickJs> {
+        val existingDisp = slot.imageDispatcher
+        val existingEng = slot.imageEngine
+        if (existingDisp != null && existingEng != null && !existingEng.isClosed) {
+            return existingDisp to existingEng
+        }
+        slot.closeImageEngineLocked()
+        val safeName = slot.sourceKey.replace(Regex("[^a-zA-Z0-9_]"), "_").take(14).ifBlank { "src" }
+        val disp = newSingleThreadContext("SQuartorImg_$safeName")
+        val eng = withContext(disp) {
+            val created = createBootstrappedEngine(disp, imageStore = null, timeoutMs = 15_000L)
+            val initWrapper = """
+                (async function() {
+                    ${slot.normalizedScript}
+                    const __inst = new ${slot.className}();
+                    ComicSource.sources[__inst.key] = __inst;
+                    if (typeof __sqPrepareSourceInstance === "function") {
+                        try { __sqPrepareSourceInstance(__inst); } catch (_) {}
+                    }
+                    if (typeof __inst.init === "function") {
+                        try {
+                            await Promise.race([
+                                Promise.resolve().then(() => __inst.init()).catch(() => {}),
+                                _async({ method: "delay", time: 1800 }),
+                            ]);
+                        } catch (_) {}
+                    }
+                    return "ok";
+                })()
+            """.trimIndent()
+            evalAsyncStringLocked(created, initWrapper)
+            created
+        }
+        slot.imageDispatcher = disp
+        slot.imageEngine = eng
+        return disp to eng
+    }
+
+    /** Invalidates the fast-lane image hook engine after a user changes source settings / CDN lines. */
+    fun invalidateImageEngine(sourceKey: String) {
+        val slot = sourceSlots[sourceKey] ?: return
+        if (slot.imageMutex.tryLock()) {
+            try {
+                slot.closeImageEngineLocked()
+            } finally {
+                slot.imageMutex.unlock()
+            }
+        } else {
+            // Engine currently mid-call; close on next ensure or force close flag by nulling reference safely.
+            slot.imageEngine?.let { eng -> runCatching { eng.close() } }
+        }
+    }
+
+    private suspend fun borrowModifyWorker(): ModifyImageWorker {
+        modifyWorkerPool.tryReceive().getOrNull()?.let { existing ->
+            if (!existing.engine.isClosed) return existing
+            existing.close()
+            modifyWorkerCreated.decrementAndGet()
+        }
+        while (true) {
+            val cur = modifyWorkerCreated.get()
+            if (cur < MAX_MODIFY_WORKERS) {
+                if (modifyWorkerCreated.compareAndSet(cur, cur + 1)) {
+                    val idx = cur + 1
+                    val disp = newSingleThreadContext("SQuartorModImg_$idx")
+                    val store = VeneraBitmapImageStore()
+                    return try {
+                        val eng = withContext(disp) {
+                            createBootstrappedEngine(disp, imageStore = store, timeoutMs = 15_000L)
+                        }
+                        ModifyImageWorker(disp, store, eng)
+                    } catch (t: Throwable) {
+                        runCatching { disp.close() }
+                        modifyWorkerCreated.decrementAndGet()
+                        throw t
+                    }
+                }
+            } else {
+                val pooled = modifyWorkerPool.receive()
+                if (!pooled.engine.isClosed) return pooled
+                pooled.close()
+                modifyWorkerCreated.decrementAndGet()
+            }
+        }
+    }
+
+    private fun returnModifyWorker(worker: ModifyImageWorker, healthy: Boolean) {
+        if (!healthy || closed || worker.engine.isClosed) {
+            worker.close()
+            modifyWorkerCreated.decrementAndGet()
+            return
+        }
+        if (modifyWorkerPool.trySend(worker).isFailure) {
+            worker.close()
+            modifyWorkerCreated.decrementAndGet()
+        }
+    }
+
+    companion object {
+        private const val MAX_MODIFY_WORKERS = 3
     }
 
     private fun bindHostBridges(engine: QuickJs, imageStore: VeneraBitmapImageStore?) {
@@ -339,50 +512,69 @@ internal class VeneraQuickJsRuntime(
         repoUrl: String = "",
         description: String = "",
         enabled: Boolean = true,
-    ): VeneraSourceRecord = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(20_000L) {
-                val engine = ensureEngineLocked()
-                val normalized = scriptText.replace("\r\n", "\n")
-                val classMatch = Regex("""^\s*class\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+extends\s+ComicSource\b""", RegexOption.MULTILINE)
-                    .find(normalized)
-                    ?: Regex("""^\s*class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b""", RegexOption.MULTILINE).find(normalized)
-                    ?: throw IllegalArgumentException("无法识别书源类声明（未找到 `class ... extends ComicSource`）")
-                val className = classMatch.groupValues[1]
-                val wrapper = """
-                    (async function() {
-                        $normalized
-                        const __inst = new $className();
-                        if (!__inst.key || !__inst.name) {
-                            throw new Error("书源缺少必填字段 key 或 name");
-                        }
-                        ComicSource.sources[__inst.key] = __inst;
-                        if (typeof __sqPrepareSourceInstance === "function") {
-                            try { __sqPrepareSourceInstance(__inst); } catch (_) {}
-                        }
-                        if (typeof __inst.init === "function") {
-                            try {
-                                await Promise.race([
-                                    Promise.resolve().then(() => __inst.init()).catch(() => {}),
-                                    _async({ method: "delay", time: 3500 }),
-                                ]);
-                            } catch (_) {}
-                        }
-                        return __sqInspectSource(__inst);
-                    })()
-                """.trimIndent()
-                val metaJson = evalAsyncStringLocked(engine, wrapper)
-                val obj = JSONObject(metaJson)
-                val key = obj.optString("key", "").trim()
-                loadedScripts[key] = normalized
-                parseInspectedRecord(
-                    obj = obj,
-                    scriptFileName = scriptFileName.ifBlank { "${key}.js" },
-                    repoUrl = repoUrl,
-                    description = description,
-                    enabled = enabled,
-                )
+    ): VeneraSourceRecord {
+        val normalized = scriptText.replace("\r\n", "\n")
+        val classMatch = Regex("""^\s*class\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+extends\s+ComicSource\b""", RegexOption.MULTILINE)
+            .find(normalized)
+            ?: Regex("""^\s*class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b""", RegexOption.MULTILINE).find(normalized)
+            ?: throw IllegalArgumentException("无法识别书源类声明（未找到 `class ... extends ComicSource`）")
+        val className = classMatch.groupValues[1]
+        val threadLabel = className.take(14).ifBlank { "src" }
+        val disp = newSingleThreadContext("SQuartorQjs_$threadLabel")
+        var createdEngine: QuickJs? = null
+        return try {
+            val obj = withContext(disp) {
+                withTimeout(20_000L) {
+                    val engine = createBootstrappedEngine(disp, imageStore = null, timeoutMs = 25_000L)
+                    createdEngine = engine
+                    val wrapper = """
+                        (async function() {
+                            $normalized
+                            const __inst = new $className();
+                            if (!__inst.key || !__inst.name) {
+                                throw new Error("书源缺少必填字段 key 或 name");
+                            }
+                            ComicSource.sources[__inst.key] = __inst;
+                            if (typeof __sqPrepareSourceInstance === "function") {
+                                try { __sqPrepareSourceInstance(__inst); } catch (_) {}
+                            }
+                            if (typeof __inst.init === "function") {
+                                try {
+                                    await Promise.race([
+                                        Promise.resolve().then(() => __inst.init()).catch(() => {}),
+                                        _async({ method: "delay", time: 3500 }),
+                                    ]);
+                                } catch (_) {}
+                            }
+                            return __sqInspectSource(__inst);
+                        })()
+                    """.trimIndent()
+                    val metaJson = evalAsyncStringLocked(engine, wrapper)
+                    JSONObject(metaJson)
+                }
             }
+            val key = obj.optString("key", "").trim()
+            val slot = SourceEngineSlot(
+                sourceKey = key,
+                dispatcher = disp,
+                engine = createdEngine!!,
+                normalizedScript = normalized,
+                className = className,
+                hasThumbnailLoadHook = obj.optBoolean("hasThumbnailLoadHook", true),
+                hasImageLoadHook = obj.optBoolean("hasImageLoadHook", true),
+            )
+            sourceSlots.put(key, slot)?.closeAll()
+            parseInspectedRecord(
+                obj = obj,
+                scriptFileName = scriptFileName.ifBlank { "${key}.js" },
+                repoUrl = repoUrl,
+                description = description,
+                enabled = enabled,
+            )
+        } catch (t: Throwable) {
+            runCatching { createdEngine?.close() }
+            runCatching { disp.close() }
+            throw t
         }
     }
 
@@ -428,10 +620,12 @@ internal class VeneraQuickJsRuntime(
         return base
     }
 
-    suspend fun unregisterSource(sourceKey: String) = mutex.withLock {
-        loadedScripts.remove(sourceKey)
-        withContext(jsDispatcher) {
-            quickJs?.evaluate<Any?>("delete ComicSource.sources[${JSONObject.quote(sourceKey)}];")
+    suspend fun unregisterSource(sourceKey: String) {
+        val removed = sourceSlots.remove(sourceKey) ?: return
+        removed.mutex.withLock {
+            removed.imageMutex.withLock {
+                removed.closeAll()
+            }
         }
     }
 
@@ -485,18 +679,13 @@ internal class VeneraQuickJsRuntime(
         options: List<String?>,
         page: Int,
         nextToken: String?,
-    ): VeneraSearchResult = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(30_000L) {
-                val engine = ensureEngineLocked()
-                val optsJson = JSONArray().apply {
-                    options.forEach { if (it == null) put(JSONObject.NULL) else put(it) }
-                }.toString()
-                val call = "__sqSearch(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(keyword)}, ${JSONObject.quote(optsJson)}, $page, ${if (nextToken == null) "null" else JSONObject.quote(nextToken)})"
-                val raw = evalAsyncStringLocked(engine, call)
-                parseComicListFromResult(sourceKey, sourceName, JSONObject(raw))
-            }
-        }
+    ): VeneraSearchResult = withSourceEngine(sourceKey, timeoutMs = 30_000L) { engine ->
+        val optsJson = JSONArray().apply {
+            options.forEach { if (it == null) put(JSONObject.NULL) else put(it) }
+        }.toString()
+        val call = "__sqSearch(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(keyword)}, ${JSONObject.quote(optsJson)}, $page, ${if (nextToken == null) "null" else JSONObject.quote(nextToken)})"
+        val raw = evalAsyncStringLocked(engine, call)
+        parseComicListFromResult(sourceKey, sourceName, JSONObject(raw))
     }
 
     suspend fun loadExplore(
@@ -504,15 +693,10 @@ internal class VeneraQuickJsRuntime(
         sourceName: String,
         exploreIndex: Int,
         page: Int = 1,
-    ): VeneraSearchResult = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(30_000L) {
-                val engine = ensureEngineLocked()
-                val call = "__sqLoadExplore(${JSONObject.quote(sourceKey)}, $exploreIndex, $page)"
-                val raw = evalAsyncStringLocked(engine, call)
-                parseComicListFromResult(sourceKey, sourceName, JSONObject(raw))
-            }
-        }
+    ): VeneraSearchResult = withSourceEngine(sourceKey, timeoutMs = 30_000L) { engine ->
+        val call = "__sqLoadExplore(${JSONObject.quote(sourceKey)}, $exploreIndex, $page)"
+        val raw = evalAsyncStringLocked(engine, call)
+        parseComicListFromResult(sourceKey, sourceName, JSONObject(raw))
     }
 
     suspend fun resolveTagAction(
@@ -520,44 +704,34 @@ internal class VeneraQuickJsRuntime(
         namespace: String,
         tag: String,
         altTag: String? = null,
-    ): VeneraTagAction = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(10_000L) {
-                val engine = ensureEngineLocked()
-                val altArg = if (altTag == null) "null" else JSONObject.quote(altTag)
-                val call = "__sqResolveTagAction(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(namespace)}, ${JSONObject.quote(tag)}, $altArg)"
-                val raw = evalAsyncStringLocked(engine, call)
-                val obj = JSONObject(raw)
-                VeneraTagAction(
-                    action = obj.optString("action", "search"),
-                    keyword = obj.optString("keyword", tag).ifBlank { tag },
-                    param = obj.optString("param").takeIf { it.isNotEmpty() && !obj.isNull("param") },
-                )
-            }
-        }
+    ): VeneraTagAction = withSourceEngine(sourceKey, timeoutMs = 10_000L) { engine ->
+        val altArg = if (altTag == null) "null" else JSONObject.quote(altTag)
+        val call = "__sqResolveTagAction(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(namespace)}, ${JSONObject.quote(tag)}, $altArg)"
+        val raw = evalAsyncStringLocked(engine, call)
+        val obj = JSONObject(raw)
+        VeneraTagAction(
+            action = obj.optString("action", "search"),
+            keyword = obj.optString("keyword", tag).ifBlank { tag },
+            param = obj.optString("param").takeIf { it.isNotEmpty() && !obj.isNull("param") },
+        )
     }
 
     suspend fun matchCategoryByName(
         sourceKey: String,
         keyword: String,
         altKeyword: String? = null,
-    ): VeneraTagAction? = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(5_000L) {
-                val engine = ensureEngineLocked()
-                val altArg = if (altKeyword == null) "null" else JSONObject.quote(altKeyword)
-                val raw = engine.evaluate<String>(
-                    "__sqMatchCategoryByName(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(keyword)}, $altArg)",
-                ).trim()
-                if (raw.isEmpty()) return@withTimeout null
-                val obj = JSONObject(raw)
-                VeneraTagAction(
-                    action = obj.optString("action", "category"),
-                    keyword = obj.optString("keyword", keyword).ifBlank { keyword },
-                    param = obj.optString("param").takeIf { it.isNotEmpty() && !obj.isNull("param") },
-                )
-            }
-        }
+    ): VeneraTagAction? = withSourceEngine(sourceKey, timeoutMs = 5_000L) { engine ->
+        val altArg = if (altKeyword == null) "null" else JSONObject.quote(altKeyword)
+        val raw = engine.evaluate<String>(
+            "__sqMatchCategoryByName(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(keyword)}, $altArg)",
+        ).trim()
+        if (raw.isEmpty()) return@withSourceEngine null
+        val obj = JSONObject(raw)
+        VeneraTagAction(
+            action = obj.optString("action", "category"),
+            keyword = obj.optString("keyword", keyword).ifBlank { keyword },
+            param = obj.optString("param").takeIf { it.isNotEmpty() && !obj.isNull("param") },
+        )
     }
 
     suspend fun loadCategoryComics(
@@ -567,26 +741,19 @@ internal class VeneraQuickJsRuntime(
         param: String? = null,
         options: List<String> = emptyList(),
         page: Int = 1,
-    ): VeneraSearchResult = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(30_000L) {
-                val engine = ensureEngineLocked()
-                val optsJson = JSONArray().apply { options.forEach { put(it) } }.toString()
-                val paramArg = if (param == null) "null" else JSONObject.quote(param)
-                val call = "__sqLoadCategory(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(category)}, $paramArg, ${JSONObject.quote(optsJson)}, $page)"
-                val raw = evalAsyncStringLocked(engine, call)
-                parseComicListFromResult(sourceKey, sourceName, JSONObject(raw))
-            }
-        }
+    ): VeneraSearchResult = withSourceEngine(sourceKey, timeoutMs = 30_000L) { engine ->
+        val optsJson = JSONArray().apply { options.forEach { put(it) } }.toString()
+        val paramArg = if (param == null) "null" else JSONObject.quote(param)
+        val call = "__sqLoadCategory(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(category)}, $paramArg, ${JSONObject.quote(optsJson)}, $page)"
+        val raw = evalAsyncStringLocked(engine, call)
+        parseComicListFromResult(sourceKey, sourceName, JSONObject(raw))
     }
 
-    suspend fun getCategorySchema(sourceKey: String): VeneraCategorySchema = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(15_000L) {
-                val engine = ensureEngineLocked()
-                val call = "__sqGetCategorySchema(${JSONObject.quote(sourceKey)})"
-                val raw = evalAsyncStringLocked(engine, call)
-                val obj = JSONObject(raw)
+    suspend fun getCategorySchema(sourceKey: String): VeneraCategorySchema =
+        withSourceEngine(sourceKey, timeoutMs = 15_000L) { engine ->
+            val call = "__sqGetCategorySchema(${JSONObject.quote(sourceKey)})"
+            val raw = evalAsyncStringLocked(engine, call)
+            val obj = JSONObject(raw)
                 val partsArr = obj.optJSONArray("parts")
                 val parts = buildList {
                     if (partsArr != null) {
@@ -686,33 +853,26 @@ internal class VeneraQuickJsRuntime(
                         }
                     }
                 }
-                VeneraCategorySchema(
-                    sourceKey = sourceKey,
-                    title = obj.optString("title", ""),
-                    supportsCategory = obj.optBoolean("supportsCategory", false),
-                    parts = parts,
-                    optionGroups = optionGroups,
-                    supportsDedicatedRanking = obj.optBoolean("supportsDedicatedRanking", false),
-                    rankingOptions = rankingOptions,
-                )
-            }
+            VeneraCategorySchema(
+                sourceKey = sourceKey,
+                title = obj.optString("title", ""),
+                supportsCategory = obj.optBoolean("supportsCategory", false),
+                parts = parts,
+                optionGroups = optionGroups,
+                supportsDedicatedRanking = obj.optBoolean("supportsDedicatedRanking", false),
+                rankingOptions = rankingOptions,
+            )
         }
-    }
 
     suspend fun loadRankingComics(
         sourceKey: String,
         sourceName: String,
         optionValue: String,
         page: Int = 1,
-    ): VeneraSearchResult = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(30_000L) {
-                val engine = ensureEngineLocked()
-                val call = "__sqLoadRanking(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(optionValue)}, $page)"
-                val raw = evalAsyncStringLocked(engine, call)
-                parseComicListFromResult(sourceKey, sourceName, JSONObject(raw))
-            }
-        }
+    ): VeneraSearchResult = withSourceEngine(sourceKey, timeoutMs = 30_000L) { engine ->
+        val call = "__sqLoadRanking(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(optionValue)}, $page)"
+        val raw = evalAsyncStringLocked(engine, call)
+        parseComicListFromResult(sourceKey, sourceName, JSONObject(raw))
     }
 
     suspend fun loadComments(
@@ -720,56 +880,46 @@ internal class VeneraQuickJsRuntime(
         comicId: String,
         subId: String? = null,
         page: Int = 1,
-    ): VeneraCommentsResult = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(25_000L) {
-                val engine = ensureEngineLocked()
-                val subArg = if (subId == null) "null" else JSONObject.quote(subId)
-                val call = "__sqLoadComments(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(comicId)}, $subArg, $page)"
-                val raw = evalAsyncStringLocked(engine, call)
-                val obj = JSONObject(raw)
-                val supported = obj.optBoolean("supported", true)
-                val arr = obj.optJSONArray("comments") ?: JSONArray()
-                val list = buildList {
-                    for (i in 0 until arr.length()) {
-                        val c = arr.optJSONObject(i) ?: continue
-                        val content = c.optString("content", "").trim()
-                        if (content.isEmpty()) continue
-                        add(
-                            VeneraComicComment(
-                                id = c.optString("id", "cm_${page}_$i"),
-                                userName = c.optString("userName", "匿名读者"),
-                                avatar = c.optString("avatar").takeIf { it.isNotEmpty() && !c.isNull("avatar") },
-                                content = content,
-                                time = c.optString("time").takeIf { it.isNotEmpty() && !c.isNull("time") },
-                                replyCount = if (c.isNull("replyCount") || !c.has("replyCount")) null else c.optInt("replyCount"),
-                                score = if (c.isNull("score") || !c.has("score")) null else c.optInt("score"),
-                            ),
-                        )
-                    }
-                }
-                VeneraCommentsResult(
-                    comments = list,
-                    maxPage = if (obj.isNull("maxPage")) null else obj.optInt("maxPage"),
-                    supported = supported,
+    ): VeneraCommentsResult = withSourceEngine(sourceKey, timeoutMs = 25_000L) { engine ->
+        val subArg = if (subId == null) "null" else JSONObject.quote(subId)
+        val call = "__sqLoadComments(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(comicId)}, $subArg, $page)"
+        val raw = evalAsyncStringLocked(engine, call)
+        val obj = JSONObject(raw)
+        val supported = obj.optBoolean("supported", true)
+        val arr = obj.optJSONArray("comments") ?: JSONArray()
+        val list = buildList {
+            for (i in 0 until arr.length()) {
+                val c = arr.optJSONObject(i) ?: continue
+                val content = c.optString("content", "").trim()
+                if (content.isEmpty()) continue
+                add(
+                    VeneraComicComment(
+                        id = c.optString("id", "cm_${page}_$i"),
+                        userName = c.optString("userName", "匿名读者"),
+                        avatar = c.optString("avatar").takeIf { it.isNotEmpty() && !c.isNull("avatar") },
+                        content = content,
+                        time = c.optString("time").takeIf { it.isNotEmpty() && !c.isNull("time") },
+                        replyCount = if (c.isNull("replyCount") || !c.has("replyCount")) null else c.optInt("replyCount"),
+                        score = if (c.isNull("score") || !c.has("score")) null else c.optInt("score"),
+                    ),
                 )
             }
         }
+        VeneraCommentsResult(
+            comments = list,
+            maxPage = if (obj.isNull("maxPage")) null else obj.optInt("maxPage"),
+            supported = supported,
+        )
     }
 
     suspend fun resolveDirectComicId(
         sourceKey: String,
         rawInput: String,
-    ): String? = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(5_000L) {
-                val engine = ensureEngineLocked()
-                val res = engine.evaluate<String>(
-                    "__sqResolveDirectId(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(rawInput)})",
-                ).trim()
-                res.takeIf { it.isNotEmpty() }
-            }
-        }
+    ): String? = withSourceEngine(sourceKey, timeoutMs = 5_000L) { engine ->
+        val res = engine.evaluate<String>(
+            "__sqResolveDirectId(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(rawInput)})",
+        ).trim()
+        res.takeIf { it.isNotEmpty() }
     }
 
     suspend fun loadComicDetails(
@@ -777,85 +927,75 @@ internal class VeneraQuickJsRuntime(
         sourceName: String,
         comicId: String,
         timeoutMs: Long = 30_000L,
-    ): VeneraComicDetails = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(timeoutMs) {
-                val engine = ensureEngineLocked()
-                val raw = evalAsyncStringLocked(
-                    engine,
-                    "__sqLoadInfo(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(comicId)})",
-                )
-                val obj = JSONObject(raw)
-                val tagsMap = linkedMapOf<String, List<String>>()
-                val tagsObj = obj.optJSONObject("tags")
-                if (tagsObj != null) {
-                    val it = tagsObj.keys()
-                    while (it.hasNext()) {
-                        val k = it.next()
-                        val arr = tagsObj.optJSONArray(k)
-                        val vals = buildList {
-                            if (arr != null) {
-                                for (i in 0 until arr.length()) {
-                                    val v = arr.optString(i, "")
-                                    if (v.isNotEmpty()) add(v)
-                                }
-                            }
+    ): VeneraComicDetails = withSourceEngine(sourceKey, timeoutMs = timeoutMs) { engine ->
+        val raw = evalAsyncStringLocked(
+            engine,
+            "__sqLoadInfo(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(comicId)})",
+        )
+        val obj = JSONObject(raw)
+        val tagsMap = linkedMapOf<String, List<String>>()
+        val tagsObj = obj.optJSONObject("tags")
+        if (tagsObj != null) {
+            val it = tagsObj.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                val arr = tagsObj.optJSONArray(k)
+                val vals = buildList {
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val v = arr.optString(i, "")
+                            if (v.isNotEmpty()) add(v)
                         }
-                        if (vals.isNotEmpty()) tagsMap[k] = vals
                     }
                 }
-                val chArr = obj.optJSONArray("chapters") ?: JSONArray()
-                val chapters = buildList {
-                    for (i in 0 until chArr.length()) {
-                        val co = chArr.optJSONObject(i) ?: continue
-                        add(
-                            VeneraComicChapter(
-                                id = co.optString("id", "$i"),
-                                title = co.optString("title", "第 ${i + 1} 话"),
-                                index = co.optInt("index", i),
-                            ),
-                        )
-                    }
-                }
-                VeneraComicDetails(
-                    sourceKey = sourceKey,
-                    sourceName = sourceName,
-                    id = comicId,
-                    title = obj.optString("title", ""),
-                    subtitle = obj.optString("subtitle", ""),
-                    cover = obj.optString("cover", ""),
-                    description = obj.optString("description", ""),
-                    tags = tagsMap,
-                    chapters = chapters,
-                    uploader = if (obj.isNull("uploader")) null else obj.optString("uploader"),
-                    updateTime = if (obj.isNull("updateTime")) null else obj.optString("updateTime"),
-                    stars = if (obj.isNull("stars")) null else obj.optDouble("stars"),
-                    url = if (obj.isNull("url")) null else obj.optString("url"),
-                    subId = obj.optString("subId").takeIf { it.isNotEmpty() && !obj.isNull("subId") },
+                if (vals.isNotEmpty()) tagsMap[k] = vals
+            }
+        }
+        val chArr = obj.optJSONArray("chapters") ?: JSONArray()
+        val chapters = buildList {
+            for (i in 0 until chArr.length()) {
+                val co = chArr.optJSONObject(i) ?: continue
+                add(
+                    VeneraComicChapter(
+                        id = co.optString("id", "$i"),
+                        title = co.optString("title", "第 ${i + 1} 话"),
+                        index = co.optInt("index", i),
+                    ),
                 )
             }
         }
+        VeneraComicDetails(
+            sourceKey = sourceKey,
+            sourceName = sourceName,
+            id = comicId,
+            title = obj.optString("title", ""),
+            subtitle = obj.optString("subtitle", ""),
+            cover = obj.optString("cover", ""),
+            description = obj.optString("description", ""),
+            tags = tagsMap,
+            chapters = chapters,
+            uploader = if (obj.isNull("uploader")) null else obj.optString("uploader"),
+            updateTime = if (obj.isNull("updateTime")) null else obj.optString("updateTime"),
+            stars = if (obj.isNull("stars")) null else obj.optDouble("stars"),
+            url = if (obj.isNull("url")) null else obj.optString("url"),
+            subId = obj.optString("subId").takeIf { it.isNotEmpty() && !obj.isNull("subId") },
+        )
     }
 
     suspend fun loadEpisodeImages(
         sourceKey: String,
         comicId: String,
         epId: String?,
-    ): List<String> = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(30_000L) {
-                val engine = ensureEngineLocked()
-                val raw = evalAsyncStringLocked(
-                    engine,
-                    "__sqLoadEp(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(comicId)}, ${if (epId == null) "null" else JSONObject.quote(epId)})",
-                )
-                val arr = JSONObject(raw).optJSONArray("images") ?: JSONArray()
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val u = arr.optString(i, "")
-                        if (u.isNotBlank()) add(u)
-                    }
-                }
+    ): List<String> = withSourceEngine(sourceKey, timeoutMs = 30_000L) { engine ->
+        val raw = evalAsyncStringLocked(
+            engine,
+            "__sqLoadEp(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(comicId)}, ${if (epId == null) "null" else JSONObject.quote(epId)})",
+        )
+        val arr = JSONObject(raw).optJSONArray("images") ?: JSONArray()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val u = arr.optString(i, "")
+                if (u.isNotBlank()) add(u)
             }
         }
     }
@@ -866,116 +1006,124 @@ internal class VeneraQuickJsRuntime(
         comicId: String = "",
         epId: String = "",
         isThumbnail: Boolean = false,
-    ): VeneraImageLoadConfig = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(15_000L) {
-                val engine = ensureEngineLocked()
-                val raw = evalAsyncStringLocked(
-                    engine,
-                    "__sqImageConfig(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(url)}, ${JSONObject.quote(comicId)}, ${JSONObject.quote(epId)}, $isThumbnail)",
-                )
-                val obj = JSONObject(raw)
-                val headers = linkedMapOf<String, String>()
-                val ho = obj.optJSONObject("headers")
-                if (ho != null) {
-                    val it = ho.keys()
-                    while (it.hasNext()) {
-                        val k = it.next()
-                        headers[k] = ho.optString(k, "")
+    ): VeneraImageLoadConfig {
+        val slot = sourceSlots[sourceKey] ?: return VeneraImageLoadConfig(url = url)
+        if (isThumbnail && !slot.hasThumbnailLoadHook) return VeneraImageLoadConfig(url = url)
+        if (!isThumbnail && !slot.hasImageLoadHook) return VeneraImageLoadConfig(url = url)
+        return slot.imageMutex.withLock {
+            val (disp, engine) = ensureImageEngineLocked(slot)
+            withContext(disp) {
+                withTimeout(15_000L) {
+                    val raw = evalAsyncStringLocked(
+                        engine,
+                        "__sqImageConfig(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(url)}, ${JSONObject.quote(comicId)}, ${JSONObject.quote(epId)}, $isThumbnail)",
+                    )
+                    val obj = JSONObject(raw)
+                    val headers = linkedMapOf<String, String>()
+                    val ho = obj.optJSONObject("headers")
+                    if (ho != null) {
+                        val it = ho.keys()
+                        while (it.hasNext()) {
+                            val k = it.next()
+                            headers[k] = ho.optString(k, "")
+                        }
                     }
+                    val cbId = if (obj.isNull("onResponseCallbackId")) null else obj.optString("onResponseCallbackId")
+                    if (!cbId.isNullOrBlank()) {
+                        if (onResponseOwners.size > 256) onResponseOwners.clear()
+                        onResponseOwners[cbId] = slot
+                    }
+                    VeneraImageLoadConfig(
+                        url = obj.optString("url", url).ifBlank { url },
+                        method = obj.optString("method", "GET"),
+                        headers = headers,
+                        bodyBase64 = if (obj.isNull("bodyBase64")) null else obj.optString("bodyBase64"),
+                        modifyImageScript = if (obj.isNull("modifyImageScript")) null else obj.optString("modifyImageScript"),
+                        onResponseCallbackId = cbId,
+                    )
                 }
-                VeneraImageLoadConfig(
-                    url = obj.optString("url", url).ifBlank { url },
-                    method = obj.optString("method", "GET"),
-                    headers = headers,
-                    bodyBase64 = if (obj.isNull("bodyBase64")) null else obj.optString("bodyBase64"),
-                    modifyImageScript = if (obj.isNull("modifyImageScript")) null else obj.optString("modifyImageScript"),
-                    onResponseCallbackId = if (obj.isNull("onResponseCallbackId")) null else obj.optString("onResponseCallbackId"),
-                )
             }
         }
     }
 
-    suspend fun invokeOnResponse(callbackId: String, bytes: ByteArray): ByteArray = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(15_000L) {
-                val engine = ensureEngineLocked()
-                val inB64 = VeneraCryptoBridge.encodeBase64(bytes)
-                val outB64 = evalAsyncStringLocked(
-                    engine,
-                    "__sqInvokeOnResponse(${JSONObject.quote(callbackId)}, ${JSONObject.quote(inB64)})",
-                )
-                VeneraCryptoBridge.decodeBase64(outB64)
+    suspend fun invokeOnResponse(callbackId: String, bytes: ByteArray): ByteArray {
+        val slot = onResponseOwners.remove(callbackId) ?: return bytes
+        return slot.imageMutex.withLock {
+            val (disp, engine) = ensureImageEngineLocked(slot)
+            withContext(disp) {
+                withTimeout(15_000L) {
+                    val inB64 = VeneraCryptoBridge.encodeBase64(bytes)
+                    val outB64 = evalAsyncStringLocked(
+                        engine,
+                        "__sqInvokeOnResponse(${JSONObject.quote(callbackId)}, ${JSONObject.quote(inB64)})",
+                    )
+                    VeneraCryptoBridge.decodeBase64(outB64)
+                }
             }
         }
     }
 
     /**
      * Executes Venera's isolated `ImageLoadingConfig.modifyImage` script against a decoded Android
-     * [Bitmap] on a short-lived background QuickJS worker, returning the unscrambled [Bitmap].
+     * [Bitmap] on a pooled, pre-warmed background QuickJS worker, eliminating per-page VM creation
+     * and Bootstrap parsing overhead.
      */
     suspend fun applyModifyImageScript(
         modifyImageScript: String,
         sourceBitmap: Bitmap,
-    ): Bitmap = withContext(Dispatchers.Default) {
-        val imageStore = VeneraBitmapImageStore()
-        val inputKey = imageStore.register(sourceBitmap)
-        val worker = QuickJs.create(jobDispatcher = Dispatchers.Default)
-        try {
-            bindHostBridges(worker, imageStore = imageStore)
-            worker.evaluate<Any?>(VeneraJsBootstrap.SCRIPT)
-            val runCode = """
-                (function() {
-                    $modifyImageScript
-                    const __inImg = new Image($inputKey);
-                    const __outImg = modifyImage(__inImg);
-                    return (__outImg && __outImg.key) ? Number(__outImg.key) : $inputKey;
-                })();
-            """.trimIndent()
-            val outKey = withTimeout(12_000L) {
-                (worker.evaluate<Any?>(runCode) as? Number)?.toInt() ?: inputKey
-            }
-            imageStore.releaseExcept(outKey) ?: sourceBitmap
-        } catch (_: Throwable) {
-            imageStore.releaseExcept(inputKey) ?: sourceBitmap
-        } finally {
-            runCatching { worker.close() }
-        }
-    }
-
-    suspend fun loginWithPassword(sourceKey: String, account: String, password: String) = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(25_000L) {
-                val engine = ensureEngineLocked()
-                evalAsyncStringLocked(
-                    engine,
-                    "__sqLogin(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(account)}, ${JSONObject.quote(password)})",
-                )
-                storage.setLogged(sourceKey, true, account)
-            }
-        }
-    }
-
-    suspend fun loginWithCookies(sourceKey: String, values: List<String>): Boolean = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(25_000L) {
-                val engine = ensureEngineLocked()
-                val arrJson = JSONArray(values).toString()
-                val ok = evalAsyncStringLocked(
-                    engine,
-                    "__sqValidateCookies(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(arrJson)})",
-                ) == "true"
-                if (ok) {
-                    storage.setLogged(sourceKey, true, "Cookie")
+    ): Bitmap {
+        val worker = borrowModifyWorker()
+        var healthy = true
+        return try {
+            withContext(worker.dispatcher) {
+                val inputKey = worker.imageStore.register(sourceBitmap)
+                try {
+                    val runCode = """
+                        (function() {
+                            $modifyImageScript
+                            const __inImg = new Image($inputKey);
+                            const __outImg = modifyImage(__inImg);
+                            return (__outImg && __outImg.key) ? Number(__outImg.key) : $inputKey;
+                        })();
+                    """.trimIndent()
+                    val outKey = withTimeout(12_000L) {
+                        (worker.engine.evaluate<Any?>(runCode) as? Number)?.toInt() ?: inputKey
+                    }
+                    worker.imageStore.releaseExcept(outKey) ?: sourceBitmap
+                } catch (_: Throwable) {
+                    healthy = false
+                    worker.imageStore.releaseExcept(inputKey) ?: sourceBitmap
                 }
-                ok
             }
+        } finally {
+            returnModifyWorker(worker, healthy = healthy)
         }
     }
 
-    suspend fun checkWebviewLogin(sourceKey: String, url: String, title: String): Boolean = mutex.withLock {
-        withContext(jsDispatcher) {
-            val engine = ensureEngineLocked()
+    suspend fun loginWithPassword(sourceKey: String, account: String, password: String) =
+        withSourceEngine(sourceKey, timeoutMs = 25_000L) { engine ->
+            evalAsyncStringLocked(
+                engine,
+                "__sqLogin(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(account)}, ${JSONObject.quote(password)})",
+            )
+            storage.setLogged(sourceKey, true, account)
+        }
+
+    suspend fun loginWithCookies(sourceKey: String, values: List<String>): Boolean =
+        withSourceEngine(sourceKey, timeoutMs = 25_000L) { engine ->
+            val arrJson = JSONArray(values).toString()
+            val ok = evalAsyncStringLocked(
+                engine,
+                "__sqValidateCookies(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(arrJson)})",
+            ) == "true"
+            if (ok) {
+                storage.setLogged(sourceKey, true, "Cookie")
+            }
+            ok
+        }
+
+    suspend fun checkWebviewLogin(sourceKey: String, url: String, title: String): Boolean =
+        withSourceEngine(sourceKey, timeoutMs = 10_000L) { engine ->
             val ok = engine.evaluate<String>(
                 "__sqCheckWebviewLogin(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(url)}, ${JSONObject.quote(title)})",
             ) == "true"
@@ -984,31 +1132,32 @@ internal class VeneraQuickJsRuntime(
             }
             ok
         }
+
+    suspend fun logout(sourceKey: String) = withSourceEngine(sourceKey, timeoutMs = 15_000L) { engine ->
+        evalAsyncStringLocked(engine, "__sqLogout(${JSONObject.quote(sourceKey)})")
+        storage.setLogged(sourceKey, false, "")
     }
 
-    suspend fun logout(sourceKey: String) = mutex.withLock {
-        withContext(jsDispatcher) {
-            val engine = ensureEngineLocked()
-            evalAsyncStringLocked(engine, "__sqLogout(${JSONObject.quote(sourceKey)})")
-            storage.setLogged(sourceKey, false, "")
+    suspend fun runSettingCallback(sourceKey: String, settingKey: String) {
+        withSourceEngine(sourceKey, timeoutMs = 25_000L) { engine ->
+            evalAsyncStringLocked(
+                engine,
+                "__sqRunSettingCallback(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(settingKey)})",
+            )
         }
-    }
-
-    suspend fun runSettingCallback(sourceKey: String, settingKey: String) = mutex.withLock {
-        withContext(jsDispatcher) {
-            withTimeout(25_000L) {
-                val engine = ensureEngineLocked()
-                evalAsyncStringLocked(
-                    engine,
-                    "__sqRunSettingCallback(${JSONObject.quote(sourceKey)}, ${JSONObject.quote(settingKey)})",
-                )
-            }
-        }
+        invalidateImageEngine(sourceKey)
     }
 
     fun close() {
-        runCatching { quickJs?.close() }
-        quickJs = null
+        closed = true
+        sourceSlots.values.forEach { it.closeAll() }
+        sourceSlots.clear()
+        onResponseOwners.clear()
+        while (true) {
+            val worker = modifyWorkerPool.tryReceive().getOrNull() ?: break
+            worker.close()
+        }
+        modifyWorkerPool.close()
         htmlStore.clear()
     }
 }

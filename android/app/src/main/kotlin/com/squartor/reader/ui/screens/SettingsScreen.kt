@@ -317,7 +317,7 @@ internal enum class SettingsSubPage(val title: String) {
     Appearance("外观与材质"),
     RenderPerfLab("渲染与性能实验室"),
     Audiobook("听书与语音"),
-    ComicSources("书源与账号"),
+    ComicSources("扩展与书源"),
     Storage("存储空间"),
     CloudSync("同步与备份"),
     About("关于 SQuartor"),
@@ -2033,6 +2033,8 @@ fun SettingsScreen(
 
                             SettingsSubPage.ComicSources -> {
                                 ComicSourcesSubPage(
+                                    style = style,
+                                    onUpdateStyle = onUpdateStyle,
                                     palette = palette,
                                     onBack = { popSubPageStandard() },
                                 )
@@ -2933,17 +2935,29 @@ internal fun MainSettingsCatalog(
                                 }
 
                                 val comicSourcesCtx = LocalContext.current
-                                val comicSourcesRepo = remember(comicSourcesCtx) {
-                                    com.squartor.reader.comic.VeneraSourceRepository.getInstance(comicSourcesCtx)
-                                }
-                                val installedComicSources by comicSourcesRepo.sources.collectAsState()
-                                val comicSourcesSummary = remember(installedComicSources) {
-                                    val enabledCount = installedComicSources.count { it.enabled }
-                                    if (installedComicSources.isEmpty()) "漫画源" else "$enabledCount/${installedComicSources.size} 个源"
+                                val comicSourcesSummary = when {
+                                    style.onlineComicExtensionEnabled && style.onlineNovelExtensionEnabled -> "漫画 · 轻小说"
+                                    style.onlineComicExtensionEnabled -> {
+                                        val comicSourcesRepo = remember(comicSourcesCtx) {
+                                            com.squartor.reader.comic.VeneraSourceRepository.getInstance(comicSourcesCtx)
+                                        }
+                                        val installedComicSources by comicSourcesRepo.sources.collectAsState()
+                                        val enabledCount = installedComicSources.count { it.enabled }
+                                        if (installedComicSources.isEmpty()) "已开启" else "$enabledCount/${installedComicSources.size} 个源"
+                                    }
+                                    style.onlineNovelExtensionEnabled -> {
+                                        val novelSourcesRepo = remember(comicSourcesCtx) {
+                                            com.squartor.reader.novel.LegadoSourceRepository.getInstance(comicSourcesCtx)
+                                        }
+                                        val installedNovelSources by novelSourcesRepo.sources.collectAsState()
+                                        val enabledCount = installedNovelSources.count { it.enabled }
+                                        if (installedNovelSources.isEmpty()) "已开启" else "$enabledCount/${installedNovelSources.size} 个源"
+                                    }
+                                    else -> "未开启"
                                 }
                                 HyperOsUnifiedSheetRow(
                                     icon = Icons.Rounded.Extension,
-                                    title = "书源与账号",
+                                    title = "扩展与书源",
                                     palette = palette,
                                     showTopDivider = true,
                                     heroAccentColor = extractedHeroColors.first,

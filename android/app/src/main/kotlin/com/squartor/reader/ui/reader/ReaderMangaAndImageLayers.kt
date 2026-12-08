@@ -70,7 +70,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.toRect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
@@ -83,6 +85,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -91,6 +94,7 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -294,12 +298,40 @@ internal suspend fun decodeReaderImageBitmap(
     var decodedResult: ImageBitmap? = null
     return try {
         decodedResult = withContext(Dispatchers.IO) {
-            // Fast zero-copy File -> ImageDecoder(ALLOCATOR_HARDWARE) path for web comics & local
-            // files: skips intermediate ByteArray heap copy, skips software ARGB_8888 allocation,
-            // and eliminates 10-15MB RenderThread glTexImage2D upload stalls on page turns!
+            // Fast zero-copy path for web comics (immediate GPU-resident unscrambled bitmap handoff
+            // when `modifyImage` ran, skipping ~135ms JPEG encode+re-decode; otherwise direct File
+            // -> ImageDecoder(ALLOCATOR_HARDWARE) with zero intermediate ByteArray heap copies).
+            if (source.startsWith("sq-webcomic://", ignoreCase = true)) {
+                val comicDisplay = WebComicStreamEngine.resolveComicPageForDisplay(source)
+                val handoffBmp = comicDisplay?.hardwareBitmap?.takeIf { !it.isRecycled }
+                if (handoffBmp != null) {
+                    val rawW = comicDisplay.rawWidth.takeIf { it > 0 } ?: handoffBmp.width
+                    val rawH = comicDisplay.rawHeight.takeIf { it > 0 } ?: handoffBmp.height
+                    NativeStaticLayoutPager.recordImageDimensions(source, rawW, rawH)
+                    return@withContext handoffBmp.asImageBitmap().also { ReaderImageCache.putBitmap(source, it) }
+                }
+                val comicFile = comicDisplay?.file?.takeIf { it.exists() && it.length() > 0L }
+                if (comicFile != null) {
+                    var recordedIntrinsic = false
+                    val hwBmp = decodeHardwareImageFile(
+                        file = comicFile,
+                        maxEdgePx = 1600,
+                        onIntrinsicSize = { rawW, rawH ->
+                            recordedIntrinsic = true
+                            NativeStaticLayoutPager.recordImageDimensions(source, rawW, rawH)
+                        },
+                    )
+                    if (hwBmp != null) {
+                        if (!recordedIntrinsic) {
+                            NativeStaticLayoutPager.recordImageDimensions(source, hwBmp.width, hwBmp.height)
+                        }
+                        return@withContext hwBmp.asImageBitmap().also { ReaderImageCache.putBitmap(source, it) }
+                    }
+                }
+            }
             val directFile: File? = when {
-                source.startsWith("sq-webcomic://", ignoreCase = true) ->
-                    WebComicStreamEngine.resolveCachedComicPageFile(source)
+                source.startsWith("sq-webnovel-img://", ignoreCase = true) ->
+                    com.squartor.reader.novel.WebNovelStreamEngine.resolveCachedIllustrationFile(source)
                 source.startsWith("file://", ignoreCase = true) ->
                     File(source.removePrefix("file://")).takeIf { it.exists() && it.length() > 0L }
                 !source.startsWith("sq-") && !source.startsWith("data:", ignoreCase = true) ->
@@ -1256,6 +1288,7 @@ internal fun FullscreenReaderImageViewer(
                 animationSpec = spring(
                     dampingRatio = 1f,
                     stiffness = 420f,
+                    visibilityThreshold = 0.002f,
                 ),
             )
             latestOnDismissed()
@@ -1319,6 +1352,8 @@ internal fun FullscreenReaderImageViewer(
 
             val dismissRangePx = with(density) { 260.dp.toPx() }.coerceAtLeast(1f)
             val cornerBasePx = with(density) { resolveReaderImageCornerRadiusDp(LocalReaderMangaMode.current).toPx() }
+            val isGalleryOrigin = galleryImages.isNotEmpty() && onInitialSharedImage && localSourceBox != null
+            val galleryTopCornerPx = with(density) { 18.dp.toPx() }
             val computeControlsAlpha = {
                 val rawP = expandProgress.value
                 val clampedP = rawP.coerceIn(0f, 1f)
@@ -1338,7 +1373,7 @@ internal fun FullscreenReaderImageViewer(
             val controlsInteractive by remember(isClosing, dismissRangePx) {
                 derivedStateOf { !isClosing && computeControlsAlpha() > 0.1f }
             }
-            val dynamicViewerShape = remember(activeImageSrc, sourceRect, targetRect, isClosing) {
+            val dynamicViewerShape = remember(activeImageSrc, sourceRect, targetRect, isClosing, isGalleryOrigin) {
                 object : Shape {
                     override fun createOutline(
                         size: Size,
@@ -1349,6 +1384,22 @@ internal fun FullscreenReaderImageViewer(
                         val clampedP = rawP.coerceIn(0f, 1f)
                         val curW = (sourceRect.width + (targetRect.width - sourceRect.width) * rawP).coerceAtLeast(1f)
                         val morphScale = (curW / targetRect.width.coerceAtLeast(1f)).coerceAtLeast(0.15f)
+                        if (isGalleryOrigin) {
+                            val topRPx = (galleryTopCornerPx * (1f - clampedP)) / morphScale
+                            return if (topRPx <= 0.5f) {
+                                Outline.Rectangle(size.toRect())
+                            } else {
+                                Outline.Rounded(
+                                    RoundRect(
+                                        rect = size.toRect(),
+                                        topLeft = CornerRadius(topRPx, topRPx),
+                                        topRight = CornerRadius(topRPx, topRPx),
+                                        bottomRight = CornerRadius.Zero,
+                                        bottomLeft = CornerRadius.Zero,
+                                    ),
+                                )
+                            }
+                        }
                         val rPx = (cornerBasePx * (1f - clampedP)) / morphScale
                         return if (rPx <= 0.5f) {
                             Outline.Rectangle(size.toRect())
@@ -1379,7 +1430,8 @@ internal fun FullscreenReaderImageViewer(
                         }
                         val activeDismissY = if (isClosing) closeStartDismissY * tClose else dragDismissY
                         val pullRatio = (abs(activeDismissY) / dismissRangePx).coerceIn(0f, 1f)
-                        val scrimAlpha = (0.94f * clampedP * (1f - 0.52f * pullRatio)).coerceIn(0f, 0.94f)
+                        val easedScrim = clampedP * clampedP * (3f - 2f * clampedP)
+                        val scrimAlpha = (0.94f * easedScrim * (1f - 0.52f * pullRatio)).coerceIn(0f, 0.94f)
                         drawRect(Color.Black.copy(alpha = scrimAlpha))
                     }
                     .pointerInput(viewerSessionKey, isClosing, isGalleryMode) {
@@ -1705,6 +1757,91 @@ internal fun FullscreenReaderImageViewer(
                                     .graphicsLayer { alpha = expandProgress.value.coerceIn(0f, 1f) },
                             )
                         }
+                    }
+                }
+
+                // Synchronized unscaled gallery card chrome overlay (`彩页` pill + 32dp bottom shadow):
+                // smoothly dissolves out on Open and fades back in to 100% on Close so landing back into
+                // GalleryWaterfallCard has ZERO badge flash, ZERO bottom-shadow pop, and ZERO corner snap!
+                val initialGalleryItem = galleryImages.getOrNull(safeInitialGalleryIdx)
+                if (isGalleryOrigin && loadedBmp != null && initialGalleryItem != null) {
+                    val galleryCardShadowBrush = remember {
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.34f)),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .layout { measurable, _ ->
+                                val rawP = expandProgress.value
+                                val clampedP = rawP.coerceIn(0f, 1f)
+                                val tClose = if (isClosing) {
+                                    (clampedP / closeStartProgress.coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+                                } else {
+                                    1f
+                                }
+                                val activeScale = if (isClosing) 1f + (closeStartScale - 1f) * tClose else scale
+                                val activeOffset = if (isClosing) closeStartOffset * tClose else offset
+                                val activeDismissY = if (isClosing) closeStartDismissY * tClose else dragDismissY
+                                val pullRatio = (abs(activeDismissY) / dismissRangePx).coerceIn(0f, 1f)
+                                val pullScale = if (activeDismissY != 0f) 1f - 0.14f * pullRatio else 1f
+                                val totalScale = activeScale * pullScale
+
+                                val curLeft = localSourceBox.left + (targetRect.left - localSourceBox.left) * rawP
+                                val curTop = localSourceBox.top + (targetRect.top - localSourceBox.top) * rawP
+                                val curRight = localSourceBox.right + (targetRect.right - localSourceBox.right) * rawP
+                                val curBottom = localSourceBox.bottom + (targetRect.bottom - localSourceBox.bottom) * rawP
+                                val curW = ((curRight - curLeft) * totalScale).roundToInt().coerceAtLeast(1)
+                                val curH = ((curBottom - curTop) * totalScale).roundToInt().coerceAtLeast(1)
+                                val centerX = (curLeft + curRight) * 0.5f + activeOffset.x
+                                val centerY = (curTop + curBottom) * 0.5f + activeOffset.y + activeDismissY
+                                val placeX = (centerX - curW * 0.5f).roundToInt()
+                                val placeY = (centerY - curH * 0.5f).roundToInt()
+                                val placeable = measurable.measure(Constraints.fixed(curW, curH))
+                                layout(curW, curH) {
+                                    placeable.place(placeX, placeY)
+                                }
+                            }
+                            .graphicsLayer {
+                                val clampedP = expandProgress.value.coerceIn(0f, 1f)
+                                val rawT = (1f - (clampedP / 0.48f).coerceIn(0f, 1f))
+                                val chromeAlpha = rawT * rawT * (3f - 2f * rawT)
+                                alpha = chromeAlpha
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                                val topCornerDp = 18.dp * (1f - clampedP)
+                                clip = topCornerDp > 0.5.dp
+                                shape = RoundedCornerShape(
+                                    topStart = topCornerDp,
+                                    topEnd = topCornerDp,
+                                    bottomStart = 0.dp,
+                                    bottomEnd = 0.dp,
+                                )
+                            },
+                    ) {
+                        if (initialGalleryItem.isColorPage) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.46f))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = "彩页",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(32.dp)
+                                .background(galleryCardShadowBrush),
+                        )
                     }
                 }
             }

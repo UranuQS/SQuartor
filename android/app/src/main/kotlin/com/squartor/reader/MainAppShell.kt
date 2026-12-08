@@ -82,10 +82,12 @@ import com.squartor.reader.ui.screens.LocalSettingsHostBridge
 import com.squartor.reader.ui.screens.LocalSharedPagerChevronHost
 import com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost
 import com.squartor.reader.ui.screens.toOnlineComicSummary
+import com.squartor.reader.ui.screens.toUnifiedFeedSummary
 import com.squartor.reader.ui.state.AppViewModel
 import com.squartor.reader.ui.state.FolderScanCandidate
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -108,6 +110,7 @@ internal fun SQuartorRootApp(
     onStartupFirstFrameReady: () -> Unit = {},
 ) {
     val books by viewModel.books.collectAsState()
+    val pendingChapterIndexByBookId by viewModel.pendingChapterIndexByBookId.collectAsState()
     val transientOnlineBook by viewModel.transientOnlineBook.collectAsState()
     val recentTransientBooks by viewModel.recentTransientBooks.collectAsState()
     val shelves by viewModel.shelves.collectAsState()
@@ -182,10 +185,13 @@ internal fun SQuartorRootApp(
     val shouldFreezeBackgroundTabsState = remember {
         derivedStateOf {
             // Keep background tabs & root snapshot frozen across ALL active Hero flights (including
-            // returning into a Series Modal), Series collapse flights, and Tab pager slides so exiting
-            // after reading for several minutes NEVER triggers Frame-0 root/Shelf/Stats recomposition!
+            // returning into a Series Modal), Online Detail overlays/flights, Series collapse flights,
+            // and Tab pager slides so exiting after reading NEVER triggers Frame-0 root/Shelf/Stats
+            // recomposition or prematurely shifts Shelf cards before Detail Hero lands!
             heroState.retainedReaderBookIdState.value != null ||
                 heroState.retiringHeroFlights.isNotEmpty() ||
+                chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
+                chromeState.homeSearchFlipHost.retiringDetailFlights.isNotEmpty() ||
                 (selectedTabState.intValue == 1 && isSeriesClosingFlightState.value) ||
                 isTabPagerTransitioningState.value
         }
@@ -194,6 +200,8 @@ internal fun SQuartorRootApp(
         derivedStateOf {
             heroState.readerActiveState.value ||
                 heroState.retiringHeroFlights.isNotEmpty() ||
+                chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
+                chromeState.homeSearchFlipHost.retiringDetailFlights.isNotEmpty() ||
                 isSeriesClosingFlightState.value ||
                 isTabPagerTransitioningState.value
         }
@@ -228,21 +236,27 @@ internal fun SQuartorRootApp(
                 }
             }
     }
+    // Returning from Reader back into Recent Reading full-screen page: reorder flush is now
+    // driven deterministically by RecentReadingFullScreenPage after its landing / in-place
+    // dissolve beat so scrolled-down books dissolve smoothly before neighbors glide up!
     LaunchedEffect(selectedTabState, viewModel) {
         snapshotFlow {
             Triple(
                 selectedTabState.intValue,
                 isTabPagerTransitioningState.value,
-                heroOrSeriesBusyState.value,
+                heroOrSeriesBusyState.value to chromeState.homeSearchFlipHost.showRecentReadingPageState.value,
             )
         }
             .distinctUntilChanged()
-            .collect { (tab, tabSliding, busy) ->
+            .collect { (tab, tabSliding, busyAndRecent) ->
+                val (busy, recentPageOpen) = busyAndRecent
                 if (tabSliding || busy) {
                     viewModel.notifyUserInteractionForDeferredReorder()
-                } else if (tab == 0) {
+                } else if (tab == 0 && !recentPageOpen) {
                     // Commit pending post-reading progress once settled on Home (`在读`) rather than on
                     // Frame 0 of the tab slide animation so switching tabs right after reading stays locked 144fps.
+                    // When Recent Reading full-screen page is open, keep the 400ms deferred reorder settle
+                    // beat (1:1 with Shelf) so the just-read book visibly glides to the top after Hero lands!
                     viewModel.flushPendingBookProgress(bookId = null)
                 } else {
                     viewModel.notifyUserInteractionForDeferredReorder()
@@ -538,27 +552,58 @@ internal fun SQuartorRootApp(
         readerContentReveal = heroState.readerContentReveal,
     )
     val rootModalHostState = rememberRootModalHostState()
-    val onlineComicDetailFirstLaunchTracker = remember(heroState, chromeState) {
+    val latestOnlineComicEnabledState = androidx.compose.runtime.rememberUpdatedState(style.onlineComicExtensionEnabled)
+    val latestOnlineNovelEnabledState = androidx.compose.runtime.rememberUpdatedState(style.onlineNovelExtensionEnabled)
+    val onlineComicDetailFirstLaunchTracker = remember(heroState, chromeState, context) {
         { book: com.squartor.reader.model.BookEntry, sourceRect: androidx.compose.ui.geometry.Rect?, slotKind: com.squartor.reader.ui.glass.HeroLandingSlotKind ->
-            val onlineSummary = book
-                .takeIf { it.remoteComicMeta != null }
-                ?.toOnlineComicSummary()
-            if (onlineSummary == null) {
-                heroState.stableOpenBookFromTracker(book, sourceRect, slotKind)
+            if (book.remoteNovelMeta != null) {
+                if (!latestOnlineNovelEnabledState.value) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "已关闭在线轻小说扩展，请在「设置 → 扩展与书源」中开启",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    heroState.stableOpenBookFromTracker(book, sourceRect, slotKind)
+                }
             } else {
-                val host = chromeState.homeSearchFlipHost
-                host.pendingOpenDetailSummaryState.value = onlineSummary
-                host.pendingOpenDetailOriginRectState.value = sourceRect
-                host.pendingOpenDetailSourceBookIdState.value = book.id
-                // Let OnlineComicDetailFullScreenContent arm detailHeroBookIdState once its
-                // Hero flight layer actually mounts at p=0f, avoiding a 1-2 frame blank cover flash on tap.
-                host.pendingOpenDetailInitialCoverState.value =
-                    CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
-                        ?: CoverAssetCache.getRawCoverBitmap(book.id)
-                host.pendingOpenDetailInstantState.value = false
-                host.pendingOpenDetailTokenState.intValue += 1
+                val onlineSummary = book
+                    .takeIf { it.remoteComicMeta != null }
+                    ?.toOnlineComicSummary()
+                if (onlineSummary == null) {
+                    heroState.stableOpenBookFromTracker(book, sourceRect, slotKind)
+                } else if (!latestOnlineComicEnabledState.value) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "已关闭在线漫画扩展，请在「设置 → 扩展与书源」中开启",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    val host = chromeState.homeSearchFlipHost
+                    host.pendingOpenDetailSummaryState.value = onlineSummary
+                    host.pendingOpenDetailOriginRectState.value = sourceRect
+                    host.pendingOpenDetailSourceBookIdState.value = book.id
+                    host.pendingOpenDetailSlotKindState.value = slotKind
+                    // Let OnlineComicDetailFullScreenContent arm detailHeroBookIdState once its
+                    // Hero flight layer actually mounts at p=0f, avoiding a 1-2 frame blank cover flash on tap.
+                    host.pendingOpenDetailInitialCoverState.value =
+                        CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
+                            ?: CoverAssetCache.getRawCoverBitmap(book.id)
+                    host.pendingOpenDetailInstantState.value = false
+                    host.pendingOpenDetailTokenState.intValue += 1
+                }
             }
         }
+    }
+    androidx.compose.runtime.LaunchedEffect(
+        style.onlineComicExtensionEnabled,
+        style.onlineNovelExtensionEnabled,
+        chromeState.homeSearchFlipHost,
+    ) {
+        chromeState.homeSearchFlipHost.syncExtensionEnabled(
+            comicEnabled = style.onlineComicExtensionEnabled,
+            novelEnabled = style.onlineNovelExtensionEnabled,
+        )
     }
     androidx.compose.runtime.LaunchedEffect(heroState, chromeState.homeSearchFlipHost) {
         // Track `activeReaderBookIdState != null` (NOT `retainedReaderBookIdState`) so the exact frame
@@ -569,7 +614,12 @@ internal fun SQuartorRootApp(
             chromeState.homeSearchFlipHost.isReaderOpenState.value = isOpen
         }
     }
+    val detailPrewarmScope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.compose.runtime.SideEffect {
+        chromeState.homeSearchFlipHost.liveLibraryBooksState.value = books
+        if (chromeState.homeSearchFlipHost.pendingChapterIndexByBookIdState.value != pendingChapterIndexByBookId) {
+            chromeState.homeSearchFlipHost.pendingChapterIndexByBookIdState.value = pendingChapterIndexByBookId
+        }
         chromeState.homeSearchFlipHost.availableShelvesState.value = shelves
         chromeState.homeSearchFlipHost.recentTransientBooksState.value = recentTransientBooks
         chromeState.homeSearchFlipHost.activeTransientOnlineBookState.value = transientOnlineBook
@@ -581,6 +631,36 @@ internal fun SQuartorRootApp(
         }
         chromeState.homeSearchFlipHost.onUpsertAndOpenComic = { details, chapterIndex, _ ->
             viewModel.prepareWebComicForReading(details, initialChapterIndex = chapterIndex)
+        }
+        chromeState.homeSearchFlipHost.onUpsertAndOpenNovel = { details, chapterIndex ->
+            viewModel.prepareWebNovelForReading(details, initialChapterIndex = chapterIndex)
+        }
+        chromeState.homeSearchFlipHost.onToggleNovelShelf = { details, addToShelf ->
+            val existing = viewModel.books.value.firstOrNull {
+                val meta = it.remoteNovelMeta
+                meta != null && meta.sourceUrl == details.summary.sourceUrl && meta.bookUrl == details.summary.bookUrl
+            }
+            if (!addToShelf) {
+                if (existing != null) viewModel.deleteBooks(setOf(existing.id))
+                null
+            } else {
+                viewModel.upsertWebNovelBook(details = details)
+            }
+        }
+        chromeState.homeSearchFlipHost.onSaveNovelShelves = { details, includeDefaultShelf, customShelfNames ->
+            val existing = viewModel.books.value.firstOrNull {
+                val meta = it.remoteNovelMeta
+                meta != null && meta.sourceUrl == details.summary.sourceUrl && meta.bookUrl == details.summary.bookUrl
+            }
+            if (!includeDefaultShelf && customShelfNames.isEmpty()) {
+                if (existing != null) viewModel.deleteBooks(setOf(existing.id))
+                null
+            } else {
+                viewModel.upsertWebNovelBook(
+                    details = details,
+                    customShelfNames = customShelfNames,
+                )
+            }
         }
         chromeState.homeSearchFlipHost.onSaveComicShelves = { details, includeDefaultShelf, customShelfNames ->
             val existing = viewModel.books.value.firstOrNull {
@@ -602,26 +682,68 @@ internal fun SQuartorRootApp(
         chromeState.homeSearchFlipHost.onCreateShelf = { name ->
             viewModel.addShelf(name)
         }
-        chromeState.homeSearchFlipHost.onNavigateToComicDetailFromReader = { summary, coverRect, cardRect ->
+        chromeState.homeSearchFlipHost.onNavigateToComicDetailFromReader = { summary, coverRect, cardRect, fallbackCover ->
             // Morph Book Info card smoothly into full-screen Comic Detail ABOVE Reader (z=88f) reusing the Book Info Hero cover!
             // Reader stays alive underneath so pressing Back returns cleanly right back into the Reader.
             val cachedCover = com.squartor.reader.comic.VeneraSourceRepository
                 .getInstance(context)
                 .getCachedCoverBitmap(summary.sourceKey, summary.cover)
+                ?: fallbackCover?.takeIf { !it.isRecycled }
+            if (cachedCover != null) {
+                val prewarmKey = "${summary.sourceKey}::${summary.id}"
+                if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
+                    detailPrewarmScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                        com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.getOrCreate(prewarmKey, cachedCover)
+                    }
+                }
+            }
             chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value =
                 com.squartor.reader.ui.screens.ActiveOnlineComicLaunch(
                     summary = summary,
                     originRect = coverRect,
-                    originContainerRect = cardRect,
+                    originContainerRect = null,
                     initialCoverBitmap = cachedCover,
                     skipOpenHeroAnimation = false,
                     launchedOverReader = true,
                 )
         }
+        chromeState.homeSearchFlipHost.onNavigateToNovelDetailFromReader = { novelSummary, coverRect, cardRect, fallbackCover ->
+            val unifiedSummary = novelSummary.toUnifiedFeedSummary()
+            val cachedCover = com.squartor.reader.novel.LegadoSourceRepository
+                .getInstance(context)
+                .getCachedCoverBitmap(novelSummary.sourceUrl, novelSummary.coverUrl)
+                ?: fallbackCover?.takeIf { !it.isRecycled }
+            if (cachedCover != null) {
+                val prewarmKey = "${unifiedSummary.sourceKey}::${unifiedSummary.id}"
+                if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
+                    detailPrewarmScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                        com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.getOrCreate(prewarmKey, cachedCover)
+                    }
+                }
+            }
+            chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value =
+                com.squartor.reader.ui.screens.ActiveOnlineComicLaunch(
+                    summary = unifiedSummary,
+                    originRect = coverRect,
+                    originContainerRect = null,
+                    initialCoverBitmap = cachedCover,
+                    skipOpenHeroAnimation = false,
+                    launchedOverReader = true,
+                    novelSummary = novelSummary,
+                )
+        }
+        val expectedWaterfallFilterOrd =
+            style.activeWaterfallFilter(isLight).ordinal * 16 +
+                style.activeWaterfallTransitionStyle(isLight).ordinal
+        val expectedWaterfallWashArgb = palette.primary.toArgb()
         chromeState.homeSearchFlipHost.sharpWaterfallLayerProvider = {
+            @Suppress("UNUSED_EXPRESSION")
+            waterfallSlideCache.sharedRecordTick.intValue
             if (useRealtimeBackdrop &&
                 waterfallSlideCache.sharedRecorded &&
-                waterfallSlideCache.sharedLight == isLight
+                waterfallSlideCache.sharedLight == isLight &&
+                waterfallSlideCache.sharedWashSeedArgb == expectedWaterfallWashArgb &&
+                waterfallSlideCache.sharedFilterOrd == expectedWaterfallFilterOrd
             ) {
                 sharedWaterfallLayer
             } else {
@@ -837,6 +959,12 @@ internal fun SQuartorRootApp(
                                     heroState.retainedReaderBookIdState.value == null
                             }
                         }
+                        val latestWaterfallWashArgbState = androidx.compose.runtime.rememberUpdatedState(palette.primary.toArgb())
+                        val latestWaterfallLightState = androidx.compose.runtime.rememberUpdatedState(isLight)
+                        val latestWaterfallFilterOrdState = androidx.compose.runtime.rememberUpdatedState(
+                            style.activeWaterfallFilter(isLight).ordinal * 16 +
+                                style.activeWaterfallTransitionStyle(isLight).ordinal,
+                        )
                         val showSharedTopWaterfallState = remember {
                             derivedStateOf {
                                 val isTrans = isTabPagerTransitioningState.value && !isThemeRevealingState.value
@@ -849,8 +977,21 @@ internal fun SQuartorRootApp(
                                 // stageBackdropBaseColor rect and draws sharedWaterfallLayer inside the
                                 // 3D spinning Front card, so skipping the occluded root waterfall eliminates
                                 // wasted 1080x1620 waterfall + preBlur work AND the t=0.50f toggle spike!
-                                val homeSearchActiveOrFlipping =
-                                    chromeState.homeSearchFlipHost.flipProgressState.floatValue > 0.0015f
+                                // Exception: while flipping BACK from Online Browse (`!isSearchFace && flipT > 0.0015f`),
+                                // if the active reading book/theme changed while on the Back face, allow 1 hidden frame
+                                // to refresh `sharedWaterfallLayer` BEFORE Front swings past t=0.50f (zero color snap!).
+                                val flipT = chromeState.homeSearchFlipHost.flipProgressState.floatValue
+                                @Suppress("UNUSED_EXPRESSION")
+                                waterfallSlideCache.sharedRecordTick.intValue
+                                val isReturningFromOnlineFlip =
+                                    !chromeState.homeSearchFlipHost.isSearchFaceState.value && flipT > 0.0015f
+                                val sharedWaterfallStaleForFlipReturn = isReturningFromOnlineFlip && (
+                                    !waterfallSlideCache.sharedRecorded ||
+                                        waterfallSlideCache.sharedLight != latestWaterfallLightState.value ||
+                                        waterfallSlideCache.sharedWashSeedArgb != latestWaterfallWashArgbState.value ||
+                                        waterfallSlideCache.sharedFilterOrd != latestWaterfallFilterOrdState.value
+                                    )
+                                val homeSearchActiveOrFlipping = flipT > 0.0015f && !sharedWaterfallStaleForFlipReturn
                                 com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
                                     com.squartor.reader.ui.glass.LabWaterfallMode.Off &&
                                     !homeSearchActiveOrFlipping &&
@@ -947,6 +1088,9 @@ internal fun SQuartorRootApp(
                                 var wasFolderImportPresenting = false
                                 var lastRootModalCount = 0
                                 var openGen = 0L
+                                var wasHomeFlipping = false
+                                var wasHomeFlipPastMidpoint = false
+                                var wasHomeSearchFace = false
                             }
                         }
                         CompositionLocalProvider(
@@ -1059,7 +1203,10 @@ internal fun SQuartorRootApp(
                                                     val stageRefreshTick = stageVisualInteractionTickState.intValue
                                                     if (stageRefreshTick != lastBakedStageRefreshTickRef[0]) {
                                                         lastBakedStageRefreshTickRef[0] = stageRefreshTick
-                                                        if (isSettledTab2) {
+                                                        if (isSettledTab2 ||
+                                                            (settledDisplayTabState.intValue == 0 &&
+                                                                chromeState.homeSearchFlipHost.isSearchFaceState.value)
+                                                        ) {
                                                             rootPreBlur.requestGlassPaneRefresh()
                                                         }
                                                     }
@@ -1138,9 +1285,27 @@ internal fun SQuartorRootApp(
                                                                     chromeState.statsAdaptiveChromeHost.wallFlipProgressState.floatValue in 0.005f..0.995f ||
                                                                         statsTransitionRunningState.value
                                                                     )
+                                                            val homeFlipTNow = chromeState.homeSearchFlipHost.flipProgressState.floatValue
                                                             val homeFlipActive = !isTabTransitioning &&
                                                                 settledDisplayTabState.intValue == 0 &&
-                                                                chromeState.homeSearchFlipHost.flipProgressState.floatValue in 0.005f..0.995f
+                                                                homeFlipTNow in 0.005f..0.995f
+                                                            val homeSearchFaceNow = settledDisplayTabState.intValue == 0 &&
+                                                                chromeState.homeSearchFlipHost.isSearchFaceState.value
+                                                            val homeFlipPastMidpoint = homeFlipActive && homeFlipTNow >= 0.50f
+                                                            val homeFlipJustCrossedMidpoint = homeFlipPastMidpoint &&
+                                                                !modalOverlayBakeTracker.wasHomeFlipPastMidpoint
+                                                            val homeFlipJustSettled = modalOverlayBakeTracker.wasHomeFlipping && !homeFlipActive
+                                                            val homeSearchFaceChanged = homeSearchFaceNow != modalOverlayBakeTracker.wasHomeSearchFace
+                                                            modalOverlayBakeTracker.wasHomeFlipping = homeFlipActive
+                                                            modalOverlayBakeTracker.wasHomeFlipPastMidpoint = homeFlipPastMidpoint
+                                                            modalOverlayBakeTracker.wasHomeSearchFace = homeSearchFaceNow
+                                                            if (homeFlipJustCrossedMidpoint ||
+                                                                homeFlipJustSettled ||
+                                                                homeSearchFaceChanged ||
+                                                                homeFlipPastMidpoint
+                                                            ) {
+                                                                rootPreBlur.requestGlassPaneRefresh()
+                                                            }
                                                             rootPreBlur.bakeDualBands(
                                                                 drawScope = this,
                                                                 sourceBackdrop = rootBackdrop,
@@ -1165,6 +1330,7 @@ internal fun SQuartorRootApp(
                                                                 sourceCoords = rootCoords,
                                                                 skipBlurForFastSlide = false,
                                                                 minBakeIntervalMs = when {
+                                                                    homeFlipJustCrossedMidpoint || homeFlipJustSettled || homeSearchFaceChanged -> 0L
                                                                     homeFlipActive || isTabTransitioning -> 48L
                                                                     statsFlipActive -> 32L
                                                                     else -> 28L
@@ -1417,7 +1583,7 @@ internal fun SQuartorRootApp(
                         MainReaderComicDetailOverlaySlot(
                             homeSearchFlipHost = chromeState.homeSearchFlipHost,
                             palette = palette,
-                            libraryBooks = displayTabBooks,
+                            libraryBooks = books,
                             availableShelves = shelves,
                             selectedTabState = selectedTabState,
                             onDismissReaderForTagSearch = {

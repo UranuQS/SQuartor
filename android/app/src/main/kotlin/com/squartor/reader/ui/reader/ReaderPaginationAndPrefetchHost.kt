@@ -36,13 +36,20 @@ import com.squartor.reader.model.ReadingStyle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -715,12 +722,16 @@ internal fun rememberReaderBookContentState(
         distantBlockKeys.forEach { chapterBlocksMap.remove(it) }
 
         val existingCurrent = chapterBlocksMap[currentChapterIndex]
-        if (existingCurrent == null || existingCurrent.isEmpty()) {
-            val loaded = ReaderPreloadCache.getBlocks(book.id, currentChapterIndex)?.takeIf { it.isNotEmpty() }
+        val existingIsTransientError = existingCurrent != null &&
+            com.squartor.reader.novel.WebNovelStreamEngine.isTransientLoadError(existingCurrent)
+        if (existingCurrent == null || existingCurrent.isEmpty() || existingIsTransientError) {
+            val cachedBlocks = ReaderPreloadCache.getBlocks(book.id, currentChapterIndex)
+                ?.takeIf { it.isNotEmpty() && !com.squartor.reader.novel.WebNovelStreamEngine.isTransientLoadError(it) }
+            val loaded = cachedBlocks
                 ?: withContext(Dispatchers.IO) {
                     loadChapterBlocks(book, currentChapterIndex)
                 }.also { blocks ->
-                    if (blocks.isNotEmpty()) {
+                    if (blocks.isNotEmpty() && !com.squartor.reader.novel.WebNovelStreamEngine.isTransientLoadError(blocks)) {
                         ReaderPreloadCache.putBlocks(book.id, currentChapterIndex, blocks)
                     }
                 }
@@ -885,6 +896,7 @@ internal fun rememberReaderPaginationPipeline(
         topMarginPx,
         style.firstLineIndent,
         style.dimJapaneseText,
+        style.hideJapaneseText,
         style.verticalWriting,
         style.fontPath,
         contentWidthPx,
@@ -956,7 +968,7 @@ internal fun rememberReaderPaginationPipeline(
 
     val prevChapterImgVer = chapterImageVersions[currentChapterIndex - 1] ?: 0
     val nextChapterImgVer = chapterImageVersions[currentChapterIndex + 1] ?: 0
-    val liveActivePageCharOffsetRef = remember(book.id) { arrayOfNulls<Pair<Int, Int>>(1) }
+    val liveActivePageAnchorRef = remember(book.id) { arrayOfNulls<ReaderLivePageAnchor>(1) }
 
     val scrollBackBuffer = if (detectedImageBook) 4 else 1
     var scrollWindowStartChapter by remember(book.id) {
@@ -1011,12 +1023,11 @@ internal fun rememberReaderPaginationPipeline(
 
         if (currentBlocksLoaded && chapterPaginatedSigMap[currentChapterIndex] != currentTargetSignature) {
             val hadPagesBefore = chapterPagesMap.containsKey(currentChapterIndex)
-            val liveAnchorOffset = liveActivePageCharOffsetRef[0]
-                ?.takeIf { it.first == currentChapterIndex && it.second >= 0 }
-                ?.second
+            val liveAnchor = liveActivePageAnchorRef[0]?.takeIf { it.chapterIndex == currentChapterIndex }
+            val liveAnchorOffset = liveAnchor?.startCharOffset?.takeIf { it >= 0 }
             val effectiveAnchorOffset = liveAnchorOffset
                 ?: if (contentState.anchorChapterIndex == currentChapterIndex) contentState.anchorCharOffset else -1
-            val isReflow = hadPagesBefore && effectiveAnchorOffset >= 0
+            val isReflow = hadPagesBefore && (liveAnchor != null || effectiveAnchorOffset >= 0)
             val pages = (if (currentBlocks.isNotEmpty()) {
                 ReaderPreloadCache.getPages(book.id, currentChapterIndex, currentTargetSignature)
             } else {
@@ -1053,19 +1064,25 @@ internal fun rememberReaderPaginationPipeline(
                 contentState.pendingReflowTarget = currentChapterIndex to resolvedPage
                 contentState.pendingAnchorJump = null
             } else if (isReflow) {
+                // Re-read the LIVE anchor AFTER background `Dispatchers.Default` pagination finishes!
+                // If the user flipped pages (e.g. Page 0 -> Page 2 image) while image reflow ran,
+                // using the pre-pagination `liveAnchor` would teleport the user back to Page 0!
+                val freshLiveAnchor = liveActivePageAnchorRef[0]?.takeIf { it.chapterIndex == currentChapterIndex }
+                    ?: liveAnchor
+                val freshAnchorOffset = freshLiveAnchor?.startCharOffset?.takeIf { it >= 0 }
+                    ?: effectiveAnchorOffset
                 val isPureImageChapter = pages.isNotEmpty() &&
                     pages.all { p -> p.elements.isNotEmpty() && p.elements.all { it is PageElement.ImageSlice } }
-                if (isPureImageChapter) {
-                    // Manga / online comic pages carry NO text character offsets (`startCharOffset == 0` on
-                    // every page). Never run `findPageIndexForCharOffset(pages, 0)` here — that returned 0 and
-                    // teleported Scroll Mode back to Image 1 on every newly decoded image!
-                    if (style.readingFlow.isPaged) {
-                        val keepPage = contentState.pendingTargetPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-                        contentState.pendingTargetPage = keepPage
-                        contentState.pendingReflowTarget = currentChapterIndex to keepPage
-                    }
-                } else {
-                    val anchoredPage = NativeStaticLayoutPager.findPageIndexForCharOffset(pages, effectiveAnchorOffset)
+                val skipScrollModeImageReflow = !style.readingFlow.isPaged &&
+                    (isPureImageChapter || freshLiveAnchor?.isImageOnlyPage == true)
+                if (!skipScrollModeImageReflow) {
+                    val anchoredPage = resolveReflowTargetPageIndex(
+                        pages = pages,
+                        liveAnchor = freshLiveAnchor,
+                        chapterIndex = currentChapterIndex,
+                        fallbackAnchorOffset = freshAnchorOffset,
+                        fallbackPageIndex = freshLiveAnchor?.pageIndexInChapter ?: contentState.pendingTargetPage,
+                    )
                     contentState.pendingTargetPage = anchoredPage
                     contentState.pendingReflowTarget = currentChapterIndex to anchoredPage
                 }
@@ -1161,7 +1178,9 @@ internal fun rememberReaderPaginationPipeline(
                                 ?: ReaderPreloadCache.getBlocks(book.id, adj)?.also { contentState.recordChapterBlocks(adj, it) }
                                 ?: withContext(Dispatchers.IO) {
                                     loadChapterBlocks(book, adj).also { loaded ->
-                                        ReaderPreloadCache.putBlocks(book.id, adj, loaded)
+                                        if (!com.squartor.reader.novel.WebNovelStreamEngine.isTransientLoadError(loaded)) {
+                                            ReaderPreloadCache.putBlocks(book.id, adj, loaded)
+                                        }
                                     }
                                 }.also { loaded ->
                                     contentState.recordChapterBlocks(adj, loaded)
@@ -1273,14 +1292,17 @@ internal fun rememberReaderPaginationPipeline(
                     latestCenterChapter
                 }
                 val isWebComicBook = book.format == com.squartor.reader.model.BookFormat.webComic
+                val isWebNovelBook = book.format == com.squartor.reader.model.BookFormat.webNovel
                 val lookaheadOffsets = when {
                     isWebComicBook -> listOf(0, 1)
+                    isWebNovelBook -> listOf(1, 2, 3)
                     isMangaScroll -> listOf(0, 1, 2, -1, 3, 4, -2, 5, 6, 7, 8, -3, 9, 10, 11, 12, -4)
                     isManga -> listOf(1, 2, 3, -1, 4, 5, 6, -2)
                     else -> listOf(1, -1)
                 }
                 val bitmapPrefetchSet = when {
                     isWebComicBook -> setOf(center, center + 1)
+                    isWebNovelBook -> setOf(center + 1)
                     isMangaScroll -> setOf(
                         center, center + 1, center + 2, center - 1,
                         center + 3, center + 4, center - 2, center + 5, center + 6,
@@ -1337,8 +1359,11 @@ internal fun rememberReaderPaginationPipeline(
                 val existingBlocks = chapterBlocksMap[adj]
                 val adjBlocks = existingBlocks ?: withContext(Dispatchers.IO) {
                     ReaderPreloadCache.getBlocks(book.id, adj)
+                        ?.takeIf { !com.squartor.reader.novel.WebNovelStreamEngine.isTransientLoadError(it) }
                         ?: latestLoadChapterBlocks(book, adj).also { loaded ->
-                            ReaderPreloadCache.putBlocks(book.id, adj, loaded)
+                            if (!com.squartor.reader.novel.WebNovelStreamEngine.isTransientLoadError(loaded)) {
+                                ReaderPreloadCache.putBlocks(book.id, adj, loaded)
+                            }
                         }
                 }.also { loaded ->
                     contentState.recordChapterBlocks(adj, loaded)
@@ -1895,10 +1920,22 @@ internal fun rememberReaderPaginationPipeline(
                 return@collect
             }
 
-            // 2. Style/image reflow completed for current chapter: snap straight to anchored page
+            // 2. Style/image reflow completed for current chapter: re-resolve against the LATEST live
+            // anchor so turning to an illustration page mid-reflow NEVER snaps back to an earlier page!
             val reflowTarget = contentState.pendingReflowTarget
             if (reflowTarget != null && reflowTarget.first == contentState.currentChapterIndex && liveComposedPages.isNotEmpty()) {
-                val targetPage = reflowTarget.second.coerceIn(0, liveComposedPages.size - 1)
+                val latestLiveAnchor = liveActivePageAnchorRef[0]?.takeIf { it.chapterIndex == contentState.currentChapterIndex }
+                val targetPage = if (latestLiveAnchor != null) {
+                    resolveReflowTargetPageIndex(
+                        pages = liveComposedPages,
+                        liveAnchor = latestLiveAnchor,
+                        chapterIndex = contentState.currentChapterIndex,
+                        fallbackAnchorOffset = latestLiveAnchor.startCharOffset.takeIf { it >= 0 } ?: -1,
+                        fallbackPageIndex = reflowTarget.second,
+                    ).coerceIn(0, liveComposedPages.size - 1)
+                } else {
+                    reflowTarget.second.coerceIn(0, liveComposedPages.size - 1)
+                }
                 val nextWindow = buildPagerWindow(
                     centerChapter = contentState.currentChapterIndex,
                     targetPageInCenter = targetPage,
@@ -1944,13 +1981,11 @@ internal fun rememberReaderPaginationPipeline(
             val targetInCurr = when {
                 currentSlot == null || currentSlot.isPlaceholder -> contentState.pendingTargetPage
                 liveComposedPages.isNotEmpty() && currentSlot.pageCountInChapter != liveComposedPages.size -> {
-                    val liveAnchorOffset = liveActivePageCharOffsetRef[0]
-                        ?.takeIf { it.first == contentState.currentChapterIndex && it.second >= 0 }
-                        ?.second
-                    val effectiveOffset = liveAnchorOffset
+                    val liveAnchor = liveActivePageAnchorRef[0]?.takeIf { it.chapterIndex == contentState.currentChapterIndex }
+                    val effectiveOffset = liveAnchor?.startCharOffset?.takeIf { it >= 0 }
                         ?: if (contentState.anchorChapterIndex == contentState.currentChapterIndex) contentState.anchorCharOffset else -1
-                    if (effectiveOffset >= 0) {
-                        NativeStaticLayoutPager.findPageIndexForCharOffset(liveComposedPages, effectiveOffset)
+                    val fallbackPage = if (liveAnchor != null) {
+                        liveAnchor.pageIndexInChapter
                     } else {
                         val ratio = if (currentSlot.pageCountInChapter <= 1) {
                             0f
@@ -1959,6 +1994,13 @@ internal fun rememberReaderPaginationPipeline(
                         }
                         (ratio * (liveComposedPages.size - 1).coerceAtLeast(0)).roundToInt()
                     }
+                    resolveReflowTargetPageIndex(
+                        pages = liveComposedPages,
+                        liveAnchor = liveAnchor,
+                        chapterIndex = contentState.currentChapterIndex,
+                        fallbackAnchorOffset = effectiveOffset,
+                        fallbackPageIndex = fallbackPage,
+                    )
                 }
                 else -> currentSlot.pageIndexInChapter
             }
@@ -2353,12 +2395,22 @@ internal fun rememberReaderPaginationPipeline(
                 visibleScrollItem?.chapterIndex ?: contentState.currentChapterIndex
             }.coerceIn(0, chapterCount - 1)
             val chPages = chapterPagesMap[activeCh]
-            val activePage = if (!chPages.isNullOrEmpty() && contentState.anchorChapterIndex == activeCh && contentState.anchorCharOffset >= 0) {
-                NativeStaticLayoutPager.findPageIndexForCharOffset(chPages, contentState.anchorCharOffset)
-            } else if (!style.readingFlow.isPaged) {
+            val fallbackFlowSwitchPage = if (!style.readingFlow.isPaged) {
                 slot?.takeIf { !it.isPlaceholder }?.pageIndexInChapter ?: contentState.pendingTargetPage
             } else {
                 visibleScrollItem?.pageIndexInChapter ?: contentState.pendingTargetPage
+            }
+            val liveFlowAnchor = liveActivePageAnchorRef[0]?.takeIf { it.chapterIndex == activeCh }
+            val activePage = if (!chPages.isNullOrEmpty()) {
+                resolveReflowTargetPageIndex(
+                    pages = chPages,
+                    liveAnchor = liveFlowAnchor,
+                    chapterIndex = activeCh,
+                    fallbackAnchorOffset = if (contentState.anchorChapterIndex == activeCh) contentState.anchorCharOffset else -1,
+                    fallbackPageIndex = fallbackFlowSwitchPage,
+                )
+            } else {
+                fallbackFlowSwitchPage
             }
             contentState.currentChapterIndex = activeCh
             contentState.pendingTargetPage = activePage.coerceAtLeast(0)
@@ -2714,7 +2766,21 @@ internal fun rememberReaderPaginationPipeline(
         contentState.handledJumpEpoch == contentState.externalJumpEpoch &&
         contentState.pendingReflowTarget == null
     ) {
-        liveActivePageCharOffsetRef[0] = displayChapterIndex to currentActivePageObj.startCharOffset
+        val isImageOnly = currentActivePageObj.elements.isNotEmpty() &&
+            currentActivePageObj.elements.all { it is PageElement.ImageSlice }
+        val startsWithImage = currentActivePageObj.elements.firstOrNull() is PageElement.ImageSlice
+        val leadImageSrc = currentActivePageObj.elements
+            .filterIsInstance<PageElement.ImageSlice>()
+            .firstOrNull()
+            ?.imageSrc
+        liveActivePageAnchorRef[0] = ReaderLivePageAnchor(
+            chapterIndex = displayChapterIndex,
+            pageIndexInChapter = currentPageIndex,
+            startCharOffset = currentActivePageObj.startCharOffset,
+            leadImageSrc = leadImageSrc,
+            isImageOnlyPage = isImageOnly,
+            startsWithImage = startsWithImage,
+        )
     }
 
     val actionsHolder = remember(book.id) { ReaderPaginationActionsHolder() }
@@ -2723,6 +2789,118 @@ internal fun rememberReaderPaginationPipeline(
     actionsHolder.recordJumpOriginIfNeeded = { recordJumpOriginIfNeeded() }
     actionsHolder.requestAnchorJump = { ch, off, fb, img, rec -> requestAnchorJump(ch, off, fb, img, rec) }
     actionsHolder.jumpToBookmark = { bm -> jumpToBookmark(bm) }
+
+    // Dedicated sliding-window concurrent comic prefetcher (`BookFormat.webComic`):
+    // Keeps [page..page+3, page-1] GPU-decoded hot in ReaderImageCache and [page+4..page+5]
+    // concurrently downloaded/unscrambled via HTTP/2 + pooled QuickJS unscramble workers,
+    // cancelling stale windows immediately on seekbar scrub or episode jump.
+    val latestWebComicPageIndex by rememberUpdatedState(currentPageIndex)
+    LaunchedEffect(
+        book.id,
+        book.format,
+        currentChapterIndex,
+        immersiveReady,
+        isClosing,
+        suspendLoading,
+        bypassForCustomViewport,
+    ) {
+        if (book.format != com.squartor.reader.model.BookFormat.webComic ||
+            !immersiveReady ||
+            isClosing ||
+            suspendLoading ||
+            bypassForCustomViewport
+        ) {
+            return@LaunchedEffect
+        }
+        val concurrency = Semaphore(4)
+        snapshotFlow {
+            val pageIdx = latestWebComicPageIndex
+            val blocks = chapterBlocksMap[currentChapterIndex]
+            pageIdx to (blocks?.size ?: 0)
+        }.distinctUntilChanged().collectLatest { (pageIdx, blockCount) ->
+            if (blockCount <= 0) return@collectLatest
+            val blocks = chapterBlocksMap[currentChapterIndex] ?: return@collectLatest
+            val allSrcs = blocks.mapNotNull { b ->
+                b.imageSrc?.takeIf { it.isNotBlank() }
+                    ?: if (b.kind.equals("image", ignoreCase = true)) b.text.takeIf { it.isNotBlank() } else null
+            }
+            if (allSrcs.isEmpty()) return@collectLatest
+            val nearIndices = buildList {
+                for (offset in listOf(0, 1, 2, 3, -1)) {
+                    val idx = pageIdx + offset
+                    if (idx in allSrcs.indices) add(idx)
+                }
+            }
+            val farIndices = buildList {
+                for (offset in listOf(4, 5)) {
+                    val idx = pageIdx + offset
+                    if (idx in allSrcs.indices) add(idx)
+                }
+            }
+            coroutineScope {
+                val jobs = ArrayList<Deferred<Unit>>(nearIndices.size + farIndices.size)
+                for (idx in nearIndices) {
+                    val src = allSrcs[idx]
+                    if (ReaderImageCache.getBitmap(src) != null) continue
+                    jobs.add(
+                        async(Dispatchers.IO) {
+                            concurrency.withPermit {
+                                decodeReaderImageBitmap(src, latestLoadImageBytes)
+                                Unit
+                            }
+                        },
+                    )
+                }
+                for (idx in farIndices) {
+                    val src = allSrcs[idx]
+                    if (ReaderImageCache.getBitmap(src) != null ||
+                        com.squartor.reader.comic.WebComicStreamEngine.peekCachedComicPageFile(src) != null
+                    ) {
+                        continue
+                    }
+                    jobs.add(
+                        async(Dispatchers.IO) {
+                            concurrency.withPermit {
+                                com.squartor.reader.comic.WebComicStreamEngine.resolveComicPageForDisplay(src)
+                                Unit
+                            }
+                        },
+                    )
+                }
+                jobs.awaitAll()
+            }
+            val nextCh = currentChapterIndex + 1
+            if (nextCh < chapterCount && pageIdx >= (allSrcs.size - 4).coerceAtLeast(0)) {
+                val nextBlocks = chapterBlocksMap[nextCh] ?: withContext(Dispatchers.IO) {
+                    ReaderPreloadCache.getBlocks(book.id, nextCh)
+                        ?: latestLoadChapterBlocks(book, nextCh).also { loaded ->
+                            if (loaded.isNotEmpty() && !com.squartor.reader.novel.WebNovelStreamEngine.isTransientLoadError(loaded)) {
+                                ReaderPreloadCache.putBlocks(book.id, nextCh, loaded)
+                            }
+                        }
+                }.also { loaded ->
+                    if (loaded.isNotEmpty()) contentState.recordChapterBlocks(nextCh, loaded)
+                }
+                val nextSrcs = nextBlocks.mapNotNull { b ->
+                    b.imageSrc?.takeIf { it.isNotBlank() }
+                        ?: if (b.kind.equals("image", ignoreCase = true)) b.text.takeIf { it.isNotBlank() } else null
+                }.take(3)
+                if (nextSrcs.isNotEmpty()) {
+                    coroutineScope {
+                        nextSrcs.map { src ->
+                            async(Dispatchers.IO) {
+                                concurrency.withPermit {
+                                    if (ReaderImageCache.getBitmap(src) == null) {
+                                        decodeReaderImageBitmap(src, latestLoadImageBytes)
+                                    }
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+            }
+        }
+    }
 
     return ReaderPaginationRuntime(
         paginationSignature = paginationSignature,
@@ -2753,4 +2931,56 @@ internal fun rememberReaderPaginationPipeline(
         programmaticTurnCountState = programmaticTurnCountState,
         actions = actionsHolder,
     )
+}
+
+internal data class ReaderLivePageAnchor(
+    val chapterIndex: Int,
+    val pageIndexInChapter: Int,
+    val startCharOffset: Int,
+    val leadImageSrc: String?,
+    val isImageOnlyPage: Boolean,
+    val startsWithImage: Boolean = false,
+)
+
+/**
+ * Resolves the target page index after background image decoding / style reflow without
+ * teleporting image-only or image-leading pages (such as light novel illustration galleries or
+ * mixed illustration + caption pages sharing an identical `startCharOffset` with the preceding
+ * text page) back to an earlier page.
+ */
+internal fun resolveReflowTargetPageIndex(
+    pages: List<ComposedPage>,
+    liveAnchor: ReaderLivePageAnchor?,
+    chapterIndex: Int,
+    fallbackAnchorOffset: Int,
+    fallbackPageIndex: Int,
+): Int {
+    if (pages.isEmpty()) return 0
+    val matchingAnchor = liveAnchor?.takeIf { it.chapterIndex == chapterIndex }
+    if (matchingAnchor != null && (matchingAnchor.isImageOnlyPage || matchingAnchor.startsWithImage)) {
+        val targetSrc = matchingAnchor.leadImageSrc
+        if (!targetSrc.isNullOrBlank()) {
+            val matchedIdx = pages.indexOfFirst { page ->
+                page.elements.any { it is PageElement.ImageSlice && it.imageSrc == targetSrc }
+            }
+            if (matchedIdx >= 0) return matchedIdx
+        }
+        if (matchingAnchor.isImageOnlyPage) {
+            return matchingAnchor.pageIndexInChapter.coerceIn(0, pages.lastIndex)
+        }
+    }
+    val allPureImagePages = pages.all { p ->
+        p.elements.isNotEmpty() && p.elements.all { it is PageElement.ImageSlice }
+    }
+    if (allPureImagePages) {
+        val keep = matchingAnchor?.pageIndexInChapter ?: fallbackPageIndex
+        return keep.coerceIn(0, pages.lastIndex)
+    }
+    val effectiveOffset = matchingAnchor?.startCharOffset?.takeIf { it >= 0 } ?: fallbackAnchorOffset
+    if (effectiveOffset >= 0) {
+        return NativeStaticLayoutPager.findPageIndexForCharOffset(pages, effectiveOffset)
+            .coerceIn(0, pages.lastIndex)
+    }
+    val keep = matchingAnchor?.pageIndexInChapter ?: fallbackPageIndex
+    return keep.coerceIn(0, pages.lastIndex)
 }

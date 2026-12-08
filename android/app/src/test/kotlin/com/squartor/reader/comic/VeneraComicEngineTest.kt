@@ -291,7 +291,7 @@ class VeneraComicEngineTest {
         val tmpCache = Files.createTempDirectory("squartor-venera-builtin-cache-").toFile()
         try {
             val mockHttp: (String, String, Map<String, String>, ByteArray?) -> VeneraHttpResponse = { _, url, _, _ ->
-                if (url.contains("venera-configs")) {
+                if (url.endsWith("/index.json")) {
                     val body = """
                         [
                           { "name": "CopyManga", "fileName": "copy_manga.js", "version": "1.0.5", "description": "Test camelCase fileName" }
@@ -303,27 +303,18 @@ class VeneraComicEngineTest {
                 }
             }
             val repo = VeneraSourceRepository(tmpRoot, tmpCache, customHttpExecutor = mockHttp)
-            assertTrue(repo.repoUrls.value.contains(VeneraBuiltinSources.VENERA_OFFICIAL_REPO_URL))
+            // Fresh install ships with zero hardcoded third-party repo URLs and zero built-in sources
+            assertTrue(repo.repoUrls.value.isEmpty())
+            assertTrue(repo.sources.value.isEmpty())
 
-            val entries = repo.fetchRepoIndex(VeneraBuiltinSources.VENERA_OFFICIAL_REPO_URL)
+            val customIndexUrl = "https://example.invalid/comic-sources/index.json"
+            val entries = repo.fetchRepoIndex(customIndexUrl)
             assertEquals(1, entries.size)
             assertEquals("CopyManga", entries[0].name)
             assertTrue(entries[0].resolvedScriptUrl.endsWith("/copy_manga.js"))
 
             repo.seedBuiltinSourcesIfNeeded()
-            val builtin = repo.sources.value.firstOrNull { it.key == VeneraBuiltinSources.MANGADEX_KEY }
-            assertTrue(builtin != null)
-            assertEquals("MangaDex", builtin!!.name)
-            assertTrue(builtin.enabled)
-            assertTrue(builtin.hasSearch)
-            assertEquals(2, builtin.explorePages.size)
-            assertEquals("热门漫画", builtin.explorePages[0].title)
-            assertEquals("最新更新", builtin.explorePages[1].title)
-
-            // Removing built-in source should NOT be undone by a second seed call
-            repo.removeSource(VeneraBuiltinSources.MANGADEX_KEY)
-            repo.seedBuiltinSourcesIfNeeded()
-            assertTrue(repo.sources.value.none { it.key == VeneraBuiltinSources.MANGADEX_KEY })
+            assertTrue(repo.sources.value.isEmpty())
 
             repo.close()
         } finally {
@@ -433,6 +424,70 @@ class VeneraComicEngineTest {
             assertEquals("JM explore must survive dailyCheckIn(true) 500 and failover to live domain", null, explore.error)
             assertEquals(1, explore.comics.size)
             assertEquals("测试漫画", explore.comics[0].title)
+
+            repo.close()
+        } finally {
+            tmpRoot.deleteRecursively()
+            tmpCache.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun nhentaiMixedExploreFormat_unwrapsSectionsAndNestedArraysWithoutEmptyIds() = runBlocking {
+        val tmpRoot = Files.createTempDirectory("squartor-venera-nhentai-mixed-").toFile()
+        val tmpCache = Files.createTempDirectory("squartor-venera-nhentai-mixed-cache-").toFile()
+        try {
+            val mixedScript = """
+                class NhentaiLike extends ComicSource {
+                    name = "nhentai"
+                    key = "nhentai"
+                    version = "1.1.0"
+                    minAppVersion = "1.0.0"
+                    explore = [{
+                        title: "nhentai",
+                        type: "mixed",
+                        load: async (page) => {
+                            const p = page || 1;
+                            const data = [];
+                            if (p === 1) {
+                                data.push({
+                                    title: "Popular Now",
+                                    comics: [
+                                        new Comic({ id: "500001", title: "Popular One", cover: "https://t3/1.jpg" }),
+                                        new Comic({ id: "500002", title: "Popular Two", cover: "https://t3/2.jpg" })
+                                    ]
+                                });
+                                data.push({
+                                    title: "New Uploads",
+                                    comics: [
+                                        new Comic({ id: "500002", title: "Dup Should Dedupe", cover: "https://t3/2.jpg" }),
+                                        new Comic({ id: "500003", title: "Latest Three", cover: "https://t3/3.jpg" })
+                                    ]
+                                });
+                            } else {
+                                data.push([
+                                    new Comic({ id: "500010", title: "Page2 Item", cover: "https://t3/10.jpg" }),
+                                    new Comic({ id: "", title: "Broken Empty Id", cover: "" })
+                                ]);
+                            }
+                            return { data, maxPage: 420 };
+                        }
+                    }]
+                }
+            """.trimIndent()
+
+            val repo = VeneraSourceRepository(tmpRoot, tmpCache)
+            repo.installFromScript(mixedScript)
+
+            val page1 = repo.loadExplore("nhentai", 0, page = 1)
+            assertEquals(null, page1.error)
+            assertEquals(420, page1.maxPage)
+            assertEquals(listOf("500001", "500002", "500003"), page1.comics.map { it.id })
+
+            val page2 = repo.loadExplore("nhentai", 0, page = 2)
+            assertEquals(null, page2.error)
+            assertEquals(420, page2.maxPage)
+            assertEquals(listOf("500010"), page2.comics.map { it.id })
 
             repo.close()
         } finally {

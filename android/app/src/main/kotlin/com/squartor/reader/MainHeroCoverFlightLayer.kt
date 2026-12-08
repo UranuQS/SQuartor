@@ -1327,6 +1327,7 @@ internal fun HeroCoverFlightDisplayLayer(
                                     book = readerBook,
                                     palette = targetReaderThemePalette,
                                     isCompact = cardWDp < 72.dp || cardHDp < 96.dp,
+                                    isLarge = cardWDp >= 132.dp,
                                 )
                             }
                         }
@@ -1482,8 +1483,9 @@ internal fun RetiringHeroFlightOverlayLayer(
     if (retiringFlights.isEmpty()) return
     val (screenW, screenH) = resolveRootSizePx()
     val deviceCornerPx = with(rootDensity) { 34.dp.toPx() }
-    val maxElevationPx = with(rootDensity) { 18.dp.toPx() }
-    val shadowTint = if (isLight) Color(0x360C111E) else Color(0x8A000000)
+    val flightElevPx = with(rootDensity) { (if (isLight) 14.dp else 18.dp).toPx() }
+    val flightTint = if (isLight) Color.Black.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.44f)
+    val homeFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
 
     for (flight in retiringFlights) {
         key(flight.flightId) {
@@ -1491,6 +1493,23 @@ internal fun RetiringHeroFlightOverlayLayer(
                 CoverAssetCache.getThumb(flight.book.id)
                     ?: flight.book.coverPath?.takeIf { it.isNotBlank() }?.let { CoverBitmapCache.get(it) }
             }
+            val activeDetailAuraPrimary = if (flight.slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.ComicDetailCover) {
+                homeFlipHost?.activeDetailAuraPrimaryState?.value
+            } else {
+                null
+            }
+            val slotAmbientColor = remember(flight.book.id, CoverAssetCache.versionTick, palette, activeDetailAuraPrimary) {
+                activeDetailAuraPrimary ?: CoverAssetCache.getAmbientColor(flight.book, 0, palette)
+            }
+            val slotShadowConfig = remember(flight.slotKind, isLight, slotAmbientColor) {
+                resolveHeroSlotShadowConfig(
+                    slotKind = flight.slotKind,
+                    isLight = isLight,
+                    readingNowAmbientColor = slotAmbientColor,
+                )
+            }
+            val slotElevPx = with(rootDensity) { slotShadowConfig.elevationDp.dp.toPx() }
+            val slotTint = if (slotElevPx >= 0.5f) slotShadowConfig.tint else Color.Transparent
             val clipPath = remember(flight.flightId) { Path() }
             val startCardW = flight.startRect.width.coerceAtLeast(1f)
             val startCardH = flight.startRect.height.coerceAtLeast(1f)
@@ -1539,19 +1558,21 @@ internal fun RetiringHeroFlightOverlayLayer(
                         val cornerPx = heroFlightLerpFloat(flight.startCornerPx, deviceCornerPx, tAvg)
                             .coerceIn(0f, minOf(bounds.width, bounds.height) * 0.5f)
 
-                        // 1. Prebaked outer drop shadow
-                        val elevPx = maxElevationPx * heroFlightSmoothstep01(tAvg / 0.35f) *
-                            (1f - heroFlightSmoothstep01((tAvg - 0.85f) / 0.15f))
+                        // 1. Prebaked outer drop shadow (1:1 match with HeroBackdropPrebakedShadowLayer & resting slot)
+                        val riseBlend = heroFlightSmoothstep01((tAvg - 0.06f) / 0.50f)
+                        val fullScreenFade = 1f - heroFlightSmoothstep01((tAvg - 0.86f) / 0.12f)
+                        val elevPx = heroFlightLerpFloat(slotElevPx, flightElevPx, riseBlend) * fullScreenFade
                         val shadowAlpha = resolveHeroShadowVisibility(elevPx)
-                        if (shadowAlpha > 0.004f) {
-                            PrebakedOuterShadow.draw(
+                        if (elevPx > 0.1f && shadowAlpha > 0.004f) {
+                            val curTint = androidx.compose.ui.graphics.lerp(slotTint, flightTint, riseBlend)
+                            drawHeroSlotPrebakedShadow(
                                 scope = this,
                                 left = left,
                                 top = top,
                                 width = bounds.width,
                                 height = bounds.height,
-                                spreadPx = elevPx * HERO_PREBAKED_SHADOW_SPREAD_MULTIPLIER,
-                                tint = shadowTint,
+                                elevationPx = elevPx,
+                                tint = curTint,
                                 alpha = shadowAlpha,
                                 cornerRadiusPx = cornerPx,
                             )
@@ -1660,6 +1681,7 @@ internal fun RetiringHeroFlightOverlayLayer(
                                 book = flight.book,
                                 palette = palette,
                                 isCompact = startCardWDp < 72.dp || startCardHDp < 96.dp,
+                                isLarge = startCardWDp >= 132.dp,
                             )
                         }
                     }

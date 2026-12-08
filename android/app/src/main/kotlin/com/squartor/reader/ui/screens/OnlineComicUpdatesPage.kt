@@ -72,6 +72,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -1160,8 +1161,9 @@ private fun ComicUpdatesSectionHeader(
 
         AnimatedVisibility(
             visible = showCheckingBar,
-            enter = expandVertically(tween(180)) + fadeIn(tween(160)),
-            exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
+            enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+            exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
+            modifier = Modifier.clipToBounds(),
         ) {
             Box(
                 modifier = Modifier

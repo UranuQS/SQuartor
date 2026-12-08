@@ -158,8 +158,9 @@ internal fun rememberMainChromeAndDockState(
     val addOrbVisibilityState = remember { mutableFloatStateOf(1f) }
     val showCreateShelfFromDockState = remember { mutableStateOf(false) }
     val addDockOrbBoundsState = remember { mutableStateOf<Rect?>(null) }
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val statsAdaptiveChromeHost = remember { StatsAdaptiveChromeHost() }
-    val homeSearchFlipHost = remember { HomeSearchFlipHost() }
+    val homeSearchFlipHost = remember(appContext) { HomeSearchFlipHost(appContext) }
     val audiobookDockCompactState = remember { AudiobookDockCompactState() }
     SideEffect {
         audiobookDockCompactState.onExpandFromCompactOrb = {
@@ -253,6 +254,7 @@ internal class MainWaterfallSlideCache {
     var sharedFilterOrd = -1
     var sharedTick = -1
     var sharedFlowSec = Float.NaN
+    val sharedRecordTick = mutableIntStateOf(0)
 }
 
 /**
@@ -676,6 +678,9 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
         settingsSubPageOpenState = chromeState.settingsSubPageOpenState,
         activeReaderBookIdState = heroState.activeReaderBookIdState,
         retainedReaderBookIdState = heroState.retainedReaderBookIdState,
+        retiringHeroBookIdsState = remember(heroState) {
+            derivedStateOf { heroState.retiringHeroFlights.map { it.book.id } }
+        },
         hideDockState = hideDockState,
         dockOffscreenSettledState = dockOffscreenSettledState,
         // MainSubpagesAndDockLayer 整体处于外层统一冻结容器之内，readerFullyOpaque 时外层 drawWithContent 已直接早退（0 GPU）；
@@ -1002,15 +1007,24 @@ internal fun MainSharedTopWaterfallAmbientProducer(
                     }
                     this@drawWithContent.drawContent()
                     if (wPx > 0 && hPx > 0 && useRealtimeBackdrop) {
+                        val prevRecorded = waterfallSlideCache.sharedRecorded
+                        val prevLight = waterfallSlideCache.sharedLight
+                        val prevWash = waterfallSlideCache.sharedWashSeedArgb
+                        val prevFilter = waterfallSlideCache.sharedFilterOrd
+                        val nextWash = palette.primary.toArgb()
+                        val nextFilter =
+                            style.activeWaterfallFilter(palette.isLight).ordinal * 16 +
+                                style.activeWaterfallTransitionStyle(palette.isLight).ordinal
                         waterfallSlideCache.sharedRecorded = true
                         waterfallSlideCache.sharedW = wPx
                         waterfallSlideCache.sharedH = hPx
                         waterfallSlideCache.sharedLight = palette.isLight
-                        waterfallSlideCache.sharedWashSeedArgb = palette.primary.toArgb()
-                        waterfallSlideCache.sharedFilterOrd =
-                            style.activeWaterfallFilter(palette.isLight).ordinal * 16 +
-                            style.activeWaterfallTransitionStyle(palette.isLight).ordinal
+                        waterfallSlideCache.sharedWashSeedArgb = nextWash
+                        waterfallSlideCache.sharedFilterOrd = nextFilter
                         waterfallSlideCache.sharedTick = CoverAssetCache.waterfallVersionTick
+                        if (!prevRecorded || prevLight != palette.isLight || prevWash != nextWash || prevFilter != nextFilter) {
+                            waterfallSlideCache.sharedRecordTick.intValue++
+                        }
                         val curSettledFlow = sharedFlowSecondsState.floatValue
                         waterfallSlideCache.sharedFlowSec = curSettledFlow
                         val flowNeedsImmediateSync = materialReentryTracker.lastBakedFlowSec.isNaN() ||

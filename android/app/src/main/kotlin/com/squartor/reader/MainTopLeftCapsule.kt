@@ -251,6 +251,7 @@ internal fun SharedTopLeftTitlePill(
     chromeBackdrop: GlassBackdrop?,
     topPillHeight: androidx.compose.ui.unit.Dp,
     springDriver: TopChromeSpringDriver,
+    tab0FrontVisibleWidthPxState: androidx.compose.runtime.MutableFloatState? = null,
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -304,7 +305,8 @@ internal fun SharedTopLeftTitlePill(
     val displayTab0DrillTitle = tab0DrillTitle ?: retainedComicDrillRef.title
     val displayTab0DrillCount = if (tab0DrillTitle != null) homeSearchFlipHostForDrill.drillDownCountState.intValue else retainedComicDrillRef.count
     val displayTab0DrillSubtitle = if (tab0DrillTitle != null) homeSearchFlipHostForDrill.drillDownSubtitleState.value else retainedComicDrillRef.subtitle
-    val tab0DrillCountText = displayTab0DrillSubtitle?.takeIf { it.isNotBlank() } ?: "${displayTab0DrillCount}本"
+    val tab0DrillCountText = displayTab0DrillSubtitle?.takeIf { it.isNotBlank() }
+        ?: if (displayTab0DrillCount > 0) "${displayTab0DrillCount}本" else ""
     val isComicDrillMode by remember(activeChromeTabState, homeSearchFlipHostForDrill) {
         derivedStateOf {
             activeChromeTabState.value == 0 &&
@@ -568,6 +570,8 @@ internal fun SharedTopLeftTitlePill(
     val maxBadgeWidthPx = with(density) { 112.dp.roundToPx() }
     val maxTab2LeftWidthPx = (windowWidthPx - with(density) { (40.dp + 8.dp + 122.dp).toPx() })
         .coerceAtLeast(with(density) { 160.dp.toPx() })
+    val maxTab0SearchLeftWidthPx = (windowWidthPx - with(density) { (40.dp + 12.dp + 132.dp).toPx() })
+        .coerceAtLeast(with(density) { 156.dp.toPx() })
 
     val measuredLayout = remember(
         textMeasurer,
@@ -586,6 +590,7 @@ internal fun SharedTopLeftTitlePill(
         isStatsAnnotationsWall,
         isHomeSearchFace,
         homeSearchTitle,
+        homeSearchSubtitle,
         tab2SeriesTitle,
         displayTab2SeriesTitle,
         tab2SeriesVolText,
@@ -595,6 +600,7 @@ internal fun SharedTopLeftTitlePill(
         minPillPx,
         maxBadgeWidthPx,
         maxTab2LeftWidthPx,
+        maxTab0SearchLeftWidthPx,
     ) {
         val startPadPx = with(density) { 15.5.dp.toPx() }
         val dotClusterPx = with(density) { (7.dp + 7.5.dp).toPx() }
@@ -610,7 +616,13 @@ internal fun SharedTopLeftTitlePill(
         val title3W = textMeasurer.measure("设置", style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
         val titleSlotW = maxOf(title0W, title1W, title2W, title3W)
         val titleSearchW = textMeasurer.measure(homeSearchTitle, style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
-        val tab0TitleSlotW = if (isHomeSearchFace) maxOf(titleSlotW, titleSearchW) else titleSlotW
+        val tab0SearchTitleW = maxOf(titleSlotW, titleSearchW)
+        val tab0TitleSlotW = if (isHomeSearchFace) tab0SearchTitleW else titleSlotW
+        val tab0TrailPx = chevronClusterPx + endPadChevronPx
+        val tab0SearchFixedPx = startPadPx + dotClusterPx + tab0SearchTitleW + dividerClusterPx + tab0TrailPx + 2f
+        val maxSearchBadgeWidthPx = (maxTab0SearchLeftWidthPx - tab0SearchFixedPx)
+            .roundToInt()
+            .coerceIn(with(density) { 44.dp.roundToPx() }, maxBadgeWidthPx)
 
         val badge0FrontW = tab0FrontBadge?.let {
             textMeasurer.measure(
@@ -628,7 +640,7 @@ internal fun SharedTopLeftTitlePill(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            constraints = Constraints(maxWidth = maxBadgeWidthPx),
+            constraints = Constraints(maxWidth = maxSearchBadgeWidthPx),
         ).size.width.toFloat()
         val badge1W = textMeasurer.measure(
             text = tab1Badge,
@@ -671,19 +683,29 @@ internal fun SharedTopLeftTitlePill(
         }
         val tab0DrillW = if (displayTab0DrillTitle.isNotEmpty()) {
             val dTitleW = textMeasurer.measure(displayTab0DrillTitle, style = seriesTitleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
-            val dCountW = textMeasurer.measure(tab0DrillCountText, style = statsPeriodStyle, maxLines = 1, softWrap = false).size.width.toFloat()
-            val drillFixedPx = with(density) { (15.dp + 20.dp + 4.dp + 7.dp + 1.dp + 7.dp + 12.dp).toPx() }
-            (drillFixedPx + dTitleW + dCountW + 2f).coerceIn(minPillPx, maxTab2LeftWidthPx)
+            val hasCountSegment = tab0DrillCountText.isNotEmpty()
+            val dCountW = if (hasCountSegment) {
+                textMeasurer.measure(tab0DrillCountText, style = statsPeriodStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+            } else {
+                0f
+            }
+            val drillFixedPx = with(density) {
+                if (hasCountSegment) {
+                    (15.dp + 20.dp + 4.dp + 7.dp + 1.dp + 7.dp + 12.dp).toPx()
+                } else {
+                    (15.dp + 20.dp + 4.dp + 15.dp).toPx()
+                }
+            }
+            (drillFixedPx + dTitleW + dCountW + 2f).coerceIn(minPillPx, minOf(maxTab2LeftWidthPx, maxTab0SearchLeftWidthPx))
         } else {
             tab2NormalW
         }
 
-        val tab0TrailPx = chevronClusterPx + endPadChevronPx
         val tab0FrontW = (startPadPx + dotClusterPx + titleSlotW +
             (if (tab0FrontBadge != null) dividerClusterPx + badge0FrontW else 0f) +
             tab0TrailPx + 2f).coerceAtLeast(minPillPx)
-        val tab0SearchW = (startPadPx + dotClusterPx + maxOf(titleSlotW, titleSearchW) +
-            dividerClusterPx + badge0SearchW + tab0TrailPx + 2f).coerceAtLeast(minPillPx)
+        val tab0SearchW = (tab0SearchFixedPx + badge0SearchW)
+            .coerceIn(minPillPx, maxTab0SearchLeftWidthPx)
         val tab0W = if (isHomeSearchFace) tab0SearchW else tab0FrontW
         val tab1W = (startPadPx + dotClusterPx + titleSlotW +
             dividerClusterPx + badge1W + chevronClusterPx +
@@ -715,6 +737,7 @@ internal fun SharedTopLeftTitlePill(
             tab2PosterW,
             tab2AnnotW,
             tab0DrillW,
+            maxSearchBadgeWidthPx.toFloat(),
         )
     }
     val tab0WidthPx = measuredLayout[0]
@@ -727,10 +750,18 @@ internal fun SharedTopLeftTitlePill(
     val tab3WidthPx = measuredLayout[7]
     val tab0TitleSlotDp = with(density) { measuredLayout[8].toDp() }
     val tab0FrontWidthPx = measuredLayout[9]
+    if (tab0FrontVisibleWidthPxState != null) {
+        SideEffect {
+            if (abs(tab0FrontVisibleWidthPxState.floatValue - tab0FrontWidthPx) > 0.5f) {
+                tab0FrontVisibleWidthPxState.floatValue = tab0FrontWidthPx
+            }
+        }
+    }
     val tab0SearchWidthPx = measuredLayout[10]
     val tab2PosterWidthPx = measuredLayout[11]
     val tab2AnnotWidthPx = measuredLayout[12]
     val tab0DrillWidthPx = measuredLayout[13]
+    val maxSearchBadgeDp = with(density) { measuredLayout[14].toDp() }
 
     val latestTab0WidthPx = rememberUpdatedState(tab0WidthPx)
     val latestTab1WidthPx = rememberUpdatedState(tab1WidthPx)
@@ -1211,6 +1242,7 @@ internal fun SharedTopLeftTitlePill(
                 backdrop = leftCapsuleBackdrop,
                 disableVitroBackdrop = leftCapsuleBackdrop == null,
                 suspendVitroBlur = suspended,
+                showFloatingCapsuleShadow = true,
                 verticalOnly = false,
                 maxPullDp = 24.dp,
                 useLayoutOffset = true,
@@ -1224,6 +1256,7 @@ internal fun SharedTopLeftTitlePill(
             ),
         contentAlignment = Alignment.CenterStart,
     ) {
+        val leftInnerContentClipPath = remember { Path() }
         Box(
             contentAlignment = Alignment.CenterStart,
             modifier = Modifier
@@ -1279,7 +1312,24 @@ internal fun SharedTopLeftTitlePill(
                             )
                         }
                     }
-                    this@drawWithContent.drawContent()
+                    if (isClipped) {
+                        val r = (minOf(clampedVisibleW, size.height) * 0.5f).coerceAtLeast(0.5f)
+                        leftInnerContentClipPath.rewind()
+                        leftInnerContentClipPath.addRoundRect(
+                            RoundRect(
+                                left = 0f,
+                                top = 0f,
+                                right = clampedVisibleW,
+                                bottom = size.height,
+                                cornerRadius = CornerRadius(r, r),
+                            ),
+                        )
+                        clipPath(leftInnerContentClipPath) {
+                            this@drawWithContent.drawContent()
+                        }
+                    } else {
+                        this@drawWithContent.drawContent()
+                    }
                     // Continuous Tab 2 PosterWall optical rim (strictly skipped on AnnotationsWall to match Shelf's pure Vitro sheen 1:1!)
                     if (photoWallOverlayWeight > 0.005f && size.height > 2f) {
                         val strokePx = 0.8.dp.toPx()
@@ -1814,7 +1864,7 @@ internal fun SharedTopLeftTitlePill(
                                                 maxLines = 1,
                                                 softWrap = false,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.widthIn(max = 112.dp),
+                                                modifier = Modifier.widthIn(max = maxSearchBadgeDp),
                                             )
                                             Spacer(modifier = Modifier.width(3.dp))
                                             Icon(
@@ -2235,21 +2285,23 @@ internal fun SharedTopLeftTitlePill(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    Spacer(modifier = Modifier.width(7.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(12.dp)
-                            .background(tab01DividerColor),
-                    )
-                    Spacer(modifier = Modifier.width(7.dp))
-                    Text(
-                        text = tab0DrillCountText,
-                        color = tab01SubInk,
-                        style = statsPeriodStyle,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+                    if (tab0DrillCountText.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(12.dp)
+                                .background(tab01DividerColor),
+                        )
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Text(
+                            text = tab0DrillCountText,
+                            color = tab01SubInk,
+                            style = statsPeriodStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }

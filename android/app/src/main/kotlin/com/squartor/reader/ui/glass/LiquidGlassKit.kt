@@ -167,6 +167,7 @@ val LocalSharedWaterfallVitroBackdrop = compositionLocalOf<GlassBackdrop?> { nul
 enum class HeroLandingSlotKind {
     ReadingNowHero,
     ReadingNowRecent,
+    ComicDetailCover,
     ShelfList,
     ShelfGrid3,
     SeriesGrid,
@@ -915,6 +916,7 @@ fun Modifier.ios27GlassSurface(
     saturationOverride: Float = Float.NaN,
     forceNativeFrostedBlit: Boolean = false,
     visibleWidthPxProvider: (() -> Float)? = null,
+    alignVisibleWidthRight: Boolean = false,
     backdropSampleRectProvider: ((LayoutCoordinates) -> Rect)? = null,
 ): Modifier {
     val isDark = darkPaperOverride ?: (LocalGlassDarkTheme.current ?: !palette.isLight)
@@ -1096,6 +1098,14 @@ fun Modifier.ios27GlassSurface(
     val latestNeedFallback by rememberUpdatedState(needFallbackVisual)
     val latestFallbackColor by rememberUpdatedState(fallbackColor)
     val latestRimBrush by rememberUpdatedState(rimBrush)
+    val useOpticalSuspendedRim = showRim &&
+        !isBorderlessPillVariant &&
+        surfaceMaterial.usesOpticalRefraction &&
+        !powerSave
+    val suspendedRimTintAlpha = if (tintOverride.isSpecified) tintOverride.alpha else glass.tint.alpha
+    val latestUseOpticalSuspendedRim by rememberUpdatedState(useOpticalSuspendedRim)
+    val latestSuspendedRimDark by rememberUpdatedState(isDark)
+    val latestSuspendedRimTintAlpha by rememberUpdatedState(suspendedRimTintAlpha)
     val fallbackOutlineCache = remember(shape) {
         object {
             var size: Size = Size.Unspecified
@@ -1105,6 +1115,14 @@ fun Modifier.ios27GlassSurface(
             var outline: Outline? = null
             var strokePx: Float = -1f
             var stroke: Stroke? = null
+            var opticalRimSize: Size = Size.Unspecified
+            var opticalRimDark: Boolean = false
+            var opticalRimTintAlpha: Float = -1f
+            var opticalRimBrush: Brush? = null
+            var opticalStrokePx: Float = -1f
+            var opticalStroke: Stroke? = null
+            var lightContourStrokePx: Float = -1f
+            var lightContourStroke: Stroke? = null
         }
     }
     val stablePreGlassFallbackModifier = Modifier.drawBehind {
@@ -1133,6 +1151,41 @@ fun Modifier.ios27GlassSurface(
                     fallbackOutlineCache.strokePx = wPx
                 }
             drawOutline(outline = outline, brush = brush, style = stroke)
+        } else if (latestUseOpticalSuspendedRim) {
+            val rimDark = latestSuspendedRimDark
+            val rimTintA = latestSuspendedRimTintAlpha
+            if (fallbackOutlineCache.opticalRimBrush == null ||
+                fallbackOutlineCache.opticalRimSize != size ||
+                fallbackOutlineCache.opticalRimDark != rimDark ||
+                kotlin.math.abs(fallbackOutlineCache.opticalRimTintAlpha - rimTintA) > 0.005f
+            ) {
+                fallbackOutlineCache.opticalRimBrush = buildIos27SuspendedOpticalRimBrush(
+                    size = size,
+                    isDark = rimDark,
+                    tintAlpha = rimTintA,
+                )
+                fallbackOutlineCache.opticalRimSize = size
+                fallbackOutlineCache.opticalRimDark = rimDark
+                fallbackOutlineCache.opticalRimTintAlpha = rimTintA
+            }
+            if (!rimDark) {
+                val cPx = 0.65.dp.toPx().coerceAtLeast(1f)
+                val cStroke = fallbackOutlineCache.lightContourStroke?.takeIf { fallbackOutlineCache.lightContourStrokePx == cPx }
+                    ?: Stroke(width = cPx).also {
+                        fallbackOutlineCache.lightContourStroke = it
+                        fallbackOutlineCache.lightContourStrokePx = cPx
+                    }
+                drawOutline(outline = outline, color = Color(0xFF141D2E).copy(alpha = 0.065f), style = cStroke)
+            }
+            val optWpx = 0.9.dp.toPx().coerceAtLeast(1f)
+            val optStroke = fallbackOutlineCache.opticalStroke?.takeIf { fallbackOutlineCache.opticalStrokePx == optWpx }
+                ?: Stroke(width = optWpx).also {
+                    fallbackOutlineCache.opticalStroke = it
+                    fallbackOutlineCache.opticalStrokePx = optWpx
+                }
+            fallbackOutlineCache.opticalRimBrush?.let { optBrush ->
+                drawOutline(outline = outline, brush = optBrush, style = optStroke)
+            }
         }
     }
 
@@ -1140,6 +1193,10 @@ fun Modifier.ios27GlassSurface(
     val preBlurredHolder = remember(effectiveBackdrop, preBlurredBackdrops) {
         findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops)
     }
+    val useDirectSharpAgsl = preBlurredHolder == null &&
+        effectiveBackdrop != null &&
+        blur <= 0.001f &&
+        readVitroBackdropLayer(effectiveBackdrop) != null
     val useSinglePassAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
         RenderPerfLabState.singlePassAgslGlass &&
         // Never intercept interactive Vitro Liquid Glass controls (Reader HUD orbs/capsules,
@@ -1150,19 +1207,20 @@ fun Modifier.ios27GlassSurface(
         state == null &&
         !forceHeroFastFrostedBlit &&
         !forceNativeFrostedBlit &&
-        preBlurredHolder != null &&
+        (preBlurredHolder != null || useDirectSharpAgsl) &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     if (useSinglePassAgslLiquid) {
-        val holder = preBlurredHolder
         return this
             .trueRefractionAgslLiquidGlass(
                 shape = shape,
-                holder = holder,
+                holder = preBlurredHolder,
+                directBackdrop = if (preBlurredHolder == null) effectiveBackdrop else null,
                 glass = glass,
                 isDarkSurface = isDark,
                 shadowScale = shadowScale,
                 fallbackColorProvider = { fallbackColor },
                 visibleWidthPxProvider = visibleWidthPxProvider,
+                alignVisibleWidthRight = alignVisibleWidthRight,
                 suspended = suspendVitroBlur,
                 hidden = isHidden,
                 backdropSampleRectProvider = backdropSampleRectProvider,

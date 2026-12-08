@@ -134,15 +134,15 @@ object BookSearchAndGalleryEngine {
                     )
                 }
 
-                BookFormat.pdf, BookFormat.cbz, BookFormat.webComic -> {
+                BookFormat.pdf, BookFormat.cbz, BookFormat.webComic, BookFormat.webNovel -> {
                     BookExtendedMeta(
                         synopsis = book.synopsis,
                         publisher = book.publisher,
                         publishDate = book.publishDate,
                         language = book.language,
                         tags = book.tags,
-                        totalCharCount = 0,
-                        pureTextCharCount = 0,
+                        totalCharCount = book.wordCount ?: 0,
+                        pureTextCharCount = book.pureTextCharCount ?: book.wordCount ?: 0,
                     )
                 }
             }
@@ -151,12 +151,32 @@ object BookSearchAndGalleryEngine {
         return computed
     }
 
+    suspend fun streamBookImages(
+        book: BookEntry,
+        onBatchUpdate: suspend (List<BookImageItem>) -> Unit,
+    ): List<BookImageItem> {
+        if (book.format == BookFormat.webNovel) {
+            return com.squartor.reader.novel.WebNovelStreamEngine.streamWebNovelGalleryImages(
+                book = book,
+                onBatchUpdate = onBatchUpdate,
+            )
+        }
+        val all = listBookImages(book)
+        if (all.isNotEmpty()) {
+            onBatchUpdate(all)
+        }
+        return all
+    }
+
     suspend fun listBookImages(book: BookEntry): List<BookImageItem> {
         if (book.format == BookFormat.cbz) {
             return CbzStreamEngine.listCbzGalleryImages(book)
         }
         if (book.format == BookFormat.mobi) {
             return MobiStreamEngine.listMobiGalleryImages(book)
+        }
+        if (book.format == BookFormat.webNovel) {
+            return com.squartor.reader.novel.WebNovelStreamEngine.listWebNovelGalleryImages(book)
         }
         if (book.format == BookFormat.pdf) {
             val pageCount = book.chapters.size
@@ -399,7 +419,7 @@ object BookSearchAndGalleryEngine {
                 BookFormat.mobi -> MobiStreamEngine.streamBookChapterBlocks(book) { idx, ch, blocks ->
                     scanBlocks(idx, ch.title, blocks)
                 }
-                BookFormat.pdf, BookFormat.cbz, BookFormat.webComic -> Unit
+                BookFormat.pdf, BookFormat.cbz, BookFormat.webComic, BookFormat.webNovel -> Unit
             }
 
             if (occurrenceCount <= 0 || firstChapterIndex < 0) {
@@ -577,7 +597,7 @@ object BookSearchAndGalleryEngine {
                     emitProgressIfNeeded()
                 }
             }
-            BookFormat.pdf, BookFormat.cbz, BookFormat.webComic -> Unit
+            BookFormat.pdf, BookFormat.cbz, BookFormat.webComic, BookFormat.webNovel -> Unit
         }
 
         if (lastEmittedSize != hits.size || lastEmittedSize < 0) {

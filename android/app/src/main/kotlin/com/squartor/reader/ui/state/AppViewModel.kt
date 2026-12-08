@@ -243,6 +243,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal val _activeBookId = MutableStateFlow<String?>(null)
     val activeBookId: StateFlow<String?> = _activeBookId.asStateFlow()
 
+    internal val _pendingChapterIndexByBookId = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val pendingChapterIndexByBookId: StateFlow<Map<String, Int>> = _pendingChapterIndexByBookId.asStateFlow()
+
     internal val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
@@ -414,12 +417,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             visibleRecentBooks = visibleRecentTargets,
                             waterfallBooks = waterfallTargets,
                             onHeroLoaded = {
+                                val wallpaperFallbackSeed = com.squartor.reader.resolveSystemWallpaperSeedColor(
+                                    getApplication(),
+                                    isLight = initLight,
+                                ) ?: AppThemeId.wallpaper.seedColor
                                 val initSeed = when (startupStyle.themeColorSource) {
                                     ThemeColorSource.bookCover ->
-                                        CoverAssetCache.getExtractedCoverColor(heroTarget) ?: AppThemeId.wallpaper.seedColor
+                                        CoverAssetCache.getExtractedCoverColor(heroTarget) ?: wallpaperFallbackSeed
                                     ThemeColorSource.custom ->
                                         startupStyle.customThemeColorValue?.let { Color(it) } ?: AppThemeId.wine.seedColor
-                                    ThemeColorSource.wallpaper -> AppThemeId.wallpaper.seedColor
+                                    ThemeColorSource.wallpaper -> wallpaperFallbackSeed
                                 }
                                 armedPrimary = buildPaletteFromSeed(
                                     seed = initSeed,
@@ -459,11 +466,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            // Warm in-memory online comic history & updates caches off the UI thread so Frame 0 of
-            // Detail and Updates pages performs zero synchronous SharedPreferences / JSON I/O!
-            viewModelScope.launch(Dispatchers.IO) {
-                runCatching { OnlineComicHistoryCache.warm(getApplication()) }
-                runCatching { com.squartor.reader.ui.screens.OnlineComicUpdateStore.warm(getApplication()) }
+            // Warm in-memory online comic history & updates caches off the UI thread ONLY when the
+            // online comic extension is enabled, keeping pure local-reader cold start zero-overhead.
+            if (_style.value.onlineComicExtensionEnabled) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching { OnlineComicHistoryCache.warm(getApplication()) }
+                    runCatching { com.squartor.reader.ui.screens.OnlineComicUpdateStore.warm(getApplication()) }
+                }
             }
             runStartupBookRepairAndMigrationV2Impl(
                 initialBooks = initialBooks,
@@ -662,7 +671,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openBook(book: BookEntry, previewOnly: Boolean = false) {
-        if (_books.value.none { it.id == book.id } && book.format == com.squartor.reader.model.BookFormat.webComic) {
+        if (_books.value.none { it.id == book.id } &&
+            (book.format == com.squartor.reader.model.BookFormat.webComic ||
+                book.format == com.squartor.reader.model.BookFormat.webNovel)
+        ) {
             // Do NOT stamp lastReadAtMillis or push into recentTransientBooks on Frame 0!
             // Honor the exact same 3s dwell / >=1 page-turn misclick guard as local shelf books.
             _transientOnlineBook.value = book
@@ -1027,6 +1039,69 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
         }
         if (existingOnShelf != null) {
+            if (deferredReorderBusy) {
+                val booksDir = File(getApplication<Application>().filesDir, "books").apply { mkdirs() }
+                val existingPatch = synchronized(patchLock) { pendingBookPatches[existingOnShelf.id] }
+                val effectiveExisting = if (existingPatch != null) {
+                    applyProgressPatch(existingOnShelf, existingPatch)
+                } else {
+                    existingOnShelf
+                }
+                val built = com.squartor.reader.comic.WebComicStreamEngine.buildBookEntryFromDetails(
+                    details = details,
+                    booksRootDir = booksDir,
+                    repo = repo,
+                    existingBook = effectiveExisting,
+                    initialChapterIndex = initialChapterIndex,
+                    forceInitialChapter = true,
+                ).let { b ->
+                    if (effectiveExisting.currentChapterIndex != b.currentChapterIndex) {
+                        b.copy(currentPage = 0)
+                    } else {
+                        b
+                    }
+                }
+                synchronized(patchLock) {
+                    val curList = _books.value
+                    val idx = curList.indexOfFirst { it.id == built.id }
+                    val curStored = if (idx >= 0) curList[idx] else existingOnShelf
+                    // Keep committed progress & lastReadAtMillis untouched in `_books` while Detail is open
+                    // over Shelf so `未读` / `在读` / Recent positions stay frozen until Detail Hero lands.
+                    val shelfMetaUpdated = curStored.copy(
+                        title = built.title,
+                        author = built.author,
+                        chapters = built.chapters,
+                        coverPath = built.coverPath ?: curStored.coverPath,
+                        synopsis = built.synopsis ?: curStored.synopsis,
+                        tags = built.tags,
+                        remoteComicMeta = built.remoteComicMeta,
+                    )
+                    if (idx >= 0 && shelfMetaUpdated != curStored) {
+                        _books.value = curList.toMutableList().apply { this[idx] = shelfMetaUpdated }
+                    }
+                    val prevPatch = pendingBookPatches[built.id]
+                    val sameChAsPatch = prevPatch != null && prevPatch.chapterIndex == built.currentChapterIndex
+                    pendingBookPatches[built.id] = PendingBookProgress(
+                        chapterIndex = built.currentChapterIndex,
+                        page = built.currentPage,
+                        pageCount = if (sameChAsPatch) prevPatch!!.pageCount else built.pageCount,
+                        progress = prevPatch?.progress ?: curStored.progress,
+                        lastReadAtMillis = prevPatch?.lastReadAtMillis ?: curStored.lastReadAtMillis,
+                        chapterPageCounts = prevPatch?.chapterPageCounts ?: emptyMap(),
+                    )
+                    syncPendingChapterOverlayLocked()
+                }
+                val cachedCoverBmp = repo.getCachedCoverBitmap(details.sourceKey, details.cover)
+                    ?: built.coverPath?.takeIf { it.isNotBlank() }?.let { path ->
+                        runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
+                    }
+                if (cachedCoverBmp != null && !cachedCoverBmp.isRecycled) {
+                    built.coverPath?.takeIf { it.isNotBlank() }?.let { coverKey ->
+                        com.squartor.reader.ui.screens.CoverBitmapCache.put(coverKey, cachedCoverBmp.asImageBitmap())
+                    }
+                }
+                return@withContext built
+            }
             return@withContext upsertWebComicBook(
                 details,
                 initialChapterIndex = initialChapterIndex,
@@ -1069,6 +1144,182 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         _transientOnlineBook.value = entry
         entry
+    }
+
+    /**
+     * Prepares an online light novel (Legado JSON source) for seamless streaming reading:
+     * - Reuses existing Shelf entry if collected (preserving progress, bookmarks & independent layout)
+     * - Otherwise creates a transient [BookEntry] with cached cover art so Hero flights & reading
+     *   progress work identically to local EPUBs without cluttering the Shelf!
+     */
+    suspend fun prepareWebNovelForReading(
+        details: com.squartor.reader.novel.OnlineNovelDetails,
+        initialChapterIndex: Int = 0,
+    ): BookEntry = withContext(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val repo = com.squartor.reader.novel.LegadoSourceRepository.getInstance(app)
+        val existingOnShelf = _books.value.firstOrNull {
+            it.remoteNovelMeta?.sourceUrl == details.summary.sourceUrl &&
+                it.remoteNovelMeta?.bookUrl == details.summary.bookUrl
+        }
+        if (existingOnShelf != null) {
+            if (deferredReorderBusy) {
+                val existingPatch = synchronized(patchLock) { pendingBookPatches[existingOnShelf.id] }
+                val effectiveExisting = if (existingPatch != null) {
+                    applyProgressPatch(existingOnShelf, existingPatch)
+                } else {
+                    existingOnShelf
+                }
+                val coverBmp = repo.getCachedCoverBitmap(details.summary.sourceUrl, details.coverUrl)
+                    ?: runCatching { repo.loadCoverBitmap(details.summary.sourceUrl, details.coverUrl) }.getOrNull()
+                val built = com.squartor.reader.novel.WebNovelStreamEngine.buildBookEntry(
+                    context = app,
+                    details = details,
+                    existingBook = effectiveExisting,
+                    initialChapterIndex = initialChapterIndex,
+                    forceInitialChapter = true,
+                    coverBitmap = coverBmp,
+                ).let { b ->
+                    if (effectiveExisting.currentChapterIndex != b.currentChapterIndex) {
+                        b.copy(currentPage = 0)
+                    } else {
+                        b
+                    }
+                }
+                synchronized(patchLock) {
+                    val curList = _books.value
+                    val idx = curList.indexOfFirst { it.id == built.id }
+                    val curStored = if (idx >= 0) curList[idx] else existingOnShelf
+                    val shelfMetaUpdated = curStored.copy(
+                        title = built.title,
+                        author = built.author,
+                        chapters = built.chapters,
+                        coverPath = built.coverPath ?: curStored.coverPath,
+                        synopsis = built.synopsis ?: curStored.synopsis,
+                        tags = built.tags,
+                        remoteNovelMeta = built.remoteNovelMeta,
+                    )
+                    if (idx >= 0 && shelfMetaUpdated != curStored) {
+                        _books.value = curList.toMutableList().apply { this[idx] = shelfMetaUpdated }
+                    }
+                    val prevPatch = pendingBookPatches[built.id]
+                    val sameChAsPatch = prevPatch != null && prevPatch.chapterIndex == built.currentChapterIndex
+                    pendingBookPatches[built.id] = PendingBookProgress(
+                        chapterIndex = built.currentChapterIndex,
+                        page = built.currentPage,
+                        pageCount = if (sameChAsPatch) prevPatch!!.pageCount else built.pageCount,
+                        progress = prevPatch?.progress ?: curStored.progress,
+                        lastReadAtMillis = prevPatch?.lastReadAtMillis ?: curStored.lastReadAtMillis,
+                        chapterPageCounts = prevPatch?.chapterPageCounts ?: emptyMap(),
+                    )
+                    syncPendingChapterOverlayLocked()
+                }
+                if (coverBmp != null && !coverBmp.isRecycled) {
+                    built.coverPath?.takeIf { it.isNotBlank() }?.let { coverKey ->
+                        com.squartor.reader.ui.screens.CoverBitmapCache.put(coverKey, coverBmp.asImageBitmap())
+                    }
+                }
+                return@withContext built
+            }
+            return@withContext upsertWebNovelBook(
+                details = details,
+                initialChapterIndex = initialChapterIndex,
+                forceInitialChapter = true,
+            )
+        }
+        val prevTransient = _transientOnlineBook.value?.takeIf {
+            it.remoteNovelMeta?.sourceUrl == details.summary.sourceUrl &&
+                it.remoteNovelMeta?.bookUrl == details.summary.bookUrl
+        } ?: _recentTransientBooks.value.firstOrNull {
+            it.remoteNovelMeta?.sourceUrl == details.summary.sourceUrl &&
+                it.remoteNovelMeta?.bookUrl == details.summary.bookUrl
+        }
+        val coverBmp = repo.getCachedCoverBitmap(details.summary.sourceUrl, details.coverUrl)
+            ?: runCatching { repo.loadCoverBitmap(details.summary.sourceUrl, details.coverUrl) }.getOrNull()
+        val entry = com.squartor.reader.novel.WebNovelStreamEngine.buildBookEntry(
+            context = app,
+            details = details,
+            existingBook = prevTransient,
+            initialChapterIndex = initialChapterIndex,
+            forceInitialChapter = true,
+            coverBitmap = coverBmp,
+        ).copy(lastReadAtMillis = prevTransient?.lastReadAtMillis)
+        if (coverBmp != null && !coverBmp.isRecycled) {
+            entry.coverPath?.takeIf { it.isNotBlank() }?.let { coverKey ->
+                com.squartor.reader.ui.screens.CoverBitmapCache.put(coverKey, coverBmp.asImageBitmap())
+            }
+        }
+        _transientOnlineBook.value = entry
+        entry
+    }
+
+    suspend fun upsertWebNovelBook(
+        details: com.squartor.reader.novel.OnlineNovelDetails,
+        initialChapterIndex: Int = 0,
+        forceInitialChapter: Boolean = false,
+        customShelfNames: Set<String>? = null,
+    ): BookEntry = withContext(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val repo = com.squartor.reader.novel.LegadoSourceRepository.getInstance(app)
+        val rawExisting = _books.value.firstOrNull {
+            it.remoteNovelMeta?.sourceUrl == details.summary.sourceUrl &&
+                it.remoteNovelMeta?.bookUrl == details.summary.bookUrl
+        }
+        val existing = rawExisting?.let { stored ->
+            val patch = synchronized(patchLock) { pendingBookPatches[stored.id] }
+            if (patch != null) applyProgressPatch(stored, patch) else stored
+        }
+        val prevTransient = _transientOnlineBook.value?.takeIf {
+            it.remoteNovelMeta?.sourceUrl == details.summary.sourceUrl &&
+                it.remoteNovelMeta?.bookUrl == details.summary.bookUrl
+        } ?: _recentTransientBooks.value.firstOrNull {
+            it.remoteNovelMeta?.sourceUrl == details.summary.sourceUrl &&
+                it.remoteNovelMeta?.bookUrl == details.summary.bookUrl
+        }
+        val coverBmp = repo.getCachedCoverBitmap(details.summary.sourceUrl, details.coverUrl)
+            ?: runCatching { repo.loadCoverBitmap(details.summary.sourceUrl, details.coverUrl) }.getOrNull()
+        val built = com.squartor.reader.novel.WebNovelStreamEngine.buildBookEntry(
+            context = app,
+            details = details,
+            existingBook = existing ?: prevTransient,
+            initialChapterIndex = initialChapterIndex,
+            forceInitialChapter = forceInitialChapter,
+            coverBitmap = coverBmp,
+        )
+        val normalizedShelves = customShelfNames
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() && it != com.squartor.reader.model.DEFAULT_SHELF_NAME }
+            ?.distinct()
+        val finalEntry = if (normalizedShelves != null) {
+            built.copy(
+                shelfName = normalizedShelves.firstOrNull(),
+                extraShelfNames = normalizedShelves.drop(1),
+            )
+        } else {
+            built
+        }
+        val nextBooks = synchronized(patchLock) {
+            val current = consumePendingPatchesLocked(_books.value)
+            val idx = current.indexOfFirst { it.id == finalEntry.id }
+            val updated = if (idx >= 0) {
+                current.toMutableList().apply { this[idx] = finalEntry }
+            } else {
+                listOf(finalEntry) + current
+            }
+            _books.value = updated
+            updated
+        }
+        repository.saveBooks(nextBooks)
+        removeRecentTransientBook(finalEntry.id)
+        if (_transientOnlineBook.value?.id == finalEntry.id) {
+            _transientOnlineBook.value = null
+        }
+        if (coverBmp != null && !coverBmp.isRecycled) {
+            finalEntry.coverPath?.takeIf { it.isNotBlank() }?.let { coverKey ->
+                com.squartor.reader.ui.screens.CoverBitmapCache.put(coverKey, coverBmp.asImageBitmap())
+            }
+        }
+        finalEntry
     }
 
     internal fun stageOrRecordRecentTransientBook(entry: BookEntry) {
@@ -1229,8 +1480,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     ): BookEntry = withContext(Dispatchers.IO) {
         val repo = com.squartor.reader.comic.VeneraSourceRepository.getInstance(getApplication())
         val booksDir = File(getApplication<Application>().filesDir, "books").apply { mkdirs() }
-        val existing = _books.value.firstOrNull {
+        val rawExisting = _books.value.firstOrNull {
             it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+        }
+        val existing = rawExisting?.let { stored ->
+            val patch = synchronized(patchLock) { pendingBookPatches[stored.id] }
+            if (patch != null) applyProgressPatch(stored, patch) else stored
         }
         val inheritedTransientOverride = if (existing == null) {
             (_transientOnlineBook.value?.takeIf {
@@ -1445,6 +1700,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    internal fun peekPendingBookProgress(bookId: String): PendingBookProgress? =
+        synchronized(patchLock) { pendingBookPatches[bookId] }
+
+    internal fun syncPendingChapterOverlayLocked() {
+        val next = if (pendingBookPatches.isEmpty()) {
+            emptyMap()
+        } else {
+            val map = LinkedHashMap<String, Int>(pendingBookPatches.size)
+            for ((id, patch) in pendingBookPatches) {
+                map[id] = patch.chapterIndex
+            }
+            map
+        }
+        if (_pendingChapterIndexByBookId.value != next) {
+            _pendingChapterIndexByBookId.value = next
+        }
+    }
+
     internal fun consumePendingPatchesLocked(baseBooks: List<BookEntry>, targetBookId: String? = null): List<BookEntry> {
         if (pendingBookPatches.isEmpty()) return baseBooks
         var changed = false
@@ -1461,6 +1734,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (targetBookId == null) {
             pendingBookPatches.clear()
         }
+        syncPendingChapterOverlayLocked()
         return if (changed) result else baseBooks
     }
 

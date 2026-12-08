@@ -422,7 +422,16 @@ fun LiquidNavigationDock(
         derivedStateOf {
             !currentBatchModeState.value &&
                 safeSelectedState.value == 0 &&
-                homeSearchFlipHost != null
+                homeSearchFlipHost != null &&
+                homeSearchFlipHost.anyOnlineExtensionEnabled
+        }
+    }
+    val hideOrbOnHomeTabState = remember(homeSearchFlipHost, safeSelectedState) {
+        derivedStateOf {
+            !currentBatchModeState.value &&
+                safeSelectedState.value == 0 &&
+                homeSearchFlipHost != null &&
+                !homeSearchFlipHost.anyOnlineExtensionEnabled
         }
     }
     val homeSearchActiveFaceState = remember(homeSearchFlipHost, homeSearchModeState) {
@@ -969,11 +978,12 @@ fun LiquidNavigationDock(
     }
     val latestContextualActionState = rememberUpdatedState(contextualAction)
     val latestHideOrbOnSettingsState = rememberUpdatedState(hideContextualActionOnSettingsTab)
-    val orbVisibleState = remember(isSettingsTabState) {
+    val orbVisibleState = remember(isSettingsTabState, hideOrbOnHomeTabState) {
         derivedStateOf {
             currentBatchModeState.value ||
                 (latestContextualActionState.value != null &&
-                    !(latestHideOrbOnSettingsState.value && isSettingsTabState.value))
+                    !(latestHideOrbOnSettingsState.value && isSettingsTabState.value) &&
+                    !(latestHideOrbOnSettingsState.value && hideOrbOnHomeTabState.value))
         }
     }
     val orbRevealAnim = remember {
@@ -1406,6 +1416,7 @@ fun LiquidNavigationDock(
                             fallbackColorProvider = { resolveAdaptiveDockFallbackBg(darkSurfaceFracState.value) },
                             fallbackBorderColor = fallbackBorderColor,
                             suspended = isBackgroundGlassSuspended,
+                            shadowScaleProvider = { 1f },
                         )
                     } else {
                         Modifier

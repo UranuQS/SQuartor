@@ -70,6 +70,8 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -695,6 +697,10 @@ internal fun SharedTopRightActionCapsule(
                 translationX = springDriver.impulsePx.value
             },
     ) {
+        val rightCapsuleShadowScale = 1f
+        val maxRightWidthPx = with(rightDensity) { maxRightWidthDp.toPx().coerceAtLeast(minPillPx) }
+        val preserveRightOuterAgslShadow = !powerSave &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
         // Shell 1: Constant-size Wide Vitro Capsule (~134dp × 44dp), pure Canvas clipPath (0 outlineChanged!), 0.00ms GPU on Tab 0!
         val rightWideClipPath = remember { Path() }
         val rightLayer3ClipPath = remember { Path() }
@@ -719,14 +725,15 @@ internal fun SharedTopRightActionCapsule(
                         if (maxW - clampedVisibleW > 0.75f && size.height > 2f) {
                             val r = (minOf(clampedVisibleW, size.height) * 0.5f).coerceAtLeast(0.5f)
                             val left = (size.width - clampedVisibleW).coerceAtLeast(0f)
+                            val pad = if (preserveRightOuterAgslShadow) 10.dp.toPx() else 0f
                             rightWideClipPath.rewind()
                             rightWideClipPath.addRoundRect(
                                 RoundRect(
-                                    left = left,
-                                    top = 0f,
-                                    right = size.width,
-                                    bottom = size.height,
-                                    cornerRadius = CornerRadius(r, r),
+                                    left = left - pad,
+                                    top = -pad,
+                                    right = size.width + pad,
+                                    bottom = size.height + pad,
+                                    cornerRadius = CornerRadius(r + pad, r + pad),
                                 ),
                             )
                             clipPath(rightWideClipPath) {
@@ -745,9 +752,13 @@ internal fun SharedTopRightActionCapsule(
                     backdrop = rightWideBackdrop,
                     isInteractive = false,
                     showContrastBorder = false,
-                    shadowScale = 0f,
+                    shadowScale = rightCapsuleShadowScale,
                     suspendVitroBlur = suspended || rightWideBackdrop == null,
                     showFingerHighlight = false,
+                    visibleWidthPxProvider = {
+                        resolveRightWidthPx().coerceIn(minPillPx, maxRightWidthPx)
+                    },
+                    alignVisibleWidthRight = true,
                 ),
         )
 
@@ -781,7 +792,7 @@ internal fun SharedTopRightActionCapsule(
                     backdrop = rightOrbBackdrop,
                     isInteractive = false,
                     showContrastBorder = false,
-                    shadowScale = 0f,
+                    shadowScale = rightCapsuleShadowScale,
                     suspendVitroBlur = suspended || rightOrbBackdrop == null,
                     showFingerHighlight = false,
                 ),
@@ -971,13 +982,22 @@ internal fun SharedTopRightActionCapsule(
             }
 
             // 1b. 「漫画 / 轻小说」(Tab 0 背面) 1:1 复刻书架三合一纯图标液态玻璃胶囊 [ 🔍  📖  ··· ]
+            //     单源搜索下钻时自动无缝切换为 [ ×  ⇅  筛选 ]（排序 + 分类筛选，与网页端操作对齐）
             val homeSearchExpanded = homeSearchFlipHost?.searchExpandedState?.value == true
             val homeSearchHasQuery = homeSearchFlipHost?.searchQueryState?.value?.isNotBlank() == true
+            val homeSingleSearchDrill = homeSearchFlipHost?.isSingleSearchDrillDownState?.value == true
             val homeModeMenuOpen = homeSearchFlipHost?.showModeMenuState?.value == true
             val homeMoreMenuOpen = homeSearchFlipHost?.showMoreMenuState?.value == true
+            val homeSearchSortMenuOpen = homeSearchFlipHost?.showSearchSortMenuState?.value == true
+            val homeSearchFilterMenuOpen = homeSearchFlipHost?.showSearchFilterMenuState?.value == true
+            val homeSearchSortActive = homeSearchFlipHost?.singleSearchSortModeState?.value != null &&
+                homeSearchFlipHost.singleSearchSortModeState.value != com.squartor.reader.ui.screens.SingleSearchSortMode.Default
+            val homeSearchFilterActive = homeSearchFlipHost?.hasActiveSingleSearchFilter == true
             val homeRightMenuHidden = homeSearchFlipHost != null && (
                 homeSearchFlipHost.showModeMenuState.value ||
                     homeSearchFlipHost.showMoreMenuState.value ||
+                    homeSearchFlipHost.showSearchSortMenuState.value ||
+                    homeSearchFlipHost.showSearchFilterMenuState.value ||
                     homeSearchFlipHost.rightActionMenuPresentingState.value
                 )
             val homeRightMenuOrbVis = homeSearchFlipHost?.rightActionMenuOrbVisState?.floatValue ?: 1f
@@ -988,11 +1008,19 @@ internal fun SharedTopRightActionCapsule(
                 !(homeRightMenuHidden && homeRightMenuOrbVis < 0.5f)
             // Keep per-button `hidden = false` / `orbVisibility = { 1f }` (1:1 identical to Shelf `ShelfScreen.kt:1817-1845`!)
             // because the outer `SharedTopRightActionCapsule` already drives whole-capsule alpha once (eliminates double-alpha fade bug!).
+            val homeBrowseMode = homeSearchFlipHost?.browseModeState?.value
+                ?: com.squartor.reader.ui.screens.OnlineBrowseMode.Comic
+            val isNovelBrowseMode = homeBrowseMode == com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel
             val homeActionItems = remember(
                 homeSearchExpanded,
                 homeSearchHasQuery,
-                homeModeMenuOpen,
+                homeSingleSearchDrill,
+                isNovelBrowseMode,
                 homeMoreMenuOpen,
+                homeSearchSortMenuOpen,
+                homeSearchFilterMenuOpen,
+                homeSearchSortActive,
+                homeSearchFilterActive,
                 palette.text,
                 homeAccentOnGlass,
                 homeSearchFlipHost,
@@ -1001,7 +1029,7 @@ internal fun SharedTopRightActionCapsule(
                     ShelfActionPillItem(
                         key = "home_search",
                         icon = if (homeSearchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
-                        contentDescription = if (homeSearchExpanded) "收起搜索" else "搜索漫画",
+                        contentDescription = if (homeSearchExpanded) "收起搜索" else if (isNovelBrowseMode) "搜索轻小说" else "搜索漫画",
                         tint = if (homeSearchExpanded || homeSearchHasQuery) homeAccentOnGlass else palette.text,
                         animateIconChange = true,
                         onClick = {
@@ -1011,32 +1039,67 @@ internal fun SharedTopRightActionCapsule(
                             }
                         },
                     ),
-                    ShelfActionPillItem(
-                        key = "home_mode",
-                        icon = Icons.AutoMirrored.Rounded.MenuBook,
-                        contentDescription = "切换漫画或轻小说",
-                        tint = if (homeModeMenuOpen) homeAccentOnGlass else palette.text,
-                        onClick = {
-                            if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                publishRightAnchorsIfReady()
-                                homeSearchFlipHost?.openModeMenu()
-                            }
-                        },
-                    ),
-                    ShelfActionPillItem(
-                        key = "home_more",
-                        icon = Icons.Rounded.MoreHoriz,
-                        contentDescription = "显示方式与更多",
-                        tint = if (homeMoreMenuOpen) homeAccentOnGlass else palette.text,
-                        onClick = {
-                            if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                publishRightAnchorsIfReady()
-                                homeSearchFlipHost?.openMoreMenu()
-                            }
-                        },
-                    ),
+                    if (homeSingleSearchDrill) {
+                        ShelfActionPillItem(
+                            key = "home_mode",
+                            icon = Icons.Rounded.SwapVert,
+                            contentDescription = "搜索结果排序",
+                            tint = if (homeSearchSortMenuOpen || homeSearchSortActive) homeAccentOnGlass else palette.text,
+                            animateIconChange = true,
+                            onClick = {
+                                if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    publishRightAnchorsIfReady()
+                                    homeSearchFlipHost.openSearchSortMenu()
+                                }
+                            },
+                        )
+                    } else {
+                        ShelfActionPillItem(
+                            key = "home_mode",
+                            icon = if (isNovelBrowseMode) Icons.AutoMirrored.Rounded.MenuBook else Icons.Rounded.Extension,
+                            contentDescription = if (isNovelBrowseMode) "切换到漫画" else "切换到轻小说",
+                            tint = palette.text,
+                            animateIconChange = true,
+                            onClick = {
+                                if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    homeSearchFlipHost?.toggleBrowseMode()
+                                }
+                            },
+                        )
+                    },
+                    if (homeSingleSearchDrill) {
+                        ShelfActionPillItem(
+                            key = "home_more",
+                            icon = Icons.Rounded.Tune,
+                            contentDescription = "筛选分类与标签",
+                            tint = if (homeSearchFilterMenuOpen || homeSearchFilterActive) homeAccentOnGlass else palette.text,
+                            animateIconChange = true,
+                            onClick = {
+                                if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    publishRightAnchorsIfReady()
+                                    homeSearchFlipHost.openSearchFilterMenu()
+                                }
+                            },
+                        )
+                    } else {
+                        ShelfActionPillItem(
+                            key = "home_more",
+                            icon = Icons.Rounded.MoreHoriz,
+                            contentDescription = "显示方式与更多",
+                            tint = if (homeMoreMenuOpen) homeAccentOnGlass else palette.text,
+                            animateIconChange = true,
+                            onClick = {
+                                if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    publishRightAnchorsIfReady()
+                                    homeSearchFlipHost?.openMoreMenu()
+                                }
+                            },
+                        )
+                    },
                 )
             }
             Row(

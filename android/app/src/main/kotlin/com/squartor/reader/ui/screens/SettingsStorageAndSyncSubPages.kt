@@ -576,8 +576,8 @@ internal fun StorageSubPage(
 
         AnimatedVisibility(
             visible = !storageFeedbackMessage.isNullOrBlank(),
-            enter = fadeIn(tween(200)) + expandVertically(),
-            exit = fadeOut(tween(150)) + shrinkVertically(),
+            enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+            exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
         ) {
             SyncFeedbackStatusPill(
                 message = storageFeedbackMessage.orEmpty(),
@@ -1370,8 +1370,8 @@ internal fun CloudSyncSubPage(
 
             AnimatedVisibility(
                 visible = !isSyncing && !syncFeedbackMessage.isNullOrBlank(),
-                enter = fadeIn(tween(200)) + expandVertically(),
-                exit = fadeOut(tween(150)) + shrinkVertically(),
+                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
             ) {
                 SyncFeedbackStatusPill(
                     message = syncFeedbackMessage.orEmpty(),
@@ -1435,8 +1435,8 @@ internal fun CloudSyncSubPage(
 
             AnimatedVisibility(
                 visible = !isSyncing && !syncFeedbackMessage.isNullOrBlank(),
-                enter = fadeIn(tween(200)) + expandVertically(),
-                exit = fadeOut(tween(150)) + shrinkVertically(),
+                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
             ) {
                 SyncFeedbackStatusPill(
                     message = syncFeedbackMessage.orEmpty(),

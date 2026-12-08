@@ -11,6 +11,7 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.applyAlpha
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.buildPageSnippet
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.computeJapaneseParagraphDimFlags
+import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.computeJapaneseParagraphHideFlags
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.isBlankOrFullwidthSpace
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.resolveImageAspectRatio
 import kotlin.math.abs
@@ -332,13 +333,17 @@ internal object VerticalTextLayoutEngine {
         val contentWf = safeWidth.toFloat().coerceAtLeast(bodyColAdvancePx)
         val contentHf = safeHeight.toFloat().coerceAtLeast(bodyCharStepPx * 3f)
 
-        // Pre-scan chapter paragraphs once for bilingual Japanese dimming
-        val chapterJapaneseDimFlags: BooleanArray? = if (style.dimJapaneseText) {
+        // Pre-scan chapter paragraphs once for bilingual Japanese dimming or hiding
+        var chapterJapaneseDimFlags: BooleanArray? = null
+        var chapterJapaneseHideFlags: BooleanArray? = null
+        if (style.hideJapaneseText || style.dimJapaneseText) {
             val allParaTexts = ArrayList<String>(expandedBlocks.size * 2)
+            val allParaIsTitle = ArrayList<Boolean>(expandedBlocks.size * 2)
             for (blk in expandedBlocks) {
                 val kl = blk.kind.trim().lowercase()
                 val imgBlk = kl == "image" || (!blk.imageSrc.isNullOrBlank() && blk.text.isBlank())
                 if (imgBlk) continue
+                val titleBlk = kl == "title"
                 val norm = blk.text.replace("\r\n", "\n").replace('\r', '\n')
                 val lines = if (!norm.contains('\n')) listOf(norm) else norm.split('\n')
                 for (line in lines) {
@@ -346,12 +351,18 @@ internal object VerticalTextLayoutEngine {
                     while (s < line.length && isBlankOrFullwidthSpace(line[s])) s++
                     var e = line.length
                     while (e > s && isBlankOrFullwidthSpace(line[e - 1])) e--
-                    if (e > s) allParaTexts.add(line.substring(s, e))
+                    if (e > s) {
+                        allParaTexts.add(line.substring(s, e))
+                        allParaIsTitle.add(titleBlk)
+                    }
                 }
             }
-            computeJapaneseParagraphDimFlags(allParaTexts)
-        } else {
-            null
+            if (style.hideJapaneseText) {
+                val titleMask = BooleanArray(allParaIsTitle.size) { allParaIsTitle[it] }
+                chapterJapaneseHideFlags = computeJapaneseParagraphHideFlags(allParaTexts, titleMask)
+            } else if (style.dimJapaneseText) {
+                chapterJapaneseDimFlags = computeJapaneseParagraphDimFlags(allParaTexts)
+            }
         }
         var chapterParaScanIndex = 0
 
@@ -495,7 +506,11 @@ internal object VerticalTextLayoutEngine {
                 chapterLogicalOffset += trimmed.length + 1
                 val paraIdxInChapter = chapterParaScanIndex++
 
-                val dimJapanese = !isTitle && style.dimJapaneseText &&
+                if (!isTitle && style.hideJapaneseText && (chapterJapaneseHideFlags?.getOrNull(paraIdxInChapter) == true)) {
+                    continue
+                }
+
+                val dimJapanese = !isTitle && !style.hideJapaneseText && style.dimJapaneseText &&
                     (chapterJapaneseDimFlags?.getOrNull(paraIdxInChapter) == true)
                 val alphaFactor = when {
                     dimJapanese -> 0.38f

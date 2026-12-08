@@ -8,6 +8,7 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -82,6 +83,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -113,6 +115,7 @@ import com.squartor.reader.model.AnnotationStyle
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookBookmark
 import com.squartor.reader.model.BookEntry
+import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.BookImageItem
 import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.ui.glass.GlassPressTier
@@ -136,6 +139,63 @@ private class ReaderTocTreeIndex(
     val parentIndex: IntArray,
     val hasChildren: BooleanArray,
 )
+
+private data class ReaderTocDisplayRow(
+    val key: Int,
+    val title: String,
+    val depth: Int,
+    val isParent: Boolean,
+    val chapterIdx: Int,
+    val parentKey: Int,
+)
+
+private fun buildWebNovelVolumeGroupedRows(
+    chapters: List<com.squartor.reader.model.ReaderChapter>,
+): List<ReaderTocDisplayRow> {
+    val rows = ArrayList<ReaderTocDisplayRow>(chapters.size + 16)
+    var volCount = 0
+    var currentVolTitle: String? = null
+    var currentVolKey = -1
+    for (idx in chapters.indices) {
+        val ch = chapters[idx]
+        val vol = ch.anchor?.trim()?.takeIf { it.isNotEmpty() }
+        if (vol != null && vol != currentVolTitle) {
+            currentVolTitle = vol
+            currentVolKey = -(100 + volCount)
+            volCount++
+            rows.add(
+                ReaderTocDisplayRow(
+                    key = currentVolKey,
+                    title = vol,
+                    depth = 0,
+                    isParent = true,
+                    chapterIdx = -1,
+                    parentKey = -1,
+                ),
+            )
+        } else if (vol == null) {
+            currentVolTitle = null
+            currentVolKey = -1
+        }
+        val rawTitle = ch.title.trim()
+        val displayTitle = if (vol != null && rawTitle.startsWith("$vol · ")) {
+            rawTitle.removePrefix("$vol · ").trim().ifBlank { rawTitle }
+        } else {
+            rawTitle
+        }
+        rows.add(
+            ReaderTocDisplayRow(
+                key = idx,
+                title = displayTitle.ifBlank { "第 ${idx + 1} 章" },
+                depth = if (currentVolKey != -1) 1 else 0,
+                isParent = false,
+                chapterIdx = idx,
+                parentKey = currentVolKey,
+            ),
+        )
+    }
+    return rows
+}
 
 private fun buildReaderTocTreeIndex(chapters: List<com.squartor.reader.model.ReaderChapter>): ReaderTocTreeIndex {
     val n = chapters.size
@@ -275,10 +335,39 @@ internal fun ReaderTocFloatingPanel(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val tree = remember(book.chapters) { buildReaderTocTreeIndex(book.chapters) }
+    val useWebNovelVolumeGroups = remember(book.format, book.chapters) {
+        book.format == BookFormat.webNovel && book.chapters.any { !it.anchor.isNullOrBlank() }
+    }
+    val allTocRows = remember(book.chapters, tree, useWebNovelVolumeGroups) {
+        if (useWebNovelVolumeGroups) {
+            buildWebNovelVolumeGroupedRows(book.chapters)
+        } else {
+            book.chapters.mapIndexed { idx, ch ->
+                ReaderTocDisplayRow(
+                    key = idx,
+                    title = ch.title,
+                    depth = ch.tocDepth.coerceIn(0, 4),
+                    isParent = tree.hasChildren[idx],
+                    chapterIdx = idx,
+                    parentKey = tree.parentIndex[idx],
+                )
+            }
+        }
+    }
+    val parentKeyByChapterKey = remember(allTocRows) {
+        HashMap<Int, Int>(allTocRows.size).apply {
+            for (r in allTocRows) {
+                if (r.parentKey != -1) put(r.key, r.parentKey)
+            }
+        }
+    }
+    val parentKeysSet = remember(allTocRows) {
+        allTocRows.filter { it.isParent }.mapTo(HashSet()) { it.key }
+    }
 
     fun resolveLeafHighlightIndex(chapterIdx: Int): Int {
         if (chapterIdx !in book.chapters.indices) return -1
-        if (!tree.hasChildren[chapterIdx]) return chapterIdx
+        if (useWebNovelVolumeGroups || !tree.hasChildren[chapterIdx]) return chapterIdx
         val parentDepth = book.chapters[chapterIdx].tocDepth.coerceAtLeast(0)
         for (i in (chapterIdx + 1) until book.chapters.size) {
             val d = book.chapters[i].tocDepth.coerceAtLeast(0)
@@ -288,7 +377,7 @@ internal fun ReaderTocFloatingPanel(
         return -1
     }
 
-    val initialHighlightedChapter = remember(book.id, currentChapterIndex, tree) {
+    val initialHighlightedChapter = remember(book.id, currentChapterIndex, tree, useWebNovelVolumeGroups) {
         resolveLeafHighlightIndex(currentChapterIndex)
     }
     var pendingChapterIndex by remember(book.id, currentChapterIndex, initialHighlightedChapter) {
@@ -300,61 +389,155 @@ internal fun ReaderTocFloatingPanel(
     fun activeAncestorsFor(chapterIdx: Int): Set<Int> {
         if (chapterIdx !in book.chapters.indices) return emptySet()
         val ancestors = HashSet<Int>(8)
-        var cursor = if (tree.hasChildren[chapterIdx]) chapterIdx else tree.parentIndex[chapterIdx]
-        while (cursor in book.chapters.indices) {
-            if (tree.hasChildren[cursor]) {
+        var cursor = if (chapterIdx in parentKeysSet) chapterIdx else (parentKeyByChapterKey[chapterIdx] ?: -1)
+        while (cursor != -1) {
+            if (cursor in parentKeysSet) {
                 ancestors.add(cursor)
             }
-            cursor = tree.parentIndex[cursor]
+            cursor = parentKeyByChapterKey[cursor] ?: -1
         }
         return ancestors
     }
 
-    val expandedParents = remember(book.id, book.chapters.size) {
-        mutableStateMapOf<Int, Boolean>().apply {
-            activeAncestorsFor(currentChapterIndex).forEach { this[it] = true }
+    val initiallyExpandedParentKeys = remember(book.id, book.chapters.size, useWebNovelVolumeGroups) {
+        buildSet {
+            addAll(activeAncestorsFor(currentChapterIndex))
             if (initialHighlightedChapter >= 0) {
-                activeAncestorsFor(initialHighlightedChapter).forEach { this[it] = true }
+                addAll(activeAncestorsFor(initialHighlightedChapter))
             }
+        }
+    }
+    val expandedParents = remember(book.id, book.chapters.size, useWebNovelVolumeGroups) {
+        mutableStateMapOf<Int, Boolean>().apply {
+            initiallyExpandedParentKeys.forEach { this[it] = true }
+        }
+    }
+    val everExpandedParents = remember(book.id, book.chapters.size, useWebNovelVolumeGroups) {
+        mutableStateMapOf<Int, Boolean>().apply {
+            initiallyExpandedParentKeys.forEach { this[it] = true }
         }
     }
     var lastAutoExpandedChapter by remember(book.id, book.chapters.size) {
         mutableIntStateOf(currentChapterIndex)
     }
 
-    val visibleChapterIndices by remember(book.chapters, tree) {
-        derivedStateOf {
-            val out = ArrayList<Int>(book.chapters.size.coerceAtLeast(16))
-            var collapsedAncestorDepth = Int.MAX_VALUE
-            for (i in book.chapters.indices) {
-                val d = book.chapters[i].tocDepth.coerceAtLeast(0)
-                if (d > collapsedAncestorDepth) {
-                    continue
+    val tocCurtainLimit = 24
+    val tocTopLevelBlocks = remember(allTocRows) {
+        val blocks = ArrayList<Pair<ReaderTocDisplayRow, List<ReaderTocDisplayRow>>>()
+        var i = 0
+        while (i < allTocRows.size) {
+            val row = allTocRows[i]
+            if (row.isParent && row.depth == 0) {
+                val descendants = ArrayList<ReaderTocDisplayRow>()
+                var j = i + 1
+                while (j < allTocRows.size && allTocRows[j].depth > 0) {
+                    descendants.add(allTocRows[j])
+                    j++
                 }
-                collapsedAncestorDepth = Int.MAX_VALUE
-                out.add(i)
-                if (tree.hasChildren[i] && expandedParents[i] != true) {
-                    collapsedAncestorDepth = d
+                blocks.add(row to descendants)
+                i = j
+            } else {
+                blocks.add(row to emptyList())
+                i++
+            }
+        }
+        blocks
+    }
+
+    fun visibleDescendantsOf(descendants: List<ReaderTocDisplayRow>): List<ReaderTocDisplayRow> {
+        if (descendants.isEmpty()) return emptyList()
+        if (descendants.none { it.isParent }) return descendants
+        val out = ArrayList<ReaderTocDisplayRow>(descendants.size)
+        var collapsedDepth = Int.MAX_VALUE
+        for (child in descendants) {
+            val d = child.depth.coerceAtLeast(1)
+            if (d > collapsedDepth) continue
+            collapsedDepth = Int.MAX_VALUE
+            out.add(child)
+            if (child.isParent && expandedParents[child.key] != true) {
+                collapsedDepth = d
+            }
+        }
+        return out
+    }
+
+    val lazyTocItemCount by remember(tocTopLevelBlocks) {
+        derivedStateOf {
+            var count = 0
+            for ((header, descendants) in tocTopLevelBlocks) {
+                count += 1
+                if (header.isParent && descendants.isNotEmpty()) {
+                    val isExp = expandedParents[header.key] == true
+                    val hasInteracted = isExp || everExpandedParents[header.key] == true
+                    if (hasInteracted) count += 1
+                    if (isExp) {
+                        val visDesc = visibleDescendantsOf(descendants)
+                        if (visDesc.size > tocCurtainLimit) {
+                            count += (visDesc.size - tocCurtainLimit)
+                        }
+                    }
                 }
             }
-            out
+            count
         }
     }
 
-    LaunchedEffect(currentChapterIndex, currentPageIndex, showBookmarks, tree, isMangaGridActive, isWebComicPageGrid) {
+    LaunchedEffect(currentChapterIndex, currentPageIndex, showBookmarks, tree, useWebNovelVolumeGroups, isMangaGridActive, isWebComicPageGrid) {
         if (lastAutoExpandedChapter != currentChapterIndex) {
             lastAutoExpandedChapter = currentChapterIndex
             expandedParents.clear()
-            activeAncestorsFor(currentChapterIndex).forEach { expandedParents[it] = true }
+            val ancestors = activeAncestorsFor(currentChapterIndex)
+            ancestors.forEach {
+                expandedParents[it] = true
+                everExpandedParents[it] = true
+            }
         }
         if (isWebComicPageGrid && currentPageIndex in currentChapterPageImageSrcs.indices) {
             mangaGridState.scrollToItem((currentPageIndex - 2).coerceAtLeast(0))
         } else if (isMangaGridActive && currentChapterIndex in book.chapters.indices) {
             mangaGridState.scrollToItem((currentChapterIndex - 2).coerceAtLeast(0))
         } else if (!showBookmarks && currentChapterIndex in book.chapters.indices) {
-            val visiblePos = visibleChapterIndices.indexOf(currentChapterIndex)
-            if (visiblePos >= 0) {
-                listState.scrollToItem((visiblePos - 2).coerceAtLeast(0))
+            val rowPitchPx = with(density) { 49.dp.roundToPx() }
+            var lazyIdx = 0
+            var foundIdx = -1
+            var foundOffsetPx = 0
+            for ((header, descendants) in tocTopLevelBlocks) {
+                val headerIdx = lazyIdx++
+                if (!header.isParent && header.chapterIdx == currentChapterIndex) {
+                    foundIdx = (headerIdx - 2).coerceAtLeast(0)
+                    break
+                }
+                if (header.isParent && descendants.isNotEmpty()) {
+                    val isExp = expandedParents[header.key] == true
+                    val hasInteracted = isExp || everExpandedParents[header.key] == true
+                    val visDesc = if (hasInteracted) visibleDescendantsOf(descendants) else emptyList()
+                    if (hasInteracted) {
+                        val curtainIdx = lazyIdx++
+                        val posInCurtain = visDesc.take(tocCurtainLimit).indexOfFirst { !it.isParent && it.chapterIdx == currentChapterIndex }
+                        if (posInCurtain >= 0) {
+                            if (posInCurtain <= 2) {
+                                foundIdx = headerIdx
+                                foundOffsetPx = 0
+                            } else {
+                                foundIdx = curtainIdx
+                                foundOffsetPx = (posInCurtain - 2) * rowPitchPx
+                            }
+                            break
+                        }
+                    }
+                    if (isExp && visDesc.size > tocCurtainLimit) {
+                        val tail = visDesc.drop(tocCurtainLimit)
+                        val posInTail = tail.indexOfFirst { !it.isParent && it.chapterIdx == currentChapterIndex }
+                        if (posInTail >= 0) {
+                            foundIdx = (lazyIdx + posInTail - 2).coerceAtLeast(0)
+                            break
+                        }
+                        lazyIdx += tail.size
+                    }
+                }
+            }
+            if (foundIdx >= 0) {
+                listState.scrollToItem(foundIdx, foundOffsetPx)
             }
         }
     }
@@ -839,19 +1022,158 @@ internal fun ReaderTocFloatingPanel(
                 }
             }
         } else {
-            // Borderless collapsible nested TOC tree + sliding active chapter accent bar
-            val activeChapterItemInfo by remember(listState, pendingChapterIndex) {
-                derivedStateOf {
-                    listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == pendingChapterIndex }
+            // Borderless collapsible nested TOC tree unified 1:1 with the Detail Page directory
+            // spring curtain (`squartorDirectoryExpandEnter` / `Exit`) + virtualized mega-volume tail.
+            @Composable
+            fun ReaderTocEntryRow(
+                row: ReaderTocDisplayRow,
+                modifier: Modifier = Modifier,
+            ) {
+                val depth = row.depth.coerceIn(0, 4)
+                val indentDp = (depth * 14).dp
+                val isParent = row.isParent
+                val isExpanded = expandedParents[row.key] == true
+                val selected = !isParent && row.chapterIdx == pendingChapterIndex
+                val rowBg by animateColorAsState(
+                    targetValue = if (selected) {
+                        selectedAccent.copy(alpha = if (glass.dark) 0.12f else 0.09f)
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = tween(durationMillis = 120),
+                    label = "tocRowBg",
+                )
+                val activeBarProgress by animateFloatAsState(
+                    targetValue = if (selected) 1f else 0f,
+                    animationSpec = if (tocPowerSave) tween(0) else tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                    label = "tocActiveBarAlpha",
+                )
+                val arrowRotation by animateFloatAsState(
+                    targetValue = if (isExpanded) 180f else 0f,
+                    animationSpec = com.squartor.reader.ui.glass.squartorDirectoryChevronSpring(tocPowerSave),
+                    label = "tocParentArrowRotation",
+                )
+
+                Box(modifier = modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = indentDp)
+                            .height(46.dp)
+                            .background(rowBg, rowShape)
+                            .glassPressable(
+                                onClick = {
+                                    if (isParent) {
+                                        val nextExpanded = !isExpanded
+                                        if (nextExpanded) {
+                                            everExpandedParents[row.key] = true
+                                        }
+                                        expandedParents[row.key] = nextExpanded
+                                    } else {
+                                        val targetChapterIdx = row.chapterIdx
+                                        chapterJumpJob?.cancel()
+                                        pendingChapterIndex = targetChapterIdx
+                                        chapterJumpJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            delay(60L)
+                                            onSelectChapter(targetChapterIdx)
+                                        }
+                                    }
+                                },
+                                shape = rowShape,
+                                tier = GlassPressTier.Row,
+                                enabled = isInteractive,
+                                haptic = HapticFeedbackType.TextHandleMove,
+                                isDarkSurface = glass.dark,
+                                contentDescription = if (isParent) {
+                                    if (isExpanded) "折叠 ${row.title}" else "展开 ${row.title}"
+                                } else {
+                                    null
+                                },
+                            )
+                            .padding(start = if (isParent) 6.dp else 10.dp, end = 10.dp),
+                    ) {
+                        if (isParent) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(width = 30.dp, height = 46.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = if (isExpanded) selectedAccent else glass.muted,
+                                    modifier = Modifier
+                                        .size(19.dp)
+                                        .graphicsLayer {
+                                            rotationZ = arrowRotation
+                                        },
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                        } else {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.width(24.dp),
+                            ) {
+                                if (selected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(selectedAccent),
+                                    )
+                                } else {
+                                    Text(
+                                        text = "${row.chapterIdx + 1}",
+                                        color = glass.subtle,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+
+                        var chapterTitleOverflow by remember(row.title) { mutableStateOf(false) }
+                        Text(
+                            text = row.title,
+                            color = if (selected) selectedAccent else glass.text.copy(alpha = 0.90f),
+                            fontSize = 13.5.sp,
+                            fontWeight = when {
+                                selected -> FontWeight.SemiBold
+                                isParent && depth == 0 -> FontWeight.SemiBold
+                                isParent -> FontWeight.Medium
+                                else -> FontWeight.Normal
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Clip,
+                            onTextLayout = { chapterTitleOverflow = it.didOverflowWidth || it.hasVisualOverflow },
+                            modifier = Modifier
+                                .weight(1f)
+                                .readerRightEdgeFadeMask(enabled = chapterTitleOverflow, fadeWidthDp = 18.dp),
+                        )
+                    }
+
+                    if (!isParent && activeBarProgress > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = indentDp + 2.dp)
+                                .graphicsLayer {
+                                    alpha = activeBarProgress
+                                    scaleY = 0.72f + 0.28f * activeBarProgress
+                                }
+                                .size(width = 3.dp, height = 20.dp)
+                                .clip(CircleShape)
+                                .background(selectedAccent),
+                        )
+                    }
                 }
             }
-            val activeChapterDepth = book.chapters.getOrNull(pendingChapterIndex)?.tocDepth?.coerceIn(0, 4) ?: 0
-            val indicatorIndentDp by animateDpAsState(
-                targetValue = 12.dp + (activeChapterDepth * 14).dp + 2.dp,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
-                label = "tocActiveBarIndent",
-            )
-            val activeBarHeightPx = with(density) { 20.dp.toPx() }
 
             Box(
                 modifier = Modifier
@@ -865,167 +1187,65 @@ internal fun ReaderTocFloatingPanel(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 12.dp, end = 18.dp, top = 66.dp, bottom = 24.dp),
                 ) {
-                    itemsIndexed(visibleChapterIndices, key = { _, chapterIdx -> chapterIdx }) { _, idx ->
-                        val chapter = book.chapters[idx]
-                        val depth = chapter.tocDepth.coerceIn(0, 4)
-                        val indentDp = (depth * 14).dp
-                        val isParent = tree.hasChildren[idx]
-                        val isExpanded = expandedParents[idx] == true
-                        // Parent chapters strictly toggle expand/collapse and never show the active selection box.
-                        val selected = !isParent && idx == pendingChapterIndex
-                        val rowBg by animateColorAsState(
-                            targetValue = if (selected) {
-                                selectedAccent.copy(alpha = if (glass.dark) 0.12f else 0.09f)
+                    tocTopLevelBlocks.forEach { (header, descendants) ->
+                        item(key = header.key) {
+                            ReaderTocEntryRow(row = header)
+                        }
+                        if (header.isParent && descendants.isNotEmpty()) {
+                            val isGroupExpanded = expandedParents[header.key] == true
+                            val hasInteracted = isGroupExpanded || everExpandedParents[header.key] == true
+                            val visibleDesc = if (hasInteracted) visibleDescendantsOf(descendants) else emptyList()
+                            val curtainChildren = visibleDesc.take(tocCurtainLimit)
+                            val tailChildren = if (visibleDesc.size > tocCurtainLimit) {
+                                visibleDesc.drop(tocCurtainLimit)
                             } else {
-                                Color.Transparent
-                            },
-                            animationSpec = tween(durationMillis = 120),
-                            label = "tocRowBg",
-                        )
-
-                        val arrowRotation by animateFloatAsState(
-                            targetValue = if (isExpanded) 180f else 0f,
-                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
-                            label = "tocParentArrowRotation",
-                        )
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = indentDp)
-                                .height(46.dp)
-                                .background(rowBg, rowShape)
-                                .glassPressable(
-                                    onClick = {
-                                        if (isParent) {
-                                            expandedParents[idx] = !isExpanded
-                                        } else {
-                                            val oldItem = listState.layoutInfo.visibleItemsInfo
-                                                .firstOrNull { it.key == pendingChapterIndex }
-                                            val newItem = listState.layoutInfo.visibleItemsInfo
-                                                .firstOrNull { it.key == idx }
-                                            val oldCenterY = oldItem?.let { it.offset + it.size * 0.5f }
-                                            val newCenterY = newItem?.let { it.offset + it.size * 0.5f }
-                                            chapterJumpJob?.cancel()
-                                            pendingChapterIndex = idx
-                                            chapterJumpJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                if (oldCenterY != null && newCenterY != null && abs(oldCenterY - newCenterY) > 1f) {
-                                                    indicatorSlideDeltaY.snapTo(oldCenterY - newCenterY)
-                                                    launch {
-                                                        indicatorSlideDeltaY.animateTo(
-                                                            targetValue = 0f,
-                                                            animationSpec = spring(
-                                                                dampingRatio = 0.78f,
-                                                                stiffness = 520f,
-                                                            ),
-                                                        )
-                                                    }
-                                                } else {
-                                                    indicatorSlideDeltaY.snapTo(0f)
-                                                }
-                                                delay(60L)
-                                                onSelectChapter(idx)
+                                emptyList()
+                            }
+                            if (hasInteracted) {
+                                item(key = "toc_curtain_${header.key}") {
+                                    val wasInitiallyExpanded = remember(header.key, initiallyExpandedParentKeys) {
+                                        header.key in initiallyExpandedParentKeys
+                                    }
+                                    val curtainVisibleState = remember(header.key, initiallyExpandedParentKeys) {
+                                        MutableTransitionState(wasInitiallyExpanded)
+                                    }
+                                    curtainVisibleState.targetState = isGroupExpanded
+                                    AnimatedVisibility(
+                                        visibleState = curtainVisibleState,
+                                        enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(tocPowerSave),
+                                        exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(tocPowerSave),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clipToBounds(),
+                                    ) {
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            curtainChildren.forEach { childRow ->
+                                                ReaderTocEntryRow(row = childRow)
                                             }
                                         }
-                                    },
-                                    shape = rowShape,
-                                    tier = GlassPressTier.Row,
-                                    enabled = isInteractive,
-                                    haptic = HapticFeedbackType.TextHandleMove,
-                                    isDarkSurface = glass.dark,
-                                    contentDescription = if (isParent) {
-                                        if (isExpanded) "折叠 ${chapter.title}" else "展开 ${chapter.title}"
-                                    } else {
-                                        null
-                                    },
-                                )
-                                .padding(start = if (isParent) 6.dp else 10.dp, end = 10.dp),
-                        ) {
-                            if (isParent) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.size(width = 30.dp, height = 46.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = glass.muted,
-                                        modifier = Modifier
-                                            .size(19.dp)
-                                            .graphicsLayer {
-                                                rotationZ = arrowRotation
-                                            },
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(4.dp))
-                            } else {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.width(24.dp),
-                                ) {
-                                    if (selected) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(selectedAccent),
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "${idx + 1}",
-                                            color = glass.subtle,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            style = TextStyle(fontFeatureSettings = "tnum"),
-                                        )
                                     }
                                 }
-
-                                Spacer(modifier = Modifier.width(6.dp))
                             }
-
-                            var chapterTitleOverflow by remember(chapter.title) { mutableStateOf(false) }
-                            Text(
-                                text = chapter.title,
-                                color = if (selected) selectedAccent else glass.text.copy(alpha = 0.90f),
-                                fontSize = 13.5.sp,
-                                fontWeight = when {
-                                    selected -> FontWeight.SemiBold
-                                    isParent && depth == 0 -> FontWeight.SemiBold
-                                    isParent -> FontWeight.Medium
-                                    else -> FontWeight.Normal
-                                },
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Clip,
-                                onTextLayout = { chapterTitleOverflow = it.didOverflowWidth || it.hasVisualOverflow },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .readerRightEdgeFadeMask(enabled = chapterTitleOverflow, fadeWidthDp = 18.dp),
-                            )
+                            if (isGroupExpanded && tailChildren.isNotEmpty()) {
+                                itemsIndexed(
+                                    items = tailChildren,
+                                    key = { _, child -> child.key },
+                                ) { _, childRow ->
+                                    ReaderTocEntryRow(
+                                        row = childRow,
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = if (tocPowerSave) null else tween(200),
+                                            fadeOutSpec = if (tocPowerSave) null else tween(160),
+                                            placementSpec = null,
+                                        ),
+                                    )
+                                }
+                            }
                         }
                     }
-                }
-
-                // Sliding active chapter accent bar (0-lag scroll tracking + smooth spring slide on tap)
-                val activeItem = activeChapterItemInfo
-                if (activeItem != null) {
-                    val viewportStart = listState.layoutInfo.viewportStartOffset
-                    val itemTopInBoxPx = activeItem.offset - viewportStart
-                    val targetBarTopPx = itemTopInBoxPx + (activeItem.size - activeBarHeightPx) * 0.5f
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .graphicsLayer {
-                                translationX = indicatorIndentDp.toPx()
-                                translationY = targetBarTopPx + indicatorSlideDeltaY.value
-                            }
-                            .size(width = 3.dp, height = 20.dp)
-                            .clip(CircleShape)
-                            .background(selectedAccent),
-                    )
                 }
             }
         }
@@ -1034,7 +1254,7 @@ internal fun ReaderTocFloatingPanel(
         if (isMangaGridActive) {
             ReaderPanelGridFastScrollbar(
                 gridState = mangaGridState,
-                totalCount = book.chapters.size,
+                totalCount = if (isWebComicPageGrid) currentChapterPageImageSrcs.size else book.chapters.size,
                 columns = 2,
                 palette = palette,
                 glass = glass,
@@ -1047,7 +1267,7 @@ internal fun ReaderTocFloatingPanel(
         } else {
             ReaderPanelFastScrollbar(
                 listState = if (showBookmarks) activeBookmarksListState else listState,
-                totalCount = if (showBookmarks) filteredUnifiedItems.size else visibleChapterIndices.size,
+                totalCount = if (showBookmarks) filteredUnifiedItems.size else lazyTocItemCount,
                 palette = palette,
                 glass = glass,
                 enabled = isInteractive,
@@ -2088,8 +2308,9 @@ private fun SwipeableBookmarkRow(
             // Inline borderless rename bar triggered by long-press
             AnimatedVisibility(
                 visible = isRenaming,
-                enter = fadeIn(tween(150)) + expandVertically(),
-                exit = fadeOut(tween(120)) + shrinkVertically(),
+                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
+                modifier = Modifier.clipToBounds(),
             ) {
                 var draftTitle by remember(bookmark.id, isRenaming) {
                     mutableStateOf(bookmark.customTitle.orEmpty())

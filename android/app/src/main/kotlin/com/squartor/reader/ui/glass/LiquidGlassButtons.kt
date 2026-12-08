@@ -1551,19 +1551,30 @@ fun Modifier.vitroInteractiveCard(
         if (clipVisibleWidthPxProvider != null) Path() else null
     }
     val clipVisibleWidthModifier = if (clipVisibleWidthPxProvider != null && clipWidthPath != null) {
+        val agslSurfaceActive = LocalSurfaceMaterialMode.current == com.squartor.reader.model.SurfaceMaterialMode.liquidGlass &&
+            RenderPerfLabState.singlePassAgslGlass &&
+            (
+                findPreBlurredBackdrop(resolvedBackdrop, LocalPreBlurredVitroBackdrops.current) != null ||
+                    (resolvedBackdrop != null && resolvedStyle.glassBlurLevel <= 0.001f)
+                )
+        val preserveOuterAgslShadow = !powerSave &&
+            showFloatingCapsuleShadow &&
+            agslSurfaceActive &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
         Modifier.drawWithContent {
             val maxW = size.width.coerceAtLeast(1f)
             val visW = clipVisibleWidthPxProvider().coerceIn(1f, maxW)
             if (maxW - visW > 0.75f && size.height > 2f) {
                 val r = (minOf(visW, size.height) * 0.5f).coerceAtLeast(0.5f)
+                val pad = if (preserveOuterAgslShadow) 10.dp.toPx() else 0f
                 clipWidthPath.rewind()
                 clipWidthPath.addRoundRect(
                     RoundRect(
-                        left = 0f,
-                        top = 0f,
-                        right = visW,
-                        bottom = size.height,
-                        cornerRadius = CornerRadius(r, r),
+                        left = -pad,
+                        top = -pad,
+                        right = visW + pad,
+                        bottom = size.height + pad,
+                        cornerRadius = CornerRadius(r + pad, r + pad),
                     ),
                 )
                 clipPath(clipWidthPath) {
@@ -1909,6 +1920,9 @@ fun Modifier.vitroInteractiveCard(
             }
     }
 
+    val latestHidePorcelainShadow by rememberUpdatedState(isHidden || suspendVitroBlur)
+    val useNonRefractionCapsuleChrome = !(resolvedBackdrop != null && LocalSurfaceMaterialMode.current.usesOpticalRefraction && !powerSave)
+
     return this
         .onSizeChanged { cardSizePx = it }
         .then(semanticsModifier)
@@ -1916,7 +1930,7 @@ fun Modifier.vitroInteractiveCard(
         .then(motionModifier)
         .then(clipVisibleWidthModifier)
         .then(
-            if (porcelainShadowAlpha > 0.004f && !isHidden && !suspendVitroBlur) {
+            if (porcelainShadowAlpha > 0.004f) {
                 Modifier.drawWithCache {
                     val outline = shape.createOutline(size, layoutDirection, this)
                     val cornerPx = when (outline) {
@@ -1928,7 +1942,7 @@ fun Modifier.vitroInteractiveCard(
                     }
                     val spreadPx = porcelainShadowSpreadDp.toPx()
                     onDrawWithContent {
-                        if (size.width > 2f && size.height > 2f && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                        if (!latestHidePorcelainShadow && size.width > 2f && size.height > 2f && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
                             com.squartor.reader.PrebakedOuterShadow.draw(
                                 scope = this,
                                 left = 0f,
@@ -1944,7 +1958,7 @@ fun Modifier.vitroInteractiveCard(
                         drawContent()
                     }
                 }
-            } else if (showFloatingCapsuleChrome && showFloatingCapsuleShadow && !(resolvedBackdrop != null && LocalSurfaceMaterialMode.current.usesOpticalRefraction && !powerSave)) {
+            } else if (showFloatingCapsuleChrome && showFloatingCapsuleShadow && useNonRefractionCapsuleChrome) {
                 Modifier.ios27FloatingCapsuleOuterShadow(
                     shape = shape,
                     isLight = resolvedIsLight,
@@ -1983,7 +1997,7 @@ fun Modifier.vitroInteractiveCard(
             visibleWidthPxProvider = clipVisibleWidthPxProvider,
         )
         .then(
-            if (showFloatingCapsuleChrome && !(resolvedBackdrop != null && LocalSurfaceMaterialMode.current.usesOpticalRefraction && !powerSave)) {
+            if (showFloatingCapsuleChrome && useNonRefractionCapsuleChrome) {
                 Modifier.ios27FloatingCapsuleMilkyRim(
                     shape = shape,
                     isLight = resolvedIsLight,

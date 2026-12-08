@@ -166,8 +166,8 @@ internal fun AudiobookSettingsSubPage(
         // 条件分组：AI 语音接口（仅选择自定义 AI 引擎时平滑展开）
         AnimatedVisibility(
             visible = ttsSettings.engineKind == TtsEngineKind.CustomAiApi,
-            enter = fadeIn(tween(200)) + expandVertically(),
-            exit = fadeOut(tween(150)) + shrinkVertically(),
+            enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+            exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
         ) {
             IosSettingsSection(
                 header = "AI 语音接口",

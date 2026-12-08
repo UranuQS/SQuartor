@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.glass.computeBoundedImageTargetSize
 import com.squartor.reader.ui.glass.toHardwareBitmapOrSelf
 import com.squartor.reader.ui.screens.OnlineComicCoverAccentCache
 import java.io.File
@@ -11,13 +12,17 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -65,9 +70,9 @@ class VeneraSourceRepository internal constructor(
 
     private val loadedIntoRuntime = ConcurrentHashMap.newKeySet<String>()
     private val sourceLoadMutex = kotlinx.coroutines.sync.Mutex()
-    // Cap concurrent CPU cover decodes + GPU HARDWARE GraphicBuffer uploads to 3 so uncached
-    // comic page bursts never starve the 144Hz UI/RenderThread while HTTP fetches stay parallel.
-    private val coverDecodeSemaphore = Semaphore(3)
+    // Cap concurrent CPU cover decodes + GPU HARDWARE GraphicBuffer uploads to 5 on multi-core
+    // mobile SoCs so grid covers decode rapidly while HTTP/2 fetches fly concurrently.
+    private val coverDecodeSemaphore = Semaphore(5)
     // True byte-budgeted access-order LRU (48 MB ≈ 180–240 downsampled GPU-resident covers) replacing
     // the old `size > 180 -> clear()` cliff. Uses pure JVM LinkedHashMap so non-Robolectric unit tests
     // run cleanly without mocking `android.util.LruCache`.
@@ -76,7 +81,45 @@ class VeneraSourceRepository internal constructor(
     private var coverBitmapCacheBytes: Long = 0L
     private val coverBitmapCacheMaxBytes: Long = 48L * 1024L * 1024L
     private val inFlightCoverLoads = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
+    internal data class ComicPageDisplayResult(
+        val file: File,
+        val hardwareBitmap: Bitmap? = null,
+        val rawWidth: Int = 0,
+        val rawHeight: Int = 0,
+    )
+    private data class UnscrambledHandoffEntry(
+        val bitmap: Bitmap,
+        val rawWidth: Int,
+        val rawHeight: Int,
+    )
+    private val inFlightComicPages = ConcurrentHashMap<String, CompletableDeferred<ComicPageDisplayResult?>>()
+    private val pendingComicDiskWrites = ConcurrentHashMap<String, Job>()
+    private val unscrambledHandoffLock = Any()
+    private val unscrambledHandoff = LinkedHashMap<String, UnscrambledHandoffEntry>(12, 0.75f, true)
+    private val backgroundDiskScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val exploreCache = ConcurrentHashMap<String, VeneraSearchResult>()
+
+    private fun putUnscrambledHandoff(path: String, bmp: Bitmap, rawWidth: Int, rawHeight: Int) {
+        if (bmp.isRecycled) return
+        synchronized(unscrambledHandoffLock) {
+            unscrambledHandoff[path] = UnscrambledHandoffEntry(bmp, rawWidth, rawHeight)
+            val it = unscrambledHandoff.entries.iterator()
+            while (unscrambledHandoff.size > 10 && it.hasNext()) {
+                it.next()
+                it.remove()
+            }
+        }
+    }
+
+    private fun getUnscrambledHandoff(path: String): UnscrambledHandoffEntry? =
+        synchronized(unscrambledHandoffLock) {
+            unscrambledHandoff[path]?.takeIf { !it.bitmap.isRecycled }
+        }
+
+    suspend fun probeEndpointLatencyMs(rawUrlOrHost: String, timeoutMs: Long = 4500L): Long? =
+        withContext(Dispatchers.IO) {
+            httpClient.probeEndpointLatencyMs(rawUrlOrHost, timeoutMs)
+        }
 
     private fun estimateBitmapBytes(bmp: Bitmap): Long =
         (bmp.width.toLong() * bmp.height.toLong() * 4L).coerceAtLeast(1024L)
@@ -119,9 +162,7 @@ class VeneraSourceRepository internal constructor(
                 }
             }
         } else {
-            val defaults = listOf(VeneraBuiltinSources.VENERA_OFFICIAL_REPO_URL)
-            _repoUrls.value = defaults
-            persistRepoUrls(defaults)
+            _repoUrls.value = emptyList()
         }
         if (manifestFile.exists()) {
             runCatching {
@@ -145,42 +186,11 @@ class VeneraSourceRepository internal constructor(
     }
 
     /**
-     * One-time idempotent seeding of built-in open-API comic sources (e.g. MangaDex official API).
-     * Writes a marker file once seeded so if the user explicitly removes a built-in source later,
-     * SQuartor respects that choice and does not reinstall it on restart.
+     * Kept as an explicit no-op: SQuartor ships with zero built-in comic sources and zero
+     * default third-party repository URLs. Users add their own repositories or `.js` scripts.
      */
     suspend fun seedBuiltinSourcesIfNeeded() {
-        val alreadySeeded = withContext(Dispatchers.IO) { builtinSeedMarker.exists() }
-        val existingBuiltin = _sources.value.firstOrNull { it.key == VeneraBuiltinSources.MANGADEX_KEY }
-        if (!alreadySeeded && existingBuiltin == null) {
-            runCatching {
-                installFromScript(
-                    scriptText = VeneraBuiltinSources.MANGADEX_BUILTIN_SCRIPT,
-                    repoUrl = "builtin://squartor",
-                    description = "内置官方公开 API 漫画源（支持发现流、多语言搜索与直读）",
-                )
-            }
-        } else if (existingBuiltin != null &&
-            existingBuiltin.repoUrl == "builtin://squartor" &&
-            existingBuiltin.version != "1.1.0"
-        ) {
-            // Seamlessly upgrade older built-in MangaDex script to include explore feeds
-            runCatching {
-                installFromScript(
-                    scriptText = VeneraBuiltinSources.MANGADEX_BUILTIN_SCRIPT,
-                    repoUrl = "builtin://squartor",
-                    description = "内置官方公开 API 漫画源（支持发现流、多语言搜索与直读）",
-                )
-            }
-        }
-        if (!alreadySeeded) {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    sourcesRootDir.mkdirs()
-                    builtinSeedMarker.writeText("v1", Charsets.UTF_8)
-                }
-            }
-        }
+        // Intentionally empty: user-supplied sources only.
     }
 
     private fun persistManifest(list: List<VeneraSourceRecord>) {
@@ -367,6 +377,7 @@ class VeneraSourceRepository internal constructor(
 
     fun saveSourceSetting(sourceKey: String, settingKey: String, value: Any?) {
         storage.saveSetting(sourceKey, settingKey, value)
+        runtime.invalidateImageEngine(sourceKey)
     }
 
     /** Re-reads persisted login flags into the observable source list after a backup import. */
@@ -758,10 +769,17 @@ class VeneraSourceRepository internal constructor(
      * Synchronous in-memory cache lookup so grid/list view switches & horizontal carousels
      * render already-decoded covers on Frame 0 with ZERO grey-placeholder flash!
      */
+    private val knownMissingCovers = ConcurrentHashMap.newKeySet<String>()
+
     fun getCachedCoverBitmap(sourceKey: String, coverUrl: String): Bitmap? {
         if (coverUrl.isBlank()) return null
         val key = "$sourceKey::$coverUrl"
         return synchronized(coverBitmapCacheLock) { coverBitmapCache[key] }?.takeIf { !it.isRecycled }
+    }
+
+    fun isCoverKnownMissing(sourceKey: String, coverUrl: String): Boolean {
+        if (coverUrl.isBlank()) return true
+        return "$sourceKey::$coverUrl" in knownMissingCovers
     }
 
     private fun finalizeCoverBitmap(swBmp: Bitmap): Bitmap {
@@ -821,6 +839,7 @@ class VeneraSourceRepository internal constructor(
         synchronized(coverBitmapCacheLock) { coverBitmapCache[cacheKey] }
             ?.takeIf { !it.isRecycled }
             ?.let { return it }
+        if (cacheKey in knownMissingCovers) return null
         val ownedDeferred = CompletableDeferred<Bitmap?>()
         val existingDeferred = inFlightCoverLoads.putIfAbsent(cacheKey, ownedDeferred)
         if (existingDeferred != null) {
@@ -855,7 +874,10 @@ class VeneraSourceRepository internal constructor(
                 val body = cfg.bodyBase64?.let { VeneraCryptoBridge.decodeBase64(it) }
                 val resp = runCatching { httpClient.execute(cfg.method, cfg.url, cfg.headers, body) }.getOrNull()
                     ?: return@withContext null
-                if (resp.status !in 200..299 || resp.bodyBytes.isEmpty()) return@withContext null
+                if (resp.status !in 200..299 || resp.bodyBytes.isEmpty()) {
+                    knownMissingCovers.add(cacheKey)
+                    return@withContext null
+                }
                 runCatching {
                     diskFile.parentFile?.mkdirs()
                     diskFile.writeBytes(resp.bodyBytes)
@@ -870,9 +892,11 @@ class VeneraSourceRepository internal constructor(
                     bmp?.let { finalizeCoverBitmap(it) }
                 }
                 if (finalized != null) {
+                    knownMissingCovers.remove(cacheKey)
                     putCoverBitmapLru(cacheKey, finalized)
                     return@withContext finalized
                 }
+                knownMissingCovers.add(cacheKey)
                 null
             }
             return result
@@ -886,7 +910,7 @@ class VeneraSourceRepository internal constructor(
 
     /**
      * Downloads, decrypts (`onResponse`), unscrambles (`modifyImage`), and caches a comic page to disk.
-     * Returns the cached image file so the existing Reader bitmap pipeline can decode at exact target scale.
+     * Guarantees the cached [File] is flushed to disk before returning.
      */
     suspend fun fetchAndCacheComicPage(
         sourceKey: String,
@@ -894,53 +918,192 @@ class VeneraSourceRepository internal constructor(
         epId: String,
         pageIndex: Int,
         imageUrl: String,
-    ): File? = withContext(Dispatchers.IO) {
+    ): File? {
+        val display = fetchComicPageInternal(
+            sourceKey = sourceKey,
+            comicId = comicId,
+            epId = epId,
+            pageIndex = pageIndex,
+            imageUrl = imageUrl,
+            allowAsyncDiskPersist = false,
+        ) ?: return null
+        pendingComicDiskWrites[display.file.absolutePath]?.join()
+        return display.file.takeIf { it.exists() && it.length() > 64L }
+    }
+
+    /**
+     * Zero-copy fast display path for comic pages:
+     * - For scrambled (`modifyImage`) pages, promotes the unscrambled `Bitmap` directly to an
+     *   immutable GPU-resident `Bitmap.Config.HARDWARE` copy (`maxEdgePx = 1600`) and hands it to
+     *   Reader immediately (skipping ~90ms JPEG encode + ~45ms JPEG re-decode), while persisting
+     *   the JPEG cache file asynchronously on `Dispatchers.IO`.
+     * - For unscrambled pages or disk-cache hits, returns the disk [File] so Reader's
+     *   `ImageDecoder(ALLOCATOR_HARDWARE)` decodes straight to GPU without extra heap copies.
+     */
+    internal suspend fun fetchComicPageForDisplay(
+        sourceKey: String,
+        comicId: String,
+        epId: String,
+        pageIndex: Int,
+        imageUrl: String,
+    ): ComicPageDisplayResult? = fetchComicPageInternal(
+        sourceKey = sourceKey,
+        comicId = comicId,
+        epId = epId,
+        pageIndex = pageIndex,
+        imageUrl = imageUrl,
+        allowAsyncDiskPersist = true,
+    )
+
+    private suspend fun fetchComicPageInternal(
+        sourceKey: String,
+        comicId: String,
+        epId: String,
+        pageIndex: Int,
+        imageUrl: String,
+        allowAsyncDiskPersist: Boolean,
+    ): ComicPageDisplayResult? {
         val epDir = File(
             imageCacheRootDir,
             "${safePathSegment(sourceKey)}/${safePathSegment(comicId)}/${safePathSegment(epId)}",
         )
         val outFile = File(epDir, "p_${pageIndex}_${sha1Hex(imageUrl).take(10)}.img")
-        if (outFile.exists() && outFile.length() > 64L) return@withContext outFile
-
-        ensureSourceLoaded(sourceKey)
-        val cfg = runCatching {
-            runtime.resolveImageLoadConfig(
-                sourceKey = sourceKey,
-                url = imageUrl,
-                comicId = comicId,
-                epId = epId,
-                isThumbnail = false,
-            )
-        }.getOrElse { VeneraImageLoadConfig(url = imageUrl) }
-        val reqBody = cfg.bodyBase64?.let { VeneraCryptoBridge.decodeBase64(it) }
-        val resp = httpClient.execute(cfg.method, cfg.url, cfg.headers, reqBody)
-        if (resp.status !in 200..299 || resp.bodyBytes.isEmpty()) {
-            return@withContext null
-        }
-        var bytes = resp.bodyBytes
-        val cbId = cfg.onResponseCallbackId
-        if (!cbId.isNullOrBlank()) {
-            bytes = runtime.invokeOnResponse(cbId, bytes)
-        }
-        val modifyScript = cfg.modifyImageScript
-        if (!modifyScript.isNullOrBlank()) {
-            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            if (decoded != null) {
-                val transformed = runtime.applyModifyImageScript(modifyScript, decoded)
-                val store = VeneraBitmapImageStore()
-                bytes = store.encodeJpegOrPng(transformed)
-                if (transformed !== decoded && !decoded.isRecycled) decoded.recycle()
-                if (!transformed.isRecycled) transformed.recycle()
+        val dedupKey = outFile.absolutePath
+        if (allowAsyncDiskPersist) {
+            getUnscrambledHandoff(dedupKey)?.let { handoff ->
+                return ComicPageDisplayResult(
+                    file = outFile,
+                    hardwareBitmap = handoff.bitmap,
+                    rawWidth = handoff.rawWidth,
+                    rawHeight = handoff.rawHeight,
+                )
             }
         }
-        epDir.mkdirs()
-        val tmp = File(epDir, "${outFile.name}.tmp")
-        tmp.writeBytes(bytes)
-        if (!tmp.renameTo(outFile)) {
-            outFile.writeBytes(bytes)
-            tmp.delete()
+        if (outFile.exists() && outFile.length() > 64L) {
+            val handoff = if (allowAsyncDiskPersist) getUnscrambledHandoff(dedupKey) else null
+            return ComicPageDisplayResult(
+                file = outFile,
+                hardwareBitmap = handoff?.bitmap,
+                rawWidth = handoff?.rawWidth ?: 0,
+                rawHeight = handoff?.rawHeight ?: 0,
+            )
         }
-        outFile
+
+        val ownedDeferred = CompletableDeferred<ComicPageDisplayResult?>()
+        val existingDeferred = inFlightComicPages.putIfAbsent(dedupKey, ownedDeferred)
+        if (existingDeferred != null) {
+            return existingDeferred.await()
+        }
+        var result: ComicPageDisplayResult? = null
+        try {
+            result = withContext(Dispatchers.IO) {
+                if (outFile.exists() && outFile.length() > 64L) {
+                    val handoff = getUnscrambledHandoff(dedupKey)
+                    return@withContext ComicPageDisplayResult(
+                        file = outFile,
+                        hardwareBitmap = handoff?.bitmap,
+                        rawWidth = handoff?.rawWidth ?: 0,
+                        rawHeight = handoff?.rawHeight ?: 0,
+                    )
+                }
+                ensureSourceLoaded(sourceKey)
+                val cfg = runCatching {
+                    runtime.resolveImageLoadConfig(
+                        sourceKey = sourceKey,
+                        url = imageUrl,
+                        comicId = comicId,
+                        epId = epId,
+                        isThumbnail = false,
+                    )
+                }.getOrElse { VeneraImageLoadConfig(url = imageUrl) }
+                val reqBody = cfg.bodyBase64?.let { VeneraCryptoBridge.decodeBase64(it) }
+                val resp = httpClient.execute(cfg.method, cfg.url, cfg.headers, reqBody)
+                if (resp.status !in 200..299 || resp.bodyBytes.isEmpty()) {
+                    return@withContext null
+                }
+                var bytes = resp.bodyBytes
+                val cbId = cfg.onResponseCallbackId
+                if (!cbId.isNullOrBlank()) {
+                    bytes = runtime.invokeOnResponse(cbId, bytes)
+                }
+                val modifyScript = cfg.modifyImageScript
+                if (!modifyScript.isNullOrBlank()) {
+                    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (decoded != null) {
+                        val transformed = runtime.applyModifyImageScript(modifyScript, decoded)
+                        if (transformed !== decoded && !decoded.isRecycled) decoded.recycle()
+                        val rawW = transformed.width
+                        val rawH = transformed.height
+                        val (dstW, dstH) = computeBoundedImageTargetSize(rawW, rawH, maxEdgePx = 1600)
+                        val scaledForDisplay = if (dstW != rawW || dstH != rawH) {
+                            runCatching { Bitmap.createScaledBitmap(transformed, dstW, dstH, true) }.getOrNull() ?: transformed
+                        } else {
+                            transformed
+                        }
+                        val hwCopy = scaledForDisplay.toHardwareBitmapOrSelf(recycleOriginal = scaledForDisplay !== transformed)
+                        val independentHw = hwCopy !== transformed && !hwCopy.isRecycled
+                        if (independentHw) {
+                            putUnscrambledHandoff(dedupKey, hwCopy, rawW, rawH)
+                        }
+                        if (allowAsyncDiskPersist && independentHw) {
+                            val persistJob = backgroundDiskScope.launch {
+                                try {
+                                    val encoded = VeneraBitmapImageStore().encodeJpegOrPng(transformed)
+                                    epDir.mkdirs()
+                                    val tmp = File(epDir, "${outFile.name}.tmp")
+                                    tmp.writeBytes(encoded)
+                                    if (!tmp.renameTo(outFile)) {
+                                        outFile.writeBytes(encoded)
+                                        tmp.delete()
+                                    }
+                                } catch (_: Throwable) {
+                                } finally {
+                                    if (!transformed.isRecycled) transformed.recycle()
+                                    pendingComicDiskWrites.remove(dedupKey)
+                                }
+                            }
+                            pendingComicDiskWrites[dedupKey] = persistJob
+                            return@withContext ComicPageDisplayResult(
+                                file = outFile,
+                                hardwareBitmap = hwCopy,
+                                rawWidth = rawW,
+                                rawHeight = rawH,
+                            )
+                        }
+                        val store = VeneraBitmapImageStore()
+                        bytes = store.encodeJpegOrPng(transformed)
+                        if (!transformed.isRecycled) transformed.recycle()
+                        epDir.mkdirs()
+                        val tmp = File(epDir, "${outFile.name}.tmp")
+                        tmp.writeBytes(bytes)
+                        if (!tmp.renameTo(outFile)) {
+                            outFile.writeBytes(bytes)
+                            tmp.delete()
+                        }
+                        return@withContext ComicPageDisplayResult(
+                            file = outFile,
+                            hardwareBitmap = if (independentHw) hwCopy else null,
+                            rawWidth = rawW,
+                            rawHeight = rawH,
+                        )
+                    }
+                }
+                epDir.mkdirs()
+                val tmp = File(epDir, "${outFile.name}.tmp")
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(outFile)) {
+                    outFile.writeBytes(bytes)
+                    tmp.delete()
+                }
+                ComicPageDisplayResult(file = outFile)
+            }
+            return result
+        } finally {
+            inFlightComicPages.remove(dedupKey, ownedDeferred)
+            if (!ownedDeferred.isCompleted) {
+                ownedDeferred.complete(result)
+            }
+        }
     }
 
     fun downloadCoverToFile(sourceKey: String, coverUrl: String, destFile: File): Boolean {
@@ -971,6 +1134,9 @@ class VeneraSourceRepository internal constructor(
         synchronized(coverBitmapCacheLock) {
             coverBitmapCache.clear()
             coverBitmapCacheBytes = 0L
+        }
+        synchronized(unscrambledHandoffLock) {
+            unscrambledHandoff.clear()
         }
     }
 

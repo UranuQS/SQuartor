@@ -229,7 +229,7 @@ internal class VeneraBackupImporter(
                     repo.installFromScript(
                         scriptText = script,
                         repoUrl = "",
-                        description = "从 Venera 备份导入",
+                        description = "从外部漫画备份导入",
                     )
                 }
                 result = if (imported.isSuccess) {

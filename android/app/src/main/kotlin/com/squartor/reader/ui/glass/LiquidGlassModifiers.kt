@@ -1114,6 +1114,48 @@ internal fun Modifier.ios27FloatingCapsuleMilkyRim(
 }
 
 /**
+ * Calibrated diagonal grazing specular rim matching live Vitro `.glassEffect` when optical
+ * refraction is temporarily suspended (`suspendVitroBlur = true`) during Hero flights.
+ * Unlike [ios27FloatingCapsuleMilkyRim] (for non-refraction fallback modes), this adds NO extra
+ * opaque fill wash and attenuates specular intensity by `(1 - tintAlpha)` so landing into live
+ * Vitro produces zero brightness or rim pop.
+ */
+internal fun buildIos27SuspendedOpticalRimBrush(
+    size: Size,
+    isDark: Boolean,
+    tintAlpha: Float,
+): Brush {
+    val attenuation = (1f - tintAlpha.coerceIn(0f, 0.85f)).coerceIn(0.22f, 1f)
+    return if (isDark) {
+        val tlAlpha = (0.24f * attenuation).coerceIn(0.05f, 0.28f)
+        val midAlpha = (0.095f * attenuation).coerceIn(0.02f, 0.11f)
+        val brAlpha = (0.19f * attenuation).coerceIn(0.04f, 0.22f)
+        Brush.linearGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = tlAlpha),
+                0.50f to Color.White.copy(alpha = midAlpha),
+                1.0f to Color.White.copy(alpha = brAlpha),
+            ),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height),
+        )
+    } else {
+        val tlAlpha = (0.72f * attenuation + 0.18f).coerceIn(0.32f, 0.82f)
+        val midAlpha = (0.14f * attenuation + 0.04f).coerceIn(0.06f, 0.18f)
+        val brAlpha = (0.52f * attenuation + 0.12f).coerceIn(0.24f, 0.64f)
+        Brush.linearGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = tlAlpha),
+                0.50f to Color.White.copy(alpha = midAlpha),
+                1.0f to Color.White.copy(alpha = brAlpha),
+            ),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height),
+        )
+    }
+}
+
+/**
  * Canonical tactile press tiers for [Modifier.glassPressable].
  */
 enum class GlassPressTier {
