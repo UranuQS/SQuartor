@@ -39,10 +39,10 @@
 3. **探索页分页栏加载圈压线确认**（`OnlineComicBrowseChrome.kt` 已将中槽权重调至 `1.36f`，待真机复测）。
 
 ### B. 工程减肥与回归单测
-1. **拆解 3000+ 行超大文件**（`SettingsComicSourcesSubPage.kt` 已由 4033 行拆为 4 个文件；剩余优先目标：`SettingsScreen.kt` 3561 行、`ShelfDialogs.kt` 3347 行）。
+1. **拆解 3000+ 行超大文件**（`SettingsComicSourcesSubPage.kt` 与 `SettingsScreen.kt` 已拆分完成；剩余 3000+ 行目标：`ShelfDialogs.kt` 3347 行）。
 2. **补齐回归单测**：单话多页漫画目录滚动条 `totalCount`、`pendingChapterIndexByBookId`、`deferredReorderBusy` 期间延迟提交 `_books`、`StatsTypographicCoverCache`、`buildMatrixSearchUrlOverride`。
 
 ## 4. 环境小抄
-- 抽视频帧：WSL 里无 `ffmpeg`，使用 `/mnt/d/APP-3/ffmpeg-8.1-full_build/bin/ffmpeg.exe`（需将视频暂拷到 `/mnt/c/Users/UranuQS/AppData/Local/Temp/<dir>/` 用 Windows 路径执行后再拷回）。
+- 抽视频帧与拼图：WSL 原生已装 `/usr/bin/ffmpeg`（8.0.1）与 Python `Pillow`（12.1.1），可直接在 WSL 内 `ffmpeg -i <video> ...` 原地抽帧并用 `PIL` 拼触点图，无需再跨盘拷贝至 Windows 临时目录。
 - 用户上传的截图/视频位于 `~/.gemini/antigravity/brain/<conversation-id>/.user_uploaded/`。
 - 如需外部测试账号凭据（切勿写入仓库），直接向用户索取。
