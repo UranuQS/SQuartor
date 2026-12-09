@@ -23,7 +23,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -176,7 +175,6 @@ internal class DualFaceFlipFaceCacheSlot(
     var recorded: Boolean = false
     var dirty: Boolean = true
     var size: IntSize = IntSize.Zero
-    var recSize: IntSize = IntSize.Zero
     var signature: Int = 0
     var faceCoords: LayoutCoordinates? = null
 
@@ -184,7 +182,6 @@ internal class DualFaceFlipFaceCacheSlot(
         if (recorded) {
             recorded = false
             size = IntSize.Zero
-            recSize = IntSize.Zero
             layer.compositingStrategy = CompositingStrategy.Auto
         }
         dirty = true
@@ -407,8 +404,11 @@ internal fun resolveBackdropSampleOrigin(
 }
 
 /**
- * Records a 0.75x Offscreen snapshot of the face during active 3D flip flight, compositing
- * the caller-supplied card backdrop underneath and the hairline specular rim on top.
+ * Records a full-resolution 1.0x Offscreen snapshot of the face during active 3D flip flight,
+ * compositing the caller-supplied card backdrop underneath and the hairline specular rim on top.
+ * Must stay 1.0x (never downscaled via canvas `scale(0.75f)` into a smaller RenderNode) because
+ * child AGSL `RuntimeShader` `RenderEffect` surfaces (`SinglePassAgslLiquidGlass`) sample backdrop
+ * pixels in unscaled local coordinates and HWUI clips their input at the parent RenderNode width.
  */
 internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
     progress: Float,
@@ -431,19 +431,12 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
         if (wPx > 0 && hPx > 0) {
             val sz = IntSize(wPx, hPx)
             if (!slot.recorded || slot.dirty || slot.size != sz || slot.signature != expectedSignature) {
-                val recW = ((wPx * 3) / 4).coerceAtLeast(1)
-                val recH = ((hPx * 3) / 4).coerceAtLeast(1)
-                val recSz = IntSize(recW, recH)
-                val sx = recW.toFloat() / wPx.toFloat()
-                val sy = recH.toFloat() / hPx.toFloat()
                 slot.layer.compositingStrategy = CompositingStrategy.Offscreen
                 val prevFaceCoords = activeDualFaceFlipFaceCoords
                 activeDualFaceFlipFaceCoords = slot.faceCoords
                 try {
-                    slot.layer.record(size = recSz) {
-                        scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
-                            this@drawDualFaceFlipCachedFace.drawContent()
-                        }
+                    slot.layer.record(size = sz) {
+                        this@drawDualFaceFlipCachedFace.drawContent()
                     }
                 } finally {
                     activeDualFaceFlipFaceCoords = prevFaceCoords
@@ -451,23 +444,11 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
                 slot.recorded = true
                 slot.dirty = false
                 slot.size = sz
-                slot.recSize = recSz
                 slot.signature = expectedSignature
             }
             val lift = sin(t * PI).toFloat().coerceIn(0f, 1f)
             drawCardBackdrop()
-            val recSz = slot.recSize
-            if (recSz.width > 0 && recSz.height > 0 && recSz != sz) {
-                scale(
-                    scaleX = wPx.toFloat() / recSz.width.toFloat(),
-                    scaleY = hPx.toFloat() / recSz.height.toFloat(),
-                    pivot = Offset.Zero,
-                ) {
-                    drawLayer(slot.layer)
-                }
-            } else {
-                drawLayer(slot.layer)
-            }
+            drawLayer(slot.layer)
             drawDualFaceFlipCardRim(lift = lift, densityVal = densityVal, visuals = visuals)
             return
         }

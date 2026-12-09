@@ -457,13 +457,15 @@ internal fun ReadingNowTopWaterfallAmbient(
     val filterMode = readingStyle.activeWaterfallFilter(isLight)
     val transitionStyle = readingStyle.activeWaterfallTransitionStyle(isLight)
     val wash = remember(palette.primary, isLight) { computeWaterfallColorWashPalette(palette.primary, isLight) }
-    val isGradientMapMode =
+    val isGradientMapMode = isLight && (
         filterMode == LightWaterfallFilter.duotone ||
             filterMode == LightWaterfallFilter.tritone
+        )
     val oppositeFilterMode = readingStyle.activeWaterfallFilter(!isLight)
-    val oppositeIsGradientMapMode =
+    val oppositeIsGradientMapMode = !isLight && (
         oppositeFilterMode == LightWaterfallFilter.duotone ||
             oppositeFilterMode == LightWaterfallFilter.tritone
+        )
     // Register active LUT for streaming IO bakes + prewarm Light LUT tiles
     // on Dispatchers.Default so cold start, cover streaming, and Light<->Dark toggles hit 100% cache on Frame 1.
     LaunchedEffect(bookIds, filterMode, oppositeFilterMode, palette.primary, isLight, versionTick) {
@@ -699,18 +701,15 @@ internal fun ReadingNowTopWaterfallAmbient(
             val driftY1 = cos(phase * 0.72f) * logicalH * 0.032f
             val pulse = 0.88f + 0.12f * ((sin(phase * 0.90f) + 1f) * 0.5f)
 
-            // Draw scatter glow BEFORE dissolve curtain so upper highlights melt seamlessly into pure #FFFFFF / #000000.
-            // Skip for Dark Mode duotone/tritone so ZERO ambient tint haze is painted over the waterfall or black gaps.
-            if (isLight || !isGradientMapMode) {
-                brushCache.centerGlowBrush?.let { brush ->
-                    val r = brushCache.centerGlowRadius
-                    if (r > 1f) {
-                        val cx = size.width * 0.68f + driftX1
-                        val cy = logicalH * 0.48f + driftY1
-                        clipRect(bottom = upperStageBottom) {
-                            withTransform({ translate(left = cx, top = cy) }) {
-                                drawCircle(brush = brush, radius = r, center = Offset.Zero, alpha = pulse)
-                            }
+            // Draw scatter glow BEFORE dissolve curtain so upper highlights melt seamlessly into pure #FFFFFF / #000000
+            brushCache.centerGlowBrush?.let { brush ->
+                val r = brushCache.centerGlowRadius
+                if (r > 1f) {
+                    val cx = size.width * 0.68f + driftX1
+                    val cy = logicalH * 0.48f + driftY1
+                    clipRect(bottom = upperStageBottom) {
+                        withTransform({ translate(left = cx, top = cy) }) {
+                            drawCircle(brush = brush, radius = r, center = Offset.Zero, alpha = pulse)
                         }
                     }
                 }

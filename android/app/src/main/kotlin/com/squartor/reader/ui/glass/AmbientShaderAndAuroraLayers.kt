@@ -219,12 +219,12 @@ internal object AmbientWaterfallRenderer {
             midPos = midPos as Float,
             gamma = 1f,
         )
-        // Exact match to neutral 0xFF808080 grey in Light Mode; pure OLED #000000 gaps in Dark Mode
-        // so Duotone/Tritone modifies ONLY each individual cover tile without washing the gaps.
+        // Exact match to neutral 0xFF808080 grey in Light Mode; smooth dark-velvet backdrop in Dark Mode
+        // (matches the low-contrast dark watermark tiles so zero black zebra gaps appear behind glass cards).
         val neutralBgArgb = if (isLight) {
             0xFF000000.toInt() or lut[128]
         } else {
-            0xFF000000.toInt()
+            wash.backdropTop.toArgb()
         }
         val entry = WaterfallGradientLutEntry(
             paletteKey = key,
@@ -518,18 +518,7 @@ internal object AmbientWaterfallRenderer {
             null
         }
         if (useStyledStage) {
-            if (!isLight) {
-                // Dark Mode (all filters including duotone & tritone): pure OLED #000000 gaps between covers;
-                // duotone/tritone LUT is applied strictly per individual cover tile with zero backdrop tint wash.
-                if (!skipFullClear && waterfallBottomY < h) {
-                    clearPaint.shader = null
-                    clearPaint.color = bgArgb
-                    canvas.drawRect(0f, waterfallBottomY, w, h, clearPaint)
-                }
-                clearPaint.shader = null
-                clearPaint.color = 0xFF000000.toInt()
-                canvas.drawRect(0f, 0f, w, waterfallBottomY + 2f, clearPaint)
-            } else if (gradientLutEntry != null) {
+            if (gradientLutEntry != null && isLight) {
                 // Pre-baked 3-anchor Duotone/Tritone LUT background (bit-identical to 0xFF808080 through
                 // WATERFALL_GRADIENT_MAP_AGSL, with ZERO offscreen RenderEffect FBOs or 7x/frame shader replays).
                 if (!skipFullClear && waterfallBottomY < h) {

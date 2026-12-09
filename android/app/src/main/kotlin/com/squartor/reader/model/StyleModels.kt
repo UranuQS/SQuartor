@@ -125,13 +125,17 @@ enum class LightWaterfallFilter(
 
     companion object {
         val lightEntries: List<LightWaterfallFilter> = listOf(duotone, tritone, tinted, split, cinema)
-        val darkEntries: List<LightWaterfallFilter> = listOf(cinema, duotone, tritone, split, tinted)
+        val darkEntries: List<LightWaterfallFilter> = listOf(cinema, split, tinted)
 
         fun entriesFor(isLight: Boolean): List<LightWaterfallFilter> =
             if (isLight) lightEntries else darkEntries
 
         fun coerceForBrightness(filter: LightWaterfallFilter, isLight: Boolean): LightWaterfallFilter =
-            filter
+            if (isLight) {
+                filter
+            } else {
+                if (filter == duotone || filter == tritone) cinema else filter
+            }
 
         fun fromName(
             name: String?,
