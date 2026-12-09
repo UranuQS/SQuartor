@@ -188,6 +188,7 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
+import com.squartor.reader.ui.glass.applyDualFace3DFlipFlatClip
 import com.squartor.reader.ui.glass.applyDualFace3DFlipTransform
 import com.squartor.reader.ui.glass.drawDualFaceFlipBottomGlow
 import com.squartor.reader.ui.glass.drawDualFaceFlipCachedFace
@@ -1369,10 +1370,20 @@ fun StatsScreen(
                                     progress = wallFlipProgressState.value,
                                     isFrontFace = true,
                                     densityVal = density,
-                                    flipCardShape = flipCardShape,
                                 )
                             },
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    applyDualFace3DFlipFlatClip(
+                                        progress = wallFlipProgressState.value,
+                                        isFrontFace = true,
+                                        flipCardShape = flipCardShape,
+                                    )
+                                },
+                        ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1460,6 +1471,7 @@ fun StatsScreen(
                                     )
                                 },
                         )
+                        }
                     }
 
                     // Back face (AnnotationsWall): 2A Specular 3D Card Flip +90° -> 0°
@@ -1478,10 +1490,20 @@ fun StatsScreen(
                                         progress = wallFlipProgressState.value,
                                         isFrontFace = false,
                                         densityVal = density,
-                                        flipCardShape = flipCardShape,
                                     )
                                 },
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        applyDualFace3DFlipFlatClip(
+                                            progress = wallFlipProgressState.value,
+                                            isFrontFace = false,
+                                            flipCardShape = flipCardShape,
+                                        )
+                                    },
+                            ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1551,6 +1573,7 @@ fun StatsScreen(
                                         )
                                     },
                             )
+                            }
                         }
                     }
                 }

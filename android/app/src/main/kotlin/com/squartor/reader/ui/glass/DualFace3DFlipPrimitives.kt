@@ -19,7 +19,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy as ScopeCompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -225,6 +228,24 @@ internal class DualFaceFlipFaceCacheSlot(
     var size: IntSize = IntSize.Zero
     var signature: Int = 0
     var faceCoords: LayoutCoordinates? = null
+    /**
+     * Optional GPU-resident flat snapshot captured asynchronously strictly at rest (never during
+     * flip flight). When present, blitting this flat bitmap inside `drawDualFaceFlipCachedFace`
+     * severs nested `RenderEffect` (`Blur` / AGSL `RuntimeShader`) dirty propagation in Android
+     * HWUI so the 144Hz 3D flip executes a single textured quad instead of re-running every child
+     * glass shader and full-screen Offscreen pass per frame.
+     */
+    var frozenBitmap: ImageBitmap? = null
+    var frozenBitmapSize: IntSize = IntSize.Zero
+    var frozenBitmapSignature: Int = 0
+
+    fun clearFrozenBitmap() {
+        if (frozenBitmap != null) {
+            frozenBitmap = null
+            frozenBitmapSize = IntSize.Zero
+            frozenBitmapSignature = 0
+        }
+    }
 
     fun release() {
         if (recorded) {
@@ -232,6 +253,7 @@ internal class DualFaceFlipFaceCacheSlot(
             size = IntSize.Zero
             layer.compositingStrategy = CompositingStrategy.Auto
         }
+        clearFrozenBitmap()
         dirty = true
     }
 }
@@ -281,12 +303,16 @@ internal fun Modifier.dualFaceFlipParkWhenHidden(
 
 /**
  * Applies the 3D perspective card-flip transform (`0° <-> -90°` for front, `+90° <-> 0°` for back).
+ *
+ * Uses `CompositingStrategy.Offscreen` with `clip = false` strictly while rotating so the child
+ * flat-2D `applyDualFace3DFlipFlatClip` executes its rounded-corner clip in identity 2D space
+ * (hardware analytic RRect SDF on GPU) instead of triggering Skia Ganesh CPU `SWMaskHelper`
+ * software mask rasterization and full-screen texture uploads under a 3D perspective matrix.
  */
 internal fun GraphicsLayerScope.applyDualFace3DFlipTransform(
     progress: Float,
     isFrontFace: Boolean,
     densityVal: Float,
-    flipCardShape: Shape,
 ) {
     val t = progress.coerceIn(0f, 1f)
     if (isFrontFace) {
@@ -296,6 +322,7 @@ internal fun GraphicsLayerScope.applyDualFace3DFlipTransform(
             rotationX = 0f
             scaleX = 1f - DUAL_FACE_FLIP_MIN_SCALE_DROP
             scaleY = 1f - DUAL_FACE_FLIP_MIN_SCALE_DROP
+            compositingStrategy = ScopeCompositingStrategy.Auto
             clip = false
             shape = RectangleShape
         } else if (t <= DUAL_FACE_FLIP_REST_LOW) {
@@ -305,6 +332,7 @@ internal fun GraphicsLayerScope.applyDualFace3DFlipTransform(
             scaleX = 1f
             scaleY = 1f
             cameraDistance = DUAL_FACE_FLIP_CAMERA_DISTANCE_DP * densityVal
+            compositingStrategy = ScopeCompositingStrategy.Auto
             clip = false
             shape = RectangleShape
         } else {
@@ -316,8 +344,9 @@ internal fun GraphicsLayerScope.applyDualFace3DFlipTransform(
             scaleX = s
             scaleY = s
             cameraDistance = DUAL_FACE_FLIP_CAMERA_DISTANCE_DP * densityVal
-            clip = true
-            shape = flipCardShape
+            compositingStrategy = ScopeCompositingStrategy.Offscreen
+            clip = false
+            shape = RectangleShape
         }
     } else {
         if (t < 0.5f) {
@@ -326,6 +355,7 @@ internal fun GraphicsLayerScope.applyDualFace3DFlipTransform(
             rotationX = 0f
             scaleX = 1f - DUAL_FACE_FLIP_MIN_SCALE_DROP
             scaleY = 1f - DUAL_FACE_FLIP_MIN_SCALE_DROP
+            compositingStrategy = ScopeCompositingStrategy.Auto
             clip = false
             shape = RectangleShape
         } else if (t >= DUAL_FACE_FLIP_REST_HIGH) {
@@ -335,6 +365,7 @@ internal fun GraphicsLayerScope.applyDualFace3DFlipTransform(
             scaleX = 1f
             scaleY = 1f
             cameraDistance = DUAL_FACE_FLIP_CAMERA_DISTANCE_DP * densityVal
+            compositingStrategy = ScopeCompositingStrategy.Auto
             clip = false
             shape = RectangleShape
         } else {
@@ -346,9 +377,34 @@ internal fun GraphicsLayerScope.applyDualFace3DFlipTransform(
             scaleX = s
             scaleY = s
             cameraDistance = DUAL_FACE_FLIP_CAMERA_DISTANCE_DP * densityVal
-            clip = true
-            shape = flipCardShape
+            compositingStrategy = ScopeCompositingStrategy.Offscreen
+            clip = false
+            shape = RectangleShape
         }
+    }
+}
+
+/**
+ * Applies the dynamic lift-responsive rounded-corner clip in flat 2D space (inside the parent
+ * `Offscreen` 3D-transform layer) so Skia Ganesh clips via hardware analytic RRect SDF.
+ */
+internal fun GraphicsLayerScope.applyDualFace3DFlipFlatClip(
+    progress: Float,
+    isFrontFace: Boolean,
+    flipCardShape: Shape,
+) {
+    val t = progress.coerceIn(0f, 1f)
+    val active = if (isFrontFace) {
+        t > DUAL_FACE_FLIP_REST_LOW && t < 0.5f
+    } else {
+        t >= 0.5f && t < DUAL_FACE_FLIP_REST_HIGH
+    }
+    if (active) {
+        clip = true
+        shape = flipCardShape
+    } else {
+        clip = false
+        shape = RectangleShape
     }
 }
 
@@ -531,7 +587,23 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
         val hPx = size.height.roundToInt()
         if (wPx > 0 && hPx > 0) {
             val sz = IntSize(wPx, hPx)
+            val frozenBmp = slot.frozenBitmap
+            if (frozenBmp != null &&
+                !slot.dirty &&
+                slot.frozenBitmapSize == sz &&
+                slot.frozenBitmapSignature == expectedSignature
+            ) {
+                val lift = sin(t * PI).toFloat().coerceIn(0f, 1f)
+                drawImage(
+                    image = frozenBmp,
+                    dstSize = sz,
+                    filterQuality = FilterQuality.Low,
+                )
+                drawDualFaceFlipCardRim(lift = lift, densityVal = densityVal, visuals = visuals)
+                return
+            }
             if (!slot.recorded || slot.dirty || slot.size != sz || slot.signature != expectedSignature) {
+                slot.clearFrozenBitmap()
                 slot.layer.compositingStrategy = CompositingStrategy.Offscreen
                 val prevFaceCoords = activeDualFaceFlipFaceCoords
                 activeDualFaceFlipFaceCoords = slot.faceCoords

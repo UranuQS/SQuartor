@@ -256,10 +256,9 @@ internal fun ReadingNowOnlineComicSearchFace(
     // so popovers refract ONLY the Comic face with ZERO front-waterfall bleed-through!
     val localWallBackdrop = rememberGlassBackdrop()
     val popoverBackdrop = rememberGlassBackdrop()
-    // CRITICAL: Wrap in derivedStateOf so reading flipProgressState NEVER recomposes this 2500-line
-    // composable at 144Hz on every frame of the 3D flip! Match DUAL_FACE_FLIP_REST_LOW..HIGH so
-    // back-face glass suspension aligns frame-for-frame with DualFace3DFlipPrimitives.
-    val isFlippingNow by remember(flipHost) {
+    // CRITICAL: Keep as State (do NOT delegate `by`) so toggling flip state NEVER recomposes this
+    // 2595-line composable on Frame 1 or settle; read `.value` strictly inside draw phase / fallback.
+    val isFlippingNowState = remember(flipHost) {
         derivedStateOf {
             flipHost != null && flipHost.flipProgressState.floatValue in
                 com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
@@ -267,7 +266,6 @@ internal fun ReadingNowOnlineComicSearchFace(
     }
     val effectiveWallBackdrop = if (useRealtimeBackdrop) localWallBackdrop else null
     val effectivePopoverBackdrop = if (useRealtimeBackdrop) popoverBackdrop else null
-    val suspendLocalGlass = isFlippingNow || !useRealtimeBackdrop
     val sharedTopChromeHostTop = com.squartor.reader.LocalSharedTopChromeHost.current
     var categoryPanelPresenting by remember { mutableStateOf(false) }
     var pageJumpPopoverPresenting by remember { mutableStateOf(false) }
@@ -464,8 +462,35 @@ internal fun ReadingNowOnlineComicSearchFace(
         enabledSources.firstOrNull { it.key == selectedSourceKey }
     }
 
-    // Ensure installed sources inspect their `explorePages` once when Comic face is opened
-    val isFaceVisible = flipHost?.isSearchFaceState?.value == true
+    // Ensure installed sources inspect their `explorePages` once when Comic face is opened.
+    // Defer visibility flip until the 3D card flip settles so toggling `isSearchFaceState` on Frame 0
+    // NEVER triggers a synchronous 14-15ms recomposition of this 2595-line composable during takeoff!
+    var isFaceVisible by remember(flipHost) {
+        mutableStateOf(
+            androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+                flipHost?.isSearchFaceState?.value == true
+            },
+        )
+    }
+    LaunchedEffect(flipHost) {
+        if (flipHost == null) {
+            isFaceVisible = false
+            return@LaunchedEffect
+        }
+        androidx.compose.runtime.snapshotFlow {
+            val target = flipHost.isSearchFaceState.value
+            val t = flipHost.flipProgressState.floatValue
+            when {
+                target && t >= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH -> true
+                !target && t <= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW -> false
+                else -> null
+            }
+        }.collect { settledVisible ->
+            if (settledVisible != null && isFaceVisible != settledVisible) {
+                isFaceVisible = settledVisible
+            }
+        }
+    }
     val (novelController, enabledNovelSources) = rememberOnlineLightNovelBrowseController(
         isActive = isFaceVisible && browseMode == OnlineBrowseMode.LightNovel,
         searchExpanded = searchExpanded && browseMode == OnlineBrowseMode.LightNovel,
@@ -1907,7 +1932,7 @@ internal fun ReadingNowOnlineComicSearchFace(
                 .onGloballyPositioned { coords -> onlineWallCoordsRef[0] = coords }
                 .drawWithContent {
                     this@drawWithContent.drawContent()
-                    if (useOnlineTopPreBlur && !isFlippingNow) {
+                    if (useOnlineTopPreBlur && !isFlippingNowState.value) {
                         val searchFrac = searchExpandAnim.value.coerceIn(0f, 1f)
                         val topRegionFraction = 0.36f
                         val topSig = ((((if (palette.isLight) 1L else 0L) * 31L +
@@ -2345,7 +2370,7 @@ internal fun ReadingNowOnlineComicSearchFace(
             suspendLocalGlass = if (useOnlineTopPreBlur && onlineTopPreBlur.backdrop != null) {
                 !useRealtimeBackdrop
             } else {
-                suspendLocalGlass
+                isFlippingNowState.value || !useRealtimeBackdrop
             },
             t2sEnabled = t2sEnabled,
             activeExploreSource = activeExploreSource,

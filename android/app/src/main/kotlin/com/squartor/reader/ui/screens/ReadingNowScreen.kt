@@ -154,6 +154,7 @@ import com.squartor.reader.MorphCoverAnchor
 import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.drawHeroSlotPrebakedShadow
 import com.squartor.reader.resolveHeroSlotShadowConfig
+import com.squartor.reader.toPreUploadedHardwareOrSelf
 import com.squartor.reader.model.AmbientGlowSource
 import com.squartor.reader.model.AppBrightnessMode
 import com.squartor.reader.model.AppPalette
@@ -167,6 +168,7 @@ import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
 import com.squartor.reader.ui.glass.LocalDualFaceFlipCoordContext
+import com.squartor.reader.ui.glass.applyDualFace3DFlipFlatClip
 import com.squartor.reader.ui.glass.applyDualFace3DFlipTransform
 import com.squartor.reader.ui.glass.drawDualFaceFlipBottomGlow
 import com.squartor.reader.ui.glass.drawDualFaceFlipCachedFace
@@ -663,61 +665,48 @@ fun ReadingNowScreen(
         // Full-stage 3D Card Flip controller (Tab 0 Front = 在读, Back = 在线漫画搜索)
         // Mirrors StatsScreen's exact 3D perspective card flip physics (spring 0.84/360, cameraDistance 15*density).
         val homeSearchFlipHost = LocalHomeSearchFlipHost.current
-        val isSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
-        BackHandler(enabled = isSearchFace && resolvedIsActiveState.value) {
-            homeSearchFlipHost?.closeSearchFace()
-        }
-        LaunchedEffect(isSearchFace) {
-            if (isSearchFace && showStyleSheet) {
-                showStyleSheet = false
-            }
-        }
-        val snapFlipToSearchFace = homeSearchFlipHost?.snapNextFlipToSearchFaceState?.value == true && isSearchFace
         // Share ONE MutableFloatState (`homeSearchFlipHost.flipProgressState`) synchronously across
         // ReadingNowScreen, MainAppShell (`showSharedTopWaterfallState` & `rootPreBlur`), and TopBar
         // capsules so landing at t=0.0f switches off `frontFlipCacheLayer` and switches on the live
         // root waterfall on the EXACT SAME FRAME (eliminates the 1-frame waterfall blank flash!).
-        val fallbackFlipProgressState = remember { mutableFloatStateOf(if (isSearchFace) 1f else 0f) }
+        val fallbackFlipProgressState = remember {
+            mutableFloatStateOf(
+                androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+                    if (homeSearchFlipHost?.isSearchFaceState?.value == true) 1f else 0f
+                },
+            )
+        }
         val homeFlipProgressState = homeSearchFlipHost?.flipProgressState ?: fallbackFlipProgressState
-        val homeFlipAnim = remember { FloatAnimatable(homeFlipProgressState.floatValue) }
-        LaunchedEffect(isSearchFace, snapFlipToSearchFace, powerSave) {
-            val target = if (isSearchFace) 1f else 0f
-            if (snapFlipToSearchFace) {
-                homeFlipAnim.snapTo(target)
-                homeFlipProgressState.floatValue = target
-                homeSearchFlipHost.snapNextFlipToSearchFaceState.value = false
-                onVisualStateChanged()
-                return@LaunchedEffect
-            }
-            if (abs(homeFlipAnim.value - target) <= 0.0005f) {
-                homeFlipAnim.snapTo(target)
-                if (homeFlipProgressState.floatValue != target) {
-                    homeFlipProgressState.floatValue = target
-                }
-                return@LaunchedEffect
-            }
-            homeFlipAnim.animateTo(
-                targetValue = target,
-                animationSpec = dualFace3DFlipAnimationSpec(powerSave = powerSave),
-            ) {
-                homeFlipProgressState.floatValue = value
-            }
-            homeFlipProgressState.floatValue = target
-            if (target >= 0.9985f && homeSearchFlipHost?.snapNextFlipToSearchFaceState?.value == true) {
-                homeSearchFlipHost.snapNextFlipToSearchFaceState.value = false
-            }
-            onVisualStateChanged()
-        }
         val anyOnlineExtEnabled = homeSearchFlipHost?.anyOnlineExtensionEnabled == true
-        var hasEverMountedSearchBackFace by remember { mutableStateOf(anyOnlineExtEnabled && isSearchFace) }
-        // Library cards can request Comic Detail without the user ever opening the online-search
-        // back face. Mount that face off-screen just long enough for its Detail request consumer to
-        // run; do NOT flip the visible Home face or navigate away from the current tab.
-        val hasPendingComicDetailRequest = anyOnlineExtEnabled &&
-            homeSearchFlipHost.pendingOpenDetailTokenState.intValue > 0
-        if (anyOnlineExtEnabled && !hasEverMountedSearchBackFace && (isSearchFace || hasPendingComicDetailRequest)) {
-            hasEverMountedSearchBackFace = true
+        var hasEverMountedSearchBackFace by remember {
+            mutableStateOf(
+                anyOnlineExtEnabled &&
+                    androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+                        homeSearchFlipHost.isSearchFaceState.value
+                    },
+            )
         }
+        // Isolate `isSearchFaceState` / `snapNextFlipToSearchFaceState` / `pendingOpenDetailTokenState`
+        // reads inside a lightweight driver composable so toggling faces NEVER recomposes the 1300-line
+        // `ReadingNowScreen` BoxWithConstraints body on Frame 0!
+        HomeFlipAnimationDriver(
+            homeSearchFlipHost = homeSearchFlipHost,
+            homeFlipProgressState = homeFlipProgressState,
+            resolvedIsActiveState = resolvedIsActiveState,
+            powerSave = powerSave,
+            anyOnlineExtEnabled = anyOnlineExtEnabled,
+            onEnsureBackFaceMounted = {
+                if (!hasEverMountedSearchBackFace) {
+                    hasEverMountedSearchBackFace = true
+                }
+            },
+            onDismissStyleSheet = {
+                if (showStyleSheet) {
+                    showStyleSheet = false
+                }
+            },
+            onVisualStateChanged = onVisualStateChanged,
+        )
         // Silently pre-mount the Back face container ONLY when at least one online extension is
         // enabled; when all online extensions are OFF, keep pure local Home zero-overhead!
         LaunchedEffect(anyOnlineExtEnabled) {
@@ -773,6 +762,42 @@ fun ReadingNowScreen(
                 }
             }
         }
+        // Strictly AFTER Front->Back settles at rest (t >= 0.9985f, zero animation running, waterfall paused),
+        // promote the already-recorded `flipCache.front.layer` into a GPU-resident `Bitmap.Config.HARDWARE`
+        // `frozenBitmap` off the UI thread. On the return Back->Front flip, blitting this flat bitmap
+        // severs HWUI's per-frame `RenderEffect` dirty cascade across `waterfallPreBlur` + 3 glass cards,
+        // eliminating 10 offscreen GPU passes/frame with 100% pixel equivalence and 0 flight readback!
+        LaunchedEffect(flipCache, homeFlipProgressState) {
+            snapshotFlow { homeFlipProgressState.floatValue >= DUAL_FACE_FLIP_REST_HIGH }
+                .collect { settledOnBack ->
+                    if (!settledOnBack) return@collect
+                    androidx.compose.runtime.withFrameNanos { }
+                    val frontSlot = flipCache.front
+                    if (homeFlipProgressState.floatValue < DUAL_FACE_FLIP_REST_HIGH) return@collect
+                    if (!frontSlot.recorded || frontSlot.dirty) return@collect
+                    val capSize = frontSlot.size
+                    val capSig = frontSlot.signature
+                    if (capSize.width <= 0 || capSize.height <= 0) return@collect
+                    if (frontSlot.frozenBitmap != null &&
+                        frontSlot.frozenBitmapSize == capSize &&
+                        frontSlot.frozenBitmapSignature == capSig
+                    ) {
+                        return@collect
+                    }
+                    val captured = runCatching { frontSlot.layer.toImageBitmap() }.getOrNull() ?: return@collect
+                    val hwBitmap = captured.toPreUploadedHardwareOrSelf()
+                    if (homeFlipProgressState.floatValue >= DUAL_FACE_FLIP_REST_HIGH &&
+                        frontSlot.recorded &&
+                        !frontSlot.dirty &&
+                        frontSlot.size == capSize &&
+                        frontSlot.signature == capSig
+                    ) {
+                        frontSlot.frozenBitmap = hwBitmap
+                        frontSlot.frozenBitmapSize = capSize
+                        frontSlot.frozenBitmapSignature = capSig
+                    }
+                }
+        }
         val latestDirectLaunchTracker = rememberUpdatedState(directLaunchTracker)
         val latestOnOpenBookForSearch = rememberUpdatedState(onOpenBook)
         val stableSearchFaceOpenBook: (BookEntry, Rect?) -> Unit = remember {
@@ -819,6 +844,7 @@ fun ReadingNowScreen(
                         } else if (t <= DUAL_FACE_FLIP_REST_LOW) {
                             // Settled on Front: mark Front dirty for next departure so fresh state is always captured.
                             flipCache.front.dirty = true
+                            flipCache.front.clearFrozenBitmap()
                         } else {
                             // Settled on Back: mark Back dirty for next departure so searches/page changes never replay stale frames.
                             flipCache.back.dirty = true
@@ -837,10 +863,20 @@ fun ReadingNowScreen(
                                 progress = homeFlipProgressState.value,
                                 isFrontFace = true,
                                 densityVal = flipDensityVal,
-                                flipCardShape = flipCardShape,
                             )
                         },
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                applyDualFace3DFlipFlatClip(
+                                    progress = homeFlipProgressState.value,
+                                    isFrontFace = true,
+                                    flipCardShape = flipCardShape,
+                                )
+                            },
+                    ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1904,6 +1940,7 @@ fun ReadingNowScreen(
                                 )
                             },
                     )
+                    } // close Front flat-2D clip Box
                 } // close Front face Box
 
                 // Back face (`漫画 / 轻小说`): 1:1 StatsScreen 2A Specular 3D Card Flip +90° -> 0°
@@ -1917,10 +1954,20 @@ fun ReadingNowScreen(
                                     progress = homeFlipProgressState.value,
                                     isFrontFace = false,
                                     densityVal = flipDensityVal,
-                                    flipCardShape = flipCardShape,
                                 )
                             },
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    applyDualFace3DFlipFlatClip(
+                                        progress = homeFlipProgressState.value,
+                                        isFrontFace = false,
+                                        flipCardShape = flipCardShape,
+                                    )
+                                },
+                        ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1965,6 +2012,7 @@ fun ReadingNowScreen(
                                     )
                                 },
                         )
+                        } // close Back flat-2D clip Box
                     }
                 }
             }
@@ -1973,6 +2021,66 @@ fun ReadingNowScreen(
 }
 
 private const val READING_NOW_FILTER_BADGE_LABEL = "背景滤镜"
+
+@Composable
+private fun HomeFlipAnimationDriver(
+    homeSearchFlipHost: HomeSearchFlipHost?,
+    homeFlipProgressState: androidx.compose.runtime.MutableFloatState,
+    resolvedIsActiveState: State<Boolean>,
+    powerSave: Boolean,
+    anyOnlineExtEnabled: Boolean,
+    onEnsureBackFaceMounted: () -> Unit,
+    onDismissStyleSheet: () -> Unit,
+    onVisualStateChanged: () -> Unit,
+) {
+    val isSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
+    BackHandler(enabled = isSearchFace && resolvedIsActiveState.value) {
+        homeSearchFlipHost?.closeSearchFace()
+    }
+    LaunchedEffect(isSearchFace) {
+        if (isSearchFace) {
+            onDismissStyleSheet()
+        }
+    }
+    val hasPendingComicDetailRequest = anyOnlineExtEnabled &&
+        homeSearchFlipHost != null &&
+        homeSearchFlipHost.pendingOpenDetailTokenState.intValue > 0
+    if (anyOnlineExtEnabled && (isSearchFace || hasPendingComicDetailRequest)) {
+        androidx.compose.runtime.SideEffect {
+            onEnsureBackFaceMounted()
+        }
+    }
+    val snapFlipToSearchFace = homeSearchFlipHost?.snapNextFlipToSearchFaceState?.value == true && isSearchFace
+    val homeFlipAnim = remember { FloatAnimatable(homeFlipProgressState.floatValue) }
+    LaunchedEffect(isSearchFace, snapFlipToSearchFace, powerSave) {
+        val target = if (isSearchFace) 1f else 0f
+        if (snapFlipToSearchFace) {
+            homeFlipAnim.snapTo(target)
+            homeFlipProgressState.floatValue = target
+            homeSearchFlipHost.snapNextFlipToSearchFaceState.value = false
+            onVisualStateChanged()
+            return@LaunchedEffect
+        }
+        if (abs(homeFlipAnim.value - target) <= 0.0005f) {
+            homeFlipAnim.snapTo(target)
+            if (homeFlipProgressState.floatValue != target) {
+                homeFlipProgressState.floatValue = target
+            }
+            return@LaunchedEffect
+        }
+        homeFlipAnim.animateTo(
+            targetValue = target,
+            animationSpec = dualFace3DFlipAnimationSpec(powerSave = powerSave),
+        ) {
+            homeFlipProgressState.floatValue = value
+        }
+        homeFlipProgressState.floatValue = target
+        if (target >= 0.9985f && homeSearchFlipHost?.snapNextFlipToSearchFaceState?.value == true) {
+            homeSearchFlipHost.snapNextFlipToSearchFaceState.value = false
+        }
+        onVisualStateChanged()
+    }
+}
 
 @Composable
 private fun ReadingNowSharedTopBarBridge(
