@@ -1114,8 +1114,14 @@ private fun SharedSecondaryMorphCapsule(
                 !isTabPagerTransitioningState.value &&
                 activeChromeTabState.value == 0 &&
                 homeSearchFlipHost != null &&
-                homeSearchFlipHost.flipProgressState.floatValue in 0.0015f..0.9985f
+                homeSearchFlipHost.flipProgressState.floatValue in
+                    com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
         }
+    }
+    val secondaryBarFlipCoordCtx = remember(isTab03DFlipState) {
+        com.squartor.reader.ui.glass.DualFaceFlipCoordContext(
+            isRotatedProvider = { isTab03DFlipState.value },
+        )
     }
 
     Box(
@@ -1134,6 +1140,7 @@ private fun SharedSecondaryMorphCapsule(
             .padding(top = 12.dp, start = 20.dp, end = 20.dp)
             .height(44.dp)
             .onGloballyPositioned { coords ->
+                secondaryBarFlipCoordCtx.flatTargetCoords = coords
                 val y = coords.positionInRoot().y
                 if (kotlin.math.abs(secondaryBarTopPxState.floatValue - y) > 0.5f) {
                     secondaryBarTopPxState.floatValue = y
@@ -1204,28 +1211,34 @@ private fun SharedSecondaryMorphCapsule(
             },
     ) {
         // Persistent single 44dp Vitro Liquid Glass outer capsule — stays stationary during Tab 0 (Comic) <-> Tab 1 (Shelf)!
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .drawBehind {
-                    com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
-                        from = chromeBackdrop,
-                        to = isolatedSecondaryBackdrop,
-                    )
-                }
-                .ios27GlassSurface(
-                    shape = CircleShape,
-                    palette = palette,
-                    style = readingStyle,
-                    variant = Ios27GlassVariant.Chrome,
-                    backdrop = if (powerSave) null else isolatedSecondaryBackdrop,
-                    isInteractive = false,
-                    showContrastBorder = false,
-                    shadowScale = 1f,
-                    suspendVitroBlur = powerSave || suspended || chromeBackdrop == null,
-                    showFingerHighlight = false,
-                ),
-        )
+        // Provide secondaryBarFlipCoordCtx so Tab 0 3D rotationY flips bypass RuntimeShader RenderEffect
+        // (eliminating Android 16 HWUI's right/bottom dark charcoal clipping on the pagination capsule).
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.squartor.reader.ui.glass.LocalDualFaceFlipCoordContext provides secondaryBarFlipCoordCtx,
+        ) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
+                            from = chromeBackdrop,
+                            to = isolatedSecondaryBackdrop,
+                        )
+                    }
+                    .ios27GlassSurface(
+                        shape = CircleShape,
+                        palette = palette,
+                        style = readingStyle,
+                        variant = Ios27GlassVariant.Chrome,
+                        backdrop = if (powerSave) null else isolatedSecondaryBackdrop,
+                        isInteractive = false,
+                        showContrastBorder = false,
+                        shadowScale = 1f,
+                        suspendVitroBlur = powerSave || suspended || chromeBackdrop == null,
+                        showFingerHighlight = false,
+                    ),
+            )
+        }
 
         // Layer A: Tab 0 Comic Pagination Bar inner content (`‹ 上一页 | 第 1 页 ⌄ | 下一页 ›`)
         if (mountTab0Layer) {

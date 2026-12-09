@@ -257,10 +257,12 @@ internal fun ReadingNowOnlineComicSearchFace(
     val localWallBackdrop = rememberGlassBackdrop()
     val popoverBackdrop = rememberGlassBackdrop()
     // CRITICAL: Wrap in derivedStateOf so reading flipProgressState NEVER recomposes this 2500-line
-    // composable at 144Hz on every frame of the 3D flip!
+    // composable at 144Hz on every frame of the 3D flip! Match DUAL_FACE_FLIP_REST_LOW..HIGH so
+    // back-face glass suspension aligns frame-for-frame with DualFace3DFlipPrimitives.
     val isFlippingNow by remember(flipHost) {
         derivedStateOf {
-            flipHost != null && flipHost.flipProgressState.floatValue in 0.005f..0.995f
+            flipHost != null && flipHost.flipProgressState.floatValue in
+                com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
         }
     }
     val effectiveWallBackdrop = if (useRealtimeBackdrop) localWallBackdrop else null
@@ -1879,10 +1881,10 @@ internal fun ReadingNowOnlineComicSearchFace(
         val onlineWallCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
         val parentPreBlurredHolders = com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops.current
         val parentPreBlurredLayers = com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers.current
-        val onlineChromeVitroBackdrop = if (useOnlineTopPreBlur && onlineTopPreBlur.backdrop != null) {
-            onlineTopPreBlur.backdrop
-        } else {
-            effectiveWallBackdrop
+        val onlineChromeVitroBackdrop = when {
+            useOnlineTopPreBlur && onlineTopPreBlur.backdrop != null -> onlineTopPreBlur.backdrop
+            needLocalWallBackdrop -> effectiveWallBackdrop
+            else -> null
         }
         val onlinePreBlurredHolders = remember(useOnlineTopPreBlur, onlineTopPreBlur, parentPreBlurredHolders) {
             if (useOnlineTopPreBlur && onlineTopPreBlur.backdrop != null) {
@@ -1905,7 +1907,7 @@ internal fun ReadingNowOnlineComicSearchFace(
                 .onGloballyPositioned { coords -> onlineWallCoordsRef[0] = coords }
                 .drawWithContent {
                     this@drawWithContent.drawContent()
-                    if (useOnlineTopPreBlur) {
+                    if (useOnlineTopPreBlur && !isFlippingNow) {
                         val searchFrac = searchExpandAnim.value.coerceIn(0f, 1f)
                         val topRegionFraction = 0.36f
                         val topSig = ((((if (palette.isLight) 1L else 0L) * 31L +
@@ -2337,7 +2339,14 @@ internal fun ReadingNowOnlineComicSearchFace(
             recentStripFullHeightDp = recentStripFullHeightDp,
             focusRequester = focusRequester,
             effectiveWallBackdrop = onlineChromeVitroBackdrop,
-            suspendLocalGlass = suspendLocalGlass,
+            // When backed by our single-pass AGSL pre-blur pipeline, keep live pre-blurred
+            // 2D blit + optical rim active during 3D flip (zero RuntimeShader -> zero HWUI
+            // dark truncation, seamless handoff on settle); only suspend when falling back.
+            suspendLocalGlass = if (useOnlineTopPreBlur && onlineTopPreBlur.backdrop != null) {
+                !useRealtimeBackdrop
+            } else {
+                suspendLocalGlass
+            },
             t2sEnabled = t2sEnabled,
             activeExploreSource = activeExploreSource,
             activeTagCategory = activeTagCategory,

@@ -390,6 +390,7 @@ internal class DualFaceFlipCoordContext(
     private val isRotatedProvider: () -> Boolean,
 ) {
     var faceCoords: LayoutCoordinates? = null
+    var flatTargetCoords: LayoutCoordinates? = null
     fun isRotated(): Boolean = isRotatedProvider()
 }
 
@@ -420,6 +421,12 @@ internal fun resolveBackdropSampleOrigin(
     pCoords: LayoutCoordinates,
     flipCoordCtx: DualFaceFlipCoordContext? = null,
 ): Offset? {
+    if (flipCoordCtx != null && flipCoordCtx.isRotated()) {
+        val flatTarget = flipCoordCtx.flatTargetCoords?.takeIf { it.isAttached }
+        if (flatTarget != null) {
+            return runCatching { bCoords.localPositionOf(flatTarget, Offset.Zero) }.getOrNull()
+        }
+    }
     val faceCoords = when {
         flipCoordCtx != null && flipCoordCtx.isRotated() ->
             flipCoordCtx.faceCoords?.takeIf { it.isAttached }

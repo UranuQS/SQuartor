@@ -961,7 +961,38 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     outlineCache.density = density
                     outlineCache.cornerPx = rTL
                 }
-                outlineCache.outline?.let { drawOutline(outline = it, color = latestFallbackProvider()) }
+                val outline = outlineCache.outline
+                if (outline != null) {
+                    drawOutline(outline = outline, color = latestFallbackProvider())
+                    val g = latestGlass
+                    if (g.highlightIntensity > 0.01f) {
+                        val tintColor = g.tint
+                        val tintAlpha = if (tintColor != Color.Unspecified) (tintColor.alpha * 0.85f).coerceIn(0f, 1f) else 0f
+                        if (outlineCache.rimBrush == null ||
+                            outlineCache.rimSize != effSize ||
+                            outlineCache.rimDark != latestIsDark ||
+                            abs(outlineCache.rimTintAlpha - tintAlpha) > 0.005f
+                        ) {
+                            outlineCache.rimBrush = buildIos27SuspendedOpticalRimBrush(
+                                size = effSize,
+                                isDark = latestIsDark,
+                                tintAlpha = tintAlpha,
+                            )
+                            outlineCache.rimSize = effSize
+                            outlineCache.rimDark = latestIsDark
+                            outlineCache.rimTintAlpha = tintAlpha
+                        }
+                        val rimPx = 0.95.dp.toPx().coerceAtLeast(1f)
+                        val rimStroke = outlineCache.rimStroke?.takeIf { abs(outlineCache.rimStrokePx - rimPx) < 0.05f }
+                            ?: Stroke(width = rimPx).also {
+                                outlineCache.rimStroke = it
+                                outlineCache.rimStrokePx = rimPx
+                            }
+                        outlineCache.rimBrush?.let { rimBrush ->
+                            drawOutline(outline = outline, brush = rimBrush, style = rimStroke)
+                        }
+                    }
+                }
             }
         }
 }
