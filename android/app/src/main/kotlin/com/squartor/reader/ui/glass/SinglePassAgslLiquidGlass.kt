@@ -18,13 +18,18 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
@@ -506,6 +511,13 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
             var density: Float = -1f
             var cornerPx: Float = -1f
             var outline: Outline? = null
+            val path: Path = Path()
+            var rimSize: Size = Size.Unspecified
+            var rimDark: Boolean = false
+            var rimTintAlpha: Float = -1f
+            var rimBrush: Brush? = null
+            var rimStrokePx: Float = -1f
+            var rimStroke: Stroke? = null
         }
     }
     // Shared singleton RuntimeShader: RenderEffect.createRuntimeShaderEffect() snapshots all uniforms
@@ -620,6 +632,104 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
 
             if (sampledRel != null && sourceLayer != null && shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val g = latestGlass
+                if (flipCoordCtx?.isRotated() == true) {
+                    // Android 16 Skia/HWUI truncates RenderEffect.createRuntimeShaderEffect's
+                    // "backdrop" input texture under a 3D perspective rotationY matrix, leaving a
+                    // right-edge dark charcoal band. During active 3D flip flight only, blit the
+                    // exact same pre-blurred backdrop layer directly with matching tone/tint/rim
+                    // (zero RuntimeShader RenderEffect -> zero 3D perspective input clipping,
+                    // seamless handoff back to full curved-bevel AGSL at t=0).
+                    if (outlineCache.outline == null ||
+                        outlineCache.size != effSize ||
+                        outlineCache.layoutDirection != layoutDirection ||
+                        outlineCache.density != density ||
+                        abs(outlineCache.cornerPx - rTL) > 0.25f
+                    ) {
+                        val created = shape.createOutline(effSize, layoutDirection, this)
+                        outlineCache.outline = created
+                        outlineCache.path.rewind()
+                        outlineCache.path.addOutline(created)
+                        outlineCache.size = effSize
+                        outlineCache.layoutDirection = layoutDirection
+                        outlineCache.density = density
+                        outlineCache.cornerPx = rTL
+                    }
+                    val clipOutlinePath = outlineCache.path
+                    val outline = outlineCache.outline
+                    val tintColor = g.tint
+                    val tintAlpha = if (tintColor != Color.Unspecified) (tintColor.alpha * 0.85f).coerceIn(0f, 1f) else 0f
+                    clipPath(clipOutlinePath) {
+                        withTransform({
+                            if (abs(sampledInvSx - 1f) > 0.001f || abs(sampledInvSy - 1f) > 0.001f) {
+                                scale(scaleX = sampledInvSx, scaleY = sampledInvSy, pivot = Offset.Zero)
+                            }
+                            translate(left = -sampledRel.x, top = -sampledRel.y)
+                        }) {
+                            val directBmp = h?.directImageBitmap
+                            val directSz = h?.directImageSize ?: IntSize.Zero
+                            if (directBmp != null && directSz.width > 0 && directSz.height > 0) {
+                                drawImage(
+                                    image = directBmp,
+                                    dstSize = directSz,
+                                    filterQuality = FilterQuality.Low,
+                                )
+                            } else {
+                                drawLayer(sourceLayer)
+                            }
+                        }
+                        val brightVal = g.brightness.coerceIn(0f, 1f)
+                        if (!latestIsDark && brightVal > 0.005f) {
+                            drawPath(
+                                path = clipOutlinePath,
+                                color = Color.White.copy(alpha = (brightVal * 0.42f).coerceIn(0f, 0.24f)),
+                            )
+                        } else if (latestIsDark && brightVal > 0.005f) {
+                            drawPath(
+                                path = clipOutlinePath,
+                                color = Color.Black.copy(alpha = (brightVal * 0.14f).coerceIn(0f, 0.12f)),
+                            )
+                        }
+                        if (tintColor != Color.Unspecified && tintAlpha > 0.002f) {
+                            drawPath(
+                                path = clipOutlinePath,
+                                color = tintColor.copy(alpha = tintAlpha),
+                            )
+                        }
+                        val dimVal = g.dimming.coerceIn(0f, 1f)
+                        if (dimVal > 0.002f) {
+                            drawPath(
+                                path = clipOutlinePath,
+                                color = Color.Black.copy(alpha = dimVal),
+                            )
+                        }
+                    }
+                    if (outline != null && g.highlightIntensity > 0.01f) {
+                        if (outlineCache.rimBrush == null ||
+                            outlineCache.rimSize != effSize ||
+                            outlineCache.rimDark != latestIsDark ||
+                            abs(outlineCache.rimTintAlpha - tintAlpha) > 0.005f
+                        ) {
+                            outlineCache.rimBrush = buildIos27SuspendedOpticalRimBrush(
+                                size = effSize,
+                                isDark = latestIsDark,
+                                tintAlpha = tintAlpha,
+                            )
+                            outlineCache.rimSize = effSize
+                            outlineCache.rimDark = latestIsDark
+                            outlineCache.rimTintAlpha = tintAlpha
+                        }
+                        val rimPx = 0.95.dp.toPx().coerceAtLeast(1f)
+                        val rimStroke = outlineCache.rimStroke?.takeIf { abs(outlineCache.rimStrokePx - rimPx) < 0.05f }
+                            ?: Stroke(width = rimPx).also {
+                                outlineCache.rimStroke = it
+                                outlineCache.rimStrokePx = rimPx
+                            }
+                        outlineCache.rimBrush?.let { rimBrush ->
+                            drawOutline(outline = outline, brush = rimBrush, style = rimStroke)
+                        }
+                    }
+                    return@drawBehind
+                }
                 val sScale = latestShadowScale
                 val shadowOp = (g.shadowOpacity * sScale).coerceIn(0f, 1f)
                 val shadowRadPx = if (shadowOp > 0.001f) g.shadowRadius.toPx() * sScale else 0f
