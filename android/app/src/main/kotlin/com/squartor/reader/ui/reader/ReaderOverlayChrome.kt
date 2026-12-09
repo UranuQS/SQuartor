@@ -33,14 +33,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.data.TtsPlaybackState
 import com.squartor.reader.model.AppPalette
@@ -1052,6 +1057,25 @@ internal fun BoxScope.ReaderOverlayChromeHost(
 
             // Full-height Borderless Book Info sheet morphing from bottom Dock center Book capsule
             if (bookInfoSheetVisible) {
+                val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+                val bookInfoSnapshotLayer = rememberGraphicsLayer()
+                val bookInfoSnapshotRecorded = remember { booleanArrayOf(false) }
+                val bookInfoSnapshotBgColor = sheetBaseTint.copy(alpha = 1f)
+                DisposableEffect(homeSearchFlipHost, bookInfoSnapshotLayer) {
+                    onDispose {
+                        bookInfoSnapshotRecorded[0] = false
+                        bookInfoSnapshotLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                        if (homeSearchFlipHost?.standaloneDetailOriginSheetLayerState?.value === bookInfoSnapshotLayer) {
+                            homeSearchFlipHost.standaloneDetailOriginSheetLayerState.value = null
+                            homeSearchFlipHost.standaloneDetailOriginSheetSizeState.value = IntSize.Zero
+                        }
+                        if (homeSearchFlipHost?.standaloneDetailHideSheetState?.value == true &&
+                            homeSearchFlipHost.standaloneDetailLaunchState.value == null
+                        ) {
+                            homeSearchFlipHost.standaloneDetailHideSheetState.value = false
+                        }
+                    }
+                }
                 MorphSheetZLayeredHost(
                     zIndex = bookInfoZIndex,
                     env = morphSheetEnv,
@@ -1066,11 +1090,13 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                     tapOriginBoundsInRoot = chapterTapOriginBoundsInRoot,
                     originIconColor = dockActiveTint,
                     originSubLabelColor = dockActiveTint,
+                    sheetGhostAlphaProvider = {
+                        if (homeSearchFlipHost?.standaloneDetailHideSheetState?.value == true) 0f else 1f
+                    },
                     bookInfoPreviewBook = book,
                     bookInfoPreviewProgress = overallProgress.toFloat().coerceIn(0f, 1f),
                     externalDragOffsetYProvider = bookInfoPullController.offsetYProvider,
                 ) {
-                    val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
                     DisposableEffect(homeSearchFlipHost, onRequestExternalJump, onOverlayStateChange, onBack) {
                         homeSearchFlipHost?.onJumpOpenReaderToChapter = { targetChapterIdx ->
                             onRequestExternalJump(targetChapterIdx, 0)
@@ -1176,7 +1202,36 @@ internal fun BoxScope.ReaderOverlayChromeHost(
                                 onOverlayStateChange(ReaderOverlayState.Chrome)
                             }
                         },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                val flipHostNow = homeSearchFlipHost
+                                if (flipHostNow != null && flipHostNow.standaloneDetailLaunchState.value != null) {
+                                    if (!bookInfoSnapshotRecorded[0]) {
+                                        val wPx = size.width.roundToInt()
+                                        val hPx = size.height.roundToInt()
+                                        if (wPx > 0 && hPx > 0) {
+                                            val sz = IntSize(wPx, hPx)
+                                            bookInfoSnapshotLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                            bookInfoSnapshotLayer.record(size = sz) {
+                                                drawRect(color = bookInfoSnapshotBgColor)
+                                                this@drawWithContent.drawContent()
+                                            }
+                                            bookInfoSnapshotRecorded[0] = true
+                                            flipHostNow.standaloneDetailOriginSheetLayerState.value =
+                                                bookInfoSnapshotLayer
+                                            flipHostNow.standaloneDetailOriginSheetSizeState.value = sz
+                                        }
+                                    }
+                                    if (flipHostNow.standaloneDetailHideSheetState.value) {
+                                        return@drawWithContent
+                                    }
+                                } else if (bookInfoSnapshotRecorded[0]) {
+                                    bookInfoSnapshotRecorded[0] = false
+                                    bookInfoSnapshotLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                                }
+                                drawContent()
+                            },
                     )
                 }
             }

@@ -530,6 +530,13 @@ class HomeSearchFlipHost(
     internal val standaloneDetailLaunchState = mutableStateOf<ActiveOnlineComicLaunch?>(null)
     /** Hides ReaderBookInfoSheet's own cover while standalone Detail Hero cover is in flight (zero double-cover ghosting). */
     internal val standaloneDetailHideCoverState = mutableStateOf(false)
+    /** Hides ReaderBookInfoSheet (shadow + shell + content) while whole-card morph owns the physical card. */
+    internal val standaloneDetailHideSheetState = mutableStateOf(false)
+    /** Pre-recorded GPU GraphicsLayer of ReaderBookInfoSheet for 1:1 SettingsFastPropertyMorphOverlay whole-card morph. */
+    internal val standaloneDetailOriginSheetLayerState =
+        mutableStateOf<androidx.compose.ui.graphics.layer.GraphicsLayer?>(null)
+    internal val standaloneDetailOriginSheetSizeState =
+        mutableStateOf(androidx.compose.ui.unit.IntSize.Zero)
 
     /** Sharp full-resolution Tab-0 diagonal cover waterfall GraphicsLayer so 3D flip rotates the waterfall with the card. */
     var sharpWaterfallLayerProvider: (() -> androidx.compose.ui.graphics.layer.GraphicsLayer?)? = null
