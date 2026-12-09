@@ -701,11 +701,15 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
 
                 // Persistent post-AGSL Offscreen texture cache ONLY for genuinely settled static
                 // backdrops (`stableFrames >= 4`, i.e., `bakeVersion` has NOT ticked for 4+ frames):
-                // - Dynamically updating backdrops (Tab 0 flowing waterfall, active scrolling) stay
-                //   in direct single-pass `Auto` mode with ZERO double-FBO RT switches or thermal load.
+                // - Dynamically updating backdrops (Tab 0 flowing waterfall, active scrolling) and
+                //   3D dual-face flip hosts (`flipCoordCtx != null`) stay in direct single-pass `Auto`
+                //   mode: avoids mid-flip Offscreen FBO allocation and prevents Android 16 HWUI from
+                //   clipping nested `Offscreen(bakedPostLayer) -> RuntimeShader(refractLayer)` inside
+                //   a 3D-rotated `Offscreen(slot.layer)` into a right-edge dark charcoal band.
                 // - Truly static surfaces (idle feed, settings, modals, reader sheets) run AGSL once
                 //   and blit the cached post-shader texture at 0 shader cost with identical pixels.
                 val useBakedPost = h != null &&
+                    flipCoordCtx == null &&
                     latestVisibleWidthProvider == null &&
                     !geoChanged &&
                     !uniformsChanged &&
