@@ -1303,7 +1303,8 @@ internal fun SQuartorRootApp(
                                                             val homeFlipTNow = chromeState.homeSearchFlipHost.flipProgressState.floatValue
                                                             val homeFlipActive = !isTabTransitioning &&
                                                                 settledDisplayTabState.intValue == 0 &&
-                                                                homeFlipTNow in 0.005f..0.995f
+                                                                homeFlipTNow in
+                                                                    com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
                                                             val homeSearchFaceNow = settledDisplayTabState.intValue == 0 &&
                                                                 chromeState.homeSearchFlipHost.isSearchFaceState.value
                                                             val homeFlipPastMidpoint = homeFlipActive && homeFlipTNow >= 0.50f
@@ -1316,8 +1317,7 @@ internal fun SQuartorRootApp(
                                                             modalOverlayBakeTracker.wasHomeSearchFace = homeSearchFaceNow
                                                             if (homeFlipJustCrossedMidpoint ||
                                                                 homeFlipJustSettled ||
-                                                                homeSearchFaceChanged ||
-                                                                homeFlipPastMidpoint
+                                                                homeSearchFaceChanged
                                                             ) {
                                                                 rootPreBlur.requestGlassPaneRefresh()
                                                             }

@@ -849,18 +849,19 @@ fun ReadingNowScreen(
                                 frontFlipCoordCtx.faceCoords = it
                             }
                             .drawWithContent {
+                                val wfLayerNow = homeSearchFlipHost?.sharpWaterfallLayerProvider?.invoke()
+                                val freshWfLayer = wfLayerNow?.takeIf { it.size.width > 0 && it.size.height > 0 }
                                 drawDualFaceFlipCachedFace(
                                     progress = homeFlipProgressState.value,
                                     isFrontFace = true,
                                     slot = flipCache.front,
-                                    expectedSignature = frontFlipContentSig,
+                                    expectedSignature = frontFlipContentSig * 31 + (if (freshWfLayer != null) 1 else 0),
                                     densityVal = flipDensityVal,
                                     visuals = flipVisuals,
                                 ) {
                                     drawRect(readingCanvasBg)
-                                    val wfLayerNow = homeSearchFlipHost?.sharpWaterfallLayerProvider?.invoke()
-                                    if (wfLayerNow != null && wfLayerNow.size.width > 0 && wfLayerNow.size.height > 0) {
-                                        drawLayer(wfLayerNow)
+                                    if (freshWfLayer != null) {
+                                        drawLayer(freshWfLayer)
                                     }
                                     drawDualFaceFlipBottomGlow(flipVisuals)
                                 }
@@ -1899,6 +1900,7 @@ fun ReadingNowScreen(
                                     isFrontFace = true,
                                     isDark = !isLightTheme,
                                     densityVal = flipDensityVal,
+                                    visuals = flipVisuals,
                                 )
                             },
                     )
@@ -1959,6 +1961,7 @@ fun ReadingNowScreen(
                                         isFrontFace = false,
                                         isDark = !isLightTheme,
                                         densityVal = flipDensityVal,
+                                        visuals = flipVisuals,
                                     )
                                 },
                         )

@@ -8,9 +8,9 @@ import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -64,16 +64,41 @@ internal fun dualFace3DFlipAnimationSpec(powerSave: Boolean): AnimationSpec<Floa
         spring(dampingRatio = 0.84f, stiffness = 360f, visibilityThreshold = DUAL_FACE_FLIP_REST_LOW)
     }
 
-@Immutable
-internal data class DualFaceFlipVisuals(
+@Stable
+internal class DualFaceFlipVisuals(
     val stageShadowBrush: Brush,
     val bottomGlowBrush: Brush?,
     val topSkylightBrush: Brush,
     val rimStroke: Stroke,
     val rimBrush: Brush,
+    val rightThickEdgeBrush: Brush,
+    val leftThickEdgeBrush: Brush,
+    val isDark: Boolean,
     val bottomGlowHeightPx: Float,
     val topSkylightHeightPx: Float,
-)
+) {
+    private var cachedSheenSize: Size = Size.Zero
+    private var cachedSheenBrush: Brush? = null
+
+    fun resolveSheenBrush(size: Size): Brush {
+        val existing = cachedSheenBrush
+        if (existing != null && cachedSheenSize == size) return existing
+        val sheenHalfW = (size.width * 0.38f).coerceAtLeast(1f)
+        val sheenPeak = if (isDark) 0.11f else 0.18f
+        val built = Brush.linearGradient(
+            colors = listOf(
+                Color.Transparent,
+                Color.White.copy(alpha = sheenPeak),
+                Color.Transparent,
+            ),
+            start = Offset(-sheenHalfW, 0f),
+            end = Offset(sheenHalfW, size.height * 0.35f),
+        )
+        cachedSheenSize = size
+        cachedSheenBrush = built
+        return built
+    }
+}
 
 @Composable
 internal fun rememberDualFaceFlipVisuals(
@@ -130,12 +155,30 @@ internal fun rememberDualFaceFlipVisuals(
             ),
         )
     }
+    val edgePeak = if (isDark) 0.24f else 0.42f
+    val rightThickEdgeBrush = remember(isDark) {
+        Brush.horizontalGradient(
+            colors = listOf(Color.Transparent, Color.White.copy(alpha = edgePeak)),
+            startX = 0f,
+            endX = 1f,
+        )
+    }
+    val leftThickEdgeBrush = remember(isDark) {
+        Brush.horizontalGradient(
+            colors = listOf(Color.White.copy(alpha = edgePeak), Color.Transparent),
+            startX = 0f,
+            endX = 1f,
+        )
+    }
     return remember(
         stageShadowBrush,
         bottomGlowBrush,
         topSkylightBrush,
         rimStroke,
         rimBrush,
+        rightThickEdgeBrush,
+        leftThickEdgeBrush,
+        isDark,
         safeBottomPx,
         safeTopPx,
     ) {
@@ -145,6 +188,9 @@ internal fun rememberDualFaceFlipVisuals(
             topSkylightBrush = topSkylightBrush,
             rimStroke = rimStroke,
             rimBrush = rimBrush,
+            rightThickEdgeBrush = rightThickEdgeBrush,
+            leftThickEdgeBrush = leftThickEdgeBrush,
+            isDark = isDark,
             bottomGlowHeightPx = safeBottomPx,
             topSkylightHeightPx = safeTopPx,
         )
@@ -401,13 +447,21 @@ internal val LocalDualFaceFlipCoordContext =
 internal fun rememberDualFaceFlipCoordContext(
     progressState: State<Float>,
     isFrontFace: Boolean,
-): DualFaceFlipCoordContext = remember(progressState, isFrontFace) {
-    DualFaceFlipCoordContext(
-        isRotatedProvider = {
+): DualFaceFlipCoordContext {
+    // Wrap in derivedStateOf so child glass surfaces inside `slot.layer` ONLY observe the
+    // 2 boolean transitions (takeoff & landing) instead of invalidating and forcing a full
+    // 1080x2400 Offscreen `slot.layer` re-rasterization on every single 144Hz progress tick!
+    val isRotatedState = remember(progressState, isFrontFace) {
+        derivedStateOf {
             val t = progressState.value.coerceIn(0f, 1f)
             if (isFrontFace) t > DUAL_FACE_FLIP_REST_LOW else t < DUAL_FACE_FLIP_REST_HIGH
-        },
-    )
+        }
+    }
+    return remember(isRotatedState) {
+        DualFaceFlipCoordContext(
+            isRotatedProvider = { isRotatedState.value },
+        )
+    }
 }
 
 /**
@@ -464,7 +518,7 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
     expectedSignature: Int,
     densityVal: Float,
     visuals: DualFaceFlipVisuals,
-    drawCardBackdrop: DrawScope.() -> Unit,
+    crossinline drawCardBackdrop: DrawScope.() -> Unit,
 ) {
     val t = progress.coerceIn(0f, 1f)
     if (isFrontFace) {
@@ -482,7 +536,11 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
                 val prevFaceCoords = activeDualFaceFlipFaceCoords
                 activeDualFaceFlipFaceCoords = slot.faceCoords
                 try {
+                    // Record the static card backdrop (canvasBg + frozen waterfall + bottom glow)
+                    // INSIDE `slot.layer` so every 144Hz flip frame blits ONE single opaque GPU quad
+                    // instead of 2x full-screen overdraw + per-frame waterfall DisplayList replay!
                     slot.layer.record(size = sz) {
+                        drawCardBackdrop()
                         this@drawDualFaceFlipCachedFace.drawContent()
                     }
                 } finally {
@@ -494,7 +552,6 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
                 slot.signature = expectedSignature
             }
             val lift = sin(t * PI).toFloat().coerceIn(0f, 1f)
-            drawCardBackdrop()
             drawLayer(slot.layer)
             drawDualFaceFlipCardRim(lift = lift, densityVal = densityVal, visuals = visuals)
             return
@@ -511,6 +568,7 @@ internal fun DrawScope.drawDualFaceFlipThickSpecularLighting(
     isFrontFace: Boolean,
     isDark: Boolean,
     densityVal: Float,
+    visuals: DualFaceFlipVisuals,
 ) {
     val t = progress.coerceIn(0f, 1f)
     if (isFrontFace) {
@@ -525,41 +583,42 @@ internal fun DrawScope.drawDualFaceFlipThickSpecularLighting(
         drawRect(Color.Black.copy(alpha = bevelDark))
     }
     val sheenCenterX = size.width * if (isFrontFace) (1.15f - angleFrac * 1.30f) else (angleFrac * 1.30f - 0.15f)
-    val sheenHalfW = size.width * 0.38f
-    drawRect(
-        brush = Brush.linearGradient(
-            colors = listOf(
-                Color.Transparent,
-                Color.White.copy(alpha = (if (isDark) 0.11f else 0.18f) * lift),
-                Color.Transparent,
-            ),
-            start = Offset(sheenCenterX - sheenHalfW, 0f),
-            end = Offset(sheenCenterX + sheenHalfW, size.height * 0.35f),
-        ),
-    )
+    val sheenBrush = visuals.resolveSheenBrush(size)
+    withTransform({
+        translate(left = sheenCenterX)
+    }) {
+        drawRect(
+            brush = sheenBrush,
+            topLeft = Offset(-sheenCenterX, 0f),
+            size = size,
+            alpha = lift,
+        )
+    }
     val edgeW = (4.5f * densityVal * angleFrac).coerceAtLeast(1f)
     val edgeBandW = edgeW * 2.2f
-    val edgeAlpha = (if (isDark) 0.24f else 0.42f) * lift
     if (isFrontFace) {
-        drawRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(Color.Transparent, Color.White.copy(alpha = edgeAlpha)),
-                startX = size.width - edgeBandW,
-                endX = size.width,
-            ),
-            topLeft = Offset(size.width - edgeBandW, 0f),
-            size = Size(edgeBandW, size.height),
-        )
+        withTransform({
+            translate(left = size.width - edgeBandW)
+            scale(scaleX = edgeBandW, scaleY = 1f, pivot = Offset.Zero)
+        }) {
+            drawRect(
+                brush = visuals.rightThickEdgeBrush,
+                topLeft = Offset.Zero,
+                size = Size(1f, size.height),
+                alpha = lift,
+            )
+        }
     } else {
-        drawRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(Color.White.copy(alpha = edgeAlpha), Color.Transparent),
-                startX = 0f,
-                endX = edgeBandW,
-            ),
-            topLeft = Offset.Zero,
-            size = Size(edgeBandW, size.height),
-        )
+        withTransform({
+            scale(scaleX = edgeBandW, scaleY = 1f, pivot = Offset.Zero)
+        }) {
+            drawRect(
+                brush = visuals.leftThickEdgeBrush,
+                topLeft = Offset.Zero,
+                size = Size(1f, size.height),
+                alpha = lift,
+            )
+        }
     }
 }
 
