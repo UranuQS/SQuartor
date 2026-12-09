@@ -1255,7 +1255,7 @@ internal fun StorageCategoryLegendRow(
 }
 
 private const val WEBDAV_SYNC_SCOPE_FOOTER =
-    "同步内容：阅读进度、书签、书架分类与阅读时长（不含书籍原文件与批注）。"
+    "同步内容：阅读进度、书签、书架分类、阅读统计、应用设置、在线藏书、书源与 Cookie（不含本地书籍文件与批注）。"
 
 /**
  * 「WebDAV 同步」子页：
@@ -1496,9 +1496,9 @@ internal fun CloudSyncSubPage(
         )
         Text(
             text = if (isUploadConfirm) {
-                "将使用当前设备的进度、书签与设置覆盖云端备份。"
+                "将使用当前设备的进度、统计、设置、书源与 Cookie 覆盖云端备份（不含本地书籍文件与批注）。"
             } else {
-                "将使用云端备份覆盖当前设备的进度、书签与设置。"
+                "将使用云端备份同步当前设备的进度、统计、设置、书源与 Cookie（不含本地书籍文件与批注）。"
             },
             color = palette.muted,
             fontSize = 13.5.sp,

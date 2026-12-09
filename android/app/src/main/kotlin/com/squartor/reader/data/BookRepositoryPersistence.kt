@@ -3,16 +3,24 @@ package com.squartor.reader.data
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.squartor.reader.comic.RemoteComicMeta
 import com.squartor.reader.model.BookBookmark
 import com.squartor.reader.model.BookEntry
+import com.squartor.reader.model.BookFormat
+import com.squartor.reader.model.BookReadingOverride
+import com.squartor.reader.model.BookStorageMode
 import com.squartor.reader.model.CharacterNote
 import com.squartor.reader.model.CloudSyncSettings
+import com.squartor.reader.model.DEFAULT_SHELF_NAME
 import com.squartor.reader.model.ImportedFont
 import com.squartor.reader.model.ReaderAnnotation
+import com.squartor.reader.model.ReaderChapter
 import com.squartor.reader.model.ReadingSession
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.formatIso8601
 import com.squartor.reader.model.parseIso8601
+import com.squartor.reader.novel.LegadoSourceRepository
+import com.squartor.reader.novel.RemoteNovelMeta
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.ObjectInputStream
@@ -318,14 +326,37 @@ internal object BookRepositoryPersistence {
         shelves: List<String>,
         readingStats: Map<String, Map<String, Int>>,
         nowMillis: Long = System.currentTimeMillis(),
+        style: ReadingStyle? = null,
+        ttsSettings: TtsSettings? = null,
+        recentTransientBooks: List<BookEntry> = emptyList(),
+        onlineBrowsePrefs: JSONObject? = null,
+        veneraSourcesSnapshot: JSONObject? = null,
+        legadoSourcesSnapshot: JSONObject? = null,
+        pendingRemoteLocalBooks: List<JSONObject> = emptyList(),
     ): JSONObject {
         val payload = JSONObject()
-        payload.put("schema", 1)
+        payload.put("schema", 2)
         payload.put("updatedAt", formatIso8601(nowMillis))
 
         val shelvesArr = JSONArray()
         shelves.forEach { shelvesArr.put(it) }
         payload.put("shelves", shelvesArr)
+
+        if (style != null) {
+            payload.put("style", style.toJson())
+        }
+        if (ttsSettings != null) {
+            payload.put("ttsSettings", ttsSettings.toJson())
+        }
+        if (onlineBrowsePrefs != null && onlineBrowsePrefs.length() > 0) {
+            payload.put("onlineBrowsePrefs", onlineBrowsePrefs)
+        }
+        if (veneraSourcesSnapshot != null) {
+            payload.put("veneraSources", veneraSourcesSnapshot)
+        }
+        if (legadoSourcesSnapshot != null) {
+            payload.put("legadoSources", legadoSourcesSnapshot)
+        }
 
         val statsObj = JSONObject()
         for ((bookId, dayMap) in readingStats) {
@@ -339,34 +370,93 @@ internal object BookRepositoryPersistence {
 
         val booksArr = JSONArray()
         for (book in books) {
-            val item = JSONObject()
-            item.put("identity", BookRepository.syncStrictKey(book))
-            item.put("identityBase", BookRepository.syncBaseKey(book))
-
-            val bookStatsObj = JSONObject()
-            readingStats[book.id]?.forEach { (dateKey, seconds) ->
-                bookStatsObj.put(dateKey, seconds)
+            booksArr.put(serializeBookForCloudSync(book, readingStats[book.id]))
+        }
+        // Preserve previously downloaded remote local books that have not been re-imported on this
+        // device yet, so syncing upward from a partially-restored device never wipes cloud history.
+        if (pendingRemoteLocalBooks.isNotEmpty()) {
+            val liveIndex = indexRemoteBooks(booksArr)
+            for (pending in pendingRemoteLocalBooks) {
+                val pendingKeys = matchKeysForRemote(pending)
+                val alreadyRepresented = pendingKeys.any { liveIndex.containsKey(it) }
+                if (!alreadyRepresented) {
+                    booksArr.put(JSONObject(pending.toString()))
+                }
             }
-            item.put("readingStats", bookStatsObj)
-            item.put("title", book.title)
-            item.put("author", book.author)
-            item.put("format", book.format.name)
-            item.put("chapterCount", book.chapters.size)
-            item.put("wordCount", book.wordCount ?: JSONObject.NULL)
-            item.put("currentChapterIndex", book.currentChapterIndex)
-            item.put("currentPage", book.currentPage)
-            item.put("pageCount", book.pageCount)
-            item.put("progress", book.progress)
-            item.put("lastReadAt", book.lastReadAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
-            item.put("shelfName", book.shelfName ?: JSONObject.NULL)
-
-            val bmArr = JSONArray()
-            book.bookmarks.forEach { bmArr.put(it.toJson()) }
-            item.put("bookmarks", bmArr)
-            booksArr.put(item)
         }
         payload.put("books", booksArr)
+
+        if (recentTransientBooks.isNotEmpty()) {
+            val recentArr = JSONArray()
+            for (tb in recentTransientBooks) {
+                if (tb.format == BookFormat.webComic || tb.format == BookFormat.webNovel) {
+                    recentArr.put(serializeBookForCloudSync(tb, readingStats[tb.id]))
+                }
+            }
+            if (recentArr.length() > 0) {
+                payload.put("recentTransientBooks", recentArr)
+            }
+        }
         return payload
+    }
+
+    private fun serializeBookForCloudSync(
+        book: BookEntry,
+        bookStats: Map<String, Int>?,
+    ): JSONObject {
+        val item = JSONObject()
+        item.put("id", book.id)
+        item.put("identity", BookRepository.syncStrictKey(book))
+        item.put("identityBase", BookRepository.syncBaseKey(book))
+        item.put("sourceSha256", book.sourceSha256 ?: JSONObject.NULL)
+        item.put("sourceFileName", BookRepository.extractSourceFileName(book) ?: JSONObject.NULL)
+        item.put("fileSizeBytes", book.fileSizeBytes)
+
+        val bookStatsObj = JSONObject()
+        bookStats?.forEach { (dateKey, seconds) ->
+            if (seconds > 0) bookStatsObj.put(dateKey, seconds)
+        }
+        item.put("readingStats", bookStatsObj)
+
+        item.put("title", book.title)
+        item.put("author", book.author)
+        item.put("format", book.format.name)
+        item.put("chapterCount", book.chapters.size)
+        item.put("wordCount", book.wordCount ?: JSONObject.NULL)
+        item.put("currentChapterIndex", book.currentChapterIndex)
+        item.put("currentPage", book.currentPage)
+        item.put("pageCount", book.pageCount)
+        item.put("progress", book.progress)
+        item.put("importedAt", formatIso8601(book.importedAtMillis))
+        item.put("lastReadAt", book.lastReadAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
+        item.put("startedAt", book.startedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
+        item.put("finishedAt", book.finishedAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
+        item.put("shelfName", book.shelfName ?: JSONObject.NULL)
+        if (book.extraShelfNames.isNotEmpty()) {
+            item.put("extraShelfNames", JSONArray().apply { book.extraShelfNames.forEach { put(it) } })
+        }
+        item.put("seriesOverride", book.seriesOverride ?: JSONObject.NULL)
+        item.put("seriesOrder", book.seriesOrder ?: JSONObject.NULL)
+        item.put("rating", book.rating?.toDouble() ?: JSONObject.NULL)
+        item.put("isFavorite", book.isFavorite)
+        item.put("readingOverride", book.readingOverride?.toJson() ?: JSONObject.NULL)
+
+        val bmArr = JSONArray()
+        book.bookmarks.forEach { bmArr.put(it.toJson()) }
+        item.put("bookmarks", bmArr)
+
+        if (book.format == BookFormat.webComic || book.format == BookFormat.webNovel) {
+            item.put("synopsis", book.synopsis ?: JSONObject.NULL)
+            if (book.tags.isNotEmpty()) {
+                item.put("tags", JSONArray().apply { book.tags.forEach { put(it) } })
+            }
+            item.put("remoteComicMeta", book.remoteComicMeta?.toJson() ?: JSONObject.NULL)
+            item.put("remoteNovelMeta", book.remoteNovelMeta?.toJson() ?: JSONObject.NULL)
+            if (book.chapters.isNotEmpty()) {
+                item.put("chapters", JSONArray().apply { book.chapters.forEach { put(it.toJson()) } })
+            }
+        }
+        return item
     }
 
     fun mergeCloudSyncPayload(
@@ -374,47 +464,66 @@ internal object BookRepositoryPersistence {
         localBooks: List<BookEntry>,
         localShelves: List<String>,
         localReadingStats: Map<String, Map<String, Int>>,
+        localStyle: ReadingStyle? = null,
+        localTtsSettings: TtsSettings? = null,
+        localRecentTransientBooks: List<BookEntry> = emptyList(),
+        booksRootDirForOnline: File? = null,
     ): CloudSyncMergeResult {
         var shelves = localShelves
         var shelvesChanged = false
         val shelvesArr = payload.optJSONArray("shelves")
         if (shelvesArr != null) {
-            val remoteShelves = mutableListOf<String>()
+            val mergedShelves = mutableListOf<String>()
             for (i in 0 until shelvesArr.length()) {
                 val s = shelvesArr.optString(i, "").trim()
-                if (s.isNotEmpty() && !remoteShelves.contains(s)) {
-                    remoteShelves.add(s)
+                if (s.isNotEmpty() && s != DEFAULT_SHELF_NAME && !mergedShelves.contains(s)) {
+                    mergedShelves.add(s)
                 }
             }
-            if (remoteShelves != localShelves) {
-                shelves = remoteShelves
+            for (localShelf in localShelves) {
+                val s = localShelf.trim()
+                if (s.isNotEmpty() && s != DEFAULT_SHELF_NAME && !mergedShelves.contains(s)) {
+                    mergedShelves.add(s)
+                }
+            }
+            if (mergedShelves != localShelves) {
+                shelves = mergedShelves
                 shelvesChanged = true
             }
         }
 
+        val topLevelStats = payload.optJSONObject("readingStats")?.let { parseReadingStatsObject(it) } ?: emptyMap()
         var books = localBooks
         var booksChanged = false
         val mergedStats = LinkedHashMap<String, Map<String, Int>>(localReadingStats)
         var readingStatsChanged = false
+        val unmatchedRemoteLocalBooks = mutableListOf<JSONObject>()
+        val addedOnlineBookIds = LinkedHashSet<String>()
 
         val remoteBooksArr = payload.optJSONArray("books")
         if (remoteBooksArr != null) {
+            val remoteList = ArrayList<JSONObject>(remoteBooksArr.length())
+            for (i in 0 until remoteBooksArr.length()) {
+                remoteBooksArr.optJSONObject(i)?.let { remoteList.add(it) }
+            }
             val remoteByKey = indexRemoteBooks(remoteBooksArr)
-            val updatedBooks = mutableListOf<BookEntry>()
+            val matchedRemoteSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<JSONObject, Boolean>())
+            val updatedBooks = ArrayList<BookEntry>(localBooks.size + 16)
+
             for (book in localBooks) {
                 val remote = findRemoteForBook(book, remoteByKey)
                 if (remote != null) {
+                    matchedRemoteSet.add(remote)
                     val (mergedBook, changed) = mergeSingleBook(book, remote)
                     if (changed) booksChanged = true
                     updatedBooks.add(mergedBook)
 
-                    val remoteBookStatsObj = remote.optJSONObject("readingStats")
-                    if (remoteBookStatsObj != null) {
-                        val remoteBookStats = parseSingleBookStats(remoteBookStatsObj)
-                        val existingBookStats = mergedStats[book.id] ?: emptyMap()
+                    val remoteBookStats = extractRemoteBookStats(remote, topLevelStats)
+                    if (remoteBookStats.isNotEmpty()) {
+                        val existingBookStats = mergedStats[mergedBook.id] ?: emptyMap()
                         val combined = mergeDayStats(existingBookStats, remoteBookStats)
                         if (combined != existingBookStats) {
-                            mergedStats[book.id] = combined
+                            mergedStats[mergedBook.id] = combined
                             readingStatsChanged = true
                         }
                     }
@@ -422,21 +531,117 @@ internal object BookRepositoryPersistence {
                     updatedBooks.add(book)
                 }
             }
+
+            // Reconstruct missing online books (webComic / webNovel) directly, and stage unmatched
+            // local books (epub/txt/pdf/cbz/mobi) for automatic backfill upon future local import!
+            for (remote in remoteList) {
+                if (matchedRemoteSet.contains(remote)) continue
+                val remoteFormat = BookFormat.fromName(remote.optString("format", ""))
+                val isOnlineBook = remoteFormat == BookFormat.webComic || remoteFormat == BookFormat.webNovel
+                if (isOnlineBook) {
+                    val reconstructed = reconstructOnlineBookFromCloud(remote, booksRootDirForOnline)
+                    if (reconstructed != null) {
+                        updatedBooks.add(reconstructed)
+                        addedOnlineBookIds.add(reconstructed.id)
+                        booksChanged = true
+                        val remoteBookStats = extractRemoteBookStats(remote, topLevelStats)
+                        if (remoteBookStats.isNotEmpty()) {
+                            val existingBookStats = mergedStats[reconstructed.id] ?: emptyMap()
+                            val combined = mergeDayStats(existingBookStats, remoteBookStats)
+                            if (combined != existingBookStats) {
+                                mergedStats[reconstructed.id] = combined
+                                readingStatsChanged = true
+                            }
+                        }
+                        for (shelfName in reconstructed.allCustomShelfNames) {
+                            if (shelfName !in shelves) {
+                                shelves = shelves + shelfName
+                                shelvesChanged = true
+                            }
+                        }
+                    }
+                } else {
+                    unmatchedRemoteLocalBooks.add(normalizePendingRemoteBookRecord(remote, topLevelStats))
+                }
+            }
             books = updatedBooks
         }
 
-        if (!readingStatsChanged) {
-            val topLevelStatsObj = payload.optJSONObject("readingStats")
-            if (topLevelStatsObj != null) {
-                val remoteTopStats = parseReadingStatsObject(topLevelStatsObj)
-                for ((bookId, remoteDayMap) in remoteTopStats) {
-                    val existing = mergedStats[bookId] ?: emptyMap()
-                    val combined = mergeDayStats(existing, remoteDayMap)
-                    if (combined != existing) {
-                        mergedStats[bookId] = combined
-                        readingStatsChanged = true
-                    }
+        // Only merge top-level readingStats for book IDs that actually exist in the live book list
+        // (avoids polluting StatsScreen with dead pre-reinstall UUIDs while remaining 100% compatible
+        // with legacy Schema v1 payloads where local book IDs were unchanged).
+        val liveBookIds = books.mapTo(HashSet(books.size * 2)) { it.id }
+        for ((bookId, remoteDayMap) in topLevelStats) {
+            if (bookId !in liveBookIds) continue
+            val existing = mergedStats[bookId] ?: emptyMap()
+            val combined = mergeDayStats(existing, remoteDayMap)
+            if (combined != existing) {
+                mergedStats[bookId] = combined
+                readingStatsChanged = true
+            }
+        }
+
+        // Restore ReadingStyle (preserving device-local fontPath if the remote font file doesn't exist locally)
+        var mergedStyle = localStyle
+        var styleChanged = false
+        val remoteStyleObj = payload.optJSONObject("style")
+        if (remoteStyleObj != null) {
+            val parsedStyle = runCatching { ReadingStyle.fromJson(remoteStyleObj) }.getOrNull()
+            if (parsedStyle != null) {
+                val remoteFont = parsedStyle.fontPath?.takeIf { it.isNotBlank() }
+                val safeFontPath = when {
+                    remoteFont != null && File(remoteFont).isFile -> remoteFont
+                    else -> localStyle?.fontPath?.takeIf { it.isNotBlank() && File(it).isFile }
                 }
+                val sanitized = parsedStyle.copy(fontPath = safeFontPath)
+                if (localStyle == null || sanitized != localStyle) {
+                    mergedStyle = sanitized
+                    styleChanged = true
+                }
+            }
+        }
+
+        // Restore TtsSettings
+        var mergedTts = localTtsSettings
+        var ttsChanged = false
+        val remoteTtsObj = payload.optJSONObject("ttsSettings")
+        if (remoteTtsObj != null) {
+            val parsedTts = runCatching { TtsSettings.fromJson(remoteTtsObj) }.getOrNull()
+            if (parsedTts != null) {
+                val resolvedTts = if (parsedTts.customApiKey.isBlank() && !localTtsSettings?.customApiKey.isNullOrBlank()) {
+                    parsedTts.copy(customApiKey = localTtsSettings.customApiKey)
+                } else {
+                    parsedTts
+                }
+                if (localTtsSettings == null || resolvedTts != localTtsSettings) {
+                    mergedTts = resolvedTts
+                    ttsChanged = true
+                }
+            }
+        }
+
+        // Restore recentTransientBooks (online browsing history not yet added to shelf)
+        var mergedTransient: List<BookEntry>? = null
+        var transientChanged = false
+        val remoteTransientArr = payload.optJSONArray("recentTransientBooks")
+        if (remoteTransientArr != null && remoteTransientArr.length() > 0) {
+            val byId = LinkedHashMap<String, BookEntry>()
+            for (b in localRecentTransientBooks) {
+                if (b.id !in liveBookIds) byId[b.id] = b
+            }
+            for (i in 0 until remoteTransientArr.length()) {
+                val obj = remoteTransientArr.optJSONObject(i) ?: continue
+                val reconstructed = reconstructOnlineBookFromCloud(obj, booksRootDirForOnline) ?: continue
+                if (reconstructed.id in liveBookIds) continue
+                val existing = byId[reconstructed.id]
+                if (existing == null || (reconstructed.lastReadAtMillis ?: 0L) > (existing.lastReadAtMillis ?: 0L)) {
+                    byId[reconstructed.id] = reconstructed
+                }
+            }
+            val nextTransient = byId.values.sortedByDescending { it.lastReadAtMillis ?: it.importedAtMillis }.take(30)
+            if (nextTransient != localRecentTransientBooks) {
+                mergedTransient = nextTransient
+                transientChanged = true
             }
         }
 
@@ -447,6 +652,252 @@ internal object BookRepositoryPersistence {
             booksChanged = booksChanged,
             readingStats = mergedStats,
             readingStatsChanged = readingStatsChanged,
+            style = mergedStyle,
+            styleChanged = styleChanged,
+            ttsSettings = mergedTts,
+            ttsSettingsChanged = ttsChanged,
+            recentTransientBooks = mergedTransient,
+            recentTransientBooksChanged = transientChanged,
+            onlineBrowsePrefs = payload.optJSONObject("onlineBrowsePrefs"),
+            veneraSourcesSnapshot = payload.optJSONObject("veneraSources"),
+            legadoSourcesSnapshot = payload.optJSONObject("legadoSources"),
+            unmatchedRemoteLocalBooks = unmatchedRemoteLocalBooks,
+            addedOnlineBookIds = addedOnlineBookIds,
+        )
+    }
+
+    fun loadPendingCloudBooks(repo: BookRepository): List<JSONObject> {
+        val file = File(repo.rootDir, BookRepository.PENDING_CLOUD_BOOKS_FILE_NAME)
+        if (!file.exists() || !file.isFile) return emptyList()
+        return runCatching {
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(it) }
+                }
+            }
+        }.getOrElse { emptyList() }
+    }
+
+    fun savePendingCloudBooks(repo: BookRepository, entries: List<JSONObject>) {
+        val file = File(repo.rootDir, BookRepository.PENDING_CLOUD_BOOKS_FILE_NAME)
+        if (entries.isEmpty()) {
+            runCatching { if (file.exists()) file.delete() }
+            return
+        }
+        val arr = JSONArray()
+        entries.forEach { arr.put(it) }
+        writeTextAtomically(file, arr.toString())
+    }
+
+    fun mergeAndSavePendingCloudBooks(repo: BookRepository, incoming: List<JSONObject>): Int {
+        if (incoming.isEmpty()) return loadPendingCloudBooks(repo).size
+        val existing = loadPendingCloudBooks(repo)
+        val merged = ArrayList<JSONObject>(existing.size + incoming.size)
+        val incomingArr = JSONArray().apply { incoming.forEach { put(it) } }
+        val incomingIndex = indexRemoteBooks(incomingArr)
+        // Incoming cloud records take precedence over stale pending records for the same book
+        for (old in existing) {
+            val oldKeys = matchKeysForRemote(old)
+            if (oldKeys.none { incomingIndex.containsKey(it) }) {
+                merged.add(old)
+            }
+        }
+        merged.addAll(incoming)
+        savePendingCloudBooks(repo, merged)
+        return merged.size
+    }
+
+    fun applyPendingCloudBackfill(
+        repo: BookRepository,
+        importedBooks: List<BookEntry>,
+        currentStats: Map<String, Map<String, Int>>,
+    ): CloudBackfillResult {
+        if (importedBooks.isEmpty()) {
+            return CloudBackfillResult(
+                books = importedBooks,
+                matchedCount = 0,
+                readingStats = currentStats,
+                readingStatsChanged = false,
+                discoveredShelves = emptyList(),
+            )
+        }
+        val pending = loadPendingCloudBooks(repo)
+        if (pending.isEmpty()) {
+            return CloudBackfillResult(
+                books = importedBooks,
+                matchedCount = 0,
+                readingStats = currentStats,
+                readingStatsChanged = false,
+                discoveredShelves = emptyList(),
+            )
+        }
+        val pendingArr = JSONArray().apply { pending.forEach { put(it) } }
+        val pendingIndex = indexRemoteBooks(pendingArr)
+        val consumed = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<JSONObject, Boolean>())
+        val nextStats = LinkedHashMap<String, Map<String, Int>>(currentStats)
+        var statsChanged = false
+        var matchedCount = 0
+        val discoveredShelves = LinkedHashSet<String>()
+
+        val backfilled = importedBooks.map { book ->
+            val remote = findRemoteForBook(book, pendingIndex)
+            if (remote != null && !consumed.contains(remote)) {
+                consumed.add(remote)
+                matchedCount++
+                val (mergedBook, _) = mergeSingleBook(book, remote)
+                val remoteStats = extractRemoteBookStats(remote, emptyMap())
+                if (remoteStats.isNotEmpty()) {
+                    val existing = nextStats[mergedBook.id] ?: emptyMap()
+                    val combined = mergeDayStats(existing, remoteStats)
+                    if (combined != existing) {
+                        nextStats[mergedBook.id] = combined
+                        statsChanged = true
+                    }
+                }
+                mergedBook.allCustomShelfNames.forEach { discoveredShelves.add(it) }
+                mergedBook
+            } else {
+                book
+            }
+        }
+
+        if (consumed.isNotEmpty()) {
+            val remaining = pending.filterNot { consumed.contains(it) }
+            savePendingCloudBooks(repo, remaining)
+        }
+        return CloudBackfillResult(
+            books = backfilled,
+            matchedCount = matchedCount,
+            readingStats = nextStats,
+            readingStatsChanged = statsChanged,
+            discoveredShelves = discoveredShelves.toList(),
+        )
+    }
+
+    private fun extractRemoteBookStats(
+        remote: JSONObject,
+        topLevelStats: Map<String, Map<String, Int>>,
+    ): Map<String, Int> {
+        val embedded = remote.optJSONObject("readingStats")?.let { parseSingleBookStats(it) } ?: emptyMap()
+        val remoteId = remote.optString("id", "").trim()
+        val fromTop = if (remoteId.isNotEmpty()) topLevelStats[remoteId].orEmpty() else emptyMap()
+        return when {
+            embedded.isEmpty() -> fromTop
+            fromTop.isEmpty() -> embedded
+            else -> mergeDayStats(embedded, fromTop)
+        }
+    }
+
+    private fun normalizePendingRemoteBookRecord(
+        remote: JSONObject,
+        topLevelStats: Map<String, Map<String, Int>>,
+    ): JSONObject {
+        val copy = JSONObject(remote.toString())
+        val mergedStats = extractRemoteBookStats(remote, topLevelStats)
+        if (mergedStats.isNotEmpty()) {
+            val statsObj = JSONObject()
+            mergedStats.forEach { (k, v) -> if (v > 0) statsObj.put(k, v) }
+            copy.put("readingStats", statsObj)
+        }
+        return copy
+    }
+
+    private fun reconstructOnlineBookFromCloud(
+        remote: JSONObject,
+        booksRootDir: File?,
+    ): BookEntry? {
+        val format = BookFormat.fromName(remote.optString("format", ""))
+        val comicMeta = RemoteComicMeta.fromJson(remote.optJSONObject("remoteComicMeta"))
+        val novelMeta = RemoteNovelMeta.fromJson(remote.optJSONObject("remoteNovelMeta"))
+        if (format == BookFormat.webComic && comicMeta == null) return null
+        if (format == BookFormat.webNovel && novelMeta == null) return null
+        if (format != BookFormat.webComic && format != BookFormat.webNovel) return null
+
+        val remoteId = remote.optString("id", "").trim().ifEmpty { BookRepository.newBookId() }
+        val chaptersArr = remote.optJSONArray("chapters")
+        val chapters = buildList {
+            if (chaptersArr != null) {
+                for (i in 0 until chaptersArr.length()) {
+                    chaptersArr.optJSONObject(i)?.let { add(ReaderChapter.fromJson(it)) }
+                }
+            }
+        }
+        val bookmarksArr = remote.optJSONArray("bookmarks")
+        val bookmarks = buildList {
+            if (bookmarksArr != null) {
+                for (i in 0 until bookmarksArr.length()) {
+                    bookmarksArr.optJSONObject(i)?.let {
+                        val bm = BookBookmark.fromJson(it)
+                        if (bm.id.isNotEmpty()) add(bm)
+                    }
+                }
+            }
+        }.sortedByDescending { it.createdAtMillis }
+        val extraShelves = buildList {
+            val arr = remote.optJSONArray("extraShelfNames")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i, "").trim()
+                    if (s.isNotEmpty() && s != DEFAULT_SHELF_NAME && !contains(s)) add(s)
+                }
+            }
+        }
+        val tags = buildList {
+            val arr = remote.optJSONArray("tags")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val t = arr.optString(i, "").trim()
+                    if (t.isNotEmpty() && !contains(t)) add(t)
+                }
+            }
+        }
+        val bookDirPath = booksRootDir?.let { File(it, remoteId).apply { mkdirs() }.absolutePath }.orEmpty()
+        val sourcePath = when (format) {
+            BookFormat.webComic -> "webcomic://${comicMeta!!.sourceKey}/${comicMeta.comicId}"
+            BookFormat.webNovel -> "webnovel://${novelMeta!!.sourceUrl}/${novelMeta.bookUrl}"
+            BookFormat.epub, BookFormat.txt, BookFormat.pdf, BookFormat.cbz, BookFormat.mobi -> ""
+        }
+        val rawOverride = BookReadingOverride.fromJson(remote.optJSONObject("readingOverride"))
+        val safeOverride = rawOverride?.let { ov ->
+            val fp = ov.fontPath?.takeIf { it.isNotBlank() && File(it).isFile }
+            ov.copy(fontPath = fp)
+        }
+        return BookEntry(
+            id = remoteId,
+            title = remote.optString("title", "未命名书籍").ifBlank { "未命名书籍" },
+            author = remote.optString("author", "未知作者").ifBlank { "未知作者" },
+            format = format,
+            bookDir = bookDirPath,
+            sourcePath = sourcePath,
+            importedAtMillis = parseIso8601(remote.optString("importedAt")) ?: System.currentTimeMillis(),
+            chapters = chapters,
+            coverPath = null,
+            currentChapterIndex = remote.optInt("currentChapterIndex", 0).coerceAtLeast(0),
+            currentPage = remote.optInt("currentPage", 0).coerceAtLeast(0),
+            pageCount = remote.optInt("pageCount", 1).coerceAtLeast(1),
+            progress = remote.optDouble("progress", 0.0).let { if (it.isNaN()) 0.0 else it.coerceIn(0.0, 1.0) },
+            lastReadAtMillis = if (remote.isNull("lastReadAt")) null else parseIso8601(remote.optString("lastReadAt")),
+            shelfName = remote.optString("shelfName").takeIf { it.isNotEmpty() && !remote.isNull("shelfName") },
+            extraShelfNames = extraShelves,
+            wordCount = if (remote.isNull("wordCount") || !remote.has("wordCount")) null else remote.optInt("wordCount"),
+            seriesOverride = remote.optString("seriesOverride").takeIf { it.isNotEmpty() && !remote.isNull("seriesOverride") },
+            seriesOrder = if (remote.isNull("seriesOrder") || !remote.has("seriesOrder")) null else remote.optInt("seriesOrder"),
+            bookmarks = bookmarks,
+            storageMode = BookStorageMode.MANAGED_COPY,
+            readingOverride = safeOverride,
+            synopsis = remote.optString("synopsis").takeIf { it.isNotEmpty() && !remote.isNull("synopsis") },
+            tags = tags,
+            rating = if (remote.isNull("rating") || !remote.has("rating")) {
+                null
+            } else {
+                remote.optDouble("rating").let { if (it.isNaN()) null else it.toFloat().coerceIn(0f, 5f) }
+            },
+            isFavorite = remote.optBoolean("isFavorite", false),
+            startedAtMillis = if (remote.isNull("startedAt") || !remote.has("startedAt")) null else parseIso8601(remote.optString("startedAt")),
+            finishedAtMillis = if (remote.isNull("finishedAt") || !remote.has("finishedAt")) null else parseIso8601(remote.optString("finishedAt")),
+            remoteComicMeta = comicMeta,
+            remoteNovelMeta = novelMeta,
         )
     }
 
@@ -611,6 +1062,16 @@ internal object BookRepositoryPersistence {
         } else {
             parseIso8601(remote.optString("lastReadAt"))
         }
+        val remoteStartedAtMillis = if (remote.isNull("startedAt") || !remote.has("startedAt")) {
+            null
+        } else {
+            parseIso8601(remote.optString("startedAt"))
+        }
+        val remoteFinishedAtMillis = if (remote.isNull("finishedAt") || !remote.has("finishedAt")) {
+            null
+        } else {
+            parseIso8601(remote.optString("finishedAt"))
+        }
         val hasRemoteProgress = remote.has("progress") && !remote.isNull("progress")
         val remoteProgress = if (hasRemoteProgress) {
             remote.optDouble("progress", book.progress).let {
@@ -647,13 +1108,93 @@ internal object BookRepositoryPersistence {
         }
         val shouldUpdateShelf = remote.has("shelfName") && remoteShelf != book.shelfName
 
-        if (!shouldUseRemotePosition && !bookmarkChanged && !shouldUpdateShelf) {
+        val remoteExtraShelves = if (remote.has("extraShelfNames")) {
+            buildList {
+                val arr = remote.optJSONArray("extraShelfNames")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i, "").trim()
+                        if (s.isNotEmpty() && s != DEFAULT_SHELF_NAME && s != remoteShelf && !contains(s)) add(s)
+                    }
+                }
+            }
+        } else {
+            book.extraShelfNames
+        }
+        val shouldUpdateExtraShelves = remote.has("extraShelfNames") && remoteExtraShelves != book.extraShelfNames
+
+        val remoteSeriesOverride = remote.optString("seriesOverride").takeIf {
+            it.isNotEmpty() && !remote.isNull("seriesOverride")
+        }
+        val shouldUpdateSeries = remote.has("seriesOverride") &&
+            remoteSeriesOverride != null &&
+            remoteSeriesOverride != book.seriesOverride
+
+        val remoteSeriesOrder = if (remote.has("seriesOrder") && !remote.isNull("seriesOrder")) {
+            remote.optInt("seriesOrder")
+        } else {
+            null
+        }
+        val shouldUpdateSeriesOrder = remoteSeriesOrder != null && remoteSeriesOrder != book.seriesOrder
+
+        val remoteRating = if (remote.has("rating") && !remote.isNull("rating")) {
+            remote.optDouble("rating").let { if (it.isNaN()) null else it.toFloat().coerceIn(0f, 5f) }
+        } else {
+            null
+        }
+        val nextRating = remoteRating ?: book.rating
+        val ratingChanged = nextRating != book.rating
+
+        val nextFavorite = if (remote.has("isFavorite") && !remote.isNull("isFavorite")) {
+            book.isFavorite || remote.optBoolean("isFavorite", false)
+        } else {
+            book.isFavorite
+        }
+        val favoriteChanged = nextFavorite != book.isFavorite
+
+        val nextStartedAt = when {
+            book.startedAtMillis == null -> remoteStartedAtMillis
+            remoteStartedAtMillis == null -> book.startedAtMillis
+            else -> minOf(book.startedAtMillis, remoteStartedAtMillis)
+        }
+        val startedChanged = nextStartedAt != book.startedAtMillis
+
+        val nextFinishedAt = when {
+            book.finishedAtMillis == null -> remoteFinishedAtMillis
+            remoteFinishedAtMillis == null -> book.finishedAtMillis
+            else -> maxOf(book.finishedAtMillis, remoteFinishedAtMillis)
+        }
+        val finishedChanged = nextFinishedAt != book.finishedAtMillis
+
+        val parsedOverride = BookReadingOverride.fromJson(remote.optJSONObject("readingOverride"))
+        val nextOverride = if (parsedOverride != null && book.readingOverride == null) {
+            val safeFont = parsedOverride.fontPath?.takeIf { it.isNotBlank() && File(it).isFile }
+            parsedOverride.copy(fontPath = safeFont)
+        } else {
+            book.readingOverride
+        }
+        val overrideChanged = nextOverride != book.readingOverride
+
+        if (!shouldUseRemotePosition &&
+            !bookmarkChanged &&
+            !shouldUpdateShelf &&
+            !shouldUpdateExtraShelves &&
+            !shouldUpdateSeries &&
+            !shouldUpdateSeriesOrder &&
+            !ratingChanged &&
+            !favoriteChanged &&
+            !startedChanged &&
+            !finishedChanged &&
+            !overrideChanged
+        ) {
             return book to false
         }
 
-        val maxChapterIdx = (book.chapters.size - 1).coerceAtLeast(0)
+        // CRITICAL: Newly imported lazy books may have `chapters.isEmpty()` before first open;
+        // NEVER clamp `currentChapterIndex` down to 0 when chapter list isn't populated yet!
         val safeRemoteChapter = if (remote.has("currentChapterIndex") && !remote.isNull("currentChapterIndex")) {
-            remote.optInt("currentChapterIndex", book.currentChapterIndex).coerceIn(0, maxChapterIdx)
+            val rawIdx = remote.optInt("currentChapterIndex", book.currentChapterIndex).coerceAtLeast(0)
+            if (book.chapters.isNotEmpty()) rawIdx.coerceIn(0, book.chapters.size - 1) else rawIdx
         } else {
             book.currentChapterIndex
         }
@@ -680,7 +1221,15 @@ internal object BookRepositoryPersistence {
             } else {
                 book.lastReadAtMillis
             },
+            startedAtMillis = nextStartedAt,
+            finishedAtMillis = nextFinishedAt,
             shelfName = if (shouldUpdateShelf) remoteShelf else book.shelfName,
+            extraShelfNames = if (shouldUpdateExtraShelves) remoteExtraShelves else book.extraShelfNames,
+            seriesOverride = if (shouldUpdateSeries) remoteSeriesOverride else book.seriesOverride,
+            seriesOrder = if (shouldUpdateSeriesOrder) remoteSeriesOrder else book.seriesOrder,
+            rating = nextRating,
+            isFavorite = nextFavorite,
+            readingOverride = nextOverride,
             bookmarks = mergedBookmarks,
         )
         return updated to true
@@ -714,11 +1263,30 @@ internal object BookRepositoryPersistence {
         book: BookEntry,
         remoteByIdentity: Map<String, JSONObject>,
     ): JSONObject? {
-        val candidates = listOf(
-            "strict:${BookRepository.syncStrictKey(book)}",
-            "base:${BookRepository.syncBaseKey(book)}",
-            "title:${BookRepository.syncTitleKey(book)}",
-        )
+        val candidates = ArrayList<String>(9)
+        book.sourceSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let {
+            candidates.add("sha256:$it")
+        }
+        book.remoteComicMeta?.let { cm ->
+            if (cm.sourceKey.isNotBlank() && cm.comicId.isNotBlank()) {
+                candidates.add("comic:${cm.sourceKey.lowercase()}|${cm.comicId}")
+            }
+        }
+        book.remoteNovelMeta?.let { nm ->
+            val bookUrl = nm.bookUrl.trim()
+            if (bookUrl.isNotEmpty()) {
+                val canonSrc = LegadoSourceRepository.canonicalSourceKey(nm.sourceUrl)
+                if (canonSrc.isNotEmpty()) {
+                    candidates.add("novel:$canonSrc|$bookUrl")
+                }
+                candidates.add("novelUrl:$bookUrl")
+            }
+        }
+        candidates.add("strict:${BookRepository.syncStrictKey(book)}")
+        candidates.add("base:${BookRepository.syncBaseKey(book)}")
+        BookRepository.syncFileKey(book)?.let { candidates.add("file:$it") }
+        candidates.add("title:${BookRepository.syncTitleKey(book)}")
+        candidates.add("titleOnly:${BookRepository.syncTitleOnlyKey(book)}")
         for (key in candidates) {
             remoteByIdentity[key]?.let { return it }
         }
@@ -727,15 +1295,39 @@ internal object BookRepositoryPersistence {
 
     private fun matchKeysForRemote(remote: JSONObject): Set<String> {
         val keys = LinkedHashSet<String>()
+        val sha256 = remote.optString("sourceSha256", "").trim().lowercase()
+        if (sha256.isNotEmpty() && !remote.isNull("sourceSha256")) {
+            keys.add("sha256:$sha256")
+        }
+        RemoteComicMeta.fromJson(remote.optJSONObject("remoteComicMeta"))?.let { cm ->
+            if (cm.sourceKey.isNotBlank() && cm.comicId.isNotBlank()) {
+                keys.add("comic:${cm.sourceKey.lowercase()}|${cm.comicId}")
+            }
+        }
+        RemoteNovelMeta.fromJson(remote.optJSONObject("remoteNovelMeta"))?.let { nm ->
+            val bookUrl = nm.bookUrl.trim()
+            if (bookUrl.isNotEmpty()) {
+                val canonSrc = LegadoSourceRepository.canonicalSourceKey(nm.sourceUrl)
+                if (canonSrc.isNotEmpty()) {
+                    keys.add("novel:$canonSrc|$bookUrl")
+                }
+                keys.add("novelUrl:$bookUrl")
+            }
+        }
         val strictIdentity = remote.optString("identity", "").trim()
         if (strictIdentity.isNotEmpty() && !remote.isNull("identity")) {
-            keys.add("strict:$strictIdentity")
+            keys.add("strict:${normalizeIdentityKeyFormatCase(strictIdentity)}")
         }
         val baseIdentity = remote.optString("identityBase", "").trim()
         if (baseIdentity.isNotEmpty() && !remote.isNull("identityBase")) {
-            keys.add("base:$baseIdentity")
+            keys.add("base:${normalizeIdentityKeyFormatCase(baseIdentity)}")
         }
         val format = remote.optString("format", "").trim().lowercase()
+        val sourceFileName = remote.optString("sourceFileName", "").trim().lowercase()
+        val fileSizeBytes = remote.optLong("fileSizeBytes", 0L)
+        if (format.isNotEmpty() && sourceFileName.isNotEmpty() && !remote.isNull("sourceFileName") && fileSizeBytes > 0L) {
+            keys.add("file:$format|$sourceFileName|$fileSizeBytes")
+        }
         val title = BookRepository.normalizeIdentityText(remote.optString("title", ""))
         val author = BookRepository.normalizeIdentityText(remote.optString("author", ""))
         if (format.isEmpty() || title.isEmpty()) return keys
@@ -749,7 +1341,17 @@ internal object BookRepositoryPersistence {
             }
         }
         keys.add("title:$format|$title|$author")
+        keys.add("titleOnly:$format|$title")
         return keys
+    }
+
+    private fun normalizeIdentityKeyFormatCase(raw: String): String {
+        val bar = raw.indexOf('|')
+        return if (bar > 0) {
+            raw.substring(0, bar).lowercase() + raw.substring(bar)
+        } else {
+            raw.lowercase()
+        }
     }
 
     private fun mergeDayStats(

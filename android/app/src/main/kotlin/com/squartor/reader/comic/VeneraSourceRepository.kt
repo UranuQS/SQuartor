@@ -391,6 +391,175 @@ class VeneraSourceRepository internal constructor(
         )
     }
 
+    /**
+     * Exports all installed comic sources (including JS scripts), repository subscriptions,
+     * per-source settings/auth data, and domain cookies for WebDAV cloud sync.
+     */
+    fun exportCloudSyncSnapshot(): JSONObject {
+        val root = JSONObject()
+        val reposArr = JSONArray()
+        _repoUrls.value.forEach { reposArr.put(it) }
+        root.put("repoUrls", reposArr)
+
+        val currentSources = _sources.value
+        val sourcesArr = JSONArray()
+        val settingsObj = JSONObject()
+        val dataObj = JSONObject()
+        for (rec in currentSources) {
+            val scriptFile = File(scriptsDir, rec.scriptFileName)
+            val scriptText = runCatching {
+                if (scriptFile.exists()) scriptFile.readText(Charsets.UTF_8) else ""
+            }.getOrDefault("")
+            if (scriptText.isBlank()) continue
+            val entry = JSONObject()
+            entry.put("record", rec.toJson())
+            entry.put("scriptContent", scriptText)
+            sourcesArr.put(entry)
+
+            val sObj = storage.loadAllSettingsJson(rec.key)
+            if (sObj.length() > 0) settingsObj.put(rec.key, sObj)
+            val dObj = storage.loadAllDataJson(rec.key)
+            if (dObj.length() > 0) dataObj.put(rec.key, dObj)
+        }
+        root.put("sources", sourcesArr)
+        root.put("sourceSettings", settingsObj)
+        root.put("sourceData", dataObj)
+        root.put("cookies", cookieStore.exportCookiesJson())
+        return root
+    }
+
+    /**
+     * Restores comic sources, scripts, repository URLs, per-source settings/data, and cookies
+     * downloaded from WebDAV cloud sync.
+     */
+    suspend fun importCloudSyncSnapshot(
+        snapshot: JSONObject?,
+        overwriteExisting: Boolean = true,
+    ): Int {
+        if (snapshot == null) return 0
+        var changedCount = 0
+
+        val reposArr = snapshot.optJSONArray("repoUrls")
+        if (reposArr != null) {
+            val mergedRepos = _repoUrls.value.toMutableList()
+            var reposChanged = false
+            for (i in 0 until reposArr.length()) {
+                val u = reposArr.optString(i, "").trim()
+                if (u.isNotEmpty() && !mergedRepos.contains(u)) {
+                    mergedRepos.add(u)
+                    reposChanged = true
+                    changedCount++
+                }
+            }
+            if (reposChanged) {
+                _repoUrls.value = mergedRepos
+                persistRepoUrls(mergedRepos)
+            }
+        }
+
+        val settingsObj = snapshot.optJSONObject("sourceSettings")
+        if (settingsObj != null) {
+            val ks = settingsObj.keys()
+            while (ks.hasNext()) {
+                val sourceKey = ks.next()
+                val c = storage.mergeSettingsJson(sourceKey, settingsObj.optJSONObject(sourceKey), overwriteExisting)
+                if (c > 0) {
+                    runtime.invalidateImageEngine(sourceKey)
+                    changedCount += c
+                }
+            }
+        }
+
+        val dataObj = snapshot.optJSONObject("sourceData")
+        if (dataObj != null) {
+            val ks = dataObj.keys()
+            while (ks.hasNext()) {
+                val sourceKey = ks.next()
+                val c = storage.mergeDataJson(sourceKey, dataObj.optJSONObject(sourceKey), overwriteExisting)
+                if (c > 0) changedCount += c
+            }
+        }
+
+        val cookiesChanged = cookieStore.mergeCookiesJson(snapshot.optJSONArray("cookies"), overwriteExisting)
+        changedCount += cookiesChanged
+
+        val sourcesArr = snapshot.optJSONArray("sources")
+        if (sourcesArr != null && sourcesArr.length() > 0) {
+            scriptsDir.mkdirs()
+            val curList = _sources.value.toMutableList()
+            val indexByKey = HashMap<String, Int>(curList.size)
+            curList.forEachIndexed { idx, rec -> indexByKey[rec.key] = idx }
+            var manifestChanged = false
+            for (i in 0 until sourcesArr.length()) {
+                val item = sourcesArr.optJSONObject(i) ?: continue
+                val recObj = item.optJSONObject("record") ?: continue
+                val scriptContent = item.optString("scriptContent", "")
+                if (scriptContent.isBlank()) continue
+                val parsed = VeneraSourceRecord.fromJson(recObj)
+                if (parsed.key.isBlank()) continue
+                val safeFileName = parsed.scriptFileName.ifBlank { "${safePathSegment(parsed.key)}.js" }
+                val existingIdx = indexByKey[parsed.key]
+                val scriptFile = File(scriptsDir, safeFileName)
+                if (existingIdx == null || overwriteExisting || !scriptFile.exists()) {
+                    val prevContent = if (scriptFile.exists()) {
+                        runCatching { scriptFile.readText(Charsets.UTF_8) }.getOrNull()
+                    } else {
+                        null
+                    }
+                    if (prevContent != scriptContent) {
+                        runCatching { scriptFile.writeText(scriptContent, Charsets.UTF_8) }
+                        if (loadedIntoRuntime.remove(parsed.key)) {
+                            runCatching { runtime.unregisterSource(parsed.key) }
+                        }
+                    }
+                    val restoredRec = parsed.copy(
+                        scriptFileName = safeFileName,
+                        isLoggedIn = storage.isLogged(parsed.key),
+                        loggedInUsername = storage.loggedUsername(parsed.key),
+                    )
+                    if (existingIdx != null) {
+                        if (curList[existingIdx] != restoredRec) {
+                            curList[existingIdx] = restoredRec
+                            manifestChanged = true
+                            changedCount++
+                        }
+                    } else {
+                        indexByKey[restoredRec.key] = curList.size
+                        curList.add(restoredRec)
+                        manifestChanged = true
+                        changedCount++
+                    }
+                }
+            }
+            // Refresh login flags on all existing entries as well
+            for (i in curList.indices) {
+                val rec = curList[i]
+                val logged = storage.isLogged(rec.key)
+                val user = storage.loggedUsername(rec.key)
+                if (rec.isLoggedIn != logged || rec.loggedInUsername != user) {
+                    curList[i] = rec.copy(isLoggedIn = logged, loggedInUsername = user)
+                    manifestChanged = true
+                }
+            }
+            if (manifestChanged) {
+                _sources.value = curList
+                persistManifest(curList)
+            }
+        } else if (dataObj != null || cookiesChanged > 0) {
+            val curList = _sources.value.map { rec ->
+                rec.copy(
+                    isLoggedIn = storage.isLogged(rec.key),
+                    loggedInUsername = storage.loggedUsername(rec.key),
+                )
+            }
+            if (curList != _sources.value) {
+                _sources.value = curList
+                persistManifest(curList)
+            }
+        }
+        return changedCount
+    }
+
     suspend fun runSettingCallback(sourceKey: String, settingKey: String) {
         ensureSourceLoaded(sourceKey)
         runtime.runSettingCallback(sourceKey, settingKey)

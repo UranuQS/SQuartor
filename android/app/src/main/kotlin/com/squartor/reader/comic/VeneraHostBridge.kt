@@ -611,6 +611,66 @@ internal class VeneraCookieStore(private val storageFile: File?) {
         if (incoming.isNotEmpty()) setCookies(url, incoming)
     }
 
+    fun exportCookiesJson(): JSONArray = synchronized(lock) {
+        val arr = JSONArray()
+        cookies.forEach { c ->
+            arr.put(JSONObject().apply {
+                put("name", c.name)
+                put("value", c.value)
+                put("domain", c.domain)
+                put("path", normalizePath(c.path))
+                put("expiresAtMillis", c.expiresAtMillis ?: JSONObject.NULL)
+                put("secure", c.secure)
+                put("httpOnly", c.httpOnly)
+                put("hostOnly", c.hostOnly)
+            })
+        }
+        arr
+    }
+
+    fun mergeCookiesJson(arr: JSONArray?, overwriteExisting: Boolean = true): Int {
+        if (arr == null || arr.length() == 0) return 0
+        var changed = 0
+        synchronized(lock) {
+            val existingByKey = LinkedHashMap<String, Int>(cookies.size)
+            cookies.forEachIndexed { idx, c -> existingByKey[cookieKey(c)] = idx }
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name", "").trim()
+                val value = o.optString("value", "")
+                val rawDomain = o.optString("domain", "").trim()
+                val domain = normalizeDomain(rawDomain)
+                if (name.isEmpty() || domain.isEmpty()) continue
+                val parsed = VeneraCookie(
+                    name = name,
+                    value = value,
+                    domain = domain,
+                    path = normalizePath(o.optString("path", "/")),
+                    expiresAtMillis = if (o.isNull("expiresAtMillis") || !o.has("expiresAtMillis")) null else o.optLong("expiresAtMillis"),
+                    secure = o.optBoolean("secure", false),
+                    httpOnly = o.optBoolean("httpOnly", false),
+                    hostOnly = o.optBoolean("hostOnly", !rawDomain.startsWith(".")),
+                )
+                val key = cookieKey(parsed)
+                val existingIdx = existingByKey[key]
+                if (existingIdx != null) {
+                    if (overwriteExisting && cookies[existingIdx] != parsed) {
+                        cookies[existingIdx] = parsed
+                        changed++
+                    }
+                } else {
+                    existingByKey[key] = cookies.size
+                    cookies.add(parsed)
+                    changed++
+                }
+            }
+            if (changed > 0) {
+                saveToDiskLocked()
+            }
+        }
+        return changed
+    }
+
     private fun loadFromDisk() {
         val file = storageFile ?: return
         if (!file.exists()) return
@@ -1368,6 +1428,46 @@ internal class VeneraSourceStorage(private val rootDir: File) {
 
     fun loggedUsername(sourceKey: String): String =
         (loadData(sourceKey, "__sq_logged_user") as? String).orEmpty()
+
+    fun loadAllDataJson(sourceKey: String): JSONObject = synchronized(lock) {
+        val obj = readMapLocked(File(dataDir, "${safeKey(sourceKey)}.json"))
+        JSONObject(obj.toString())
+    }
+
+    fun loadAllSettingsJson(sourceKey: String): JSONObject = synchronized(lock) {
+        val obj = readMapLocked(File(settingsDir, "${safeKey(sourceKey)}.json"))
+        JSONObject(obj.toString())
+    }
+
+    fun mergeDataJson(
+        sourceKey: String,
+        incoming: JSONObject?,
+        overwriteExisting: Boolean = true,
+    ): Int {
+        if (incoming == null || incoming.length() == 0) return 0
+        val map = linkedMapOf<String, Any?>()
+        val it = incoming.keys()
+        while (it.hasNext()) {
+            val k = it.next()
+            map[k] = if (incoming.isNull(k)) null else incoming.get(k)
+        }
+        return mergeData(sourceKey, map, overwriteExisting = overwriteExisting)
+    }
+
+    fun mergeSettingsJson(
+        sourceKey: String,
+        incoming: JSONObject?,
+        overwriteExisting: Boolean = true,
+    ): Int {
+        if (incoming == null || incoming.length() == 0) return 0
+        val map = linkedMapOf<String, Any?>()
+        val it = incoming.keys()
+        while (it.hasNext()) {
+            val k = it.next()
+            map[k] = if (incoming.isNull(k)) null else incoming.get(k)
+        }
+        return mergeSettings(sourceKey, map, overwriteExisting = overwriteExisting)
+    }
 
     fun deleteAllForSource(sourceKey: String) = synchronized(lock) {
         File(dataDir, "${safeKey(sourceKey)}.json").delete()

@@ -58,6 +58,25 @@ data class CloudSyncMergeResult(
     val booksChanged: Boolean,
     val readingStats: Map<String, Map<String, Int>>,
     val readingStatsChanged: Boolean,
+    val style: ReadingStyle? = null,
+    val styleChanged: Boolean = false,
+    val ttsSettings: TtsSettings? = null,
+    val ttsSettingsChanged: Boolean = false,
+    val recentTransientBooks: List<BookEntry>? = null,
+    val recentTransientBooksChanged: Boolean = false,
+    val onlineBrowsePrefs: JSONObject? = null,
+    val veneraSourcesSnapshot: JSONObject? = null,
+    val legadoSourcesSnapshot: JSONObject? = null,
+    val unmatchedRemoteLocalBooks: List<JSONObject> = emptyList(),
+    val addedOnlineBookIds: Set<String> = emptySet(),
+)
+
+data class CloudBackfillResult(
+    val books: List<BookEntry>,
+    val matchedCount: Int,
+    val readingStats: Map<String, Map<String, Int>>,
+    val readingStatsChanged: Boolean,
+    val discoveredShelves: List<String>,
 )
 
 class BookRepository(internal val context: Context) {
@@ -397,8 +416,26 @@ class BookRepository(internal val context: Context) {
         books: List<BookEntry>,
         shelves: List<String>,
         readingStats: Map<String, Map<String, Int>>,
+        style: ReadingStyle? = null,
+        ttsSettings: TtsSettings? = null,
+        recentTransientBooks: List<BookEntry> = emptyList(),
+        onlineBrowsePrefs: JSONObject? = null,
+        veneraSourcesSnapshot: JSONObject? = null,
+        legadoSourcesSnapshot: JSONObject? = null,
+        pendingRemoteLocalBooks: List<JSONObject> = emptyList(),
     ) {
-        val payload = buildCloudSyncPayload(books, shelves, readingStats)
+        val payload = buildCloudSyncPayload(
+            books = books,
+            shelves = shelves,
+            readingStats = readingStats,
+            style = style,
+            ttsSettings = ttsSettings,
+            recentTransientBooks = recentTransientBooks,
+            onlineBrowsePrefs = onlineBrowsePrefs,
+            veneraSourcesSnapshot = veneraSourcesSnapshot,
+            legadoSourcesSnapshot = legadoSourcesSnapshot,
+            pendingRemoteLocalBooks = pendingRemoteLocalBooks,
+        )
         uploadCloudSync(settings, payload)
     }
 
@@ -424,11 +461,25 @@ class BookRepository(internal val context: Context) {
         shelves: List<String>,
         readingStats: Map<String, Map<String, Int>>,
         nowMillis: Long = System.currentTimeMillis(),
+        style: ReadingStyle? = null,
+        ttsSettings: TtsSettings? = null,
+        recentTransientBooks: List<BookEntry> = emptyList(),
+        onlineBrowsePrefs: JSONObject? = null,
+        veneraSourcesSnapshot: JSONObject? = null,
+        legadoSourcesSnapshot: JSONObject? = null,
+        pendingRemoteLocalBooks: List<JSONObject> = emptyList(),
     ): JSONObject = BookRepositoryPersistence.buildCloudSyncPayload(
         books = books,
         shelves = shelves,
         readingStats = readingStats,
         nowMillis = nowMillis,
+        style = style,
+        ttsSettings = ttsSettings,
+        recentTransientBooks = recentTransientBooks,
+        onlineBrowsePrefs = onlineBrowsePrefs,
+        veneraSourcesSnapshot = veneraSourcesSnapshot,
+        legadoSourcesSnapshot = legadoSourcesSnapshot,
+        pendingRemoteLocalBooks = pendingRemoteLocalBooks,
     )
 
     fun mergeCloudSyncPayload(
@@ -436,11 +487,37 @@ class BookRepository(internal val context: Context) {
         localBooks: List<BookEntry>,
         localShelves: List<String>,
         localReadingStats: Map<String, Map<String, Int>>,
+        localStyle: ReadingStyle? = null,
+        localTtsSettings: TtsSettings? = null,
+        localRecentTransientBooks: List<BookEntry> = emptyList(),
+        booksRootDirForOnline: File? = runCatching { File(context.filesDir, "books") }.getOrNull(),
     ): CloudSyncMergeResult = BookRepositoryPersistence.mergeCloudSyncPayload(
         payload = payload,
         localBooks = localBooks,
         localShelves = localShelves,
         localReadingStats = localReadingStats,
+        localStyle = localStyle,
+        localTtsSettings = localTtsSettings,
+        localRecentTransientBooks = localRecentTransientBooks,
+        booksRootDirForOnline = booksRootDirForOnline,
+    )
+
+    fun loadPendingCloudBooks(): List<JSONObject> =
+        BookRepositoryPersistence.loadPendingCloudBooks(this)
+
+    fun savePendingCloudBooks(entries: List<JSONObject>) =
+        BookRepositoryPersistence.savePendingCloudBooks(this, entries)
+
+    fun mergeAndSavePendingCloudBooks(incoming: List<JSONObject>): Int =
+        BookRepositoryPersistence.mergeAndSavePendingCloudBooks(this, incoming)
+
+    fun applyPendingCloudBackfill(
+        importedBooks: List<BookEntry>,
+        currentStats: Map<String, Map<String, Int>>,
+    ): CloudBackfillResult = BookRepositoryPersistence.applyPendingCloudBackfill(
+        repo = this,
+        importedBooks = importedBooks,
+        currentStats = currentStats,
     )
 
     fun repairBookPathsIfNeeded(
@@ -520,6 +597,7 @@ class BookRepository(internal val context: Context) {
 
         const val SYNC_FOLDER_NAME = "SQuartor"
         const val SYNC_FILE_NAME = "squartor-sync-v1.json"
+        internal const val PENDING_CLOUD_BOOKS_FILE_NAME = "pending_cloud_books_v2.json"
 
         internal const val ANNOTATIONS_FILE_NAME = "annotations.json"
         internal const val CHARACTERS_FILE_NAME = "characters.json"
@@ -607,7 +685,7 @@ class BookRepository(internal val context: Context) {
 
         fun syncStrictKey(book: BookEntry): String {
             return listOf(
-                book.format.name,
+                book.format.name.lowercase(),
                 normalizeIdentityText(book.title),
                 normalizeIdentityText(book.author),
                 book.chapters.size.toString(),
@@ -617,7 +695,7 @@ class BookRepository(internal val context: Context) {
 
         fun syncBaseKey(book: BookEntry): String {
             return listOf(
-                book.format.name,
+                book.format.name.lowercase(),
                 normalizeIdentityText(book.title),
                 normalizeIdentityText(book.author),
                 book.chapters.size.toString(),
@@ -626,10 +704,34 @@ class BookRepository(internal val context: Context) {
 
         fun syncTitleKey(book: BookEntry): String {
             return listOf(
-                book.format.name,
+                book.format.name.lowercase(),
                 normalizeIdentityText(book.title),
                 normalizeIdentityText(book.author),
             ).joinToString("|")
+        }
+
+        fun syncTitleOnlyKey(book: BookEntry): String {
+            return listOf(
+                book.format.name.lowercase(),
+                normalizeIdentityText(book.title),
+            ).joinToString("|")
+        }
+
+        fun syncFileKey(book: BookEntry): String? {
+            val fileName = extractSourceFileName(book) ?: return null
+            if (book.fileSizeBytes <= 0L) return null
+            return "${book.format.name.lowercase()}|${fileName.lowercase()}|${book.fileSizeBytes}"
+        }
+
+        internal fun extractSourceFileName(book: BookEntry): String? {
+            val raw = book.sourcePath.trim()
+            if (raw.isEmpty() || raw.startsWith("webcomic://") || raw.startsWith("webnovel://")) return null
+            val candidate = if (raw.startsWith("content://")) {
+                raw.substringAfterLast('/').substringAfterLast("%2F").substringAfterLast("%2f")
+            } else {
+                File(raw).name
+            }.trim()
+            return candidate.takeIf { it.isNotEmpty() && !it.equals(book.format.managedFileName(), ignoreCase = true) }
         }
     }
 }

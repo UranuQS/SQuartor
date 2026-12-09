@@ -1989,7 +1989,7 @@ class SettingsAndStatsComposeTest {
         composeRule.onAllNodesWithText("配置 WebDAV").assertCountEquals(0)
         composeRule.onNodeWithText("WebDAV 服务器").assertIsDisplayed()
         composeRule.onNodeWithText("保存并连接").assertIsDisplayed()
-        composeRule.onNodeWithText("同步内容：阅读进度、书签、书架分类与阅读时长（不含书籍原文件与批注）。")
+        composeRule.onNodeWithText("同步内容：阅读进度、书签、书架分类、阅读统计、应用设置、在线藏书、书源与 Cookie（不含本地书籍文件与批注）。")
             .assertIsDisplayed()
     }
 
