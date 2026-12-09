@@ -1646,11 +1646,8 @@ internal fun MainReaderComicDetailOverlaySlot(
             pendingChapterIndexByBookId = homeSearchFlipHost.pendingChapterIndexByBookIdState.value,
             availableShelves = availableShelves,
             onHeroSlotStateChanged = { hiddenKey, slotAlpha ->
-                val isWholeSheetMorph = standaloneLaunch.launchedOverReader && standaloneLaunch.originContainerRect != null
                 homeSearchFlipHost.standaloneDetailHideCoverState.value =
-                    !isWholeSheetMorph && hiddenKey != null && slotAlpha < 0.5f
-                homeSearchFlipHost.standaloneDetailHideSheetState.value =
-                    isWholeSheetMorph && hiddenKey != null && slotAlpha < 0.5f
+                    standaloneLaunch.originContainerRect == null && hiddenKey != null && slotAlpha < 0.5f
             },
             onOpenChapterInReader = { _, chIdx, _ ->
                 homeSearchFlipHost.onJumpOpenReaderToChapter?.invoke(chIdx)
@@ -1681,9 +1678,6 @@ internal fun MainReaderComicDetailOverlaySlot(
             renderInline = true,
             onDismissFinished = {
                 homeSearchFlipHost.standaloneDetailHideCoverState.value = false
-                homeSearchFlipHost.standaloneDetailHideSheetState.value = false
-                homeSearchFlipHost.standaloneDetailOriginSheetLayerState.value = null
-                homeSearchFlipHost.standaloneDetailOriginSheetSizeState.value = androidx.compose.ui.unit.IntSize.Zero
                 homeSearchFlipHost.standaloneDetailLaunchState.value = null
             },
         )

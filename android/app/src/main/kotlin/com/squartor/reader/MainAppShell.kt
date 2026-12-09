@@ -695,9 +695,10 @@ internal fun SQuartorRootApp(
         chromeState.homeSearchFlipHost.onCreateShelf = { name ->
             viewModel.addShelf(name)
         }
-        chromeState.homeSearchFlipHost.onNavigateToComicDetailFromReader = { summary, _, cardRect, fallbackCover ->
-            // Expand ReaderBookInfoSheet as a pure whole-card container-transform above Reader (z=88f).
-            // Reader stays alive underneath so pressing Back shrinks cleanly right back into the sheet.
+        chromeState.homeSearchFlipHost.onNavigateToComicDetailFromReader = { summary, coverRect, cardRect, fallbackCover ->
+            // Exact Dec-6 (`888b3e4`) whole-card Hero morph above Reader (z=88f), unified 1:1
+            // with Bookshelf open/close: expands from `cardRect` (28.dp rounded corners) with
+            // flush cover overlay and never hides the underlying Book Info cover.
             val cachedCover = com.squartor.reader.comic.VeneraSourceRepository
                 .getInstance(context)
                 .getCachedCoverBitmap(summary.sourceKey, summary.cover)
@@ -711,17 +712,20 @@ internal fun SQuartorRootApp(
                 }
             }
             val effectiveCardRect = cardRect.takeIf { it.width >= 32f && it.height >= 32f }
+            val effectiveOriginRect = coverRect.takeIf { it.width >= 16f && it.height >= 16f }
+                ?: effectiveCardRect
+                ?: androidx.compose.ui.geometry.Rect.Zero
             chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value =
                 com.squartor.reader.ui.screens.ActiveOnlineComicLaunch(
                     summary = summary,
-                    originRect = effectiveCardRect ?: androidx.compose.ui.geometry.Rect.Zero,
+                    originRect = effectiveOriginRect,
                     originContainerRect = effectiveCardRect,
                     initialCoverBitmap = cachedCover,
                     skipOpenHeroAnimation = false,
                     launchedOverReader = true,
                 )
         }
-        chromeState.homeSearchFlipHost.onNavigateToNovelDetailFromReader = { novelSummary, _, cardRect, fallbackCover ->
+        chromeState.homeSearchFlipHost.onNavigateToNovelDetailFromReader = { novelSummary, coverRect, cardRect, fallbackCover ->
             val unifiedSummary = novelSummary.toUnifiedFeedSummary()
             val cachedCover = com.squartor.reader.novel.LegadoSourceRepository
                 .getInstance(context)
@@ -736,10 +740,13 @@ internal fun SQuartorRootApp(
                 }
             }
             val effectiveCardRect = cardRect.takeIf { it.width >= 32f && it.height >= 32f }
+            val effectiveOriginRect = coverRect.takeIf { it.width >= 16f && it.height >= 16f }
+                ?: effectiveCardRect
+                ?: androidx.compose.ui.geometry.Rect.Zero
             chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value =
                 com.squartor.reader.ui.screens.ActiveOnlineComicLaunch(
                     summary = unifiedSummary,
-                    originRect = effectiveCardRect ?: androidx.compose.ui.geometry.Rect.Zero,
+                    originRect = effectiveOriginRect,
                     originContainerRect = effectiveCardRect,
                     initialCoverBitmap = cachedCover,
                     skipOpenHeroAnimation = false,
