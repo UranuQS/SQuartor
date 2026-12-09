@@ -763,6 +763,7 @@ internal fun SharedTopRightActionCapsule(
         val rightCapsuleShadowScale = 1f
         val maxRightWidthPx = with(rightDensity) { maxRightWidthDp.toPx().coerceAtLeast(minPillPx) }
         val preserveRightOuterAgslShadow = !powerSave &&
+            LocalSurfaceMaterialMode.current.usesOpticalRefraction &&
             android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
         // Shell 1: Constant-size Wide Vitro Capsule (~134dp × 44dp), pure Canvas clipPath (0 outlineChanged!), 0.00ms GPU on Tab 0!
         val rightWideClipPath = remember { Path() }
@@ -1796,15 +1797,39 @@ internal fun SharedTopRightActionCapsule(
         }
         val anchorUpdatesTint = if ((homeSearchFlipHost?.comicUpdatesCountState?.intValue ?: 0) > 0) anchorAccentInk else anchorNormalInk
         val anchorWebDavTint = if (homeSearchFlipHost?.isSyncingState?.value == true || showWebDavMenu) anchorAccentInk else anchorNormalInk
+        val webDavMenuPalette = remember(palette, useTab0WashInk, tab0Wash) {
+            if (!useTab0WashInk) {
+                palette
+            } else {
+                palette.copy(
+                    primary = lerpColor(Color.White, palette.primary, 0.34f),
+                    text = tab0Wash.inkPrimary,
+                    muted = tab0Wash.inkSecondary,
+                )
+            }
+        }
+        val webDavMenuTint = remember(useTab0WashInk, tab0Wash, readingStyle.glassBlurLevel, isLight, readingStyle) {
+            if (useTab0WashInk) {
+                tab0Wash.glassTintForBlur(readingStyle.glassBlurLevel, readingStyle.activeWaterfallFilter(isLight))
+            } else {
+                Color.Unspecified
+            }
+        }
+        val webDavMenuTextShadow = remember(useTab0WashInk, tab0Wash) {
+            if (useTab0WashInk) washLegibleTextShadow(tab0Wash, subtle = true) else null
+        }
         VitroGlassPopoverMenu(
             visible = showWebDavMenu,
             anchorBoundsInRoot = webDavAnchorBoundsState.value,
             items = webDavMenuItems,
-            palette = palette,
+            palette = webDavMenuPalette,
             onDismiss = { showWebDavMenu = false },
             backdrop = webDavPopoverBackdrop ?: chromeBackdrop,
             width = 188.dp,
             anchorCornerDp = 22.dp,
+            tintOverride = webDavMenuTint,
+            saturationOverride = if (useTab0WashInk) 1.03f else Float.NaN,
+            textShadow = webDavMenuTextShadow,
             anchorContent = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

@@ -1486,7 +1486,7 @@ internal fun CloudSyncSubPage(
         visible = pendingOverwriteAction != null,
         onDismissRequest = { pendingOverwriteAction = null },
         palette = accentPalette,
-        backdrop = LocalSettingsModalBackdrop.current ?: LocalVitroBackdrop.current,
+        backdrop = LocalVitroBackdrop.current ?: LocalSettingsModalBackdrop.current,
     ) {
         Text(
             text = if (isUploadConfirm) "确认上传覆盖云端？" else "确认下载覆盖本机？",

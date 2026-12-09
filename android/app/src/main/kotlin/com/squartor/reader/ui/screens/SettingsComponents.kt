@@ -313,11 +313,11 @@ internal fun <T> SettingsPickerRow(
             items = menuItems,
             palette = palette,
             onDismiss = { expanded = false },
-            backdrop = LocalSettingsModalBackdrop.current ?: LocalVitroBackdrop.current,
+            backdrop = LocalVitroBackdrop.current ?: LocalSettingsModalBackdrop.current,
             width = popoverWidth,
             anchorCornerDp = 16.dp,
             anchorContent = anchorPillContent,
-            tintOverride = Color.Transparent,
+            tintOverride = Color.Unspecified,
             onOrbVisibilityChanged = { anchorVisibility = it },
         )
     } else {
@@ -325,7 +325,7 @@ internal fun <T> SettingsPickerRow(
             visible = expanded,
             onDismissRequest = { expanded = false },
             palette = palette,
-            backdrop = LocalSettingsModalBackdrop.current ?: LocalVitroBackdrop.current,
+            backdrop = LocalVitroBackdrop.current ?: LocalSettingsModalBackdrop.current,
             cornerRadius = 24.dp,
         ) {
             Text(

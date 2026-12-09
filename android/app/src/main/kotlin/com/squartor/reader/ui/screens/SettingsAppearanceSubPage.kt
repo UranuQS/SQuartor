@@ -58,9 +58,11 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -259,6 +261,8 @@ internal fun AppearanceAndGlassSubPage(
         )
 
         // 分组 1：材质与光学（紧贴顶部预览窗下方，拖动模糊度滑块时无需滚动即可实时预览底栏效果）
+        val materialScope = rememberCoroutineScope()
+        var pendingMaterialJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         IosSettingsSection(
             header = "材质与光学",
             footer = materialFooter,
@@ -273,7 +277,16 @@ internal fun AppearanceAndGlassSubPage(
                 onSelect = { nextMode ->
                     if (nextMode != currentStyle.surfaceMaterialMode) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onUpdateStyle(currentStyle.copy(surfaceMaterialMode = nextMode))
+                        // Let the picker popover finish retracting before toggling the blur slider
+                        // row & switching the global surface material so dropdown labels never
+                        // collide with the expanding slider or stack two heavy redraws on 1 frame.
+                        pendingMaterialJob?.cancel()
+                        pendingMaterialJob = materialScope.launch {
+                            kotlinx.coroutines.delay(150L)
+                            if (nextMode != currentStyle.surfaceMaterialMode) {
+                                onUpdateStyle(currentStyle.copy(surfaceMaterialMode = nextMode))
+                            }
+                        }
                     }
                 },
             )

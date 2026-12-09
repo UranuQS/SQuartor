@@ -908,6 +908,8 @@ internal class VitroPopoverEntry(
     bottomClearanceDp: Dp = 0.dp,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
+    preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop> = emptyList(),
+    preBlurredLayers: List<androidx.compose.ui.graphics.layer.GraphicsLayer> = emptyList(),
 ) {
     var visible by mutableStateOf(visible)
     var anchorBoundsInRoot by mutableStateOf(anchorBoundsInRoot)
@@ -929,6 +931,8 @@ internal class VitroPopoverEntry(
     var bottomClearanceDp by mutableStateOf(bottomClearanceDp)
     var onPresentingChanged by mutableStateOf(onPresentingChanged)
     internal var onOrbVisibilityChanged by mutableStateOf(onOrbVisibilityChanged)
+    var preBlurredBackdrops by mutableStateOf(preBlurredBackdrops)
+    var preBlurredLayers by mutableStateOf(preBlurredLayers)
 }
 
 @Stable

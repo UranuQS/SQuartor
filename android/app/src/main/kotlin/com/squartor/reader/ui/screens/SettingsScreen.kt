@@ -453,12 +453,10 @@ fun SettingsScreen(
                     val subReady = useLiveOpenPath || (subPageLayerState.recorded && subPageLayerState.recordedSubPage == next)
                     if (contentReady && shellReady && subReady) break
                 }
-                // Release captureContentSlot ONLY AFTER card content + glass shell are recorded
-                // so Z=0 hides the live card on the exact same frame live-morph paints them at t=0.0.
+                // Release captureContentSlot and isOpeningSubPagePreparing atomically in the same
+                // snapshot so Z=0 hides the live card on the EXACT same frame Z=1 mounts the morph
+                // overlay (eliminating the 1-frame white hole between hide and morph mount!).
                 captureContentSlot = null
-                if (activeOriginRect != null) {
-                    withFrameNanos { }
-                }
             }
             isOpeningSubPagePreparing = false
             val useCardMorph = activeOriginRect != null && !isRobolectric
@@ -1201,6 +1199,10 @@ fun SettingsScreen(
                                             .coerceIn(0f, minOf(curW, curH) * 0.5f)
                                         shape = MorphRectOutlineShape(curLeft, curTop, curRight, curBottom, curCorner)
                                         clip = true
+                                        if (!subPageSurfaceMaterial.usesRealtimeBackdrop) {
+                                            val flightArc = kotlin.math.sin(t * Math.PI).toFloat().coerceIn(0f, 1f)
+                                            shadowElevation = (12.dp.toPx() * flightArc)
+                                        }
                                     }
                                     .background(closeShellBackingColor),
                             ) {

@@ -96,6 +96,8 @@ class VitroPopoverHostState internal constructor() {
         bottomClearanceDp: Dp = 0.dp,
         onPresentingChanged: ((Boolean) -> Unit)?,
         onOrbVisibilityChanged: ((Float) -> Unit)?,
+        preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop> = emptyList(),
+        preBlurredLayers: List<androidx.compose.ui.graphics.layer.GraphicsLayer> = emptyList(),
     ) {
         val existing = entries.firstOrNull { it.token === token }
         if (existing != null) {
@@ -121,6 +123,8 @@ class VitroPopoverHostState internal constructor() {
             existing.bottomClearanceDp = bottomClearanceDp
             existing.onPresentingChanged = onPresentingChanged
             existing.onOrbVisibilityChanged = onOrbVisibilityChanged
+            existing.preBlurredBackdrops = preBlurredBackdrops
+            existing.preBlurredLayers = preBlurredLayers
             if (visible && items.isNotEmpty()) {
                 onPresentingChanged?.invoke(true)
                 onOrbVisibilityChanged?.invoke(0f)
@@ -151,6 +155,8 @@ class VitroPopoverHostState internal constructor() {
                     bottomClearanceDp = bottomClearanceDp,
                     onPresentingChanged = onPresentingChanged,
                     onOrbVisibilityChanged = onOrbVisibilityChanged,
+                    preBlurredBackdrops = preBlurredBackdrops,
+                    preBlurredLayers = preBlurredLayers,
                 ),
             )
         } else if (!visible) {
@@ -290,30 +296,37 @@ fun VitroPopoverOverlayHost(
     Box(modifier = Modifier.fillMaxSize().graphicsLayer()) {
         for (entry in entries) {
             key(entry.token) {
-                VitroGlassPopoverMenuCore(
-                    visible = entry.visible,
-                    anchorBoundsInRoot = entry.anchorBoundsInRoot,
-                    items = entry.items,
-                    palette = entry.palette,
-                    readingStyle = entry.style,
-                    onDismiss = entry.onDismiss,
-                    backdrop = entry.backdrop ?: fallbackBackdrop ?: LocalVitroBackdrop.current,
-                    width = entry.width,
-                    anchorCornerDp = entry.anchorCornerDp,
-                    anchorIcon = entry.anchorIcon,
-                    anchorIconSize = entry.anchorIconSize,
-                    anchorContent = entry.anchorContent,
-                    tintOverride = entry.tintOverride,
-                    saturationOverride = entry.saturationOverride,
-                    textShadow = entry.textShadow,
-                    placement = entry.placement,
-                    anchorGapDp = entry.anchorGapDp,
-                    bottomClearanceDp = entry.bottomClearanceDp,
-                    animateOnEnter = true,
-                    onPresentingChanged = entry.onPresentingChanged,
-                    onOrbVisibilityChanged = entry.onOrbVisibilityChanged,
-                    onSettled = { hostState.settleIfClosed(entry.token) },
-                )
+                val rootPreBlurs = LocalPreBlurredVitroBackdrops.current
+                val rootPreLayers = LocalPreBlurredVitroLayers.current
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalPreBlurredVitroBackdrops provides (if (entry.preBlurredBackdrops.isNotEmpty()) entry.preBlurredBackdrops else rootPreBlurs),
+                    LocalPreBlurredVitroLayers provides (if (entry.preBlurredLayers.isNotEmpty()) entry.preBlurredLayers else rootPreLayers),
+                ) {
+                    VitroGlassPopoverMenuCore(
+                        visible = entry.visible,
+                        anchorBoundsInRoot = entry.anchorBoundsInRoot,
+                        items = entry.items,
+                        palette = entry.palette,
+                        readingStyle = entry.style,
+                        onDismiss = entry.onDismiss,
+                        backdrop = entry.backdrop ?: fallbackBackdrop ?: LocalVitroBackdrop.current,
+                        width = entry.width,
+                        anchorCornerDp = entry.anchorCornerDp,
+                        anchorIcon = entry.anchorIcon,
+                        anchorIconSize = entry.anchorIconSize,
+                        anchorContent = entry.anchorContent,
+                        tintOverride = entry.tintOverride,
+                        saturationOverride = entry.saturationOverride,
+                        textShadow = entry.textShadow,
+                        placement = entry.placement,
+                        anchorGapDp = entry.anchorGapDp,
+                        bottomClearanceDp = entry.bottomClearanceDp,
+                        animateOnEnter = true,
+                        onPresentingChanged = entry.onPresentingChanged,
+                        onOrbVisibilityChanged = entry.onOrbVisibilityChanged,
+                        onSettled = { hostState.settleIfClosed(entry.token) },
+                    )
+                }
             }
         }
         for (panel in panelEntries) {
@@ -377,6 +390,8 @@ fun VitroGlassPopoverMenu(
     val readingStyle = LocalReadingStyle.current
     val surfaceMaterial = LocalSurfaceMaterialMode.current
     val effectiveBackdrop = if (surfaceMaterial.usesRealtimeBackdrop) backdrop else null
+    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
+    val preBlurredLayers = LocalPreBlurredVitroLayers.current
     val host = LocalVitroPopoverHost.current
     if (host != null) {
         val token = remember { Any() }
@@ -403,6 +418,8 @@ fun VitroGlassPopoverMenu(
                 bottomClearanceDp = bottomClearanceDp,
                 onPresentingChanged = onPresentingChanged,
                 onOrbVisibilityChanged = onOrbVisibilityChanged,
+                preBlurredBackdrops = preBlurredBackdrops,
+                preBlurredLayers = preBlurredLayers,
             )
         }
         DisposableEffect(host, token) {

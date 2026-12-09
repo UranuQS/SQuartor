@@ -1576,6 +1576,8 @@ internal class RootModalEntry(
     surfaceMaterial: SurfaceMaterialMode,
     powerSave: Boolean,
     glassDarkTheme: Boolean?,
+    preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop>,
+    preBlurredLayers: List<androidx.compose.ui.graphics.layer.GraphicsLayer>,
     content: @Composable () -> Unit,
 ) {
     var zIndex by mutableFloatStateOf(zIndex)
@@ -1583,6 +1585,8 @@ internal class RootModalEntry(
     var surfaceMaterial by mutableStateOf(surfaceMaterial)
     var powerSave by mutableStateOf(powerSave)
     var glassDarkTheme by mutableStateOf(glassDarkTheme)
+    var preBlurredBackdrops by mutableStateOf(preBlurredBackdrops)
+    var preBlurredLayers by mutableStateOf(preBlurredLayers)
     var content by mutableStateOf(content)
 }
 
@@ -1602,6 +1606,8 @@ class RootModalHostState internal constructor() {
         surfaceMaterial: SurfaceMaterialMode,
         powerSave: Boolean,
         glassDarkTheme: Boolean?,
+        preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop> = emptyList(),
+        preBlurredLayers: List<androidx.compose.ui.graphics.layer.GraphicsLayer> = emptyList(),
         content: @Composable () -> Unit,
     ) {
         val existing = entries.firstOrNull { it.token === token }
@@ -1611,6 +1617,8 @@ class RootModalHostState internal constructor() {
             existing.surfaceMaterial = surfaceMaterial
             existing.powerSave = powerSave
             existing.glassDarkTheme = glassDarkTheme
+            existing.preBlurredBackdrops = preBlurredBackdrops
+            existing.preBlurredLayers = preBlurredLayers
             existing.content = content
         } else {
             entries.add(
@@ -1621,6 +1629,8 @@ class RootModalHostState internal constructor() {
                     surfaceMaterial = surfaceMaterial,
                     powerSave = powerSave,
                     glassDarkTheme = glassDarkTheme,
+                    preBlurredBackdrops = preBlurredBackdrops,
+                    preBlurredLayers = preBlurredLayers,
                     content = content,
                 ),
             )
@@ -1657,6 +1667,8 @@ fun RootModalOverlayHost(
                     LocalSurfaceMaterialMode provides entry.surfaceMaterial,
                     LocalPowerSaveMode provides entry.powerSave,
                     LocalGlassDarkTheme provides entry.glassDarkTheme,
+                    LocalPreBlurredVitroBackdrops provides entry.preBlurredBackdrops,
+                    LocalPreBlurredVitroLayers provides entry.preBlurredLayers,
                 ) {
                     Box(modifier = Modifier.fillMaxSize().zIndex(entry.zIndex)) {
                         entry.content()
@@ -1694,6 +1706,8 @@ fun InWindowVitroModal(
         val surfaceMaterial = LocalSurfaceMaterialMode.current
         val powerSave = LocalPowerSaveMode.current
         val glassDarkTheme = LocalGlassDarkTheme.current
+        val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
+        val preBlurredLayers = LocalPreBlurredVitroLayers.current
         SideEffect {
             if (isRendered) {
                 host.upsert(
@@ -1703,6 +1717,8 @@ fun InWindowVitroModal(
                     surfaceMaterial = surfaceMaterial,
                     powerSave = powerSave,
                     glassDarkTheme = glassDarkTheme,
+                    preBlurredBackdrops = preBlurredBackdrops,
+                    preBlurredLayers = preBlurredLayers,
                 ) {
                     InWindowVitroModalCore(
                         visibleState = visibleState,
@@ -1911,6 +1927,8 @@ fun InWindowVitroBottomSheet(
         val surfaceMaterial = LocalSurfaceMaterialMode.current
         val powerSave = LocalPowerSaveMode.current
         val glassDarkTheme = LocalGlassDarkTheme.current
+        val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
+        val preBlurredLayers = LocalPreBlurredVitroLayers.current
         SideEffect {
             if (isRendered) {
                 host.upsert(
@@ -1920,6 +1938,8 @@ fun InWindowVitroBottomSheet(
                     surfaceMaterial = surfaceMaterial,
                     powerSave = powerSave,
                     glassDarkTheme = glassDarkTheme,
+                    preBlurredBackdrops = preBlurredBackdrops,
+                    preBlurredLayers = preBlurredLayers,
                 ) {
                     InWindowVitroBottomSheetCore(
                         visibleState = visibleState,

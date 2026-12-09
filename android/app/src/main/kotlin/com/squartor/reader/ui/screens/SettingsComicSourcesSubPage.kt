@@ -621,34 +621,30 @@ internal fun ComicSourcesSubPage(
                         palette = palette,
                     )
 
-                    AnimatedVisibility(
-                        visible = !anyExtensionEnabled,
-                        enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
-                        exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
-                        label = "extensionsDisabledNoteAnim",
-                    ) {
-                        IosSettingsSection(
-                            header = "说明",
-                            palette = palette,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                            showFingerHighlight = false,
-                        ) {
-                            Text(
-                                text = "应用不内置任何第三方书源与默认仓库链接。开启对应扩展后，可在「书源管理」中订阅书源仓库或导入本地书源；关闭扩展不会删除已加入书架的记录与阅读统计。",
-                                color = palette.muted,
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = anyExtensionEnabled,
-                        enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
-                        exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
-                        label = "extensionsActiveHubAnim",
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AnimatedContent(
+                        targetState = anyExtensionEnabled,
+                        transitionSpec = {
+                            fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                                fadeOut(tween(140, easing = FastOutSlowInEasing))
+                        },
+                        label = "extensionsHubContentSwitch",
+                    ) { extensionsActive ->
+                        if (!extensionsActive) {
+                            IosSettingsSection(
+                                header = "说明",
+                                palette = palette,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                                showFingerHighlight = false,
+                            ) {
+                                Text(
+                                    text = "应用不内置任何第三方书源与默认仓库链接。开启对应扩展后，可在「书源管理」中订阅书源仓库或导入本地书源；关闭扩展不会删除已加入书架的记录与阅读统计。",
+                                    color = palette.muted,
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                )
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             // 1. Compact Liquid Glass Status Overview Card (Comic + Light Novel aggregated)
                             val emeraldCol = if (isDark) Color(0xFF7AD4A6) else Color(0xFF1E9B63)
                             IosSettingsSection(
@@ -827,6 +823,7 @@ internal fun ComicSourcesSubPage(
                                     },
                                 )
                             }
+                        }
                         }
                     }
                 }
