@@ -712,12 +712,27 @@ private fun OnlineComicDetailFullScreenContent(
         explicitOriginContainer != null &&
         (launch.isCoverlessRowLaunch || (launch.initialCoverBitmap == null && summary.cover.isBlank()))
 
-    fun computeSheetContainerAlpha(p: Float, closing: Boolean): Float {
+    /**
+     * Sequential Material-3 ContainerTransform fade-through curves for `BookDetailSheet <-> OnlineDetail`:
+     * enforces a strict mathematical zero-overlap invariant (`backingAlpha == 1f` whenever
+     * `contentAlpha > 0f`, and `contentAlpha == 0f` whenever `backingAlpha < 1f`) so the underlying
+     * `BookDetailSheet` and the morphing `OnlineComicDetailPage` NEVER double-expose on any frame!
+     */
+    fun computeSheetContainerBackingAlpha(p: Float, closing: Boolean): Float {
         val clamped = p.coerceIn(0f, 1f)
         return if (!closing) {
-            heroFlightSmoothstep01((clamped / 0.28f).coerceIn(0f, 1f))
+            heroFlightSmoothstep01((clamped / 0.14f).coerceIn(0f, 1f))
         } else {
-            heroFlightSmoothstep01(((clamped - 0.04f) / 0.42f).coerceIn(0f, 1f))
+            heroFlightSmoothstep01(((clamped - 0.02f) / 0.32f).coerceIn(0f, 1f))
+        }
+    }
+
+    fun computeSheetDetailContentAlpha(p: Float, closing: Boolean): Float {
+        val clamped = p.coerceIn(0f, 1f)
+        return if (!closing) {
+            heroFlightSmoothstep01(((clamped - 0.14f) / 0.28f).coerceIn(0f, 1f))
+        } else {
+            heroFlightSmoothstep01(((clamped - 0.36f) / 0.48f).coerceIn(0f, 1f))
         }
     }
 
@@ -1853,18 +1868,8 @@ private fun OnlineComicDetailFullScreenContent(
                     if (originContainer != null && !suppressCloseHeroFlight && !fullyExpanded) {
                         shape = heroCardBoundsShape
                         clip = true
-                        if (isSheetContainerMorph) {
-                            val a = computeSheetContainerAlpha(pNow, isClosing)
-                            alpha = a
-                            compositingStrategy = if (a in 0.004f..0.996f) {
-                                androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                            } else {
-                                androidx.compose.ui.graphics.CompositingStrategy.Auto
-                            }
-                        } else {
-                            alpha = 1f
-                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
-                        }
+                        alpha = 1f
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
                     } else {
                         shape = androidx.compose.ui.graphics.RectangleShape
                         clip = false
@@ -1882,7 +1887,10 @@ private fun OnlineComicDetailFullScreenContent(
                         val pNow = heroProgress.value.coerceIn(0f, 1f)
                         if (isSheetContainerMorph) {
                             if (pNow < HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) {
-                                drawRect(color = canvasBg)
+                                val backingA = computeSheetContainerBackingAlpha(pNow, isClosing)
+                                if (backingA > 0.004f) {
+                                    drawRect(color = canvasBg, alpha = backingA)
+                                }
                             }
                         } else if (isCoverlessRowContainerMorph) {
                             if (pNow < HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) {
@@ -2027,7 +2035,7 @@ private fun OnlineComicDetailFullScreenContent(
                         }
                         val pNow = heroProgress.value.coerceIn(0f, 1f)
                         val closeAlpha = if (isSheetContainerMorph) {
-                            1f
+                            computeSheetDetailContentAlpha(p = pNow, closing = true)
                         } else if (isCoverlessRowContainerMorph) {
                             computeCoverlessDetailContentAlpha(
                                 p = pNow,
@@ -2110,7 +2118,7 @@ private fun OnlineComicDetailFullScreenContent(
                             scaleY = widthScale
                         }
                         val resolvedAlpha = if (isSheetContainerMorph) {
-                            1f
+                            computeSheetDetailContentAlpha(p = pNow, closing = isClosing)
                         } else if (isCoverlessRowContainerMorph) {
                             computeCoverlessDetailContentAlpha(
                                 p = pNow,
@@ -2126,7 +2134,13 @@ private fun OnlineComicDetailFullScreenContent(
                         }
                         alpha = resolvedAlpha
                         compositingStrategy = if (resolvedAlpha in 0.004f..0.996f) {
-                            androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                            if (isSheetContainerMorph) {
+                                // Fade the entire Detail page as one unified surface so its cover,
+                                // shadow, and cards never bleed through each other mid-dissolve.
+                                androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                            } else {
+                                androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                            }
                         } else {
                             androidx.compose.ui.graphics.CompositingStrategy.Auto
                         }
@@ -2246,7 +2260,7 @@ private fun OnlineComicDetailFullScreenContent(
                                 recordHalfResFreeze()
                             }
                             val closeAlpha = if (isSheetContainerMorph) {
-                                1f
+                                computeSheetDetailContentAlpha(p = pNow, closing = true)
                             } else if (isCoverlessRowContainerMorph) {
                                 computeCoverlessDetailContentAlpha(
                                     p = pNow,
