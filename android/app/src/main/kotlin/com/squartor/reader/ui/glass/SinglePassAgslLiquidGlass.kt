@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -679,14 +680,25 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                         }
                         val brightVal = g.brightness.coerceIn(0f, 1f)
                         if (!latestIsDark && brightVal > 0.005f) {
+                            // Calibrated against TRUE_REFRACTION_SINGLE_AGSL `pale` tone curve:
+                            // `mix(color, luma, 0.58 * veil) + veil * (1.32 - 1.34 * luma)`
+                            // Combining SrcOver white (1.00 * veil) + additive white (0.25 * veil)
+                            // eliminates the ~19 RGB brightness snap when handing off back to AGSL at t=0.
                             drawPath(
                                 path = clipOutlinePath,
-                                color = Color.White.copy(alpha = (brightVal * 0.42f).coerceIn(0f, 0.24f)),
+                                color = Color.White.copy(alpha = (brightVal * 1.00f).coerceIn(0f, 0.72f)),
+                            )
+                            drawPath(
+                                path = clipOutlinePath,
+                                color = Color.White.copy(alpha = (brightVal * 0.25f).coerceIn(0f, 0.22f)),
+                                blendMode = BlendMode.Plus,
                             )
                         } else if (latestIsDark && brightVal > 0.005f) {
+                            // Match TRUE_REFRACTION_SINGLE_AGSL `deep` low-luma shadow lift in Dark Mode.
                             drawPath(
                                 path = clipOutlinePath,
-                                color = Color.Black.copy(alpha = (brightVal * 0.14f).coerceIn(0f, 0.12f)),
+                                color = Color.White.copy(alpha = (brightVal * 0.04f).coerceIn(0f, 0.04f)),
+                                blendMode = BlendMode.Plus,
                             )
                         }
                         if (tintColor != Color.Unspecified && tintAlpha > 0.002f) {
@@ -709,16 +721,29 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                             outlineCache.rimDark != latestIsDark ||
                             abs(outlineCache.rimTintAlpha - tintAlpha) > 0.005f
                         ) {
-                            outlineCache.rimBrush = buildIos27SuspendedOpticalRimBrush(
-                                size = effSize,
-                                isDark = latestIsDark,
-                                tintAlpha = tintAlpha,
+                            // Match TRUE_REFRACTION_SINGLE_AGSL lightAngle = -45 deg diagonal grazing rim
+                            // (bright top-left & bottom-right highlights, subtle opposing corners) so
+                            // landing at t=0 hands off to full AGSL refraction with zero border flash.
+                            val peakA = if (latestIsDark) {
+                                (0.38f + tintAlpha * 0.18f).coerceIn(0.32f, 0.56f)
+                            } else {
+                                (0.64f + tintAlpha * 0.20f).coerceIn(0.56f, 0.84f)
+                            }
+                            val midA = if (latestIsDark) 0.09f else 0.14f
+                            outlineCache.rimBrush = Brush.linearGradient(
+                                0.00f to Color.White.copy(alpha = peakA),
+                                0.26f to Color.White.copy(alpha = peakA * 0.34f),
+                                0.50f to Color.White.copy(alpha = midA),
+                                0.74f to Color.White.copy(alpha = peakA * 0.30f),
+                                1.00f to Color.White.copy(alpha = peakA * 0.88f),
+                                start = Offset.Zero,
+                                end = Offset(effSize.width, effSize.height),
                             )
                             outlineCache.rimSize = effSize
                             outlineCache.rimDark = latestIsDark
                             outlineCache.rimTintAlpha = tintAlpha
                         }
-                        val rimPx = 0.95.dp.toPx().coerceAtLeast(1f)
+                        val rimPx = 0.85.dp.toPx().coerceAtLeast(1f)
                         val rimStroke = outlineCache.rimStroke?.takeIf { abs(outlineCache.rimStrokePx - rimPx) < 0.05f }
                             ?: Stroke(width = rimPx).also {
                                 outlineCache.rimStroke = it
