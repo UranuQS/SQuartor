@@ -411,16 +411,32 @@ class VeneraSourceRepository internal constructor(
         return ok
     }
 
-    suspend fun checkWebviewLogin(sourceKey: String, url: String, title: String, cookieHeader: String?): Boolean {
+    suspend fun checkWebviewLogin(
+        sourceKey: String,
+        url: String,
+        title: String,
+        cookieHeader: String?,
+        fallbackCookies: List<Pair<String, String>> = emptyList(),
+        allowCookieFallbackOnManualComplete: Boolean = false,
+    ): Boolean {
         val rec = ensureSourceLoaded(sourceKey)
+        var savedAnyCookie = false
         if (!cookieHeader.isNullOrBlank()) {
             cookieStore.setCookieHeaderString(url, cookieHeader)
+            savedAnyCookie = true
         }
-        val ok = runtime.checkWebviewLogin(sourceKey, url, title)
-        if (ok) {
+        for ((cookieUrl, header) in fallbackCookies) {
+            if (cookieUrl.isNotBlank() && header.isNotBlank()) {
+                cookieStore.setCookieHeaderString(cookieUrl, header)
+                savedAnyCookie = true
+            }
+        }
+        val ok = runCatching { runtime.checkWebviewLogin(sourceKey, url, title) }.getOrDefault(false)
+        if (ok || (allowCookieFallbackOnManualComplete && savedAnyCookie)) {
             updateRecordInList(rec.copy(isLoggedIn = true, loggedInUsername = "WebView"))
+            return true
         }
-        return ok
+        return false
     }
 
     suspend fun logout(sourceKey: String) {

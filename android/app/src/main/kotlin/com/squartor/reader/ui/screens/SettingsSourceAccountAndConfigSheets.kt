@@ -890,6 +890,7 @@ internal fun VeneraWebviewLoginSheet(
         preferOpaqueIosSheet = false,
     ) {
         val target = source ?: return@InWindowVitroBottomSheet
+        val context = androidx.compose.ui.platform.LocalContext.current
         var currentUrl by remember(target.key) { mutableStateOf(target.webviewLoginUrl) }
         var currentTitle by remember(target.key) { mutableStateOf("") }
 
@@ -933,12 +934,46 @@ internal fun VeneraWebviewLoginSheet(
                     .height(34.dp)
                     .glassPressable(
                         onClick = {
-                            val cookieHeader = CookieManager.getInstance().getCookie(currentUrl)
+                            val cm = CookieManager.getInstance()
+                            runCatching { cm.flush() }
+                            val cookieHeader = cm.getCookie(currentUrl)
+                            val fallbackCookies = buildList {
+                                val loginUrl = target.webviewLoginUrl
+                                if (loginUrl.isNotBlank() && loginUrl != currentUrl) {
+                                    cm.getCookie(loginUrl)?.takeIf { it.isNotBlank() }?.let { add(loginUrl to it) }
+                                }
+                                val originRoot = runCatching {
+                                    val parsed = android.net.Uri.parse(currentUrl.ifBlank { loginUrl })
+                                    if (!parsed.scheme.isNullOrBlank() && !parsed.host.isNullOrBlank()) {
+                                        "${parsed.scheme}://${parsed.host}/"
+                                    } else {
+                                        null
+                                    }
+                                }.getOrNull()
+                                if (!originRoot.isNullOrBlank() && originRoot != currentUrl && originRoot != loginUrl) {
+                                    cm.getCookie(originRoot)?.takeIf { it.isNotBlank() }?.let { add(originRoot to it) }
+                                }
+                            }
                             scope.launch {
                                 val ok = runCatching {
-                                    repo.checkWebviewLogin(target.key, currentUrl, currentTitle, cookieHeader)
+                                    repo.checkWebviewLogin(
+                                        sourceKey = target.key,
+                                        url = currentUrl,
+                                        title = currentTitle,
+                                        cookieHeader = cookieHeader,
+                                        fallbackCookies = fallbackCookies,
+                                        allowCookieFallbackOnManualComplete = true,
+                                    )
                                 }.getOrDefault(false)
-                                if (ok) onSuccess(target.name)
+                                if (ok) {
+                                    onSuccess(target.name)
+                                } else {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "尚未检测到有效 Cookie，请先完成登录或验证后再点完成",
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
                             }
                         },
                         shape = CircleShape,

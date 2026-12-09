@@ -1113,6 +1113,8 @@ internal fun SQuartorRootApp(
                                 var wasHomeFlipping = false
                                 var wasHomeFlipPastMidpoint = false
                                 var wasHomeSearchFace = false
+                                var wasSettingsSubPageActive = false
+                                var wasAnyMiddleOverlayOpen = false
                             }
                         }
                         CompositionLocalProvider(
@@ -1210,18 +1212,31 @@ internal fun SQuartorRootApp(
                                                     val isSettledTab3 = !isTabTransitioning &&
                                                         settledDisplayTabState.intValue == 3 &&
                                                         !isThemeRevealingState.value
+                                                    // When a Settings subpage covers Tab 3 with root chrome parked offscreen,
+                                                    // NEVER poison `rootPreBlur` with in-subpage modal scrims (e.g. WebView
+                                                    // login sheets); those modals already sample Settings' local pre-blur.
                                                     val isSettingsSubPageHiddenChrome = isSettledTab3 &&
                                                         chromeState.settingsSubPageOpenState.value &&
-                                                        dockOffscreenSettledState.value &&
-                                                        !anyMiddleOverlayOpen
+                                                        dockOffscreenSettledState.value
                                                     val isSettingsSubPageTransition = isSettledTab3 &&
                                                         (settingsTransitionRunningState.value || chromeState.settingsSubPageOpenState.value) &&
                                                         !anyMiddleOverlayOpen
                                                     if (isSettingsSubPageHiddenChrome ||
                                                         (isSettingsSubPageTransition && rootPreBlur.hasBaked)
                                                     ) {
+                                                        modalOverlayBakeTracker.wasSettingsSubPageActive = true
                                                         return@drawWithContent
                                                     }
+                                                    val justExitedSettingsSubPage =
+                                                        modalOverlayBakeTracker.wasSettingsSubPageActive &&
+                                                            !chromeState.settingsSubPageOpenState.value &&
+                                                            !settingsTransitionRunningState.value
+                                                    val justClosedMiddleOverlay =
+                                                        modalOverlayBakeTracker.wasAnyMiddleOverlayOpen &&
+                                                            !anyMiddleOverlayOpen
+                                                    modalOverlayBakeTracker.wasSettingsSubPageActive = isSettledTab3 &&
+                                                        (chromeState.settingsSubPageOpenState.value || settingsTransitionRunningState.value)
+                                                    modalOverlayBakeTracker.wasAnyMiddleOverlayOpen = anyMiddleOverlayOpen
                                                     val stageRefreshTick = stageVisualInteractionTickState.intValue
                                                     if (stageRefreshTick != lastBakedStageRefreshTickRef[0]) {
                                                         lastBakedStageRefreshTickRef[0] = stageRefreshTick
@@ -1324,7 +1339,9 @@ internal fun SQuartorRootApp(
                                                             modalOverlayBakeTracker.wasHomeSearchFace = homeSearchFaceNow
                                                             if (homeFlipJustCrossedMidpoint ||
                                                                 homeFlipJustSettled ||
-                                                                homeSearchFaceChanged
+                                                                homeSearchFaceChanged ||
+                                                                justExitedSettingsSubPage ||
+                                                                justClosedMiddleOverlay
                                                             ) {
                                                                 rootPreBlur.requestGlassPaneRefresh()
                                                             }
@@ -1352,7 +1369,11 @@ internal fun SQuartorRootApp(
                                                                 sourceCoords = rootCoords,
                                                                 skipBlurForFastSlide = false,
                                                                 minBakeIntervalMs = when {
-                                                                    homeFlipJustCrossedMidpoint || homeFlipJustSettled || homeSearchFaceChanged -> 0L
+                                                                    homeFlipJustCrossedMidpoint ||
+                                                                        homeFlipJustSettled ||
+                                                                        homeSearchFaceChanged ||
+                                                                        justExitedSettingsSubPage ||
+                                                                        justClosedMiddleOverlay -> 0L
                                                                     homeFlipActive || isTabTransitioning -> 48L
                                                                     statsFlipActive -> 32L
                                                                     else -> 28L

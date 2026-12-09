@@ -1646,8 +1646,14 @@ internal fun MainReaderComicDetailOverlaySlot(
             pendingChapterIndexByBookId = homeSearchFlipHost.pendingChapterIndexByBookIdState.value,
             availableShelves = availableShelves,
             onHeroSlotStateChanged = { hiddenKey, slotAlpha ->
+                val hasDistinctCover = standaloneLaunch.originContainerRect == null ||
+                    (
+                        standaloneLaunch.originRect.width >= 16f &&
+                            standaloneLaunch.originRect.height >= 16f &&
+                            standaloneLaunch.originRect != standaloneLaunch.originContainerRect
+                        )
                 homeSearchFlipHost.standaloneDetailHideCoverState.value =
-                    standaloneLaunch.originContainerRect == null && hiddenKey != null && slotAlpha < 0.5f
+                    hasDistinctCover && hiddenKey != null && slotAlpha < 0.5f
             },
             onOpenChapterInReader = { _, chIdx, _ ->
                 homeSearchFlipHost.onJumpOpenReaderToChapter?.invoke(chIdx)

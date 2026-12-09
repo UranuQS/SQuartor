@@ -707,6 +707,11 @@ private fun OnlineComicDetailFullScreenContent(
     }
 
     val explicitOriginContainer = launch.originContainerRect?.takeIf { it.width >= 32f && it.height >= 32f }
+    val isSheetSharedCoverMorph = launch.launchedOverReader && explicitOriginContainer != null
+    val hasSharedHeroCoverRect = isSheetSharedCoverMorph &&
+        launch.originRect.width >= 16f &&
+        launch.originRect.height >= 16f &&
+        launch.originRect != explicitOriginContainer
     val isCoverlessRowContainerMorph = !launch.launchedOverReader &&
         explicitOriginContainer != null &&
         (launch.isCoverlessRowLaunch || (launch.initialCoverBitmap == null && summary.cover.isBlank()))
@@ -745,6 +750,7 @@ private fun OnlineComicDetailFullScreenContent(
         // signature & scroll offset: Sibling B skips Close Frame 0 completely (0ms Vitro / tree draw!).
         val sigNow = detailTransitionFreezeState.currentSignatureProvider?.invoke()
         val warmReadyNow = !useCleanFade &&
+            !hasSharedHeroCoverRect &&
             detailTransitionFreezeState.hasOriginContainer &&
             detailTransitionFreezeState.recorded &&
             detailTransitionFreezeState.warmBaked &&
@@ -1513,6 +1519,36 @@ private fun OnlineComicDetailFullScreenContent(
             out[HeroGeo.HOST_CORNER] = 0f
             out[HeroGeo.START_W] = windowWidthPx
             true
+        } else if (isSheetSharedCoverMorph) {
+            val sr = resolveLiveStartRect()
+            val curLeft = lerp(sr.left, 0f, pNow)
+            val curTop = lerp(sr.top, 0f, pNow)
+            val curRight = lerp(sr.right, windowWidthPx, pNow)
+            val curBottom = lerp(sr.bottom, windowHeightPx, pNow)
+            val curW = (curRight - curLeft).coerceAtLeast(1f)
+            val curH = (curBottom - curTop).coerceAtLeast(1f)
+            val curCorner = lerp(cardMorphCornerPx, deviceCornerPx, pNow)
+                .coerceIn(0f, minOf(curW, curH) * 0.5f)
+            out[HeroGeo.CARD_LEFT] = curLeft
+            out[HeroGeo.CARD_TOP] = curTop
+            out[HeroGeo.CARD_W] = curW
+            out[HeroGeo.CARD_H] = curH
+            out[HeroGeo.CARD_CORNER] = curCorner
+            out[HeroGeo.COVER_LEFT] = curLeft
+            out[HeroGeo.COVER_TOP] = curTop
+            out[HeroGeo.COVER_W] = curW
+            out[HeroGeo.COVER_H] = curH
+            out[HeroGeo.COVER_CORNER] = curCorner
+            out[HeroGeo.COVER_SCALE] = 1f
+            out[HeroGeo.PAPER] = 1f
+            out[HeroGeo.BLEND] = 0f
+            out[HeroGeo.HOST_LEFT] = curLeft
+            out[HeroGeo.HOST_TOP] = curTop
+            out[HeroGeo.HOST_W] = curW
+            out[HeroGeo.HOST_H] = curH
+            out[HeroGeo.HOST_CORNER] = curCorner
+            out[HeroGeo.START_W] = sr.width.coerceAtLeast(1f)
+            true
         } else {
             computeHeroCoverBoxFrameState(
                 out = out,
@@ -1829,7 +1865,11 @@ private fun OnlineComicDetailFullScreenContent(
                     // 100% opaque throughout flight while ONLY the inner content crossfades.
                     if (originContainer != null && !suppressCloseHeroFlight) {
                         val pNow = heroProgress.value.coerceIn(0f, 1f)
-                        if (isCoverlessRowContainerMorph) {
+                        if (isSheetSharedCoverMorph) {
+                            if (pNow < HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) {
+                                drawRect(color = canvasBg)
+                            }
+                        } else if (isCoverlessRowContainerMorph) {
                             if (pNow < HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) {
                                 // Keep the coverless curtain backing 100% opaque throughout flight
                                 // so underlying static list dividers never bleed through to create
@@ -1943,7 +1983,12 @@ private fun OnlineComicDetailFullScreenContent(
                         if (!fullyExpanded && size.width > 1f && size.height > 1f) {
                             resolveCoverBoxState(layer2Scratch)
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                            if (isCoverlessRowContainerMorph) {
+                            if (isSheetSharedCoverMorph) {
+                                translationX = 0f
+                                translationY = 0f
+                                scaleX = 1f
+                                scaleY = 1f
+                            } else if (isCoverlessRowContainerMorph) {
                                 translationX = 0f
                                 translationY = layer2Scratch[HeroGeo.CARD_TOP]
                                 scaleX = 1f
@@ -1971,7 +2016,9 @@ private fun OnlineComicDetailFullScreenContent(
                             return@drawBehind
                         }
                         val pNow = heroProgress.value.coerceIn(0f, 1f)
-                        val closeAlpha = if (isCoverlessRowContainerMorph) {
+                        val closeAlpha = if (isSheetSharedCoverMorph) {
+                            1f
+                        } else if (isCoverlessRowContainerMorph) {
                             computeCoverlessDetailContentAlpha(
                                 p = pNow,
                                 closing = true,
@@ -2037,7 +2084,12 @@ private fun OnlineComicDetailFullScreenContent(
                     if (originContainer != null && !suppressCloseHeroFlight && !fullyExpanded && size.width > 1f && size.height > 1f) {
                         resolveCoverBoxState(layer1Scratch)
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                        if (isCoverlessRowContainerMorph) {
+                        if (isSheetSharedCoverMorph) {
+                            translationX = 0f
+                            translationY = 0f
+                            scaleX = 1f
+                            scaleY = 1f
+                        } else if (isCoverlessRowContainerMorph) {
                             translationX = 0f
                             translationY = layer1Scratch[HeroGeo.CARD_TOP]
                             scaleX = 1f
@@ -2052,7 +2104,9 @@ private fun OnlineComicDetailFullScreenContent(
                             scaleX = widthScale
                             scaleY = widthScale
                         }
-                        val resolvedAlpha = if (isCoverlessRowContainerMorph) {
+                        val resolvedAlpha = if (isSheetSharedCoverMorph) {
+                            1f
+                        } else if (isCoverlessRowContainerMorph) {
                             computeCoverlessDetailContentAlpha(
                                 p = pNow,
                                 closing = isClosing,
@@ -2179,14 +2233,17 @@ private fun OnlineComicDetailFullScreenContent(
                             return@drawWithContent
                         }
                         if (wPx > 1 && hPx > 1) {
-                            val hasWarmBaked = detailTransitionFreezeState.recorded &&
+                            val hasWarmBaked = !hasSharedHeroCoverRect &&
+                                detailTransitionFreezeState.recorded &&
                                 detailTransitionFreezeState.warmBaked &&
                                 detailTransitionFreezeState.size == freezeSize &&
                                 detailTransitionFreezeState.signature == sigNow
                             if (!hasWarmBaked) {
                                 recordHalfResFreeze()
                             }
-                            val closeAlpha = if (isCoverlessRowContainerMorph) {
+                            val closeAlpha = if (isSheetSharedCoverMorph) {
+                                1f
+                            } else if (isCoverlessRowContainerMorph) {
                                 computeCoverlessDetailContentAlpha(
                                     p = pNow,
                                     closing = true,
@@ -2555,7 +2612,11 @@ private fun OnlineComicDetailFullScreenContent(
                         // Reader's cover Hero flight is airborne for this book — even when Detail was
                         // opened from Shelf/Recent and `detailHeroBookIdState` holds the same bookId.
                         if (launch.launchedOverReader) {
-                            1f
+                            if (hasSharedHeroCoverRect && !suppressCloseHeroFlight && (isClosing || heroProgress.value < HeroMotionSpec.FULLY_EXPANDED_THRESHOLD)) {
+                                0f
+                            } else {
+                                1f
+                            }
                         } else {
                             val readerOnly = flipHost?.readerOnlyHeroSlotAlphaProvider
                             if (readerOnly != null) {
@@ -2778,7 +2839,7 @@ private fun OnlineComicDetailFullScreenContent(
 
         // ── [2] Flush Card-Fill Cover Overlay OR Coverless Row Content Crossfade (inside solid [1]) ──
         val loadedOverlayCover = coverBmp?.takeIf { !it.isRecycled }
-        if (originContainer != null && !suppressCloseHeroFlight && !isCoverlessRowContainerMorph && loadedOverlayCover != null) {
+        if (originContainer != null && !suppressCloseHeroFlight && !isCoverlessRowContainerMorph && !isSheetSharedCoverMorph && loadedOverlayCover != null) {
             Box(
                 modifier = Modifier
                     .size(width = fitWidthDp, height = fitHeightDp)
@@ -2857,6 +2918,54 @@ private fun OnlineComicDetailFullScreenContent(
                 )
             }
         }
+        }
+        // ── [3] Dec-6 (`f485e5f`) True Shared-Element Hero Cover Flight (144Hz GPU-only) ──
+        // Flies the single shared cover smoothly between ReaderBookInfoSheet's big centered cover
+        // (`launch.originRect`) and OnlineComicDetailHeader's cover (`measuredTargetRect ?: predictedTargetRect`)
+        // while the 100% opaque 28dp rounded card expands/shrinks underneath (zero fade-in/fade-out, zero double cover!).
+        val sharedFlightCover = coverBmp?.takeIf { !it.isRecycled }
+        if (hasSharedHeroCoverRect && !suppressCloseHeroFlight && sharedFlightCover != null) {
+            val sharedCoverImage = remember(sharedFlightCover) { sharedFlightCover.asImageBitmap() }
+            val startCoverRect = launch.originRect
+            val baseEndRect = measuredTargetRectRef[0] ?: predictedTargetRect
+            val endW = baseEndRect.width.coerceAtLeast(1f)
+            val endH = baseEndRect.height.coerceAtLeast(1f)
+            val endWidthDp = with(density) { endW.toDp() }
+            val endHeightDp = with(density) { endH.toDp() }
+            val coverCornerShape = remember { RoundedCornerShape(16.dp) }
+            Box(
+                modifier = Modifier
+                    .zIndex(2f)
+                    .size(width = endWidthDp, height = endHeightDp)
+                    .graphicsLayer {
+                        val pNow = heroProgress.value.coerceIn(0f, 1f)
+                        if (!isClosing && pNow >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) {
+                            alpha = 0f
+                            return@graphicsLayer
+                        }
+                        val targetRect = measuredTargetRectRef[0] ?: predictedTargetRect
+                        val curLeft = lerp(startCoverRect.left, targetRect.left, pNow)
+                        val curTop = lerp(startCoverRect.top, targetRect.top, pNow)
+                        val curW = lerp(startCoverRect.width, targetRect.width, pNow).coerceAtLeast(1f)
+                        val curH = lerp(startCoverRect.height, targetRect.height, pNow).coerceAtLeast(1f)
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                        translationX = curLeft
+                        translationY = curTop
+                        scaleX = curW / endW
+                        scaleY = curH / endH
+                        alpha = 1f
+                        shadowElevation = lerp(14f, 20f, pNow) * density.density
+                        shape = coverCornerShape
+                        clip = true
+                    },
+            ) {
+                androidx.compose.foundation.Image(
+                    bitmap = sharedCoverImage,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 

@@ -942,7 +942,18 @@ internal fun ReaderBookInfoSheet(
                                 .clip(CircleShape)
                                 .background(glass.pill)
                                 .glassPressable(
-                                    onClick = { onOpenComicDetail(coverBoundsInRoot, sheetBoundsInRoot) },
+                                    onClick = {
+                                        // Only run shared Hero cover flight when the big cover is resting
+                                        // unscaled & 100% opaque at the top of the sheet (`collapseT <= 0.02f`);
+                                        // if scrolled under the sticky header, skip the flying cover so nothing
+                                        // pops above the header on return while the card still morphs smoothly.
+                                        val effectiveCoverRect = if (collapseT <= 0.02f) {
+                                            coverBoundsInRoot
+                                        } else {
+                                            androidx.compose.ui.geometry.Rect.Zero
+                                        }
+                                        onOpenComicDetail(effectiveCoverRect, sheetBoundsInRoot)
+                                    },
                                     shape = CircleShape,
                                     tier = GlassPressTier.Orb,
                                     haptic = HapticFeedbackType.TextHandleMove,
