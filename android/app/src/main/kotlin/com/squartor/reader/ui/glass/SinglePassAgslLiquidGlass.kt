@@ -633,13 +633,57 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
 
             if (sampledRel != null && sourceLayer != null && shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val g = latestGlass
+                val sScale = latestShadowScale
+                val shadowOp = (g.shadowOpacity * sScale).coerceIn(0f, 1f)
+                val shadowRadPx = if (shadowOp > 0.001f) g.shadowRadius.toPx() * sScale else 0f
+                val shadowOffPx = if (shadowOp > 0.001f) g.shadowOffset.toPx() * sScale else 0f
+                val padPx = if (shadowOp > 0.001f && shadowRadPx > 0.1f) {
+                    ceil(shadowRadPx + abs(shadowOffPx) + 2f).toInt().coerceAtLeast(1)
+                } else {
+                    0
+                }
+                val layerW = (ceil(size.width).toInt() + padPx * 2).coerceAtLeast(2)
+                val layerH = (ceil(visH).toInt() + padPx * 2).coerceAtLeast(2)
+                val tintColor = g.tint
+                val tintAlpha = if (tintColor != Color.Unspecified) (tintColor.alpha * 0.85f).coerceIn(0f, 1f) else 0f
+                val tintR = if (tintColor != Color.Unspecified) tintColor.red else 0f
+                val tintG = if (tintColor != Color.Unspecified) tintColor.green else 0f
+                val tintB = if (tintColor != Color.Unspecified) tintColor.blue else 0f
+                val bright = g.brightness.coerceIn(-1f, 1f)
+                val darkF = if (latestIsDark) 1f else 0f
+
                 if (flipCoordCtx?.isRotated() == true) {
                     // Android 16 Skia/HWUI truncates RenderEffect.createRuntimeShaderEffect's
                     // "backdrop" input texture under a 3D perspective rotationY matrix, leaving a
-                    // right-edge dark charcoal band. During active 3D flip flight only, blit the
-                    // exact same pre-blurred backdrop layer directly with matching tone/tint/rim
-                    // (zero RuntimeShader RenderEffect -> zero 3D perspective input clipping,
-                    // seamless handoff back to full curved-bevel AGSL at t=0).
+                    // right-edge dark charcoal band.
+                    // 1) Preferred path (100% pixel-identical, 0.0 RGB / 0 bevel-snap on landing):
+                    //    reuse `bakedPostLayer` (Offscreen, renderEffect = null) already rasterized
+                    //    while flat at t=0 / t=1, preserving full 12dp curved refraction & -45deg rim
+                    //    with ZERO RuntimeShader execution during 3D rotationY flight!
+                    val canReuseFlatBakedPost = h != null &&
+                        latestVisibleWidthProvider == null &&
+                        drawCache.bakedPostValid &&
+                        drawCache.lastLayerW == layerW &&
+                        drawCache.lastLayerH == layerH &&
+                        drawCache.lastPadPx == padPx &&
+                        nearEq(drawCache.uDark, darkF) &&
+                        nearEq(drawCache.uBright, bright) &&
+                        nearEq(drawCache.uTintA, tintAlpha) &&
+                        nearEq(drawCache.uTintR, tintR) &&
+                        nearEq(drawCache.uTintG, tintG) &&
+                        nearEq(drawCache.uTintB, tintB)
+                    if (canReuseFlatBakedPost) {
+                        if (padPx > 0) {
+                            translate(left = -padPx.toFloat(), top = -padPx.toFloat()) {
+                                drawLayer(bakedPostLayer)
+                            }
+                        } else {
+                            drawLayer(bakedPostLayer)
+                        }
+                        return@drawBehind
+                    }
+                    // 2) Cold first-flip / cross-theme fallback (before flat bake exists for this
+                    //    appearance): blit the pre-blurred backdrop directly with calibrated tone & rim.
                     if (outlineCache.outline == null ||
                         outlineCache.size != effSize ||
                         outlineCache.layoutDirection != layoutDirection ||
@@ -657,8 +701,6 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     }
                     val clipOutlinePath = outlineCache.path
                     val outline = outlineCache.outline
-                    val tintColor = g.tint
-                    val tintAlpha = if (tintColor != Color.Unspecified) (tintColor.alpha * 0.85f).coerceIn(0f, 1f) else 0f
                     clipPath(clipOutlinePath) {
                         withTransform({
                             if (abs(sampledInvSx - 1f) > 0.001f || abs(sampledInvSy - 1f) > 0.001f) {
@@ -755,18 +797,6 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     }
                     return@drawBehind
                 }
-                val sScale = latestShadowScale
-                val shadowOp = (g.shadowOpacity * sScale).coerceIn(0f, 1f)
-                val shadowRadPx = if (shadowOp > 0.001f) g.shadowRadius.toPx() * sScale else 0f
-                val shadowOffPx = if (shadowOp > 0.001f) g.shadowOffset.toPx() * sScale else 0f
-                val padPx = if (shadowOp > 0.001f && shadowRadPx > 0.1f) {
-                    ceil(shadowRadPx + abs(shadowOffPx) + 2f).toInt().coerceAtLeast(1)
-                } else {
-                    0
-                }
-                val layerW = (ceil(size.width).toInt() + padPx * 2).coerceAtLeast(2)
-                val layerH = (ceil(visH).toInt() + padPx * 2).coerceAtLeast(2)
-
                 val geoChanged = layerW != drawCache.lastLayerW ||
                     layerH != drawCache.lastLayerH ||
                     padPx != drawCache.lastPadPx ||
@@ -779,16 +809,9 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     abs(sampledInvSy - drawCache.lastInvSy) > 0.001f
 
                 val (lx, ly) = computeLightDirection(g.lightAngle)
-                val tintColor = g.tint
-                val tintAlpha = if (tintColor != Color.Unspecified) (tintColor.alpha * 0.85f).coerceIn(0f, 1f) else 0f
-                val tintR = if (tintColor != Color.Unspecified) tintColor.red else 0f
-                val tintG = if (tintColor != Color.Unspecified) tintColor.green else 0f
-                val tintB = if (tintColor != Color.Unspecified) tintColor.blue else 0f
                 val bevelPx = g.refractionHeight.toPx().coerceAtLeast(1f)
                 val depthPx = g.refractionAmount.toPx().coerceAtLeast(0f)
                 val sat = g.saturation
-                val bright = g.brightness.coerceIn(-1f, 1f)
-                val darkF = if (latestIsDark) 1f else 0f
                 val dimF = g.dimming.coerceIn(0f, 1f)
                 val hiF = g.highlightIntensity
 
@@ -834,22 +857,23 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 }
                 drawCache.lastBakeVersion = curBakeVersion
 
-                // Persistent post-AGSL Offscreen texture cache ONLY for genuinely settled static
-                // backdrops (`stableFrames >= 4`, i.e., `bakeVersion` has NOT ticked for 4+ frames):
-                // - Dynamically updating backdrops (Tab 0 flowing waterfall, active scrolling) and
-                //   3D dual-face flip hosts (`flipCoordCtx != null`) stay in direct single-pass `Auto`
-                //   mode: avoids mid-flip Offscreen FBO allocation and prevents Android 16 HWUI from
-                //   clipping nested `Offscreen(bakedPostLayer) -> RuntimeShader(refractLayer)` inside
-                //   a 3D-rotated `Offscreen(slot.layer)` into a right-edge dark charcoal band.
-                // - Truly static surfaces (idle feed, settings, modals, reader sheets) run AGSL once
-                //   and blit the cached post-shader texture at 0 shader cost with identical pixels.
+                // Persistent post-AGSL Offscreen texture cache:
+                // - Inside 3D dual-face flip hosts (`flipCoordCtx != null`): always keep `bakedPostLayer`
+                //   freshly rasterized while flat (rotationY == 0), so the instant a 3D flip starts we
+                //   blit the exact flat-baked curved-refraction GPU texture with ZERO RuntimeShader
+                //   during rotationY (0 dark bar AND 0.0 RGB / 0 bevel-snap on landing!).
+                // - Outside 3D flip hosts: bake once static for 4+ frames (`stableFrames >= 4`) to skip
+                //   AGSL completely on idle surfaces while avoiding FBO churn during active scroll.
                 val useBakedPost = h != null &&
-                    flipCoordCtx == null &&
                     latestVisibleWidthProvider == null &&
-                    !geoChanged &&
-                    !uniformsChanged &&
-                    !bakeChanged &&
-                    drawCache.stableFrames >= 4
+                    (
+                        flipCoordCtx != null || (
+                            !geoChanged &&
+                                !uniformsChanged &&
+                                !bakeChanged &&
+                                drawCache.stableFrames >= 4
+                            )
+                        )
                 if (refractLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
                     refractLayer.compositingStrategy = LayerCompositingStrategy.Auto
                 }
