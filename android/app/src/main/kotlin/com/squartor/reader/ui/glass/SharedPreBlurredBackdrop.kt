@@ -1276,6 +1276,7 @@ internal fun Modifier.nativePreBlurredFrostedSurface(
     val latestHidden by rememberUpdatedState(hidden)
     val latestRimWidthDp by rememberUpdatedState(rimWidthDp)
     val latestSampleRectProvider by rememberUpdatedState(backdropSampleRectProvider)
+    val flipCoordCtx = LocalDualFaceFlipCoordContext.current
     val outlineCache = remember(shape) {
         object {
             var size: Size = Size.Unspecified
@@ -1291,6 +1292,7 @@ internal fun Modifier.nativePreBlurredFrostedSurface(
     return this
         .onGloballyPositioned { coords ->
             paneCoordsRef[0] = coords
+            if (flipCoordCtx?.isRotated() == true) return@onGloballyPositioned
             val pos = coords.positionInRoot()
             val sz = coords.size
             if (posTracker.x.isNaN() ||
@@ -1349,8 +1351,8 @@ internal fun Modifier.nativePreBlurredFrostedSurface(
                                 it.height > 1f
                         }
                 } else if (pCoords != null) {
-                    val flatFlipRecording = activeDualFaceFlipFaceCoords != null
-                    val p0 = resolveBackdropSampleOrigin(bCoords, pCoords)
+                    val flatFlipRecording = flipCoordCtx?.isRotated() == true || activeDualFaceFlipFaceCoords != null
+                    val p0 = resolveBackdropSampleOrigin(bCoords, pCoords, flipCoordCtx)
                     if (p0 != null && p0.x.isFinite() && p0.y.isFinite()) {
                         val p1 = if (flatFlipRecording) {
                             null

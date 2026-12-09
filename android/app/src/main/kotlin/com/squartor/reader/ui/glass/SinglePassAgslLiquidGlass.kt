@@ -494,6 +494,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
     val latestSuspended by rememberUpdatedState(suspended)
     val latestHidden by rememberUpdatedState(hidden)
     val latestSampleRectProvider by rememberUpdatedState(backdropSampleRectProvider)
+    val flipCoordCtx = LocalDualFaceFlipCoordContext.current
 
     val refractLayer = rememberGraphicsLayer()
     val bakedPostLayer = rememberGraphicsLayer()
@@ -524,7 +525,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
     return this
         .onGloballyPositioned { coords ->
             paneCoordsRef[0] = coords
-            if (latestSampleRectProvider != null || latestHidden) return@onGloballyPositioned
+            if (latestSampleRectProvider != null || latestHidden || flipCoordCtx?.isRotated() == true) return@onGloballyPositioned
             val pos = coords.positionInRoot()
             if (pos.x < -4000f || pos.y < -4000f) return@onGloballyPositioned
             val sz = coords.size
@@ -593,7 +594,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                                 it.height > 1f
                         }
                 } else if (pCoords != null) {
-                    val p0 = resolveBackdropSampleOrigin(bCoords, pCoords)
+                    val p0 = resolveBackdropSampleOrigin(bCoords, pCoords, flipCoordCtx)
                     if (p0 != null && p0.x.isFinite() && p0.y.isFinite()) {
                         Rect(left = p0.x, top = p0.y, right = p0.x + size.width, bottom = p0.y + size.height)
                     } else {

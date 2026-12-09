@@ -166,6 +166,7 @@ import com.squartor.reader.ui.glass.BookCoverView
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
+import com.squartor.reader.ui.glass.LocalDualFaceFlipCoordContext
 import com.squartor.reader.ui.glass.applyDualFace3DFlipTransform
 import com.squartor.reader.ui.glass.drawDualFaceFlipBottomGlow
 import com.squartor.reader.ui.glass.drawDualFaceFlipCachedFace
@@ -176,6 +177,7 @@ import com.squartor.reader.ui.glass.dualFace3DFlipAnimationSpec
 import com.squartor.reader.ui.glass.dualFaceFlipParkWhenHidden
 import com.squartor.reader.ui.glass.rememberDualFaceFlipCacheController
 import com.squartor.reader.ui.glass.rememberDualFaceFlipCardShape
+import com.squartor.reader.ui.glass.rememberDualFaceFlipCoordContext
 import com.squartor.reader.ui.glass.rememberDualFaceFlipVisuals
 import com.squartor.reader.ui.glass.GeminiCornerGlowBrushCache
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
@@ -745,6 +747,14 @@ fun ReadingNowScreen(
             densityVal = flipDensityVal,
         )
         val flipCache = rememberDualFaceFlipCacheController()
+        val frontFlipCoordCtx = rememberDualFaceFlipCoordContext(
+            progressState = homeFlipProgressState,
+            isFrontFace = true,
+        )
+        val backFlipCoordCtx = rememberDualFaceFlipCoordContext(
+            progressState = homeFlipProgressState,
+            isFrontFace = false,
+        )
         val frontFlipContentSig = remember(books, heroBook?.id, heroBook?.progress, tick, isLightTheme, palette.primary) {
             ((((System.identityHashCode(books) * 31 + (heroBook?.id?.hashCode() ?: 0)) * 31 +
                 ((heroBook?.progress ?: 0.0) * 1000.0).toInt()) * 31 + tick) * 31 +
@@ -834,7 +844,10 @@ fun ReadingNowScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .onPlaced { flipCache.front.faceCoords = it }
+                            .onPlaced {
+                                flipCache.front.faceCoords = it
+                                frontFlipCoordCtx.faceCoords = it
+                            }
                             .drawWithContent {
                                 drawDualFaceFlipCachedFace(
                                     progress = homeFlipProgressState.value,
@@ -853,6 +866,7 @@ fun ReadingNowScreen(
                                 }
                             },
                     ) {
+                        CompositionLocalProvider(LocalDualFaceFlipCoordContext provides frontFlipCoordCtx) {
                 // Bottom ambient corner glow when standalone; inside MainActivity, root owns bottom glow + Dock backdrop.
                 IsolatedAmbientGlassContainer(
                     backdrop = homeDockBackdrop,
@@ -1873,6 +1887,7 @@ fun ReadingNowScreen(
                         )
                     }
                 }
+                        } // close LocalDualFaceFlipCoordContext (front)
                     } // close front drawWithContent Box
                     // Scheme 1A: Rounded thick-card 3D lighting (bevel shading + sweeping specular sheen + 4.5dp rotating glass edge)
                     Spacer(
@@ -1907,7 +1922,10 @@ fun ReadingNowScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .onPlaced { flipCache.back.faceCoords = it }
+                                .onPlaced {
+                                    flipCache.back.faceCoords = it
+                                    backFlipCoordCtx.faceCoords = it
+                                }
                                 .drawWithContent {
                                     drawDualFaceFlipCachedFace(
                                         progress = homeFlipProgressState.value,
@@ -1923,12 +1941,14 @@ fun ReadingNowScreen(
                                     }
                                 },
                         ) {
-                            ReadingNowOnlineComicSearchFace(
-                                palette = palette,
-                                libraryBooks = books,
-                                onOpenBook = stableSearchFaceOpenBook,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            CompositionLocalProvider(LocalDualFaceFlipCoordContext provides backFlipCoordCtx) {
+                                ReadingNowOnlineComicSearchFace(
+                                    palette = palette,
+                                    libraryBooks = books,
+                                    onOpenBook = stableSearchFaceOpenBook,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                         Spacer(
                             modifier = Modifier

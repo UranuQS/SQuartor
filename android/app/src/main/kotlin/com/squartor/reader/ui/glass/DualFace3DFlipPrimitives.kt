@@ -9,8 +9,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -373,20 +375,58 @@ internal fun DrawScope.drawDualFaceFlipCardRim(
 }
 
 /**
+ * Persistent per-face coordinate bridge provided to the entire subtree inside a 3D-rotated
+ * (`rotationY`) dual-face container (`ReadingNowScreen` / `StatsScreen`).
+ *
+ * Child glass surfaces (such as `vitroInteractiveCard` cards that own their own nested
+ * `graphicsLayer` RenderNodes) can invalidate and redraw on any frame of the 3D flip—outside
+ * `drawDualFaceFlipCachedFace`'s synchronous `slot.layer.record` lambda. Reading this context
+ * ensures backdrop coordinate resolution ALWAYS stays in the face's flat unrotated 2D space
+ * (`faceCoords.localPositionOf(pCoords)`) whenever `rotationY != 0f`, preventing 3D-projected
+ * horizontal shifts and right-edge dark charcoal clipping.
+ */
+@Stable
+internal class DualFaceFlipCoordContext(
+    private val isRotatedProvider: () -> Boolean,
+) {
+    var faceCoords: LayoutCoordinates? = null
+    fun isRotated(): Boolean = isRotatedProvider()
+}
+
+internal val LocalDualFaceFlipCoordContext =
+    staticCompositionLocalOf<DualFaceFlipCoordContext?> { null }
+
+@Composable
+internal fun rememberDualFaceFlipCoordContext(
+    progressState: State<Float>,
+    isFrontFace: Boolean,
+): DualFaceFlipCoordContext = remember(progressState, isFrontFace) {
+    DualFaceFlipCoordContext(
+        isRotatedProvider = {
+            val t = progressState.value.coerceIn(0f, 1f)
+            if (isFrontFace) t > DUAL_FACE_FLIP_REST_LOW else t < DUAL_FACE_FLIP_REST_HIGH
+        },
+    )
+}
+
+/**
  * Non-null strictly on the UI thread while [drawDualFaceFlipCachedFace] is synchronously recording
  * a flat 2D offscreen snapshot inside a 3D-rotated (`rotationY`) face container.
- * Holds the unrotated local [LayoutCoordinates] of the face root so glass backdrop samplers
- * inside the snapshot can compute exact flat 2D positions (`faceCoords.localPositionOf(pCoords)`)
- * instead of crossing the outer 3D `rotationY` matrix and clipping into dark charcoal bands.
  */
 internal var activeDualFaceFlipFaceCoords: LayoutCoordinates? = null
 
 internal fun resolveBackdropSampleOrigin(
     bCoords: LayoutCoordinates,
     pCoords: LayoutCoordinates,
+    flipCoordCtx: DualFaceFlipCoordContext? = null,
 ): Offset? {
-    val faceCoords = activeDualFaceFlipFaceCoords
-    if (faceCoords != null && faceCoords.isAttached) {
+    val faceCoords = when {
+        flipCoordCtx != null && flipCoordCtx.isRotated() ->
+            flipCoordCtx.faceCoords?.takeIf { it.isAttached }
+                ?: activeDualFaceFlipFaceCoords?.takeIf { it.isAttached }
+        else -> activeDualFaceFlipFaceCoords?.takeIf { it.isAttached }
+    }
+    if (faceCoords != null) {
         var bInsideFace = false
         var cursor: LayoutCoordinates? = bCoords
         while (cursor != null) {
