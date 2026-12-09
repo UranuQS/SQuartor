@@ -593,7 +593,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                                 it.height > 1f
                         }
                 } else if (pCoords != null) {
-                    val p0 = runCatching { bCoords.localPositionOf(pCoords, Offset.Zero) }.getOrNull()
+                    val p0 = resolveBackdropSampleOrigin(bCoords, pCoords)
                     if (p0 != null && p0.x.isFinite() && p0.y.isFinite()) {
                         Rect(left = p0.x, top = p0.y, right = p0.x + size.width, bottom = p0.y + size.height)
                     } else {

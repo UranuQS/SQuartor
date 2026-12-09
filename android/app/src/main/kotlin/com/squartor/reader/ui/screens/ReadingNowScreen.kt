@@ -834,6 +834,7 @@ fun ReadingNowScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .onPlaced { flipCache.front.faceCoords = it }
                             .drawWithContent {
                                 drawDualFaceFlipCachedFace(
                                     progress = homeFlipProgressState.value,
@@ -1906,6 +1907,7 @@ fun ReadingNowScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .onPlaced { flipCache.back.faceCoords = it }
                                 .drawWithContent {
                                     drawDualFaceFlipCachedFace(
                                         progress = homeFlipProgressState.value,

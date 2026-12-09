@@ -1376,6 +1376,7 @@ fun StatsScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .onPlaced { flipCache.front.faceCoords = it }
                                 .drawWithContent {
                                     drawDualFaceFlipCachedFace(
                                         progress = wallFlipProgressState.value,
@@ -1484,6 +1485,7 @@ fun StatsScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .onPlaced { flipCache.back.faceCoords = it }
                                     .drawWithContent {
                                         drawDualFaceFlipCachedFace(
                                             progress = wallFlipProgressState.value,

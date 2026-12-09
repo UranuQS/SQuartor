@@ -1349,11 +1349,16 @@ internal fun Modifier.nativePreBlurredFrostedSurface(
                                 it.height > 1f
                         }
                 } else if (pCoords != null) {
-                    val p0 = runCatching { bCoords.localPositionOf(pCoords, Offset.Zero) }.getOrNull()
+                    val flatFlipRecording = activeDualFaceFlipFaceCoords != null
+                    val p0 = resolveBackdropSampleOrigin(bCoords, pCoords)
                     if (p0 != null && p0.x.isFinite() && p0.y.isFinite()) {
-                        val p1 = runCatching {
-                            bCoords.localPositionOf(pCoords, Offset(size.width, size.height))
-                        }.getOrNull()
+                        val p1 = if (flatFlipRecording) {
+                            null
+                        } else {
+                            runCatching {
+                                bCoords.localPositionOf(pCoords, Offset(size.width, size.height))
+                            }.getOrNull()
+                        }
                         val spanW = if (p1 != null && p1.x.isFinite()) (p1.x - p0.x) else size.width
                         val spanH = if (p1 != null && p1.y.isFinite()) (p1.y - p0.y) else size.height
                         Rect(

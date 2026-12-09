@@ -757,7 +757,12 @@ fun SettingsScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (useSettingsSheetBackdrop) Modifier.glassBackdrop(settingsModalSheetBackdrop) else Modifier),
+                .then(if (useSettingsSheetBackdrop) Modifier.glassBackdrop(settingsModalSheetBackdrop) else Modifier)
+                .drawBehind {
+                    if (useSettingsSheetBackdrop) {
+                        drawRect(palette.unifiedCanvasBackground)
+                    }
+                },
         ) {
             val isSubPageTransitionRunning by remember {
                 derivedStateOf { pushPopAnim.isRunning }

@@ -1784,10 +1784,29 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
     }
 
+    val popoverSkylightBrush = remember(palette.primary, palette.isLight) {
+        val peakAlpha = if (palette.isLight) 0.085f else 0.095f
+        Brush.verticalGradient(
+            0.00f to palette.primary.copy(alpha = peakAlpha),
+            0.52f to palette.primary.copy(alpha = peakAlpha * 0.36f),
+            1.00f to Color.Transparent,
+        )
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .then(if (anyPopoverBackdropActive) Modifier.glassBackdrop(popoverBackdrop) else Modifier),
+            .then(if (anyPopoverBackdropActive) Modifier.glassBackdrop(popoverBackdrop) else Modifier)
+            .drawBehind {
+                if (anyPopoverBackdropActive) {
+                    drawRect(canvasBg)
+                    val skyH = (topInset.toPx() + 166.dp.toPx()).coerceAtMost(size.height)
+                    drawRect(
+                        brush = popoverSkylightBrush,
+                        size = androidx.compose.ui.geometry.Size(size.width, skyH),
+                    )
+                }
+            },
     ) {
         val containerWidthDp = maxWidth
         val containerHeightDp = maxHeight
@@ -1905,7 +1924,17 @@ internal fun ReadingNowOnlineComicSearchFace(
                         )
                     }
                 }
-                .then(if (needLocalWallBackdrop) Modifier.glassBackdrop(localWallBackdrop) else Modifier),
+                .then(if (needLocalWallBackdrop) Modifier.glassBackdrop(localWallBackdrop) else Modifier)
+                .drawBehind {
+                    if (needLocalWallBackdrop) {
+                        drawRect(canvasBg)
+                        val skyH = (topInset.toPx() + 166.dp.toPx()).coerceAtMost(size.height)
+                        drawRect(
+                            brush = popoverSkylightBrush,
+                            size = androidx.compose.ui.geometry.Size(size.width, skyH),
+                        )
+                    }
+                },
         ) {
             // Root MainSharedTopWaterfallAmbientProducer owns the unified top skylight and bottom dock glow.
 

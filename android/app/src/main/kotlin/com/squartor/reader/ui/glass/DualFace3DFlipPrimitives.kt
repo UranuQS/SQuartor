@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
@@ -177,6 +178,7 @@ internal class DualFaceFlipFaceCacheSlot(
     var size: IntSize = IntSize.Zero
     var recSize: IntSize = IntSize.Zero
     var signature: Int = 0
+    var faceCoords: LayoutCoordinates? = null
 
     fun release() {
         if (recorded) {
@@ -374,6 +376,37 @@ internal fun DrawScope.drawDualFaceFlipCardRim(
 }
 
 /**
+ * Non-null strictly on the UI thread while [drawDualFaceFlipCachedFace] is synchronously recording
+ * a flat 2D offscreen snapshot inside a 3D-rotated (`rotationY`) face container.
+ * Holds the unrotated local [LayoutCoordinates] of the face root so glass backdrop samplers
+ * inside the snapshot can compute exact flat 2D positions (`faceCoords.localPositionOf(pCoords)`)
+ * instead of crossing the outer 3D `rotationY` matrix and clipping into dark charcoal bands.
+ */
+internal var activeDualFaceFlipFaceCoords: LayoutCoordinates? = null
+
+internal fun resolveBackdropSampleOrigin(
+    bCoords: LayoutCoordinates,
+    pCoords: LayoutCoordinates,
+): Offset? {
+    val faceCoords = activeDualFaceFlipFaceCoords
+    if (faceCoords != null && faceCoords.isAttached) {
+        var bInsideFace = false
+        var cursor: LayoutCoordinates? = bCoords
+        while (cursor != null) {
+            if (cursor === faceCoords) {
+                bInsideFace = true
+                break
+            }
+            cursor = cursor.parentLayoutCoordinates
+        }
+        if (!bInsideFace) {
+            return runCatching { faceCoords.localPositionOf(pCoords, Offset.Zero) }.getOrNull()
+        }
+    }
+    return runCatching { bCoords.localPositionOf(pCoords, Offset.Zero) }.getOrNull()
+}
+
+/**
  * Records a 0.75x Offscreen snapshot of the face during active 3D flip flight, compositing
  * the caller-supplied card backdrop underneath and the hairline specular rim on top.
  */
@@ -404,10 +437,16 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
                 val sx = recW.toFloat() / wPx.toFloat()
                 val sy = recH.toFloat() / hPx.toFloat()
                 slot.layer.compositingStrategy = CompositingStrategy.Offscreen
-                slot.layer.record(size = recSz) {
-                    scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
-                        this@drawDualFaceFlipCachedFace.drawContent()
+                val prevFaceCoords = activeDualFaceFlipFaceCoords
+                activeDualFaceFlipFaceCoords = slot.faceCoords
+                try {
+                    slot.layer.record(size = recSz) {
+                        scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
+                            this@drawDualFaceFlipCachedFace.drawContent()
+                        }
                     }
+                } finally {
+                    activeDualFaceFlipFaceCoords = prevFaceCoords
                 }
                 slot.recorded = true
                 slot.dirty = false
