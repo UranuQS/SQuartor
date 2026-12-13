@@ -686,11 +686,11 @@ internal class GlasmioLiquidMenuMorphMotion {
         val AbsorbSmoothingSpring = GlasmioLiquidMenuSpringSpec(1f, 0.1f * GeometrySpeed)
         val SmoothingReleaseSpring = GlasmioLiquidMenuSpringSpec(1f, 0.6f * GeometrySpeed)
         val SheetOpenSpring = GlasmioLiquidMenuSpringSpec(0.84f, 0.46f * GeometrySpeed)
-        val SheetClosePosSpring = GlasmioLiquidMenuSpringSpec(1.0f, 0.38f * GeometrySpeed)
-        val SheetCloseScaleSpring = GlasmioLiquidMenuSpringSpec(1.0f, 0.38f * GeometrySpeed)
-        val SheetCloseSrcSpring = GlasmioLiquidMenuSpringSpec(1.0f, 0.32f * GeometrySpeed)
-        val SheetCloseMergeSpring = GlasmioLiquidMenuSpringSpec(1.0f, 0.32f * GeometrySpeed)
-        val SheetCloseContentSpring = GlasmioLiquidMenuSpringSpec(1.0f, 0.36f * GeometrySpeed)
+        val SheetClosePosSpring = GlasmioLiquidMenuSpringSpec(0.96f, 0.33f * GeometrySpeed)
+        val SheetCloseScaleSpring = GlasmioLiquidMenuSpringSpec(0.96f, 0.33f * GeometrySpeed)
+        val SheetCloseSrcSpring = GlasmioLiquidMenuSpringSpec(0.98f, 0.28f * GeometrySpeed)
+        val SheetCloseMergeSpring = GlasmioLiquidMenuSpringSpec(1.0f, 0.28f * GeometrySpeed)
+        val SheetCloseContentSpring = GlasmioLiquidMenuSpringSpec(1.0f, 0.32f * GeometrySpeed)
         val RecoilPlaybackRate = PI.toFloat() / (GlasmioGlassExpansionSpring.frequency * 0.250f)
     }
 }

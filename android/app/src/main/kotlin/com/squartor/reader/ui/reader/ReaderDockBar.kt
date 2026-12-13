@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -69,10 +70,14 @@ import com.squartor.reader.data.TtsPlaybackState
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
+import com.squartor.reader.ui.glass.RenderPerfLabState
+import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.ios27FeatheredCenterVeil
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
@@ -521,7 +526,16 @@ internal fun ReaderDockActionOrb(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val useLiveVitro = surfaceMaterial.usesOpticalRefraction && !dockPowerSave
+    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
+    // Share the exact same SinglePassAgslLiquidGlass shader & pre-blurred backdrop as
+    // SinglePassAgslPopoverGlassLayer on API 33+ so morphing sheet -> resting orb handoff
+    // has 0.00% brightness/rim shift while keeping our 1.06x press swell & 2D rubber-band drag.
+    val useAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
+        RenderPerfLabState.singlePassAgslGlass &&
+        !dockPowerSave &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
+    val useLiveVitro = surfaceMaterial.usesOpticalRefraction && !dockPowerSave && !useAgslLiquid
     val glassState = rememberSafeGlassEffectState(
         interactionSource = interactionSource,
         active = useLiveVitro && dockInteractive && !hideOrbGlass,
@@ -576,7 +590,7 @@ internal fun ReaderDockActionOrb(
                 }
                 .drawBehind {
                     val effectiveReveal = if (hideOrbGlass) 0f else dockRevealProvider().coerceIn(0f, 1f)
-                    if (!useLiveVitro && effectiveReveal > 0.004f && isLight && !dockPowerSave) {
+                    if (!useLiveVitro && !useAgslLiquid && effectiveReveal > 0.004f && isLight && !dockPowerSave) {
                         val liftClamped = lift.coerceIn(0f, 1f)
                         val ls = landScaleProvider() * (1f + 0.06f * liftClamped)
                         val scaledW = size.width * ls
@@ -626,18 +640,18 @@ internal fun ReaderDockActionOrb(
                     interactionSource = if (useLiveVitro) interactionSource else null,
                     showContrastBorder = false,
                     darkPaperOverride = isPaperDark,
-                    shadowScale = if (useLiveVitro && !hideOrbGlass) 1f else 0f,
+                    shadowScale = if ((useLiveVitro || useAgslLiquid) && !hideOrbGlass) 1f else 0f,
                     isHidden = hideOrbGlass,
                     showFingerHighlight = false,
                 )
                 .ios27FeatheredCenterVeil(
                     isLight = isLight,
                     peakAlpha = 0.30f,
-                    enabled = !useLiveVitro && isLight && surfaceMaterial.usesRealtimeBackdrop,
+                    enabled = !useLiveVitro && !useAgslLiquid && isLight && surfaceMaterial.usesRealtimeBackdrop,
                 )
                 .readerDockOpticalSpecularRim(
                     isLight = isLight,
-                    enabled = !useLiveVitro && surfaceMaterial.usesRealtimeBackdrop && !dockPowerSave,
+                    enabled = !useLiveVitro && !useAgslLiquid && surfaceMaterial.usesRealtimeBackdrop && !dockPowerSave,
                 )
                 .then(
                     if (useLiveVitro) {
@@ -762,7 +776,13 @@ internal fun ReaderAppleMusicBookCapsule(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val useLiveVitro = surfaceMaterial.usesOpticalRefraction && !dockPowerSave
+    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
+    val useAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
+        RenderPerfLabState.singlePassAgslGlass &&
+        !dockPowerSave &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
+    val useLiveVitro = surfaceMaterial.usesOpticalRefraction && !dockPowerSave && !useAgslLiquid
     val pillShape = remember(barHeight) { RoundedCornerShape(barHeight * 0.5f) }
     val glassState = rememberSafeGlassEffectState(
         interactionSource = interactionSource,
@@ -825,7 +845,7 @@ internal fun ReaderAppleMusicBookCapsule(
                 }
                 .drawBehind {
                     val effectiveReveal = if (hideCapsuleGlass) 0f else dockRevealProvider().coerceIn(0f, 1f)
-                    if (!useLiveVitro && effectiveReveal > 0.004f && isLight && !dockPowerSave) {
+                    if (!useLiveVitro && !useAgslLiquid && effectiveReveal > 0.004f && isLight && !dockPowerSave) {
                         val liftClamped = lift.coerceIn(0f, 1f)
                         val s = landScaleProvider() * (1f + 0.02f * lift)
                         val scaledW = size.width * s
@@ -874,18 +894,18 @@ internal fun ReaderAppleMusicBookCapsule(
                     interactionSource = if (useLiveVitro) interactionSource else null,
                     showContrastBorder = false,
                     darkPaperOverride = isPaperDark,
-                    shadowScale = if (useLiveVitro && !hideCapsuleGlass) 1f else 0f,
+                    shadowScale = if ((useLiveVitro || useAgslLiquid) && !hideCapsuleGlass) 1f else 0f,
                     isHidden = hideCapsuleGlass,
                     showFingerHighlight = false,
                 )
                 .ios27FeatheredCenterVeil(
                     isLight = isLight,
                     peakAlpha = 0.34f,
-                    enabled = !useLiveVitro && isLight && surfaceMaterial.usesRealtimeBackdrop,
+                    enabled = !useLiveVitro && !useAgslLiquid && isLight && surfaceMaterial.usesRealtimeBackdrop,
                 )
                 .readerDockOpticalSpecularRim(
                     isLight = isLight,
-                    enabled = !useLiveVitro && surfaceMaterial.usesRealtimeBackdrop && !dockPowerSave,
+                    enabled = !useLiveVitro && !useAgslLiquid && surfaceMaterial.usesRealtimeBackdrop && !dockPowerSave,
                 )
                 .then(
                     if (useLiveVitro) {

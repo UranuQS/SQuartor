@@ -450,8 +450,10 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 val tMat = if (snap.useOpposingGradientUnion && snap.hasAnchorBody && latestPanelTintOverride.isSpecified) {
                     val anchorSpan = max(aRect.width, aRect.height).coerceAtLeast(1f)
                     val excessRatio = (max(pRect.width - aRect.width, pRect.height - aRect.height) / anchorSpan)
-                        .coerceIn(0f, 1.5f)
-                    val geomTintFloor = popupSmoothStep(0.18f, 1.35f, excessRatio) * 0.92f
+                        .coerceIn(0f, 2.6f)
+                    // Keep tint lightly anchored only while the sheet is still genuinely large (>1.65x orb),
+                    // releasing smoothly to pure crystal orb glass well before landing so there is zero dark-to-bright pop.
+                    val geomTintFloor = popupSmoothStep(0.65f, 2.50f, excessRatio) * 0.55f
                     max(baseTMat, geomTintFloor).coerceIn(0f, 1f)
                 } else {
                     baseTMat
@@ -619,7 +621,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         drawCache.lastBakeVersion = h.bakeVersion
                     }
 
-                    val anchorDarkBright = if (latestIsDockOrbAnchor) (0.22f + blur * 0.16f) else (0.39f + blur * 0.28f)
+                    val anchorDarkBright = if (latestIsDockOrbAnchor) (0.22f + blur * 0.16f) else (0.36f + blur * 0.28f)
                     val panelDarkBright = 0.24f + blur * 0.18f
                     val effDarkBright = anchorDarkBright + (panelDarkBright - anchorDarkBright) * tMat
                     val effBright = (0.06f + blur * 0.52f) * lightF + effDarkBright * darkF
@@ -630,9 +632,9 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val effSat = ((1.24f + blur * 0.14f).coerceAtLeast(1.22f)) * lightF + effDarkSat * darkF
 
                     val effDimming = (0.014f + blur * 0.010f) * lightF
-                    val effHighlight = (0.98f + blur * 0.14f) * lightF + (0.98f + blur * 0.14f) * darkF
+                    val effHighlight = (0.98f + blur * 0.14f) * lightF + (0.94f + blur * 0.14f) * darkF
 
-                    val anchorDarkRimGain = if (latestIsDockOrbAnchor) 0.06f else 0.26f
+                    val anchorDarkRimGain = if (latestIsDockOrbAnchor) 0.06f else 0.09f
                     val panelDarkRimGain = 0.10f
                     val effDarkRimGain = anchorDarkRimGain + (panelDarkRimGain - anchorDarkRimGain) * tMat
                     val effRimGain = 0.30f * lightF + effDarkRimGain * darkF
