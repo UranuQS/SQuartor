@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -734,6 +735,32 @@ internal fun OnlineBrowseFeedGridView(
     }
     val horizontalFeedPadding = 16.dp
     val continuousTopVeilSpec = remember(metrics.topInset) { shelfTopScrollEdgeSpec(metrics.topInset) }
+    val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
+    val allowDockAutoHide = isContinuousScroll && !isSingleSearch && !searchExpanded && !useVerticalSnapPager
+    LaunchedEffect(allowDockAutoHide, target.tabId) {
+        if (!allowDockAutoHide && sharedTopChromeHost?.mainDockScrollHidden == true) {
+            sharedTopChromeHost.mainDockScrollHidden = false
+        }
+    }
+    LaunchedEffect(feedGridState, allowDockAutoHide) {
+        if (!allowDockAutoHide || sharedTopChromeHost == null) return@LaunchedEffect
+        snapshotFlow { !feedGridState.canScrollBackward }
+            .distinctUntilChanged()
+            .collect { atTop ->
+                if (atTop && sharedTopChromeHost.mainDockScrollHidden) {
+                    sharedTopChromeHost.mainDockScrollHidden = false
+                }
+            }
+    }
+    val dockAutoHideConn = com.squartor.reader.ui.glass.rememberDockAutoHideNestedScrollConnection(
+        enabled = allowDockAutoHide && sharedTopChromeHost != null,
+        isAtTopProvider = { !feedGridState.canScrollBackward },
+        onScrollHiddenChanged = { hide ->
+            if (sharedTopChromeHost != null && sharedTopChromeHost.mainDockScrollHidden != hide) {
+                sharedTopChromeHost.mainDockScrollHidden = hide
+            }
+        },
+    )
     val feedOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
     SideEffect {
         val slidingNow = isSlideTransitioningProvider()
@@ -873,6 +900,7 @@ internal fun OnlineBrowseFeedGridView(
                 verticalArrangement = Arrangement.spacedBy(if (columnsCount == 3) metrics.continuousGridRowGapDp else 0.dp),
                 modifier = Modifier
                     .fillMaxSize()
+                    .nestedScroll(dockAutoHideConn)
                     .scrollEdgeVeil(
                         spec = continuousTopVeilSpec,
                         enableTop = feedGridState.canScrollBackward,

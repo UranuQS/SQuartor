@@ -302,3 +302,79 @@ fun Modifier.scrollEdgeVeil(
     enableBottom = enableBottom,
     enabled = enabled,
 )
+
+/**
+ * Hysteresis-gated vertical scroll observer for auto-hiding the Main Dock on continuous-scroll
+ * feeds (Discovery & Shelf only; Stats excluded) while lowering the floating Mini-Dock into
+ * the Main Dock's bottom slot. Zero per-frame recompositions: mutates state only on threshold crossings.
+ */
+@Composable
+internal fun rememberDockAutoHideNestedScrollConnection(
+    enabled: Boolean,
+    isAtTopProvider: () -> Boolean,
+    onScrollHiddenChanged: (Boolean) -> Unit,
+): androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+    val density = LocalDensity.current
+    val latestEnabled = androidx.compose.runtime.rememberUpdatedState(enabled)
+    val latestIsAtTop = androidx.compose.runtime.rememberUpdatedState(isAtTopProvider)
+    val latestOnChanged = androidx.compose.runtime.rememberUpdatedState(onScrollHiddenChanged)
+    val hideThresholdPx = with(density) { 36.dp.toPx() }
+    val showThresholdPx = with(density) { 20.dp.toPx() }
+    return remember(hideThresholdPx, showThresholdPx) {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            private var accumulatedDy = 0f
+            private var hiddenNow = false
+
+            override fun onPreScroll(
+                available: androidx.compose.ui.geometry.Offset,
+                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+            ): androidx.compose.ui.geometry.Offset {
+                if (!latestEnabled.value) {
+                    accumulatedDy = 0f
+                    if (hiddenNow) {
+                        hiddenNow = false
+                        latestOnChanged.value(false)
+                    }
+                    return androidx.compose.ui.geometry.Offset.Zero
+                }
+                val dy = available.y
+                if (kotlin.math.abs(dy) < 0.5f) return androidx.compose.ui.geometry.Offset.Zero
+                if (latestIsAtTop.value() && dy >= 0f) {
+                    accumulatedDy = 0f
+                    if (hiddenNow) {
+                        hiddenNow = false
+                        latestOnChanged.value(false)
+                    }
+                    return androidx.compose.ui.geometry.Offset.Zero
+                }
+                if ((accumulatedDy > 0f && dy < 0f) || (accumulatedDy < 0f && dy > 0f)) {
+                    accumulatedDy = 0f
+                }
+                accumulatedDy += dy
+                if (!hiddenNow && accumulatedDy <= -hideThresholdPx && !latestIsAtTop.value()) {
+                    hiddenNow = true
+                    accumulatedDy = 0f
+                    latestOnChanged.value(true)
+                } else if (hiddenNow && accumulatedDy >= showThresholdPx) {
+                    hiddenNow = false
+                    accumulatedDy = 0f
+                    latestOnChanged.value(false)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: androidx.compose.ui.geometry.Offset,
+                available: androidx.compose.ui.geometry.Offset,
+                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+            ): androidx.compose.ui.geometry.Offset {
+                if (hiddenNow && latestIsAtTop.value()) {
+                    hiddenNow = false
+                    accumulatedDy = 0f
+                    latestOnChanged.value(false)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
+}

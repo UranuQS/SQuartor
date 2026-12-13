@@ -5,6 +5,9 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -569,6 +572,27 @@ internal fun ShelfListContinuousScroll(
         currentListKeys.forEachIndexed { idx, key -> prevListIndexByKey[key] = idx }
     }
     val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
+    val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
+    val allowDockAutoHide = isActiveRenderTarget && !isSelectionMode && searchExpandFractionProvider() < 0.05f
+    LaunchedEffect(listState, allowDockAutoHide) {
+        if (!allowDockAutoHide || sharedTopChromeHost == null) return@LaunchedEffect
+        snapshotFlow { !listState.canScrollBackward }
+            .distinctUntilChanged()
+            .collect { atTop ->
+                if (atTop && sharedTopChromeHost.mainDockScrollHidden) {
+                    sharedTopChromeHost.mainDockScrollHidden = false
+                }
+            }
+    }
+    val dockAutoHideConn = com.squartor.reader.ui.glass.rememberDockAutoHideNestedScrollConnection(
+        enabled = allowDockAutoHide && sharedTopChromeHost != null,
+        isAtTopProvider = { !listState.canScrollBackward },
+        onScrollHiddenChanged = { hide ->
+            if (sharedTopChromeHost != null && sharedTopChromeHost.mainDockScrollHidden != hide) {
+                sharedTopChromeHost.mainDockScrollHidden = hide
+            }
+        },
+    )
     val listOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.foundation.LocalOverscrollFactory provides null,
@@ -583,6 +607,7 @@ internal fun ShelfListContinuousScroll(
         ),
         modifier = Modifier
             .fillMaxSize()
+            .nestedScroll(dockAutoHideConn)
             .scrollEdgeVeil(
                 spec = topVeilSpec,
                 enableTop = listState.canScrollBackward,
@@ -789,6 +814,27 @@ internal fun ShelfGridContinuousScroll(
         currentGridKeys.forEachIndexed { idx, key -> prevGridIndexByKey[key] = idx }
     }
     val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
+    val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
+    val allowDockAutoHide = isActiveRenderTarget && !isSelectionMode && searchExpandFractionProvider() < 0.05f
+    LaunchedEffect(gridState, allowDockAutoHide) {
+        if (!allowDockAutoHide || sharedTopChromeHost == null) return@LaunchedEffect
+        snapshotFlow { !gridState.canScrollBackward }
+            .distinctUntilChanged()
+            .collect { atTop ->
+                if (atTop && sharedTopChromeHost.mainDockScrollHidden) {
+                    sharedTopChromeHost.mainDockScrollHidden = false
+                }
+            }
+    }
+    val dockAutoHideConn = com.squartor.reader.ui.glass.rememberDockAutoHideNestedScrollConnection(
+        enabled = allowDockAutoHide && sharedTopChromeHost != null,
+        isAtTopProvider = { !gridState.canScrollBackward },
+        onScrollHiddenChanged = { hide ->
+            if (sharedTopChromeHost != null && sharedTopChromeHost.mainDockScrollHidden != hide) {
+                sharedTopChromeHost.mainDockScrollHidden = hide
+            }
+        },
+    )
     val gridOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.foundation.LocalOverscrollFactory provides null,
@@ -806,6 +852,7 @@ internal fun ShelfGridContinuousScroll(
         ),
         modifier = Modifier
             .fillMaxSize()
+            .nestedScroll(dockAutoHideConn)
             .scrollEdgeVeil(
                 spec = topVeilSpec,
                 enableTop = gridState.canScrollBackward,

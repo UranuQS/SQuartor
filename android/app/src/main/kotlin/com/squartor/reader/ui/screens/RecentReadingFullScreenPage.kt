@@ -197,6 +197,7 @@ fun RecentReadingFullScreenPage(
     val pageBackdrop = rememberGlassBackdrop()
     val effectiveBackdrop = if (useRealtimeBackdrop) pageBackdrop else null
     val isolatedHeaderBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
+    val isolatedBottomBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
 
     val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     val cutoutTop = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
@@ -235,7 +236,7 @@ fun RecentReadingFullScreenPage(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val suspendBlurState = remember { mutableStateOf(false) }
-    val filterTabLabels = remember { RecentReadingFilterTab.entries.map { it.label } }
+    val recentMiniDockLabels = remember { listOf("全部", "书架", "漫画") }
     LaunchedEffect(searchExpanded) {
         searchExpandAnim.animateTo(
             targetValue = if (searchExpanded) 1f else 0f,
@@ -422,8 +423,6 @@ fun RecentReadingFullScreenPage(
         }
     }
 
-    val shelfCount = remember(allItems) { allItems.count { it.isOnShelf } }
-    val onlineComicCount = remember(allItems) { allItems.count { it.isOnlineComic } }
     val filteredItems = remember(allItems, selectedFilter, searchQuery) {
         val base = when (selectedFilter) {
             RecentReadingFilterTab.All -> allItems
@@ -465,8 +464,8 @@ fun RecentReadingFullScreenPage(
             1.00f to Color.Transparent,
         )
     }
-    // 顶栏(44) + 搜索槽(展开 56) + 12 间距 + 分段胶囊(44)，与书架页 topEdgeClearance 同构
-    val topBarHeightDp = topInset + 10.dp + 44.dp + 12.dp + 44.dp
+    // 单行顶栏(44) + 搜索槽(展开 56)；分段筛选已迁移至底部悬浮液态玻璃小 Dock，顶部释放更大阅读画布
+    val topBarHeightDp = topInset + 10.dp + 44.dp
 
     Box(
         modifier = modifier
@@ -555,7 +554,7 @@ fun RecentReadingFullScreenPage(
                             top = topBarHeightDp + 16.dp + 56.dp * searchExpandAnim.value,
                             start = 20.dp,
                             end = 20.dp,
-                            bottom = navBottom + 28.dp,
+                            bottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom) + 44.dp + 24.dp,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(if (listMode) 0.dp else 13.dp),
                         verticalArrangement = Arrangement.spacedBy(if (listMode) 0.dp else 14.dp),
@@ -975,36 +974,43 @@ fun RecentReadingFullScreenPage(
                     suspendBlurState = suspendBlurState,
                 )
             }
+        }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            ShelfFilterCapsuleTrack(
-                tabs = filterTabLabels,
-                selectedTab = selectedFilter.label,
-                customShelves = emptyList(),
-                books = emptyList(),
-                palette = palette,
-                accentOnGlass = accentText,
-                tabPillBackdrop = effectiveBackdrop,
-                suspendBlurState = suspendBlurState,
-                onSelectTab = { tab ->
-                    RecentReadingFilterTab.entries.firstOrNull { it.label == tab }?.let { next ->
-                        if (selectedFilter != next) {
-                            exitSelection()
-                            selectedFilter = next
+        // Layer 2.5: 底部居中悬浮液态玻璃小 Dock（[ 全部 | 书架 | 漫画 ]，与书架/统计页同源物理引擎与色散液滴）
+        androidx.compose.animation.AnimatedVisibility(
+            visible = !searchExpanded && !isSelectionMode,
+            enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                androidx.compose.animation.slideInVertically(spring(dampingRatio = 0.84f, stiffness = 460f)) { h -> h / 2 },
+            exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                androidx.compose.animation.slideOutVertically(
+                    spring(dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy, stiffness = 520f),
+                ) { h -> h / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = (com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom) - 18.dp).coerceAtLeast(0.dp)),
+        ) {
+            Box(
+                modifier = Modifier.drawBehind {
+                    syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
+                },
+            ) {
+                StandaloneFloatingSegmentedMiniDock(
+                    labels = recentMiniDockLabels,
+                    selectedIndex = selectedFilter.ordinal,
+                    onSelectIndex = { idx ->
+                        RecentReadingFilterTab.entries.getOrNull(idx)?.let { next ->
+                            if (selectedFilter != next) {
+                                exitSelection()
+                                selectedFilter = next
+                            }
                         }
-                    }
-                },
-                onRequestDeleteShelf = {},
-                tabLabelOverride = { tab ->
-                    val count = when (tab) {
-                        RecentReadingFilterTab.All.label -> allItems.size
-                        RecentReadingFilterTab.Shelf.label -> shelfCount
-                        else -> onlineComicCount
-                    }
-                    "$tab $count"
-                },
-            )
+                    },
+                    palette = palette,
+                    backdrop = isolatedBottomBackdrop,
+                    slotWidth = 68.dp,
+                    style = readingStyle,
+                )
+            }
         }
 
         // 清除阅读历史：点击右上垃圾桶后，整颗功能胶囊原位形变为液态玻璃列表做二次确认；

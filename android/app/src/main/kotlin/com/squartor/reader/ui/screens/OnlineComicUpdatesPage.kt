@@ -647,6 +647,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
     val useRealtimeBackdrop = surfaceMaterial.usesRealtimeBackdrop && !powerSave
     val effectiveBackdrop = if (useRealtimeBackdrop) pageBackdrop else null
     val isolatedHeaderBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
+    val isolatedBottomBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
     val updatesPopoverHost = rememberVitroPopoverHostState()
 
     val topSkylightBrush = remember(palette.primary, isLight) {
@@ -658,47 +659,8 @@ internal fun OnlineComicUpdatesFullScreenPage(
         )
     }
 
-    // Shared spring-gliding underline state for the fixed 3-tab media bar (UI_DESIGN_SPEC §6.4)
-    val tabScrollState = rememberScrollState()
-    val tabBounds = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
-    val indLeft = remember { Animatable(0f) }
-    val indWidth = remember { Animatable(0f) }
-    var indInitialized by remember { mutableStateOf(false) }
     val activeTabIdx = selectedMediaTab.ordinal
-
-    LaunchedEffect(activeTabIdx, powerSave) {
-        snapshotFlow { tabBounds[activeTabIdx] }.collectLatest { bounds ->
-            if (bounds == null || bounds.second <= 0f) return@collectLatest
-            val (tLeft, tW) = bounds
-            val barW = (tW * 0.66f).coerceIn(28f, tW)
-            val barLeft = tLeft + (tW - barW) * 0.5f
-            if (!indInitialized || powerSave) {
-                indLeft.snapTo(barLeft)
-                indWidth.snapTo(barW)
-                indInitialized = true
-            } else {
-                coroutineScope {
-                    launch {
-                        indLeft.animateTo(barLeft, spring(dampingRatio = 0.76f, stiffness = 440f))
-                    }
-                    launch {
-                        indWidth.animateTo(barW, spring(dampingRatio = 0.76f, stiffness = 440f))
-                    }
-                }
-            }
-            val viewport = tabScrollState.viewportSize
-            if (viewport > 0) {
-                val centerTarget = (tLeft + tW * 0.5f - viewport * 0.5f)
-                    .roundToInt()
-                    .coerceIn(0, tabScrollState.maxValue)
-                if (powerSave) {
-                    tabScrollState.scrollTo(centerTarget)
-                } else {
-                    tabScrollState.animateScrollTo(centerTarget)
-                }
-            }
-        }
-    }
+    val updatesMiniDockLabels = remember { listOf("全部", "漫画", "轻小说") }
 
     // Source dropdown anchor state + §6.2 C¹-continuous kinetic landing rebound + §11 chevron rotation
     var sourceAnchorBounds by remember { mutableStateOf<Rect?>(null) }
@@ -756,38 +718,29 @@ internal fun OnlineComicUpdatesFullScreenPage(
     )
     val sourceAnchorLabel = activeSourceOption?.label?.displayAppZh() ?: "全部书源"
     val sourceAnchorActive = activeSourceOption != null || showSourceMenu
-    val sourceAnchorColor by animateColorAsState(
-        targetValue = when {
-            availableSourcesForTab.isEmpty() -> palette.muted.copy(alpha = 0.42f)
-            sourceAnchorActive -> accentText
-            else -> palette.muted
-        },
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "updatesSourceAnchorColor",
-    )
 
     val sourceAnchorInlineContent: @Composable () -> Unit = {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 11.dp),
+            modifier = Modifier.padding(horizontal = 13.dp),
         ) {
             Text(
                 text = sourceAnchorLabel,
-                color = sourceAnchorColor,
-                fontSize = 13.5.sp,
-                fontWeight = if (sourceAnchorActive) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (sourceAnchorActive) accentText else palette.text.copy(alpha = if (isLight) 0.78f else 0.86f),
+                fontSize = 13.sp,
+                fontWeight = if (sourceAnchorActive) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                modifier = Modifier.widthIn(max = 112.dp),
+                modifier = Modifier.widthIn(max = 88.dp),
             )
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = "切换书源",
-                tint = sourceAnchorColor,
+                tint = if (sourceAnchorActive) accentText else palette.text.copy(alpha = if (isLight) 0.56f else 0.68f),
                 modifier = Modifier
-                    .size(17.dp)
+                    .size(16.dp)
                     .graphicsLayer { rotationZ = sourceChevronRotation },
             )
         }
@@ -873,142 +826,9 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = topInset + 10.dp + 44.dp + 12.dp),
+                        .padding(top = topInset + 10.dp + 44.dp + 4.dp),
                 ) {
-                    // ── Scheme 1 Open-Canvas Underline Bar: Fixed 3 Media Tabs + Right Source Dropdown (§6.4 + §6.2 + §11) ──
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .drawBehind {
-                                val padPx = 20.dp.toPx()
-                                drawLine(
-                                    color = dividerColor,
-                                    start = Offset(padPx, size.height - 0.5.dp.toPx()),
-                                    end = Offset((size.width - padPx).coerceAtLeast(padPx), size.height - 0.5.dp.toPx()),
-                                    strokeWidth = 0.8.dp.toPx(),
-                                )
-                            },
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .horizontalScroll(tabScrollState)
-                                    .drawBehind {
-                                        if (indInitialized && indWidth.value > 1f) {
-                                            val hPx = 2.6.dp.toPx()
-                                            drawRoundRect(
-                                                color = accent,
-                                                topLeft = Offset(indLeft.value, size.height - hPx),
-                                                size = Size(indWidth.value, hPx),
-                                                cornerRadius = CornerRadius(hPx * 0.5f, hPx * 0.5f),
-                                            )
-                                        }
-                                    },
-                            ) {
-                                mediaTabCounts.forEachIndexed { idx, (tab, count, updatedCount) ->
-                                    val isSel = idx == activeTabIdx
-                                    val labelColor by animateColorAsState(
-                                        targetValue = if (isSel) palette.text else palette.muted,
-                                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                        label = "updatesMediaTabLabelColor",
-                                    )
-                                    val countColor by animateColorAsState(
-                                        targetValue = when {
-                                            isSel -> accentText
-                                            updatedCount > 0 -> accentText.copy(alpha = 0.86f)
-                                            else -> palette.muted.copy(alpha = 0.72f)
-                                        },
-                                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                        label = "updatesMediaTabCountColor",
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier
-                                            .onPlaced { coords ->
-                                                tabBounds[idx] = coords.positionInParent().x to coords.size.width.toFloat()
-                                            }
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                            ) {
-                                                if (idx != activeTabIdx) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    selectedMediaTab = tab
-                                                }
-                                            }
-                                            .padding(top = 4.dp, bottom = 11.dp),
-                                    ) {
-                                        Text(
-                                            text = tab.label,
-                                            color = labelColor,
-                                            fontSize = 15.5.sp,
-                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                        )
-                                        Text(
-                                            text = "$count",
-                                            color = countColor,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            style = TextStyle(
-                                                fontFeatureSettings = "tnum",
-                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                            ),
-                                        )
-                                        if (updatedCount > 0) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(5.dp)
-                                                    .clip(CircleShape)
-                                                    .background(accent),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(10.dp))
-
-                            // Right-aligned open-canvas source dropdown anchor (`全部书源 ⌄` / `<书源名> ⌄`)
-                            Box(
-                                modifier = Modifier
-                                    .onGloballyPositioned { coords ->
-                                        if (coords.isAttached) sourceAnchorBounds = coords.boundsInRoot()
-                                    }
-                                    .graphicsLayer {
-                                        alpha = sourceAnchorVisibility
-                                        val s = sourceLandScale.value
-                                        scaleX = s
-                                        scaleY = s
-                                        translationX = sourceLandOffsetX.value * density
-                                        translationY = sourceLandOffsetY.value * density
-                                    }
-                                    .clickable(
-                                        enabled = availableSourcesForTab.isNotEmpty(),
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        showSourceMenu = true
-                                    },
-                            ) {
-                                sourceAnchorInlineContent()
-                            }
-                        }
-                    }
-
-                    // ── Directional AnimatedContent List below Hairline (UI_DESIGN_SPEC §6.4 + §7 + §11) ──
+                    // ── Directional AnimatedContent List (media tabs + source filter live in Bottom Floating Mini-Dock) ──
                     AnimatedContent(
                         targetState = activeTabIdx to activeSourceOption?.sourceKey,
                         transitionSpec = {
@@ -1172,7 +992,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                     state = listState,
                                     contentPadding = PaddingValues(
                                         top = 14.dp,
-                                        bottom = navBottom + 28.dp,
+                                        bottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom) + 44.dp + 24.dp,
                                         start = 20.dp,
                                         end = 20.dp,
                                     ),
@@ -1466,6 +1286,84 @@ internal fun OnlineComicUpdatesFullScreenPage(
             }
         }
 
+        // Layer 2.5: Unified Bottom Floating Liquid Glass Mini-Dock ([ 全部 | 漫画 | 轻小说 ] + [ 书源 ⌄ ])
+        if (collectedBooks.isNotEmpty()) {
+            val unreadDotIndices = remember(mediaTabCounts) {
+                mediaTabCounts.mapIndexedNotNull { idx, (_, _, upd) -> if (upd > 0) idx else null }.toSet()
+            }
+            val bottomDockPad = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = (bottomDockPad - 18.dp).coerceAtLeast(0.dp)),
+            ) {
+                Box(
+                    modifier = Modifier.drawBehind {
+                        syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
+                    },
+                ) {
+                    StandaloneFloatingSegmentedMiniDock(
+                        labels = updatesMiniDockLabels,
+                        selectedIndex = activeTabIdx,
+                        onSelectIndex = { idx ->
+                            UpdatesMediaTab.entries.getOrNull(idx)?.let { next ->
+                                if (selectedMediaTab != next) {
+                                    selectedMediaTab = next
+                                }
+                            }
+                        },
+                        palette = palette,
+                        backdrop = isolatedBottomBackdrop,
+                        dotIndices = unreadDotIndices,
+                        slotWidth = 64.dp,
+                        style = readingStyle,
+                    )
+                }
+                if (availableSourcesForTab.isNotEmpty()) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(44.dp)
+                            .onGloballyPositioned { coords ->
+                                if (coords.isAttached) sourceAnchorBounds = coords.boundsInRoot()
+                            }
+                            .graphicsLayer {
+                                alpha = sourceAnchorVisibility
+                                val s = sourceLandScale.value
+                                scaleX = s
+                                scaleY = s
+                                translationX = sourceLandOffsetX.value * density
+                                translationY = sourceLandOffsetY.value * density
+                            }
+                            .drawBehind {
+                                syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
+                            }
+                            .vitroInteractiveCard(
+                                shape = CircleShape,
+                                variant = Ios27GlassVariant.Chrome,
+                                palette = palette,
+                                style = readingStyle,
+                                backdrop = isolatedBottomBackdrop,
+                                disableVitroBackdrop = isolatedBottomBackdrop == null || sourceAnchorVisibility <= 0.02f,
+                                verticalOnly = false,
+                                maxPullDp = 16.dp,
+                                useLayoutOffset = true,
+                                pressScaleTarget = 1.05f,
+                                showFingerHighlight = true,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showSourceMenu = true
+                                },
+                            ),
+                    ) {
+                        sourceAnchorInlineContent()
+                    }
+                }
+            }
+        }
+
         // Layer 3: Sibling-isolated live Liquid Glass source dropdown popover (UI_DESIGN_SPEC §6.5 & §6.6)
         val sourceMenuItems = remember(availableSourcesForTab, mediaFilteredBooks.size, activeSourceOption, accentText) {
             if (availableSourcesForTab.isEmpty()) {
@@ -1520,10 +1418,10 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     onDismiss = { showSourceMenu = false },
                     backdrop = isolatedHeaderBackdrop,
                     width = 218.dp,
-                    anchorCornerDp = 14.dp,
+                    anchorCornerDp = 22.dp,
                     anchorContent = sourceAnchorInlineContent,
                     placement = VitroPopoverPlacement.AdjacentVertical,
-                    anchorGapDp = 6.dp,
+                    anchorGapDp = 8.dp,
                     bottomClearanceDp = navBottom + 20.dp,
                     onOrbVisibilityChanged = { sourceAnchorVisibility = it },
                 )

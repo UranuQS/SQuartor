@@ -635,12 +635,15 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
     onConfirmFolderImport: (List<FolderScanCandidate>) -> Unit,
 ) {
     // Dismiss `+` popover menu cleanly whenever Stats Tab 2 enters pure `All` showcase mode
-    LaunchedEffect(chromeState.statsAdaptiveChromeHost) {
+    // or Discovery/Shelf continuous scroll hides the Main Dock.
+    LaunchedEffect(chromeState.statsAdaptiveChromeHost, chromeState.sharedTopChromeHost) {
         snapshotFlow {
-            chromeState.selectedTabState.intValue == 2 &&
-                chromeState.statsAdaptiveChromeHost.pureAllShowcaseModeState.value
-        }.distinctUntilChanged().collect { inPureShowcase ->
-            if (inPureShowcase) {
+            (chromeState.selectedTabState.intValue == 2 &&
+                chromeState.statsAdaptiveChromeHost.pureAllShowcaseModeState.value) ||
+                ((chromeState.selectedTabState.intValue == 0 || chromeState.selectedTabState.intValue == 1) &&
+                    chromeState.sharedTopChromeHost.mainDockScrollHidden)
+        }.distinctUntilChanged().collect { shouldDismissAddMenu ->
+            if (shouldDismissAddMenu) {
                 chromeState.showAddBookMenuState.value = false
             }
         }

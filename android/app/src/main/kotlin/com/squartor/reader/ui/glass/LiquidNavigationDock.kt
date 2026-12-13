@@ -397,11 +397,19 @@ fun LiquidNavigationDock(
     // Stats Tab 2 "All" pure showcase mode: smoothly glide Main Dock + contextual `+` orb off-screen
     // while keeping MainStatsMiniDockSlot alive so StatsBottomPeriodCapsule can lower to the bottom edge.
     val statsAdaptiveChrome = com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost.current
+    val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
     val statsPureShowcaseHidden by remember(statsAdaptiveChrome, safeSelectedState) {
         derivedStateOf {
             !currentBatchModeState.value &&
                 safeSelectedState.value == 2 &&
                 statsAdaptiveChrome?.pureAllShowcaseModeState?.value == true
+        }
+    }
+    val scrollHiddenByFeed by remember(sharedTopChromeHost, safeSelectedState) {
+        derivedStateOf {
+            !currentBatchModeState.value &&
+                (safeSelectedState.value == 0 || safeSelectedState.value == 1) &&
+                sharedTopChromeHost?.mainDockScrollHidden == true
         }
     }
     val statsDualWallModeState = remember(statsAdaptiveChrome, safeSelectedState) {
@@ -440,7 +448,7 @@ fun LiquidNavigationDock(
                 homeSearchFlipHost?.isSearchFaceState?.value == true
         }
     }
-    val effectiveHidden = hidden || statsPureShowcaseHidden
+    val effectiveHidden = hidden || statsPureShowcaseHidden || scrollHiddenByFeed
     val effectiveHiddenState = rememberUpdatedState(effectiveHidden)
 
     // iOS 26 Apple Music scroll compaction: compacts 4-Tab pill -> single [CurrentTabOrb] when

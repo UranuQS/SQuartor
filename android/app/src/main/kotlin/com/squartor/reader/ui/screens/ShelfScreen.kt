@@ -2071,6 +2071,11 @@ fun ShelfScreen(
                             }
                         }
                         val shelfMiniDockVisibleNow = !isSelectionMode && !searchExpanded
+                        LaunchedEffect(selectedTab, searchExpanded, isSelectionMode, browseMode) {
+                            if (sharedTopChromeHost.mainDockScrollHidden) {
+                                sharedTopChromeHost.mainDockScrollHidden = false
+                            }
+                        }
                         SideEffect {
                             sharedTopChromeHost.tab1AccentColor = accentOnGlass
                             sharedTopChromeHost.tab1CountText = "${filteredBooks.size} 本"

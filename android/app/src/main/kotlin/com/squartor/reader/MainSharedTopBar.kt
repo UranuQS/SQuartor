@@ -253,6 +253,8 @@ internal class SharedTopChromeHost {
     var tab1MiniDockVisible by mutableStateOf(false)
     var tab1MiniDockSelectedIndex by mutableIntStateOf(0)
     var tab1MiniDockOnSelectIndex by mutableStateOf<((Int) -> Unit)?>(null)
+    // 发现页 / 书架页连续滚动下滑自动收起主 Dock 并将小 Dock 下沉至主 Dock 槽位（统计页不触发）
+    var mainDockScrollHidden by mutableStateOf(false)
     var tab1SeriesModalContent by mutableStateOf<(@Composable () -> Unit)?>(null)
     var tab1DialogsContent by mutableStateOf<(@Composable () -> Unit)?>(null)
     var tab1HasActiveDialog by mutableStateOf(false)

@@ -1326,6 +1326,21 @@ private fun BoxScope.MainStatsMiniDockSlot(
             if (activeTransitionPreparingState.value) 0f else activeTransitionProgress.value.coerceIn(0f, 1f)
         }
     }
+    // Reset scroll-hidden Main Dock whenever switching tabs, starting a tab transition, or entering batch mode.
+    LaunchedEffect(
+        selectedTabState.value,
+        isTabPagerTransitioningState.value,
+        isShelfBatchDockActive,
+        hideDockState.value,
+    ) {
+        if (sharedTopChromeHost.mainDockScrollHidden) {
+            sharedTopChromeHost.mainDockScrollHidden = false
+        }
+    }
+    val lowerMiniDockOnScroll = sharedTopChromeHost.mainDockScrollHidden &&
+        !isTabPagerTransitioningState.value &&
+        !isShelfBatchDockActive &&
+        (selectedTabState.value == 0 || selectedTabState.value == 1)
     com.squartor.reader.ui.screens.UnifiedFloatingBottomMiniDock(
         selectedTabState = selectedTabState,
         isTabPagerTransitioningState = isTabPagerTransitioningState,
@@ -1341,6 +1356,7 @@ private fun BoxScope.MainStatsMiniDockSlot(
         style = style,
         backdrop = backdrop,
         dockBottom = dockBottom,
+        lowerToMainDockBottom = lowerMiniDockOnScroll,
         discoveryVisible = sharedTopChromeHost.tab0MiniDockVisible,
         discoveryPage = sharedTopChromeHost.tab0MiniDockPage,
         discoveryMaxPage = sharedTopChromeHost.tab0MiniDockMaxPage,
@@ -1436,6 +1452,7 @@ private fun BoxScope.MainBottomNavigationDockSlot(
         )
     }
     val hideContextualActionOnSettingsTab = !importInProgress && !importJustCompleted
+    val sharedTopChromeHostForDock = LocalSharedTopChromeHost.current
     val statsPureShowcaseActiveState = remember(statsAdaptiveChrome, selectedTabState, isShelfBatchDockActive) {
         derivedStateOf {
             !isShelfBatchDockActive &&
@@ -1443,12 +1460,19 @@ private fun BoxScope.MainBottomNavigationDockSlot(
                 statsAdaptiveChrome?.pureAllShowcaseModeState?.value == true
         }
     }
+    val feedScrollDockHiddenState = remember(sharedTopChromeHostForDock, selectedTabState, isShelfBatchDockActive) {
+        derivedStateOf {
+            !isShelfBatchDockActive &&
+                (selectedTabState.intValue == 0 || selectedTabState.intValue == 1) &&
+                sharedTopChromeHostForDock?.mainDockScrollHidden == true
+        }
+    }
     // Invisible touch shield spanning the Dock band + bottom system-gesture inset (below LiquidNavigationDock
     // in Z-order) so upward home-gesture swipes or stray touches around Dock gaps/corners never pass through
     // to tap underlying books/posters on Home, Shelf, Stats, or Settings.
-    // Stats `全部` lowers the Mini-Dock into this exact band, so the shield must be absent there or it would
-    // consume every period tap while the visual Mini-Dock remains on screen.
-    if (!hideDockState.value && !statsPureShowcaseActiveState.value) {
+    // Stats `全部` and Discovery/Shelf scroll-hide lower the Mini-Dock into this exact band, so the shield
+    // must be absent there or it would consume every Mini-Dock tap/drag while Main Dock is hidden.
+    if (!hideDockState.value && !statsPureShowcaseActiveState.value && !feedScrollDockHiddenState.value) {
         Spacer(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
