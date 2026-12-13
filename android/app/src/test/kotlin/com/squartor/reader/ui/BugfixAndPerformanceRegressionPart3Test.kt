@@ -1,0 +1,1000 @@
+package com.squartor.reader.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.up
+import androidx.compose.ui.unit.dp
+import com.squartor.reader.model.AppThemeId
+import com.squartor.reader.model.BookEntry
+import com.squartor.reader.model.BookFormat
+import com.squartor.reader.model.BookReadingOverride
+import com.squartor.reader.model.ReaderBackgroundId
+import com.squartor.reader.model.ReaderChapter
+import com.squartor.reader.model.ReadingFlowMode
+import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.model.buildPaletteFromSeed
+import com.squartor.reader.model.readerPalettes
+import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.reader.ComposedPage
+import com.squartor.reader.ui.reader.PageElement
+import com.squartor.reader.ui.reader.ReaderGlassColors
+import com.squartor.reader.ui.reader.ReaderSettingsFloatingPanel
+import com.squartor.reader.ui.reader.SelectionPanelMode
+import com.squartor.reader.ui.reader.computeSelectionPopupPlaceAbove
+import com.squartor.reader.ui.reader.estimateSelectionPanelMaxHeightDp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h900dp")
+class BugfixAndPerformanceRegressionPart3Test {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun sampleLightPalettes() = listOf(
+        buildPaletteFromSeed(Color(0xFF7B61FF), isLight = true, label = "壁纸", id = AppThemeId.wallpaper),
+        buildPaletteFromSeed(Color(0xFF3E7BFA), isLight = true, label = "深蓝", id = AppThemeId.blue),
+        buildPaletteFromSeed(Color(0xFF9C4D63), isLight = true, label = "酒红", id = AppThemeId.wine),
+    )
+
+    // ==================== Item 1: Borderless Dock Selected Pill ====================
+
+    @Test
+    fun readerSettingsPanel_dismissedScopeBannerPersistsAcrossReopenTypographyEditAndReExpandsOnLabelTap() {
+        val palette = sampleLightPalettes().first()
+        val paper = readerPalettes[ReaderBackgroundId.paper]!!
+        val globalStyle = ReadingStyle(fontSize = 18f)
+        var panelOpen by mutableStateOf(true)
+        var overrideState by mutableStateOf<BookReadingOverride?>(
+            BookReadingOverride.fromGlobal(globalStyle).copy(fontSize = 22f),
+        )
+
+        composeRule.setContent {
+            val activeOverride = overrideState
+            val effectiveStyle = globalStyle.applyOverride(activeOverride)
+            val glass = ReaderGlassColors.from(
+                appPalette = palette,
+                readerPaper = paper,
+                overlayOpacity = effectiveStyle.readerOverlayOpacity,
+            )
+            CompositionLocalProvider(LocalReadingStyle provides effectiveStyle) {
+                if (panelOpen) {
+                    Box(modifier = Modifier.width(352.dp)) {
+                        ReaderSettingsFloatingPanel(
+                            bookTitle = "魔女之旅 第九卷",
+                            globalStyle = globalStyle,
+                            effectiveStyle = effectiveStyle,
+                            bookOverride = activeOverride,
+                            palette = palette,
+                            themeSwatchColor = paper.background,
+                            glass = glass,
+                            onUpdateBookOverride = { transform ->
+                                overrideState = overrideState?.let(transform)
+                            },
+                            onClosePanel = { panelOpen = false },
+                            onUpdateGlobalStyle = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Initially visible
+        composeRule.onNodeWithText("恢复为通用版式").assertIsDisplayed()
+        assertFalse(overrideState!!.scopeBannerDismissed)
+
+        // Tap × persists scopeBannerDismissed = true and collapses banner
+        composeRule.onNodeWithContentDescription("收起提示").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+
+        assertTrue(
+            "Tapping × must persist scopeBannerDismissed = true",
+            overrideState!!.scopeBannerDismissed,
+        )
+        assertTrue(
+            "Banner must stay collapsed after tapping ×",
+            composeRule.onAllNodesWithText("恢复为通用版式").fetchSemanticsNodes().isEmpty(),
+        )
+
+        // Editing typography while dismissed must preserve scopeBannerDismissed = true
+        val beforeFontSize = overrideState!!.fontSize
+        composeRule.onNodeWithContentDescription("增加字号").performClick()
+        composeRule.waitForIdle()
+        assertTrue(
+            "Font size should increase on + tap",
+            overrideState!!.fontSize > beforeFontSize,
+        )
+        assertTrue(
+            "Typography edit must preserve persisted scopeBannerDismissed = true",
+            overrideState!!.scopeBannerDismissed,
+        )
+        assertTrue(
+            "Banner must remain collapsed after typography edit",
+            composeRule.onAllNodesWithText("恢复为通用版式").fetchSemanticsNodes().isEmpty(),
+        )
+
+        // Close and reopen Aa panel: banner stays collapsed from persisted flag
+        panelOpen = false
+        composeRule.waitForIdle()
+        panelOpen = true
+        composeRule.waitForIdle()
+        assertTrue(
+            "Reopening panel with scopeBannerDismissed = true must keep banner collapsed",
+            composeRule.onAllNodesWithText("恢复为通用版式").fetchSemanticsNodes().isEmpty(),
+        )
+
+        // Tapping "独立版式" re-expands the banner and persists scopeBannerDismissed = false
+        composeRule.onNodeWithContentDescription("展开独立版式提示").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        assertFalse(
+            "Tapping 独立版式 must persist scopeBannerDismissed = false",
+            overrideState!!.scopeBannerDismissed,
+        )
+        composeRule.onNodeWithText("恢复为通用版式").assertIsDisplayed()
+    }
+
+    @Test
+    fun selectionPopupPlaceAbove_usesFullEstimatedHeightOnFrame0ToPreventMidAnimationFlip() {
+        val density = 3f
+        val screenH = 2400f
+        val safeTop = 140f
+        val safeBottom = 100f
+        val liftGap = 13f * density
+
+        // Selection near top of page: spaceAbove = 360 - 39 - 140 = 181px (~60dp), plenty below (~1900px)
+        val firstTopNearTop = 360f
+        val lastBottomNearTop = 430f
+        assertTrue(
+            "CompactBar (48dp) fits cleanly above",
+            computeSelectionPopupPlaceAbove(
+                firstRectTopPx = firstTopNearTop,
+                lastRectBottomPx = lastBottomNearTop,
+                safeTopPx = safeTop,
+                safeBottomPx = safeBottom,
+                screenHeightPx = screenH,
+                liftGapPx = liftGap,
+                estimatedPanelHeightPx = estimateSelectionPanelMaxHeightDp(SelectionPanelMode.CompactBar) * density,
+            ),
+        )
+        assertFalse(
+            "MoreMenu (168dp) near top must choose BELOW on Frame 0 instead of starting above and flipping",
+            computeSelectionPopupPlaceAbove(
+                firstRectTopPx = firstTopNearTop,
+                lastRectBottomPx = lastBottomNearTop,
+                safeTopPx = safeTop,
+                safeBottomPx = safeBottom,
+                screenHeightPx = screenH,
+                liftGapPx = liftGap,
+                estimatedPanelHeightPx = estimateSelectionPanelMaxHeightDp(SelectionPanelMode.MoreMenu) * density,
+            ),
+        )
+        assertFalse(
+            "Dictionary / Character note near top must choose BELOW on Frame 0 before async results arrive",
+            computeSelectionPopupPlaceAbove(
+                firstRectTopPx = firstTopNearTop,
+                lastRectBottomPx = lastBottomNearTop,
+                safeTopPx = safeTop,
+                safeBottomPx = safeBottom,
+                screenHeightPx = screenH,
+                liftGapPx = liftGap,
+                estimatedPanelHeightPx = estimateSelectionPanelMaxHeightDp(SelectionPanelMode.Dictionary, hasExistingCharacterNote = true) * density,
+            ),
+        )
+
+        // Selection in lower half: even full Dictionary fits cleanly ABOVE
+        assertTrue(
+            "Dictionary in lower half should anchor ABOVE",
+            computeSelectionPopupPlaceAbove(
+                firstRectTopPx = 1500f,
+                lastRectBottomPx = 1570f,
+                safeTopPx = safeTop,
+                safeBottomPx = safeBottom,
+                screenHeightPx = screenH,
+                liftGapPx = liftGap,
+                estimatedPanelHeightPx = estimateSelectionPanelMaxHeightDp(SelectionPanelMode.Dictionary) * density,
+            ),
+        )
+    }
+
+    @Test
+    fun surfaceMaterialMode_vitroBlurDisablesInCleanMinimalAndKeepsSilkyFloorInFrosted() {
+        val liquidAtZero = com.squartor.reader.ui.glass.computeOptimizedVitroBlurDp(
+            blurLevel = 0f,
+            variant = com.squartor.reader.ui.glass.Ios27GlassVariant.Chrome,
+            density = 3f,
+            material = com.squartor.reader.model.SurfaceMaterialMode.liquidGlass,
+        )
+        val frostedAtZero = com.squartor.reader.ui.glass.computeOptimizedVitroBlurDp(
+            blurLevel = 0f,
+            variant = com.squartor.reader.ui.glass.Ios27GlassVariant.Chrome,
+            density = 3f,
+            material = com.squartor.reader.model.SurfaceMaterialMode.frostedGlass,
+        )
+        val cleanAtFull = com.squartor.reader.ui.glass.computeOptimizedVitroBlurDp(
+            blurLevel = 1f,
+            variant = com.squartor.reader.ui.glass.Ios27GlassVariant.Chrome,
+            density = 3f,
+            material = com.squartor.reader.model.SurfaceMaterialMode.cleanMinimal,
+        )
+        assertEquals(0f, liquidAtZero.value, 0.001f)
+        assertTrue("Frosted tier keeps non-zero frosted blur floor even at 0% slider", frostedAtZero.value > 1f)
+        assertEquals("Clean Minimal tier must produce 0dp blur even at 100% slider", 0f, cleanAtFull.value, 0.001f)
+    }
+
+    @Test
+    fun closingSeriesVolumeGridTile_passesTouchThroughToUnderlyingSeriesWithoutLaunchingBook() {
+        val palette = sampleLightPalettes().first()
+        val seriesABook = BookEntry(
+            id = "series_a_vol_1",
+            title = "系列A 第1卷",
+            author = "作者A",
+            format = BookFormat.epub,
+            bookDir = "/tmp",
+            sourcePath = "/tmp/series_a_1.epub",
+            importedAtMillis = 1_000L,
+            chapters = emptyList(),
+        )
+        var seriesABookOpened = 0
+        var seriesBClicked = 0
+        var interactiveState by mutableStateOf(false)
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalReadingStyle provides ReadingStyle()) {
+                Box(modifier = Modifier.size(160.dp, 220.dp)) {
+                    // Underlying Series B tile on the Shelf grid directly beneath closing Series A's tile
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("underlying_series_b")
+                            .clickable { seriesBClicked++ },
+                    )
+                    // Closing Series A volume tile (interactive = false during close morph)
+                    com.squartor.reader.ui.screens.SeriesVolumeGridTile(
+                        book = seriesABook,
+                        palette = palette,
+                        accentOnGlass = palette.primary,
+                        interactive = interactiveState,
+                        onOpen = { seriesABookOpened++ },
+                        onOpenActions = {},
+                    )
+                }
+            }
+        }
+
+        // While closing (interactive = false), tapping the overlapping region MUST pass through to Series B!
+        composeRule.onNodeWithTag("underlying_series_b").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Closing Series A tile must NOT launch its book", 0, seriesABookOpened)
+        assertEquals("Touch must pass cleanly through closing Series A tile to Series B underneath", 1, seriesBClicked)
+
+        // When open (interactive = true), tapping the tile MUST open Series A's volume cleanly
+        composeRule.runOnIdle { interactiveState = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("系列A 第1卷").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Open Series A tile must launch its book on tap", 1, seriesABookOpened)
+    }
+
+    @Test
+    fun closingShelfSeriesModalOverlay_immediatelyOpensAdjacentSeriesBOnRapidTap() {
+        val palette = sampleLightPalettes().first()
+        val seriesABooks = listOf(
+            BookEntry(
+                id = "series_a_1",
+                title = "系列A 第1卷",
+                author = "作者A",
+                format = BookFormat.epub,
+                bookDir = "/tmp",
+                sourcePath = "/tmp/a1.epub",
+                importedAtMillis = 1_000L,
+                chapters = emptyList(),
+            ),
+            BookEntry(
+                id = "series_a_2",
+                title = "系列A 第2卷",
+                author = "作者A",
+                format = BookFormat.epub,
+                bookDir = "/tmp",
+                sourcePath = "/tmp/a2.epub",
+                importedAtMillis = 2_000L,
+                chapters = emptyList(),
+            ),
+        )
+        val seriesBBooks = listOf(
+            BookEntry(
+                id = "series_b_1",
+                title = "系列B 第1卷",
+                author = "作者B",
+                format = BookFormat.epub,
+                bookDir = "/tmp",
+                sourcePath = "/tmp/b1.epub",
+                importedAtMillis = 3_000L,
+                chapters = emptyList(),
+            ),
+            BookEntry(
+                id = "series_b_2",
+                title = "系列B 第2卷",
+                author = "作者B",
+                format = BookFormat.epub,
+                bookDir = "/tmp",
+                sourcePath = "/tmp/b2.epub",
+                importedAtMillis = 4_000L,
+                chapters = emptyList(),
+            ),
+        )
+        val blockA = com.squartor.reader.model.ShelfBookBlock(
+            key = "series:A",
+            title = "系列A",
+            author = "作者A",
+            books = seriesABooks,
+        )
+        val blockB = com.squartor.reader.model.ShelfBookBlock(
+            key = "series:B",
+            title = "系列B",
+            author = "作者B",
+            books = seriesBBooks,
+        )
+        val allBlocksByKey = mapOf(blockA.key to blockA, blockB.key to blockB)
+        val activeSeriesBlockKeyState = mutableStateOf<String?>(blockA.key)
+        val retainedSeriesBlockState = mutableStateOf<com.squartor.reader.model.ShelfBookBlock?>(blockA)
+        val activeSeriesBoundsT = androidx.compose.runtime.mutableFloatStateOf(1f)
+        val activeSeriesSlotAlpha = androidx.compose.runtime.mutableFloatStateOf(0f)
+        val seriesLiveState = com.squartor.reader.ui.screens.SeriesModalLiveHolder().apply {
+            activeOverlayKeyState.value = blockA.key
+        }
+        val seriesActionTargetBookState = mutableStateOf<BookEntry?>(null)
+        val shelfBlockOriginCoords = mutableMapOf<String, androidx.compose.ui.layout.LayoutCoordinates>()
+        val seriesTileCoverCoords = mutableMapOf<String, androidx.compose.ui.layout.LayoutCoordinates>()
+        val seriesModalViewportCoords = arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1)
+        val preparedThumbCache = android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(8)
+        val launchedBookIds = mutableListOf<String>()
+        var seriesBClicks = 0
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalReadingStyle provides ReadingStyle(),
+                com.squartor.reader.ui.glass.LocalPowerSaveMode provides true,
+            ) {
+                Box(modifier = Modifier.size(360.dp, 640.dp)) {
+                    // Underlying Shelf tile for Series B right beneath the centered Series A modal grid
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(160.dp, 200.dp)
+                            .testTag("shelf_series_b_tile")
+                            .clickable {
+                                seriesBClicks++
+                                activeSeriesSlotAlpha.floatValue = 0f
+                                activeSeriesBoundsT.floatValue = 0f
+                                seriesLiveState.activeOverlayKeyState.value = blockB.key
+                                retainedSeriesBlockState.value = blockB
+                                activeSeriesBlockKeyState.value = blockB.key
+                            },
+                    )
+                    // Full ShelfSeriesModalOverlay (with real LazyVerticalGrid -> closing chrome transition)
+                    val activeBlockState = remember {
+                        androidx.compose.runtime.derivedStateOf {
+                            activeSeriesBlockKeyState.value?.let { allBlocksByKey[it] }
+                        }
+                    }
+                    com.squartor.reader.ui.screens.ShelfSeriesModalOverlay(
+                        activeSeriesBlockState = activeBlockState,
+                        retainedSeriesBlockState = retainedSeriesBlockState,
+                        activeSeriesBlockKeyState = activeSeriesBlockKeyState,
+                        seriesOriginRect = androidx.compose.ui.geometry.Rect(16f, 180f, 116f, 320f),
+                        isFromCompactList = false,
+                        onClearSeriesOriginRect = {},
+                        activeSeriesBoundsT = activeSeriesBoundsT,
+                        activeSeriesSlotAlpha = activeSeriesSlotAlpha,
+                        seriesLiveState = seriesLiveState,
+                        seriesActionTargetBookState = seriesActionTargetBookState,
+                        shelfBlockOriginCoords = shelfBlockOriginCoords,
+                        seriesTileCoverCoords = seriesTileCoverCoords,
+                        seriesModalViewportCoords = seriesModalViewportCoords,
+                        preparedThumbCache = preparedThumbCache,
+                        sortedBlocks = listOf(blockA, blockB),
+                        resolvedAccelerateSeriesCloseState = remember { mutableStateOf(false) },
+                        resolvedIsReaderOverlayActiveState = remember { mutableStateOf(false) },
+                        activeScreenBackdrop = null,
+                        palette = palette,
+                        accentOnGlass = palette.primary,
+                        topInset = 0.dp,
+                        bottomInset = 0.dp,
+                        powerSave = true,
+                        onReorderSeriesBooks = {},
+                        onRemoveFromSeries = {},
+                        onGroupSeries = { _, _ -> },
+                        onLaunchBook = { book, _, _ -> launchedBookIds.add(book.id) },
+                        onEditBook = {},
+                    )
+                }
+            }
+        }
+
+        // Advance until Series A is settled open with its real LazyVerticalGrid mounted
+        composeRule.mainClock.advanceTimeBy(800L)
+        composeRule.waitForIdle()
+        assertEquals("Series A must start open", blockA.key, activeSeriesBlockKeyState.value)
+
+        // Close Series A via the real close button (just like user dismiss) and advance 48ms mid-close
+        // while Series A's shrinking modal still overlaps Series B on the Shelf!
+        composeRule.onNodeWithContentDescription("关闭").performClick()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(48L)
+        composeRule.waitForIdle()
+        assertEquals("Series A must still be retained mid-close", blockA.key, retainedSeriesBlockState.value?.key)
+        assertEquals("Series A must be logically closed", null, activeSeriesBlockKeyState.value)
+
+        // Immediately tap at the center of the overlapping Series B tile (real screen coordinates!)
+        composeRule.onNodeWithTag("shelf_series_b_tile").performTouchInput {
+            click()
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(64L)
+        composeRule.waitForIdle()
+
+        assertEquals("Mid-close tap over Series B must NEVER launch a book in Series A", emptyList<String>(), launchedBookIds)
+        assertEquals("Mid-close tap must pass cleanly through closing Series A (zero ScrollableNode swallow) to Series B", 1, seriesBClicks)
+        assertEquals("Series B must immediately become active", blockB.key, activeSeriesBlockKeyState.value)
+        assertEquals("Series B must immediately replace retained Series A", blockB.key, retainedSeriesBlockState.value?.key)
+        assertEquals("Series B must own activeOverlayKeyState so Series A slot restores to alpha=1", blockB.key, seriesLiveState.activeOverlayKeyState.value)
+    }
+
+    @Test
+    fun bookLayoutOverride_supportsTransientOnlineComicsAndOptionABaselineRollback() {
+        val app = RuntimeEnvironment.getApplication()
+        val repo = com.squartor.reader.data.BookRepository(app)
+        repo.saveStyle(ReadingStyle(readingFlow = ReadingFlowMode.slide, fontSize = 18f))
+        repo.saveBooksSync(emptyList())
+        val vm = com.squartor.reader.ui.state.AppViewModel(app)
+        try {
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (vm.loading.value && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            val baselineGlobal = vm.style.value
+            assertEquals(ReadingFlowMode.slide, baselineGlobal.readingFlow)
+            assertEquals(18f, baselineGlobal.fontSize, 0.001f)
+
+            // 1. Transient online comic NOT in Shelf `_books` (like ELDEN RING opened from Explore/Recent)
+            val transientBook = BookEntry(
+                id = "webcomic_komiic_elden_ring_test",
+                title = "ELDEN RING 黄金树之路",
+                author = "飞田ニキイチ",
+                format = BookFormat.webComic,
+                bookDir = "",
+                sourcePath = "sq-webcomic-book://komiic/elden",
+                importedAtMillis = 1000L,
+                chapters = listOf(ReaderChapter(title = "第1话", href = "ep1", filePath = "")),
+            )
+            vm._transientOnlineBook.value = transientBook
+            vm._recentTransientBooks.value = listOf(transientBook)
+
+            // User tweaks to Scroll BEFORE turning on「独立版式」, mutating global style first
+            vm.updateStyle(vm.style.value.copy(readingFlow = ReadingFlowMode.scroll, fontSize = 22f))
+            assertEquals(ReadingFlowMode.scroll, vm.style.value.readingFlow)
+
+            // User now enables「独立版式」with Option A session global baseline:
+            // -> Transient comic gets Scroll+22f override, AND global default rolls back to Slide+18f!
+            vm.enableBookLayoutOverride(transientBook.id, restoreGlobalBaseline = baselineGlobal)
+            val enabledTransient = vm.transientOnlineBook.value
+            assertNotNull("Transient online comic must support enabling 独立版式", enabledTransient?.readingOverride)
+            assertEquals(ReadingFlowMode.scroll, enabledTransient?.readingOverride?.readingFlow)
+            assertEquals(22f, enabledTransient?.readingOverride?.fontSize ?: 0f, 0.001f)
+            assertEquals(
+                "Recent transient list must also mirror updated readingOverride",
+                ReadingFlowMode.scroll,
+                vm.recentTransientBooks.value.firstOrNull { it.id == transientBook.id }?.readingOverride?.readingFlow,
+            )
+            assertEquals(
+                "Option A must roll global default readingFlow back to pre-session baseline (slide) so other books stay unaffected",
+                ReadingFlowMode.slide,
+                vm.style.value.readingFlow,
+            )
+            assertEquals(18f, vm.style.value.fontSize, 0.001f)
+
+            // Updating override on transient comic updates ONLY the comic, leaving global untouched
+            vm.updateBookLayoutOverride(transientBook.id) { it.copy(fontSize = 24f) }
+            assertEquals(24f, vm.transientOnlineBook.value?.readingOverride?.fontSize ?: 0f, 0.001f)
+            assertEquals(18f, vm.style.value.fontSize, 0.001f)
+
+            // Resetting override clears it cleanly on both transient flow & recent transient list
+            vm.resetBookLayoutOverrideToGlobal(transientBook.id)
+            assertEquals(null, vm.transientOnlineBook.value?.readingOverride)
+            assertEquals(null, vm.recentTransientBooks.value.firstOrNull { it.id == transientBook.id }?.readingOverride)
+        } finally {
+            vm.shutdownForTest()
+        }
+    }
+
+    @Test
+    fun onlineExtensions_defaultDisabledAndRoundTripInReadingStyleJson() {
+        val defaults = ReadingStyle()
+        assertFalse("Online comic extension must default to OFF", defaults.onlineComicExtensionEnabled)
+        assertFalse("Online novel extension must default to OFF", defaults.onlineNovelExtensionEnabled)
+        assertFalse("anyOnlineExtensionEnabled must default to OFF", defaults.anyOnlineExtensionEnabled)
+
+        val enabledComic = defaults.copy(onlineComicExtensionEnabled = true)
+        assertTrue(enabledComic.anyOnlineExtensionEnabled)
+        val roundTripped = ReadingStyle.fromJson(enabledComic.toJson())
+        assertTrue(roundTripped.onlineComicExtensionEnabled)
+        assertFalse(roundTripped.onlineNovelExtensionEnabled)
+
+        val enabledBoth = defaults.copy(onlineComicExtensionEnabled = true, onlineNovelExtensionEnabled = true)
+        val roundTrippedBoth = ReadingStyle.fromJson(enabledBoth.toJson())
+        assertTrue(roundTrippedBoth.onlineComicExtensionEnabled)
+        assertTrue(roundTrippedBoth.onlineNovelExtensionEnabled)
+        assertTrue(roundTrippedBoth.anyOnlineExtensionEnabled)
+    }
+
+    @Test
+    fun readerIllustrationChapterReflow_preservesCurrentImagePageWhenTitlePagePrecedesImages() {
+        // Reproduces Wenku8 "插图" chapter: Page 0 carries heading text ("插图", charOffset 0..2),
+        // Pages 1..17 are pure ImageSlice sharing identical startCharOffset = 2.
+        val pages = buildList {
+            add(
+                com.squartor.reader.ui.reader.ComposedPage(
+                    chapterIndex = 14,
+                    chapterTitle = "插图",
+                    pageIndex = 0,
+                    totalPagesInChapter = 18,
+                    elements = listOf(
+                        com.squartor.reader.ui.reader.PageElement.TextSlice(
+                            text = "插图",
+                            isTitle = true,
+                            yOffset = 0f,
+                            height = 60f,
+                            startCharOffset = 0,
+                            endCharOffset = 2,
+                        ),
+                    ),
+                    plainSnippet = "插图",
+                    startCharOffset = 0,
+                    endCharOffset = 2,
+                ),
+            )
+            for (i in 1..17) {
+                add(
+                    com.squartor.reader.ui.reader.ComposedPage(
+                        chapterIndex = 14,
+                        chapterTitle = "插图",
+                        pageIndex = i,
+                        totalPagesInChapter = 18,
+                        elements = listOf(
+                            com.squartor.reader.ui.reader.PageElement.ImageSlice(
+                                imageSrc = "sq-webnovel-img://src/img_$i.jpg",
+                                yOffset = 0f,
+                                height = 1200f,
+                                startCharOffset = 2,
+                                endCharOffset = 2,
+                            ),
+                        ),
+                        plainSnippet = "",
+                        startCharOffset = 2,
+                        endCharOffset = 2,
+                    ),
+                )
+            }
+        }
+        val anchorOnPage6Of18 = com.squartor.reader.ui.reader.ReaderLivePageAnchor(
+            chapterIndex = 14,
+            pageIndexInChapter = 5,
+            startCharOffset = 2,
+            leadImageSrc = "sq-webnovel-img://src/img_5.jpg",
+            isImageOnlyPage = true,
+        )
+        assertEquals(
+            "Background image decode reflow on an illustration page must stay on img_5 (index 5), never teleport to page 1",
+            5,
+            com.squartor.reader.ui.reader.resolveReflowTargetPageIndex(
+                pages = pages,
+                liveAnchor = anchorOnPage6Of18,
+                chapterIndex = 14,
+                fallbackAnchorOffset = 2,
+                fallbackPageIndex = 1,
+            ),
+        )
+        // If an earlier page shifted by +1 during reflow, leadImageSrc still locates the exact illustration!
+        val shiftedPages = listOf(pages.first()) + pages
+        assertEquals(
+            6,
+            com.squartor.reader.ui.reader.resolveReflowTargetPageIndex(
+                pages = shiftedPages,
+                liveAnchor = anchorOnPage6Of18,
+                chapterIndex = 14,
+                fallbackAnchorOffset = 2,
+                fallbackPageIndex = 1,
+            ),
+        )
+        // Mixed image-leading page (image + short caption sharing preceding page's startCharOffset):
+        // startsWithImage = true still anchors strictly to the illustration page rather than jumping back!
+        val mixedPages = listOf(
+            com.squartor.reader.ui.reader.ComposedPage(
+                chapterIndex = 0,
+                chapterTitle = "序章",
+                pageIndex = 0,
+                totalPagesInChapter = 3,
+                elements = emptyList(),
+                plainSnippet = "序章",
+                startCharOffset = 0,
+                endCharOffset = 40,
+            ),
+            com.squartor.reader.ui.reader.ComposedPage(
+                chapterIndex = 0,
+                chapterTitle = "序章",
+                pageIndex = 1,
+                totalPagesInChapter = 3,
+                elements = listOf(
+                    com.squartor.reader.ui.reader.PageElement.ImageSlice(
+                        imageSrc = "sq-webnovel-img://esj/illus_1.jpg",
+                        yOffset = 0f,
+                        height = 900f,
+                        startCharOffset = 40,
+                        endCharOffset = 40,
+                    ),
+                ),
+                plainSnippet = "插图说明",
+                startCharOffset = 40,
+                endCharOffset = 48,
+            ),
+            com.squartor.reader.ui.reader.ComposedPage(
+                chapterIndex = 0,
+                chapterTitle = "序章",
+                pageIndex = 2,
+                totalPagesInChapter = 3,
+                elements = listOf(
+                    com.squartor.reader.ui.reader.PageElement.ImageSlice(
+                        imageSrc = "sq-webnovel-img://esj/illus_2.jpg",
+                        yOffset = 0f,
+                        height = 900f,
+                        startCharOffset = 40,
+                        endCharOffset = 40,
+                    ),
+                ),
+                plainSnippet = "后续段落",
+                startCharOffset = 40,
+                endCharOffset = 90,
+            ),
+        )
+        val anchorOnMixedIllus2 = com.squartor.reader.ui.reader.ReaderLivePageAnchor(
+            chapterIndex = 0,
+            pageIndexInChapter = 2,
+            startCharOffset = 40,
+            leadImageSrc = "sq-webnovel-img://esj/illus_2.jpg",
+            isImageOnlyPage = false,
+            startsWithImage = true,
+        )
+        assertEquals(
+            2,
+            com.squartor.reader.ui.reader.resolveReflowTargetPageIndex(
+                pages = mixedPages,
+                liveAnchor = anchorOnMixedIllus2,
+                chapterIndex = 0,
+                fallbackAnchorOffset = 40,
+                fallbackPageIndex = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun continuousScrollPageTracker_updatesVisiblePageOnScrollBackAndFindsLoadedPageStart() {
+        val boundaries = listOf(
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 1, startIndex = 0),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 2, startIndex = 20),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 3, startIndex = 40),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 4, startIndex = 60),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 5, startIndex = 80),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 6, startIndex = 100),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 7, startIndex = 120),
+        )
+        // Scrolling down to page 7 then all the way back to top updates visible page accurately
+        assertEquals(7, com.squartor.reader.ui.screens.resolveVisibleContinuousPage(124, boundaries, fallbackPage = 7))
+        assertEquals(4, com.squartor.reader.ui.screens.resolveVisibleContinuousPage(65, boundaries, fallbackPage = 7))
+        assertEquals(2, com.squartor.reader.ui.screens.resolveVisibleContinuousPage(20, boundaries, fallbackPage = 7))
+        assertEquals(1, com.squartor.reader.ui.screens.resolveVisibleContinuousPage(19, boundaries, fallbackPage = 7))
+        assertEquals(1, com.squartor.reader.ui.screens.resolveVisibleContinuousPage(0, boundaries, fallbackPage = 7))
+
+        // Jumping back to Page 1 from Page 7 locates startIndex 0 inside the loaded stream
+        assertEquals(0, com.squartor.reader.ui.screens.findContinuousPageStartIndex(1, boundaries))
+        assertEquals(40, com.squartor.reader.ui.screens.findContinuousPageStartIndex(3, boundaries))
+        assertEquals(null, com.squartor.reader.ui.screens.findContinuousPageStartIndex(8, boundaries))
+
+        // Grid3 dock alignment spacer at slot 9 round-trips logical <-> grid index cleanly
+        assertEquals(8, com.squartor.reader.ui.screens.toContinuousGridIndex(8, hasDockAlignSpacer = true))
+        assertEquals(10, com.squartor.reader.ui.screens.toContinuousGridIndex(9, hasDockAlignSpacer = true))
+        assertEquals(9, com.squartor.reader.ui.screens.toLogicalFeedIndex(10, hasDockAlignSpacer = true))
+        assertEquals(0, com.squartor.reader.ui.screens.toLogicalFeedIndex(0, hasDockAlignSpacer = true))
+    }
+
+    @Test
+    fun bookInfoPanel_neverMisclassifiesOnlineLightNovelAsComicOrGallery() {
+        assertFalse(
+            "Online webNovel with 235 remote chapters and 0 local cached chars must NOT be classified as comic/gallery",
+            com.squartor.reader.ui.reader.isImageDominantBookForInfoPanel(
+                format = BookFormat.webNovel,
+                hasRemoteNovelMeta = true,
+                hasExtendedMeta = false,
+                totalChars = 0,
+                chapterCount = 235,
+            ),
+        )
+        assertTrue(
+            "Online webComic must be classified as image-dominant",
+            com.squartor.reader.ui.reader.isImageDominantBookForInfoPanel(
+                format = BookFormat.webComic,
+                hasRemoteNovelMeta = false,
+                hasExtendedMeta = false,
+                totalChars = 0,
+                chapterCount = 12,
+            ),
+        )
+        assertTrue(
+            "Local pure-image EPUB with extendedMeta and 0 chars remains image-dominant",
+            com.squartor.reader.ui.reader.isImageDominantBookForInfoPanel(
+                format = BookFormat.epub,
+                hasRemoteNovelMeta = false,
+                hasExtendedMeta = true,
+                totalChars = 0,
+                chapterCount = 180,
+            ),
+        )
+    }
+
+    @Test
+    fun japaneseTextDisplayMode_roundTripsInReadingStyleAndBookOverrideJson() {
+        val base = ReadingStyle()
+        assertEquals(com.squartor.reader.model.JapaneseTextDisplayMode.normal, base.japaneseTextDisplayMode)
+        assertFalse(base.dimJapaneseText)
+        assertFalse(base.hideJapaneseText)
+
+        val dimStyle = base.withJapaneseTextDisplayMode(com.squartor.reader.model.JapaneseTextDisplayMode.dim)
+        assertEquals(com.squartor.reader.model.JapaneseTextDisplayMode.dim, dimStyle.japaneseTextDisplayMode)
+        assertTrue(dimStyle.dimJapaneseText)
+        assertFalse(dimStyle.hideJapaneseText)
+
+        val hideStyle = base.withJapaneseTextDisplayMode(com.squartor.reader.model.JapaneseTextDisplayMode.hide)
+        assertEquals(com.squartor.reader.model.JapaneseTextDisplayMode.hide, hideStyle.japaneseTextDisplayMode)
+        assertFalse(hideStyle.dimJapaneseText)
+        assertTrue(hideStyle.hideJapaneseText)
+
+        val roundTrippedStyle = ReadingStyle.fromJson(hideStyle.toJson())
+        assertEquals(com.squartor.reader.model.JapaneseTextDisplayMode.hide, roundTrippedStyle.japaneseTextDisplayMode)
+        assertTrue(roundTrippedStyle.hideJapaneseText)
+        assertFalse(roundTrippedStyle.dimJapaneseText)
+
+        val override = hideStyle.toBookReadingOverride()
+        assertEquals(1, override.diffCountAgainst(base))
+        val roundTrippedOverride = BookReadingOverride.fromJson(override.toJson())!!
+        assertTrue(roundTrippedOverride.hideJapaneseText)
+        assertFalse(roundTrippedOverride.dimJapaneseText)
+        val applied = base.applyOverride(roundTrippedOverride)
+        assertEquals(com.squartor.reader.model.JapaneseTextDisplayMode.hide, applied.japaneseTextDisplayMode)
+    }
+
+    @Test
+    fun onlineBrowseOptions_persistViewModeFlowBrowseModeAndSourcesAcrossColdStart() {
+        val app = RuntimeEnvironment.getApplication()
+        val host1 = com.squartor.reader.ui.screens.HomeSearchFlipHost(app)
+        host1.syncExtensionEnabled(comicEnabled = true, novelEnabled = true)
+        host1.setViewMode(com.squartor.reader.ui.screens.OnlineComicViewMode.List)
+        host1.setFeedBrowseFlow(com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.Paged)
+        host1.setBrowseMode(com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel)
+        com.squartor.reader.ui.screens.saveComicSourceKey(app, "copy_manga")
+        com.squartor.reader.ui.screens.saveNovelSourceUrl(app, "https://example.invalid/source")
+
+        // Simulate fresh cold start with a brand-new HomeSearchFlipHost instance
+        val host2 = com.squartor.reader.ui.screens.HomeSearchFlipHost(app)
+        assertEquals(com.squartor.reader.ui.screens.OnlineComicViewMode.List, host2.viewModeState.value)
+        assertEquals(com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.Paged, host2.feedBrowseFlowState.value)
+        assertEquals(com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel, host2.browseModeState.value)
+        assertEquals("copy_manga", com.squartor.reader.ui.screens.loadSavedComicSourceKey(app))
+        assertEquals("https://example.invalid/source", com.squartor.reader.ui.screens.loadSavedNovelSourceUrl(app))
+    }
+
+    @Test
+    fun resolveTopContentRowMaxLogicalIndex_reportsPage2ImmediatelyOnNonMultipleOf3PageBoundary() {
+        // Simulate ESJ Zone 20 items/page with Row-4 dock align spacer at grid index 9:
+        // Page 1 = logical 0..19, Page 2 = logical 20..39 (grid 21 = col 2 of Row 6).
+        val boundaries = listOf(
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 1, startIndex = 0),
+            com.squartor.reader.ui.screens.ContinuousPageBoundary(page = 2, startIndex = 20),
+        )
+        val jumpedToPage2Visible = listOf(
+            // Row 5 peeking behind top chrome (midpoint < 0)
+            Triple(16, -240, 220),
+            Triple(17, -240, 220),
+            Triple(18, -240, 220),
+            // Row 6 aligned at offset.y = 0: col 0 & 1 are Page 1 (logical 18, 19), col 2 is Page 2 (logical 20)
+            Triple(19, 0, 220),
+            Triple(20, 0, 220),
+            Triple(21, 0, 220),
+            // Row 7 below
+            Triple(22, 232, 220),
+        )
+        val topLogicalOnJump = com.squartor.reader.ui.screens.resolveTopContentRowMaxLogicalIndex(
+            visibleItems = jumpedToPage2Visible,
+            hasDockAlignSpacer = true,
+        )
+        assertEquals(20, topLogicalOnJump)
+        assertEquals(
+            2,
+            com.squartor.reader.ui.screens.resolveVisibleContinuousPage(topLogicalOnJump!!, boundaries, fallbackPage = 1),
+        )
+
+        // Scrolling back up to Row 5 (all Page 1 items) switches cleanly back to Page 1
+        val scrolledUpToRow5 = listOf(
+            Triple(16, 0, 220),
+            Triple(17, 0, 220),
+            Triple(18, 0, 220),
+            Triple(19, 232, 220),
+        )
+        val topLogicalRow5 = com.squartor.reader.ui.screens.resolveTopContentRowMaxLogicalIndex(
+            visibleItems = scrolledUpToRow5,
+            hasDockAlignSpacer = true,
+        )
+        assertEquals(17, topLogicalRow5)
+        assertEquals(
+            1,
+            com.squartor.reader.ui.screens.resolveVisibleContinuousPage(topLogicalRow5!!, boundaries, fallbackPage = 1),
+        )
+
+        // Row-4 dock align spacer at grid index 9 must be skipped when sitting at offset.y = 0
+        val spacerAtTop = listOf(
+            Triple(9, 0, 36),
+            Triple(10, 48, 220),
+            Triple(11, 48, 220),
+            Triple(12, 48, 220),
+        )
+        assertEquals(
+            11,
+            com.squartor.reader.ui.screens.resolveTopContentRowMaxLogicalIndex(
+                visibleItems = spacerAtTop,
+                hasDockAlignSpacer = true,
+            ),
+        )
+    }
+
+    @Test
+    fun veneraHttpClient_classifiesConnectionAbortAndTransientErrorsAsRetryable() {
+        assertTrue(
+            com.squartor.reader.comic.VeneraHttpClient.isRetryableTransportAbort(
+                java.net.SocketException("Software caused connection abort"),
+            ),
+        )
+        assertTrue(
+            com.squartor.reader.comic.VeneraHttpClient.isRetryableTransportAbort(
+                java.io.EOFException("unexpected end of stream"),
+            ),
+        )
+        assertTrue(
+            com.squartor.reader.comic.VeneraHttpClient.isRetryableTransportAbort(
+                javax.net.ssl.SSLException("Connection reset by peer"),
+            ),
+        )
+        assertFalse(
+            com.squartor.reader.comic.VeneraHttpClient.isRetryableTransportAbort(
+                java.net.UnknownHostException("Unable to resolve host"),
+            ),
+        )
+    }
+
+    @Test
+    fun findQuotedParentComment_matchesAcrossStrippedSpacesAndTraditionalSimplified() {
+        val comments = listOf(
+            com.squartor.reader.comic.VeneraComicComment(
+                id = "c1",
+                userName = "伊尔森",
+                content = "学院的新人警卫非同寻常 之前站里有不知道为什么译者删了，是中世纪警卫队长的同作者 写得比上一本还好，孩子很想看😭",
+            ),
+            com.squartor.reader.comic.VeneraComicComment(
+                id = "c2",
+                userName = "Raphael9022",
+                content = "> 學院的新人警衛非同尋常之前站裡有不知道為什麼譯者刪了，是中世紀警衛隊長的同作者寫得比上一本還好，孩子很想看😭\n有韩文名字或者原站链接吗？",
+            ),
+        )
+        val parsed = comments.map { com.squartor.reader.ui.screens.parseQuotedCommentBody(it.content) }
+        val match = com.squartor.reader.ui.screens.findQuotedParentComment(
+            comments = comments,
+            parsedBodies = parsed,
+            currentIdx = 1,
+            quotedText = parsed[1].quotedText!!,
+        )
+        assertNotNull("Quote must still match parent comment when spaces differ or Trad/Simp differs", match)
+        assertEquals(0, match!!.index)
+        assertEquals("伊尔森", match.userName)
+    }
+
+    @Test
+    fun coverlessCurtainTopPx_preservesNormalRowsAndClipsBehindTopChrome() {
+        // Normal row below the search bar / top chrome (`startTop >= chromeClearance`) stays strictly linear
+        assertEquals(
+            600f,
+            com.squartor.reader.ui.screens.computeCoverlessCurtainTopPx(
+                startTop = 600f,
+                startBottom = 920f,
+                progress = 0f,
+                topChromeClearancePx = 420f,
+            ),
+            0.01f,
+        )
+        assertEquals(
+            300f,
+            com.squartor.reader.ui.screens.computeCoverlessCurtainTopPx(
+                startTop = 600f,
+                startBottom = 920f,
+                progress = 0.5f,
+                topChromeClearancePx = 420f,
+            ),
+            0.01f,
+        )
+        // Row scrolled partially behind the search bar (`startTop = 260 < 420 < startBottom = 580`)
+        // expands to full screen at p=1 and lands clipped right below the search bar (420px) at p=0
+        assertEquals(
+            0f,
+            com.squartor.reader.ui.screens.computeCoverlessCurtainTopPx(
+                startTop = 260f,
+                startBottom = 580f,
+                progress = 1f,
+                topChromeClearancePx = 420f,
+            ),
+            0.01f,
+        )
+        assertEquals(
+            420f,
+            com.squartor.reader.ui.screens.computeCoverlessCurtainTopPx(
+                startTop = 260f,
+                startBottom = 580f,
+                progress = 0f,
+                topChromeClearancePx = 420f,
+            ),
+            0.01f,
+        )
+    }
+
+    @Test
+    fun veneraHttpClient_tracksPerHostHttp1FallbackPreferenceWithTtl() {
+        val host = "stall-test.example.invalid"
+        val t0 = 1_000_000L
+        assertFalse(com.squartor.reader.comic.VeneraHttpClient.isHostPreferringHttp1(host, nowMs = t0))
+        com.squartor.reader.comic.VeneraHttpClient.markHostPreferHttp1(host, nowMs = t0)
+        assertTrue(com.squartor.reader.comic.VeneraHttpClient.isHostPreferringHttp1(host, nowMs = t0 + 12L * 60L * 60_000L))
+        assertFalse(com.squartor.reader.comic.VeneraHttpClient.isHostPreferringHttp1(host, nowMs = t0 + 25L * 60L * 60_000L))
+    }
+}
