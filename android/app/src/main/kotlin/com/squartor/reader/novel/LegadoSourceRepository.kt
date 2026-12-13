@@ -13,14 +13,11 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -42,16 +39,23 @@ class LegadoSourceRepository internal constructor(
     private val sourcesRootDir: File,
     private val cacheRootDir: File,
     customHttpExecutor: ((method: String, url: String, headers: Map<String, String>, body: ByteArray?) -> VeneraHttpResponse)? = null,
-    private val appContext: Context? = null,
+    internal val appContext: Context? = null,
 ) {
-    private val sourcesFile = File(sourcesRootDir, "novel_sources.json")
-    private val repoUrlsFile = File(sourcesRootDir, "novel_repo_urls.json")
-    private val loginStateFile = File(sourcesRootDir, "novel_login_state.json")
+
+    internal val sourcesFile = File(sourcesRootDir, "novel_sources.json")
+
+    internal val repoUrlsFile = File(sourcesRootDir, "novel_repo_urls.json")
+
+    internal val loginStateFile = File(sourcesRootDir, "novel_login_state.json")
+
     internal val chaptersCacheDir = File(cacheRootDir, "chapters")
+
     internal val coversCacheDir = File(cacheRootDir, "covers")
+
     internal val illustrationsCacheDir = File(cacheRootDir, "illustrations")
 
     internal val cookieStore = VeneraCookieStore(File(sourcesRootDir, "novel_cookies.json"))
+
     internal val httpClient = VeneraHttpClient(
         cookieStore = cookieStore,
         customExecutor = customHttpExecutor,
@@ -77,14 +81,17 @@ class LegadoSourceRepository internal constructor(
     )
 
     internal val _sources = MutableStateFlow<List<LegadoBookSource>>(emptyList())
+
     val sources: StateFlow<List<LegadoBookSource>> = _sources.asStateFlow()
 
     internal val _repoUrls = MutableStateFlow<List<String>>(emptyList())
+
     val repoUrls: StateFlow<List<String>> = _repoUrls.asStateFlow()
 
     /**
      * 线程安全的访问序有界 LRU 缓存，避免满额 `.clear()` 全清引起的重复网络请求抖动。
      */
+
     internal class BoundedLruCache<K, V>(private val maxEntries: Int) {
         private val lock = Any()
         private val map = object : LinkedHashMap<K, V>(maxEntries + 1, 0.75f, true) {
@@ -111,197 +118,51 @@ class LegadoSourceRepository internal constructor(
         val size: Int get() = synchronized(lock) { map.size }
     }
 
-    private val exploreKindsCache = ConcurrentHashMap<String, List<LegadoExploreKind>>()
+    internal val exploreKindsCache = ConcurrentHashMap<String, List<LegadoExploreKind>>()
+
     internal val exploreCache = BoundedLruCache<String, OnlineNovelSearchResult>(48)
+
     internal val detailsCache = BoundedLruCache<String, OnlineNovelDetails>(32)
+
     internal val chapterBlocksMemoryCache = BoundedLruCache<String, List<EpubBlock>>(40)
+
     internal val diskCacheWritesSincePrune = AtomicInteger(0)
+
     internal val sourceKvStores = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
+
     internal val sourceVariables = ConcurrentHashMap<String, String>()
+
     internal val savedLoginHeaders = ConcurrentHashMap<String, String>()
+
     internal val savedLoginInfos = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
+
     internal val savedWebLocalStorage = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
+
     internal val sourceUrlRedirects = ConcurrentHashMap<String, String>()
-    private val searchFallbackKeys = ConcurrentHashMap<String, String>()
+
+    internal val searchFallbackKeys = ConcurrentHashMap<String, String>()
+
     internal val inFlightCoverLoads = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
+
     private val inFlightChapterLoads = ConcurrentHashMap<String, CompletableDeferred<List<EpubBlock>>>()
+
     internal val coverDecodeSemaphore = Semaphore(6)
-    private val isCustomTestHttp = customHttpExecutor != null
-    private val hostConcurrencySemaphores = ConcurrentHashMap<String, Semaphore>()
-    private val hostThrottledUntilMs = ConcurrentHashMap<String, Long>()
-    private val hostRequestMutexes = ConcurrentHashMap<String, Mutex>()
-    private val hostNextAllowedAtMs = ConcurrentHashMap<String, Long>()
-    private val silentRefreshMutexes = ConcurrentHashMap<String, Mutex>()
-    private val lastSilentRefreshAtMs = ConcurrentHashMap<String, Long>()
+
+    internal val isCustomTestHttp = customHttpExecutor != null
+
+    internal val hostConcurrencySemaphores = ConcurrentHashMap<String, Semaphore>()
+
+    internal val hostThrottledUntilMs = ConcurrentHashMap<String, Long>()
+
+    internal val hostRequestMutexes = ConcurrentHashMap<String, Mutex>()
+
+    internal val hostNextAllowedAtMs = ConcurrentHashMap<String, Long>()
+
+    internal val silentRefreshMutexes = ConcurrentHashMap<String, Mutex>()
+
+    internal val lastSilentRefreshAtMs = ConcurrentHashMap<String, Long>()
+
     internal val knownMissingCovers = ConcurrentHashMap.newKeySet<String>()
-
-    private fun extractHttpHost(url: String): String =
-        runCatching { java.net.URL(url).host.lowercase() }.getOrDefault("")
-
-    private fun logNovelNet(msg: String) {
-        if (!isCustomTestHttp) {
-            runCatching { android.util.Log.d("SquartorNovelNet", msg) }
-        }
-    }
-
-    /**
-     * Passively reads existing Android WebView CookieManager entries (zero hidden WebView launch,
-     * zero CAPTCHA/challenge bypass) and imports them if newer cookies are available.
-     */
-    private fun tryPassiveCookieManagerSync(src: LegadoBookSource): Boolean {
-        if (isCustomTestHttp || appContext == null) return false
-        val currentHeaders = effectiveSourceHeaders(src)
-        val prevCookie = currentHeaders.entries
-            .firstOrNull { it.key.equals("Cookie", ignoreCase = true) }
-            ?.value
-            .orEmpty()
-        val cmCookies = LegadoSilentWebAuthRefresher.readAndroidWebViewCookies(src.bookSourceUrl, src.loginUrl)
-        if (cmCookies.isBlank() || cmCookies == prevCookie) return false
-        importSourceCookies(
-            sourceUrl = src.bookSourceUrl,
-            targetUrl = src.bookSourceUrl,
-            rawCookieHeader = cmCookies,
-        )
-        return true
-    }
-
-    private fun formatHttpFailureMessage(
-        status: Int,
-        headers: Map<String, String>,
-        body: String,
-        actionLabel: String,
-    ): String = when {
-        status == 403 && LegadoRuleEngine.isCloudflareChallengeResponse(status, headers, body) ->
-            "书源触发 Cloudflare 验证 (HTTP 403)，Cookie 可能已过期，请点击「登录 / 同步 Cookie」刷新后重试"
-        status == 403 ->
-            "访问被拒 (HTTP 403)，Cookie 可能已过期或被站点限流，请点击「登录 / 同步 Cookie」刷新后重试"
-        status == 429 ->
-            "站点请求过于频繁 (HTTP 429)，请稍后重试"
-        status == 522 || status == 524 ->
-            "源站响应超时 (HTTP $status)，站点服务器较拥堵，可稍后重试或切换镜像域名"
-        else -> "$actionLabel (HTTP $status)"
-    }
-
-    private fun parseRetryAfterMs(headers: Map<String, String>): Long? {
-        val raw = headers.entries
-            .firstOrNull { it.key.equals("Retry-After", ignoreCase = true) }
-            ?.value
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: return null
-        val sec = raw.toLongOrNull() ?: return null
-        return (sec * 1000L).coerceIn(1_000L, 8_000L)
-    }
-
-    /**
-     * Executes page/chapter/API HTTP requests with adaptive per-host concurrency & rate-limiting:
-     * - Healthy hosts run up to 6 concurrent HTTP/2 multiplexed requests with 0ms artificial sleep
-     *   (unlocking 3x-6x faster chapter loading, prefetch, and gallery scanning on high-RTT hosts).
-     * - Only hosts that actually emit HTTP 429 or 503 with Retry-After automatically enter a
-     *   per-host serialized gentle-pacing window (360ms spacing for 5 minutes) with exponential
-     *   backoff retry, protecting strict hosts (e.g. Wenku8) without slowing healthy hosts.
-     */
-    private suspend fun executeWithRateLimitRetry(
-        method: String,
-        url: String,
-        headers: Map<String, String>,
-        body: ByteArray?,
-        maxAttempts: Int = 4,
-        connectTimeoutMs: Int = 15_000,
-        readTimeoutMs: Int = 25_000,
-    ): VeneraHttpResponse {
-        val host = extractHttpHost(url)
-        val throttledSpacingMs = if (isCustomTestHttp) 0L else 360L
-        val adaptiveWindowMs = if (isCustomTestHttp) 500L else 300_000L
-        var lastResp: VeneraHttpResponse? = null
-        for (attempt in 0 until maxAttempts) {
-            val resp = if (host.isNotBlank()) {
-                val now = System.currentTimeMillis()
-                val isHostThrottled = now < (hostThrottledUntilMs[host] ?: 0L)
-                if (isHostThrottled) {
-                    val mutex = hostRequestMutexes.computeIfAbsent(host) { Mutex() }
-                    mutex.withLock {
-                        val tNow = System.currentTimeMillis()
-                        val allowedAt = hostNextAllowedAtMs[host] ?: 0L
-                        if (allowedAt > tNow) {
-                            delay(allowedAt - tNow)
-                        }
-                        val executed = httpClient.execute(method, url, headers, body, connectTimeoutMs, readTimeoutMs)
-                        if (throttledSpacingMs > 0L) {
-                            val after = System.currentTimeMillis()
-                            val nextSlot = after + throttledSpacingMs
-                            val curSlot = hostNextAllowedAtMs[host] ?: 0L
-                            if (nextSlot > curSlot) hostNextAllowedAtMs[host] = nextSlot
-                        }
-                        executed
-                    }
-                } else {
-                    val gate = hostConcurrencySemaphores.computeIfAbsent(host) { Semaphore(6) }
-                    gate.withPermit {
-                        httpClient.execute(method, url, headers, body, connectTimeoutMs, readTimeoutMs)
-                    }
-                }
-            } else {
-                httpClient.execute(method, url, headers, body, connectTimeoutMs, readTimeoutMs)
-            }
-            lastResp = resp
-            val retryAfterMs = parseRetryAfterMs(resp.headers)
-            val isRateLimited = resp.status == 429 || (resp.status == 503 && retryAfterMs != null)
-            val isTransientOriginTimeout = (resp.status == 522 || resp.status == 524) && attempt == 0
-            if (resp.status == 403 && host.isNotBlank()) {
-                // Switch strict hosts that emit HTTP 403 onto gentle serialized pacing so subsequent
-                // requests (including after user WebView Cookie sync) never fire 6-way concurrent bursts.
-                hostThrottledUntilMs[host] = System.currentTimeMillis() + adaptiveWindowMs
-            }
-            if ((!isRateLimited && !isTransientOriginTimeout) || attempt == maxAttempts - 1) {
-                if (isRateLimited && host.isNotBlank()) {
-                    hostThrottledUntilMs[host] = System.currentTimeMillis() + adaptiveWindowMs
-                }
-                return resp
-            }
-            val backoffMs = if (isCustomTestHttp) {
-                10L
-            } else if (isTransientOriginTimeout) {
-                900L
-            } else {
-                retryAfterMs ?: when (attempt) {
-                    0 -> 1_200L
-                    1 -> 2_600L
-                    else -> 4_500L
-                }
-            }
-            if (host.isNotBlank() && isRateLimited) {
-                val nowAfter = System.currentTimeMillis()
-                hostThrottledUntilMs[host] = nowAfter + adaptiveWindowMs
-                val cooldownUntil = nowAfter + backoffMs
-                val cur = hostNextAllowedAtMs[host] ?: 0L
-                if (cooldownUntil > cur) hostNextAllowedAtMs[host] = cooldownUntil
-            }
-            delay(backoffMs)
-        }
-        return lastResp ?: httpClient.execute(method, url, headers, body, connectTimeoutMs, readTimeoutMs)
-    }
-
-    private fun findSavedLoginHeader(sourceUrl: String): String {
-        savedLoginHeaders[sourceUrl]?.takeIf { it.isNotBlank() }?.let { return it }
-        val targetCanon = canonicalSourceKey(sourceUrl)
-        if (targetCanon.isBlank()) return ""
-        return savedLoginHeaders.entries
-            .firstOrNull { (k, v) -> v.isNotBlank() && canonicalSourceKey(k) == targetCanon }
-            ?.value
-            .orEmpty()
-    }
-
-    private fun findSavedLoginInfo(sourceUrl: String): Map<String, String> {
-        savedLoginInfos[sourceUrl]?.takeIf { it.isNotEmpty() }?.let { return it.toMap() }
-        val targetCanon = canonicalSourceKey(sourceUrl)
-        if (targetCanon.isBlank()) return emptyMap()
-        return savedLoginInfos.entries
-            .firstOrNull { (k, v) -> v.isNotEmpty() && canonicalSourceKey(k) == targetCanon }
-            ?.value
-            ?.toMap()
-            .orEmpty()
-    }
 
     internal fun findSavedWebLocalStorage(sourceUrl: String): Map<String, String> {
         savedWebLocalStorage[sourceUrl]?.takeIf { it.isNotEmpty() }?.let { return it.toMap() }
@@ -312,136 +173,6 @@ class LegadoSourceRepository internal constructor(
             ?.value
             ?.toMap()
             .orEmpty()
-    }
-
-    private fun sourceSupportsBearerAuth(src: LegadoBookSource, currentHeaders: Map<String, String>): Boolean {
-        if (LegadoSilentWebAuthRefresher.extractBearerToken(currentHeaders) != null) return true
-        return src.loginUrl.contains("Bearer", ignoreCase = true) ||
-            src.loginCheckJs.contains("Authorization", ignoreCase = true) ||
-            src.header.contains("Authorization", ignoreCase = true) ||
-            src.rawJson.contains("Bearer", ignoreCase = true)
-    }
-
-    private suspend fun ensureFreshCredentialsBeforeRequest(src: LegadoBookSource) {
-        if (isCustomTestHttp) return
-        val currentHeaders = effectiveSourceHeaders(src)
-        val bearer = LegadoSilentWebAuthRefresher.extractBearerToken(currentHeaders)
-        if (!bearer.isNullOrBlank() && LegadoSilentWebAuthRefresher.isJwtExpiredOrExpiring(bearer)) {
-            trySilentRefreshCredentials(src, forceWebView = true)
-            return
-        }
-        if (appContext != null && !hasSavedLoginState(src.bookSourceUrl) && src.hasLoginConfig) {
-            val webCookies = LegadoSilentWebAuthRefresher.readAndroidWebViewCookies(
-                src.bookSourceUrl,
-                src.loginUrl,
-            )
-            if (webCookies.isNotBlank()) {
-                importSourceCookies(
-                    sourceUrl = src.bookSourceUrl,
-                    targetUrl = src.bookSourceUrl,
-                    rawCookieHeader = webCookies,
-                )
-            }
-        }
-    }
-
-    private suspend fun trySilentRefreshCredentials(
-        src: LegadoBookSource,
-        forceWebView: Boolean = false,
-    ): Boolean {
-        if (isCustomTestHttp) return false
-        val key = canonicalSourceKey(src.bookSourceUrl).ifBlank { src.bookSourceUrl }
-        val mutex = silentRefreshMutexes.computeIfAbsent(key) { Mutex() }
-        return mutex.withLock {
-            val now = System.currentTimeMillis()
-            val lastAt = lastSilentRefreshAtMs[key] ?: 0L
-            val cooldownMs = if (forceWebView) 20_000L else 8_000L
-            if (now - lastAt < cooldownMs) return@withLock false
-            lastSilentRefreshAtMs[key] = now
-
-            val currentHeaders = effectiveSourceHeaders(src)
-            val prevBearer = LegadoSilentWebAuthRefresher.extractBearerToken(currentHeaders)
-            val prevCookie = currentHeaders.entries
-                .firstOrNull { it.key.equals("Cookie", ignoreCase = true) }
-                ?.value
-                .orEmpty()
-            val supportsBearer = sourceSupportsBearerAuth(src, currentHeaders)
-            val bearerExpired = !prevBearer.isNullOrBlank() &&
-                LegadoSilentWebAuthRefresher.isJwtExpiredOrExpiring(prevBearer)
-
-            // Step 1: Fast sync from Android WebView CookieManager (<2ms, no WebView needed)
-            val cmCookies = if (appContext != null) {
-                LegadoSilentWebAuthRefresher.readAndroidWebViewCookies(src.bookSourceUrl, src.loginUrl)
-            } else {
-                ""
-            }
-            if (cmCookies.isNotBlank() && !bearerExpired && !forceWebView && cmCookies != prevCookie) {
-                importSourceCookies(
-                    sourceUrl = src.bookSourceUrl,
-                    targetUrl = src.bookSourceUrl,
-                    rawCookieHeader = cmCookies,
-                )
-                return@withLock true
-            }
-
-            // Step 2: Re-run saved JS form login if credentials exist
-            val savedInfo = findSavedLoginInfo(src.bookSourceUrl)
-            val rawLogin = src.loginUrl.trim()
-            val isJsLogin = rawLogin.startsWith("@js:", ignoreCase = true) ||
-                rawLogin.startsWith("<js>", ignoreCase = true) ||
-                rawLogin.contains("function login") ||
-                rawLogin.contains("source.") ||
-                rawLogin.contains("java.")
-            if (isJsLogin && savedInfo.isNotEmpty()) {
-                val res = runCatching { executeSourceLogin(src.bookSourceUrl, savedInfo) }.getOrNull()
-                if (res?.isSuccess == true) return@withLock true
-            }
-
-            // Step 3: Headless offscreen WebView refresh for SPA Bearer JWT / WebView-persisted sessions
-            val ctx = appContext ?: return@withLock false
-            val savedWebStorage = findSavedWebLocalStorage(src.bookSourceUrl)
-            val canTryWebRefresh = hasSavedLoginState(src.bookSourceUrl) ||
-                cmCookies.isNotBlank() ||
-                savedWebStorage.isNotEmpty() ||
-                !prevBearer.isNullOrBlank()
-            if (!canTryWebRefresh) return@withLock false
-            val webTargetUrl = when {
-                rawLogin.startsWith("http://", ignoreCase = true) || rawLogin.startsWith("https://", ignoreCase = true) -> rawLogin
-                src.bookSourceUrl.startsWith("http://", ignoreCase = true) || src.bookSourceUrl.startsWith("https://", ignoreCase = true) -> src.bookSourceUrl
-                else -> ""
-            }
-            if (webTargetUrl.isBlank()) return@withLock false
-
-            val refreshed = LegadoSilentWebAuthRefresher.refreshViaHiddenWebView(
-                appContext = ctx,
-                targetUrl = webTargetUrl,
-                sourceUrl = src.bookSourceUrl,
-                previousBearer = prevBearer,
-                previousCookie = prevCookie,
-                extractBearer = supportsBearer,
-                seedCookieHeader = prevCookie,
-                seedLocalStorage = savedWebStorage,
-            ) ?: return@withLock false
-
-            val extraHeaders = linkedMapOf<String, String>()
-            if (refreshed.userAgent.isNotBlank()) {
-                extraHeaders["User-Agent"] = refreshed.userAgent
-            }
-            if (!refreshed.bearerToken.isNullOrBlank()) {
-                extraHeaders["Authorization"] = "Bearer ${refreshed.bearerToken}"
-            }
-            if (refreshed.cookieHeader.isBlank() && refreshed.bearerToken.isNullOrBlank()) {
-                return@withLock false
-            }
-            importSourceCookies(
-                sourceUrl = src.bookSourceUrl,
-                targetUrl = refreshed.resolvedUrl.ifBlank { webTargetUrl },
-                rawCookieHeader = refreshed.cookieHeader,
-                extraHeaders = extraHeaders,
-                webLocalStorage = refreshed.webLocalStorage,
-            )
-            true
-        }
     }
 
     internal fun effectiveSourceHeaders(src: LegadoBookSource): Map<String, String> {
@@ -476,73 +207,17 @@ class LegadoSourceRepository internal constructor(
         return merged
     }
 
-    private fun saveLoginHeader(sourceUrl: String, rawHeader: String) {
-        val trimmed = rawHeader.trim()
-        if (trimmed.isEmpty()) {
-            savedLoginHeaders.remove(sourceUrl)
-        } else {
-            val parsed = LegadoRuleEngine.parseSourceHeaders(trimmed)
-                .filter { (k, v) -> k.isNotBlank() && v.isNotBlank() }
-            if (parsed.isEmpty()) {
-                // Reject empty placeholders like {"Cookie":""} from failed login requests
-                return
-            }
-            val cleanedObj = JSONObject()
-            parsed.forEach { (k, v) -> cleanedObj.put(k, v) }
-            savedLoginHeaders[sourceUrl] = cleanedObj.toString()
-            val cookieVal = parsed.entries.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value.orEmpty()
-            if (cookieVal.isNotBlank() && sourceUrl.startsWith("http", ignoreCase = true)) {
-                cookieStore.setCookieHeaderString(sourceUrl, cookieVal)
-            }
-        }
-        persistLoginState()
-    }
-
-    private fun jsContextFor(
-        src: LegadoBookSource,
-        sourceHeaders: Map<String, String>,
-        key: String = "",
-        page: Int = 1,
-        bookUrl: String = "",
-        bookName: String = "",
-        chapterTitle: String = "",
-        chapterUrl: String = "",
-        connectTimeoutMs: Int = 15_000,
-        readTimeoutMs: Int = 25_000,
-        httpTrace: LegadoJsHttpTrace? = null,
-    ): LegadoJsContext = LegadoJsContext(
-        source = src,
-        httpClient = httpClient,
-        cookieStore = cookieStore,
-        sourceHeaders = sourceHeaders,
-        key = key,
-        page = page,
-        bookUrl = bookUrl,
-        bookName = bookName,
-        chapterTitle = chapterTitle,
-        chapterUrl = chapterUrl,
-        kvStore = sourceKvStores.getOrPut(src.bookSourceUrl) { ConcurrentHashMap() },
-        sourceVariables = sourceVariables,
-        loginHeaderProvider = { findSavedLoginHeader(src.bookSourceUrl) },
-        loginHeaderSaver = { headerStr -> saveLoginHeader(src.bookSourceUrl, headerStr) },
-        loginInfoMap = findSavedLoginInfo(src.bookSourceUrl),
-        connectTimeoutMs = connectTimeoutMs,
-        readTimeoutMs = readTimeoutMs,
-        httpTrace = httpTrace,
-    )
-
-    // Pure-JVM byte-budgeted access-order LRU (32 MB) so unit tests run cleanly without Android stubs.
     internal val coverBitmapCacheLock = Any()
+
     private val coverBitmapCacheMaxBytes = 32L * 1024L * 1024L
+
     private var coverBitmapCacheBytes = 0L
+
     internal val coverBitmapCache = LinkedHashMap<String, Bitmap>(32, 0.75f, true)
 
     init {
         loadPersistedState()
     }
-
-    private fun estimateBitmapBytes(bmp: Bitmap): Long =
-        (bmp.width.toLong() * bmp.height.toLong() * 4L).coerceAtLeast(1024L)
 
     internal fun putCoverBitmapLru(key: String, bmp: Bitmap) {
         val bytes = estimateBitmapBytes(bmp)
@@ -558,178 +233,6 @@ class LegadoSourceRepository internal constructor(
                 it.remove()
             }
         }
-    }
-
-    private fun loadPersistedState() {
-        if (repoUrlsFile.exists()) {
-            runCatching {
-                val arr = JSONArray(repoUrlsFile.readText(Charsets.UTF_8))
-                _repoUrls.value = buildList {
-                    for (i in 0 until arr.length()) {
-                        val u = arr.optString(i, "").trim()
-                        if (u.isNotEmpty()) add(u)
-                    }
-                }
-            }
-        }
-        if (loginStateFile.exists()) {
-            runCatching {
-                val root = JSONObject(loginStateFile.readText(Charsets.UTF_8))
-                val headersObj = root.optJSONObject("headers")
-                if (headersObj != null) {
-                    val ks = headersObj.keys()
-                    while (ks.hasNext()) {
-                        val k = ks.next()
-                        val v = headersObj.optString(k, "").trim()
-                        if (k.isNotBlank() && v.isNotEmpty()) {
-                            savedLoginHeaders[k] = v
-                            if (k.startsWith("http", ignoreCase = true) && cookieStore.getCookies(k).isEmpty()) {
-                                val parsedCookie = LegadoRuleEngine.parseSourceHeaders(v)
-                                    .entries
-                                    .firstOrNull { it.key.equals("Cookie", ignoreCase = true) }
-                                    ?.value
-                                    .orEmpty()
-                                if (parsedCookie.isNotBlank()) {
-                                    cookieStore.setCookieHeaderString(k, parsedCookie)
-                                }
-                            }
-                        }
-                    }
-                }
-                val infosObj = root.optJSONObject("infos")
-                if (infosObj != null) {
-                    val ks = infosObj.keys()
-                    while (ks.hasNext()) {
-                        val srcUrl = ks.next()
-                        val mapObj = infosObj.optJSONObject(srcUrl) ?: continue
-                        val map = ConcurrentHashMap<String, String>()
-                        val fks = mapObj.keys()
-                        while (fks.hasNext()) {
-                            val fk = fks.next()
-                            val fv = mapObj.optString(fk, "")
-                            if (fk.isNotBlank()) map[fk] = fv
-                        }
-                        if (map.isNotEmpty()) savedLoginInfos[srcUrl] = map
-                    }
-                }
-                val varsObj = root.optJSONObject("vars")
-                if (varsObj != null) {
-                    val ks = varsObj.keys()
-                    while (ks.hasNext()) {
-                        val srcUrl = ks.next()
-                        val v = varsObj.optString(srcUrl, "")
-                        if (srcUrl.isNotBlank() && v.isNotEmpty()) sourceVariables[srcUrl] = v
-                    }
-                }
-                val kvsObj = root.optJSONObject("kvs")
-                if (kvsObj != null) {
-                    val ks = kvsObj.keys()
-                    while (ks.hasNext()) {
-                        val srcUrl = ks.next()
-                        val mapObj = kvsObj.optJSONObject(srcUrl) ?: continue
-                        val map = ConcurrentHashMap<String, String>()
-                        val fks = mapObj.keys()
-                        while (fks.hasNext()) {
-                            val fk = fks.next()
-                            val fv = mapObj.optString(fk, "")
-                            if (fk.isNotBlank()) map[fk] = fv
-                        }
-                        if (map.isNotEmpty()) sourceKvStores[srcUrl] = map
-                    }
-                }
-                val redirectsObj = root.optJSONObject("redirects")
-                if (redirectsObj != null) {
-                    val ks = redirectsObj.keys()
-                    while (ks.hasNext()) {
-                        val oldKey = ks.next()
-                        val newUrl = redirectsObj.optString(oldKey, "").trim()
-                        if (oldKey.isNotBlank() && newUrl.isNotBlank()) {
-                            sourceUrlRedirects[oldKey] = newUrl
-                        }
-                    }
-                }
-                val webStorageObj = root.optJSONObject("webStorage")
-                if (webStorageObj != null) {
-                    val ks = webStorageObj.keys()
-                    while (ks.hasNext()) {
-                        val srcUrl = ks.next()
-                        val mapObj = webStorageObj.optJSONObject(srcUrl) ?: continue
-                        val map = ConcurrentHashMap<String, String>()
-                        val fks = mapObj.keys()
-                        while (fks.hasNext()) {
-                            val fk = fks.next()
-                            val fv = mapObj.optString(fk, "")
-                            if (fk.isNotBlank() && fv.isNotEmpty()) map[fk] = fv
-                        }
-                        if (map.isNotEmpty()) savedWebLocalStorage[srcUrl] = map
-                    }
-                }
-            }
-        }
-        if (sourcesFile.exists()) {
-            runCatching {
-                val arr = JSONArray(sourcesFile.readText(Charsets.UTF_8))
-                val loaded = buildList {
-                    for (i in 0 until arr.length()) {
-                        val o = arr.optJSONObject(i) ?: continue
-                        LegadoBookSource.fromJson(o)?.let { add(it) }
-                    }
-                }
-                val dedupedByKey = linkedMapOf<String, LegadoBookSource>()
-                for (src in loaded) {
-                    val key = canonicalSourceKey(src.bookSourceUrl)
-                    val existing = dedupedByKey[key]
-                    if (existing == null) {
-                        dedupedByKey[key] = src
-                    } else {
-                        val existingLogged = hasSavedLoginState(existing.bookSourceUrl)
-                        val candidateLogged = hasSavedLoginState(src.bookSourceUrl)
-                        val existingHttps = existing.bookSourceUrl.startsWith("https://", ignoreCase = true)
-                        val candidateHttps = src.bookSourceUrl.startsWith("https://", ignoreCase = true)
-                        val preferCandidate = when {
-                            candidateLogged != existingLogged -> candidateLogged
-                            candidateHttps != existingHttps -> candidateHttps
-                            else -> false
-                        }
-                        if (preferCandidate) {
-                            dedupedByKey[key] = src.copy(enabled = existing.enabled || src.enabled)
-                        }
-                    }
-                }
-                var siblingHealed = false
-                val cleaned = dedupedByKey.values.map { src ->
-                    val healed = healSiblingMirrorRulesIfNeeded(src)
-                    if (healed !== src) siblingHealed = true
-                    healed
-                }
-                _sources.value = cleaned
-                if (cleaned.size < loaded.size || siblingHealed) {
-                    persistSources(cleaned)
-                }
-            }
-        }
-    }
-
-    private fun healSiblingMirrorRulesIfNeeded(src: LegadoBookSource): LegadoBookSource {
-        if (!src.bookSourceUrl.startsWith("http://", ignoreCase = true) &&
-            !src.bookSourceUrl.startsWith("https://", ignoreCase = true)
-        ) {
-            return src
-        }
-        return runCatching {
-            val baseObj = if (src.rawJson.isNotBlank()) JSONObject(src.rawJson) else src.toPersistedJson()
-            val (healedObj, changed) = rewriteSiblingMirrorsInSourceJson(baseObj, src.bookSourceUrl)
-            if (!changed) return src
-            healedObj.put("bookSourceUrl", src.bookSourceUrl)
-            val reparsed = LegadoBookSource.fromJson(healedObj) ?: return src
-            reparsed.copy(
-                bookSourceUrl = src.bookSourceUrl,
-                enabled = src.enabled,
-                enabledExplore = src.enabledExplore,
-                customOrder = src.customOrder,
-                rawJson = healedObj.toString(),
-            )
-        }.getOrElse { src }
     }
 
     internal fun persistLoginState() {
@@ -776,16 +279,6 @@ class LegadoSourceRepository internal constructor(
         }
     }
 
-    private fun invalidateCachesForSource(sourceUrl: String) {
-        exploreKindsCache.remove(sourceUrl)
-        exploreCache.removeIfKey { it.startsWith("$sourceUrl::") }
-        detailsCache.removeIfKey { it.startsWith("$sourceUrl::") }
-        searchFallbackKeys.keys.removeIf { it.startsWith("$sourceUrl::") }
-    }
-
-    /**
-     * 清空全部内存缓存（在用户点击设置页「清理缓存」或磁盘缓存被外部删除时同步调用，避免陈旧命中）。
-     */
     fun clearMemoryCaches() {
         exploreKindsCache.clear()
         exploreCache.clear()
@@ -803,6 +296,7 @@ class LegadoSourceRepository internal constructor(
      * 判断书架或临时阅读记录中的 [RemoteNovelMeta] 是否与目标 `(sourceUrl, bookUrl)` 指向同一本书。
      * 兼容书源切换镜像域名（含 `sourceUrlRedirects`、同站不同后缀、`www.` 差异）以及 `http://` -> `https://` 协议升级。
      */
+
     fun matchesBook(
         meta: RemoteNovelMeta?,
         sourceUrl: String,
@@ -818,65 +312,13 @@ class LegadoSourceRepository internal constructor(
      * 返回用于在线发现/搜索流 O(1) 查找已收藏轻小说的所有等价键：
      * 包含原始 `sourceUrl::bookUrl`，以及当书源已切换镜像域名或升级 HTTPS 后的当前活跃源等价键。
      */
+
     fun shelfLookupKeys(meta: RemoteNovelMeta): List<String> {
         val rawKey = "${meta.sourceUrl}::${meta.bookUrl}"
         val resolvedSrc = findSource(meta.sourceUrl, fallbackSourceName = meta.sourceName) ?: return listOf(rawKey)
         val resolvedBookUrl = rewriteUrlIfSourceRedirected(meta.sourceUrl, resolvedSrc, meta.bookUrl)
         val resolvedKey = "${resolvedSrc.bookSourceUrl}::$resolvedBookUrl"
         return if (resolvedKey == rawKey) listOf(rawKey) else listOf(rawKey, resolvedKey)
-    }
-
-    private fun isSameSourceUrl(
-        storedSourceUrl: String,
-        targetSourceUrl: String,
-        storedSourceName: String = "",
-    ): Boolean {
-        if (storedSourceUrl == targetSourceUrl) return true
-        val c1 = canonicalSourceKey(storedSourceUrl)
-        val c2 = canonicalSourceKey(targetSourceUrl)
-        if (c1.isNotBlank() && c2.isNotBlank()) {
-            if (c1 == c2 || c1.removePrefix("www.") == c2.removePrefix("www.")) return true
-        }
-        val s1 = findSource(storedSourceUrl, fallbackSourceName = storedSourceName)
-        val s2 = findSource(targetSourceUrl)
-        if (s1 != null && s2 != null && s1.bookSourceUrl == s2.bookSourceUrl) return true
-        return false
-    }
-
-    private fun isSameBookUrl(
-        storedSourceUrl: String,
-        storedBookUrl: String,
-        targetSourceUrl: String,
-        targetBookUrl: String,
-    ): Boolean {
-        if (storedBookUrl == targetBookUrl) return true
-        val normStored = normalizeComparableBookUrl(storedBookUrl)
-        val normTarget = normalizeComparableBookUrl(targetBookUrl)
-        if (normStored == normTarget) return true
-        val rewritten = rewriteMirrorHostInText(storedBookUrl, storedSourceUrl, targetSourceUrl)
-        if (normalizeComparableBookUrl(rewritten) == normTarget) return true
-        val p1 = extractBookPathAndQuery(storedBookUrl)
-        val p2 = extractBookPathAndQuery(targetBookUrl)
-        if (p1 != null && p2 != null && p1 == p2) return true
-        return false
-    }
-
-    private fun normalizeComparableBookUrl(url: String): String {
-        val trimmed = url.trim()
-        val parsed = runCatching { java.net.URL(trimmed) }.getOrNull() ?: return trimmed.trimEnd('/')
-        val host = parsed.host.lowercase().removePrefix("www.")
-        val portPart = if (parsed.port > 0 && parsed.port != 80 && parsed.port != 443) ":${parsed.port}" else ""
-        val path = parsed.path.orEmpty().trimEnd('/')
-        val query = parsed.query?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
-        return "$host$portPart$path$query"
-    }
-
-    private fun extractBookPathAndQuery(url: String): String? {
-        val parsed = runCatching { java.net.URL(url.trim()) }.getOrNull() ?: return null
-        val path = parsed.path.orEmpty().trimEnd('/')
-        val query = parsed.query?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
-        val combined = "$path$query"
-        return combined.takeIf { it.isNotEmpty() && it != "/" }
     }
 
     internal fun persistSources(list: List<LegadoBookSource>) {
@@ -1133,121 +575,8 @@ class LegadoSourceRepository internal constructor(
      * Updates a user-imported source's `bookSourceUrl` (e.g., switching to a working mirror domain)
      * while preserving its trailing-slash convention, enabled flag, and saved credentials.
      */
-    fun updateSourceUrl(oldSourceUrl: String, rawNewUrl: String): Result<LegadoBookSource> {
-        val existing = findSource(oldSourceUrl)
-            ?: return Result.failure(IllegalStateException("找不到对应轻小说书源"))
-        val trimmed = rawNewUrl.trim()
-        if (!trimmed.startsWith("http://", ignoreCase = true) &&
-            !trimmed.startsWith("https://", ignoreCase = true)
-        ) {
-            return Result.failure(IllegalArgumentException("请输入以 http:// 或 https:// 开头的完整域名地址"))
-        }
-        val normalizedNewUrl = if (oldSourceUrl.endsWith("/")) {
-            if (trimmed.endsWith("/")) trimmed else "$trimmed/"
-        } else {
-            trimmed.trimEnd('/')
-        }
-        val normalizedCanon = canonicalSourceKey(normalizedNewUrl)
-        val existingOldCanon = canonicalSourceKey(oldSourceUrl)
-        if (normalizedNewUrl != oldSourceUrl &&
-            _sources.value.any {
-                it.bookSourceUrl != oldSourceUrl && (
-                    it.bookSourceUrl == normalizedNewUrl ||
-                        (normalizedCanon.isNotBlank() && canonicalSourceKey(it.bookSourceUrl) == normalizedCanon && normalizedCanon != existingOldCanon)
-                    )
-            }
-        ) {
-            return Result.failure(IllegalStateException("已存在相同地址的书源"))
-        }
-        val updated = runCatching {
-            val baseObj = if (existing.rawJson.isNotBlank()) JSONObject(existing.rawJson) else existing.toPersistedJson()
-            val hostRewrittenObj = if (normalizedNewUrl != oldSourceUrl) {
-                rewriteMirrorHostInSourceJson(
-                    sourceObj = baseObj,
-                    oldSourceUrl = oldSourceUrl,
-                    newSourceUrl = normalizedNewUrl,
-                )
-            } else {
-                baseObj
-            }
-            val (siblingRewrittenObj, siblingChanged) = rewriteSiblingMirrorsInSourceJson(
-                sourceObj = hostRewrittenObj,
-                targetSourceUrl = normalizedNewUrl,
-            )
-            if (normalizedNewUrl == oldSourceUrl && !siblingChanged) {
-                return Result.success(existing)
-            }
-            siblingRewrittenObj.put("bookSourceUrl", normalizedNewUrl)
-            val reparsed = LegadoBookSource.fromJson(siblingRewrittenObj)
-            reparsed?.copy(
-                bookSourceUrl = normalizedNewUrl,
-                enabled = existing.enabled,
-                enabledExplore = existing.enabledExplore,
-                customOrder = existing.customOrder,
-                rawJson = siblingRewrittenObj.toString(),
-            )
-        }.getOrNull() ?: run {
-            if (normalizedNewUrl == oldSourceUrl) return Result.success(existing)
-            existing.copy(
-                bookSourceUrl = normalizedNewUrl,
-                header = rewriteSiblingMirrorHostInText(rewriteMirrorHostInText(existing.header, oldSourceUrl, normalizedNewUrl), normalizedNewUrl),
-                jsLib = rewriteSiblingMirrorHostInText(rewriteMirrorHostInText(existing.jsLib, oldSourceUrl, normalizedNewUrl), normalizedNewUrl),
-                loginUrl = rewriteSiblingMirrorHostInText(rewriteMirrorHostInText(existing.loginUrl, oldSourceUrl, normalizedNewUrl), normalizedNewUrl),
-                loginCheckJs = rewriteSiblingMirrorHostInText(rewriteMirrorHostInText(existing.loginCheckJs, oldSourceUrl, normalizedNewUrl), normalizedNewUrl),
-                bookUrlPattern = rewriteSiblingMirrorHostInText(rewriteMirrorHostInText(existing.bookUrlPattern, oldSourceUrl, normalizedNewUrl), normalizedNewUrl),
-                exploreUrl = rewriteSiblingMirrorHostInText(rewriteMirrorHostInText(existing.exploreUrl, oldSourceUrl, normalizedNewUrl), normalizedNewUrl),
-                searchUrl = rewriteSiblingMirrorHostInText(rewriteMirrorHostInText(existing.searchUrl, oldSourceUrl, normalizedNewUrl), normalizedNewUrl),
-                rawJson = rewriteRawJsonSourceUrl(existing, normalizedNewUrl),
-            )
-        }
-        val nextList = _sources.value.map { if (it.bookSourceUrl == oldSourceUrl) updated else it }
-        _sources.value = nextList
-        persistSources(nextList)
-        if (normalizedNewUrl == oldSourceUrl) {
-            savedLoginHeaders[oldSourceUrl]?.let { oldHdr ->
-                savedLoginHeaders[oldSourceUrl] = rewriteSiblingMirrorHostInText(oldHdr, normalizedNewUrl)
-            }
-            persistLoginState()
-            invalidateCachesForSource(oldSourceUrl)
-            return Result.success(updated)
-        }
 
-        savedLoginHeaders.remove(oldSourceUrl)?.let { oldHdr ->
-            savedLoginHeaders[normalizedNewUrl] = rewriteMirrorHostInText(oldHdr, oldSourceUrl, normalizedNewUrl)
-        }
-        savedLoginInfos.remove(oldSourceUrl)?.let { savedLoginInfos[normalizedNewUrl] = it }
-        savedWebLocalStorage.remove(oldSourceUrl)?.let { savedWebLocalStorage[normalizedNewUrl] = it }
-        sourceVariables.remove(oldSourceUrl)?.let { sourceVariables[normalizedNewUrl] = it }
-        sourceKvStores.remove(oldSourceUrl)?.let { sourceKvStores[normalizedNewUrl] = it }
-        val oldCanon = canonicalSourceKey(oldSourceUrl)
-        val newCanon = canonicalSourceKey(normalizedNewUrl)
-        if (oldCanon.isNotBlank() && newCanon.isNotBlank() && oldCanon != newCanon) {
-            sourceUrlRedirects.remove(newCanon)
-            for ((k, v) in sourceUrlRedirects.entries) {
-                if (canonicalSourceKey(v) == oldCanon) {
-                    sourceUrlRedirects[k] = normalizedNewUrl
-                }
-            }
-            sourceUrlRedirects[oldCanon] = normalizedNewUrl
-        }
-        val oldCookies = if (oldSourceUrl.startsWith("http", ignoreCase = true)) {
-            cookieStore.buildCookieHeader(oldSourceUrl).orEmpty()
-        } else {
-            ""
-        }
-        if (oldCookies.isNotBlank()) {
-            cookieStore.setCookieHeaderString(normalizedNewUrl, oldCookies)
-        }
-        if (appContext != null &&
-            com.squartor.reader.ui.screens.loadSavedNovelSourceUrl(appContext) == oldSourceUrl
-        ) {
-            com.squartor.reader.ui.screens.saveNovelSourceUrl(appContext, normalizedNewUrl)
-        }
-        persistLoginState()
-        invalidateCachesForSource(oldSourceUrl)
-        invalidateCachesForSource(normalizedNewUrl)
-        return Result.success(updated)
-    }
+    fun updateSourceUrl(oldSourceUrl: String, rawNewUrl: String): Result<LegadoBookSource> = updateSourceUrlImpl(oldSourceUrl, rawNewUrl)
 
     fun moveSource(sourceUrl: String, delta: Int): Boolean {
         if (delta == 0) return false
@@ -1307,150 +636,8 @@ class LegadoSourceRepository internal constructor(
         persistRepoUrls(next)
     }
 
-    private fun rewriteRawJsonSourceUrl(src: LegadoBookSource, targetUrl: String): String {
-        if (src.bookSourceUrl == targetUrl) return src.rawJson
-        return runCatching {
-            val obj = if (src.rawJson.isNotBlank()) JSONObject(src.rawJson) else src.toPersistedJson()
-            obj.put("bookSourceUrl", targetUrl)
-            obj.toString()
-        }.getOrElse { src.rawJson }
-    }
-
-    private fun normalizeRuleContentForDiff(src: LegadoBookSource): String = runCatching {
-        val obj = if (src.rawJson.isNotBlank()) JSONObject(src.rawJson) else src.toPersistedJson()
-        obj.remove("bookSourceUrl")
-        obj.remove("enabled")
-        obj.remove("lastUpdateTime")
-        obj.toString()
-    }.getOrElse { src.rawJson }
-
-    /**
-     * Imports one or more Legado JSON book sources from raw JSON text (single object or JSON array).
-     * Only text/light-novel sources (`bookSourceType == 0`) are accepted; duplicates merge by
-     * canonical host+path (ignoring `http://` vs `https://` and trailing slash) while preserving
-     * any existing HTTPS upgrade & saved login state.
-     */
     suspend fun importSourcesFromJsonText(jsonText: String): Int =
         importSourcesFromJsonTextDetailed(jsonText).first
-
-    private suspend fun importSourcesFromJsonTextDetailed(jsonText: String): Pair<Int, Int> = withContext(Dispatchers.IO) {
-        val trimmed = jsonText.trim().removePrefix("\uFEFF")
-        if (trimmed.isEmpty()) throw IllegalArgumentException("JSON 内容为空")
-        val parsed = ArrayList<LegadoBookSource>()
-        when {
-            trimmed.startsWith("[") -> {
-                val arr = JSONArray(trimmed)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val src = LegadoBookSource.fromJson(obj) ?: continue
-                    if (src.bookSourceType == 0) parsed.add(src)
-                }
-            }
-            trimmed.startsWith("{") -> {
-                val obj = JSONObject(trimmed)
-                val src = LegadoBookSource.fromJson(obj)
-                    ?: throw IllegalArgumentException("不是有效的 Legado 书源 JSON")
-                if (src.bookSourceType == 0) parsed.add(src)
-            }
-            else -> throw IllegalArgumentException("仅支持 Legado JSON 对象或数组格式")
-        }
-        if (parsed.isEmpty()) {
-            throw IllegalArgumentException("未找到可用的文字/轻小说书源（bookSourceType = 0）")
-        }
-        val mergedByCanonical = linkedMapOf<String, LegadoBookSource>()
-        _sources.value.forEach { mergedByCanonical[canonicalSourceKey(it.bookSourceUrl)] = it }
-        var changedCount = 0
-        val touchedUrls = ArrayList<String>(parsed.size)
-        fun extractHostStem(rawUrl: String): String {
-            val host = runCatching { java.net.URI(rawUrl.trim()).host.orEmpty().lowercase(java.util.Locale.ROOT) }
-                .getOrDefault("")
-                .removePrefix("www.")
-                .removePrefix("m.")
-            if (host.isBlank()) return ""
-            val parts = host.split('.').filter { it.isNotBlank() }
-            return when {
-                parts.size >= 2 -> parts[parts.size - 2]
-                parts.size == 1 -> parts[0]
-                else -> ""
-            }
-        }
-        parsed.forEach { incoming ->
-            val key = canonicalSourceKey(incoming.bookSourceUrl)
-            val redirectedKey = sourceUrlRedirects[key]?.let { canonicalSourceKey(it) }
-            val incomingNameNorm = incoming.bookSourceName.trim().lowercase(java.util.Locale.ROOT)
-            val incomingStem = extractHostStem(incoming.bookSourceUrl)
-            val matchedKey = when {
-                mergedByCanonical.containsKey(key) -> key
-                !redirectedKey.isNullOrBlank() && mergedByCanonical.containsKey(redirectedKey) -> redirectedKey
-                incomingNameNorm.isNotBlank() && incomingStem.length >= 3 -> {
-                    mergedByCanonical.entries.firstOrNull { (_, cand) ->
-                        cand.bookSourceName.trim().lowercase(java.util.Locale.ROOT) == incomingNameNorm &&
-                            extractHostStem(cand.bookSourceUrl) == incomingStem
-                    }?.key
-                }
-                else -> null
-            }
-            val existing = matchedKey?.let { mergedByCanonical[it] }
-            if (existing != null) {
-                val resolvedMatchedKey = matchedKey!!
-                val migratedMirror = resolvedMatchedKey != key
-                val preserveExistingUrl = migratedMirror || (
-                    existing.bookSourceUrl != incoming.bookSourceUrl && (
-                        hasSavedLoginState(existing.bookSourceUrl) ||
-                            (existing.bookSourceUrl.startsWith("https://", ignoreCase = true) &&
-                                incoming.bookSourceUrl.startsWith("http://", ignoreCase = true))
-                        )
-                    )
-                val resolvedUrl = if (preserveExistingUrl) existing.bookSourceUrl else incoming.bookSourceUrl
-                val merged = if (migratedMirror && incoming.rawJson.isNotBlank()) {
-                    runCatching {
-                        val baseObj = JSONObject(incoming.rawJson)
-                        val hostRewritten = rewriteMirrorHostInSourceJson(
-                            sourceObj = baseObj,
-                            oldSourceUrl = incoming.bookSourceUrl,
-                            newSourceUrl = resolvedUrl,
-                        )
-                        val (siblingRewritten, _) = rewriteSiblingMirrorsInSourceJson(
-                            sourceObj = hostRewritten,
-                            targetSourceUrl = resolvedUrl,
-                        )
-                        siblingRewritten.put("bookSourceUrl", resolvedUrl)
-                        LegadoBookSource.fromJson(siblingRewritten)?.copy(
-                            bookSourceUrl = resolvedUrl,
-                            enabled = existing.enabled,
-                            enabledExplore = existing.enabledExplore,
-                            customOrder = existing.customOrder,
-                            rawJson = siblingRewritten.toString(),
-                        )
-                    }.getOrNull()
-                } else {
-                    null
-                } ?: incoming.copy(
-                    bookSourceUrl = resolvedUrl,
-                    enabled = existing.enabled,
-                    enabledExplore = existing.enabledExplore,
-                    customOrder = existing.customOrder,
-                    rawJson = rewriteRawJsonSourceUrl(incoming, resolvedUrl),
-                )
-                if (normalizeRuleContentForDiff(existing) != normalizeRuleContentForDiff(merged) ||
-                    existing.bookSourceUrl != merged.bookSourceUrl
-                ) {
-                    changedCount++
-                }
-                mergedByCanonical[resolvedMatchedKey] = merged
-                touchedUrls.add(resolvedUrl)
-            } else {
-                mergedByCanonical[key] = incoming
-                changedCount++
-                touchedUrls.add(incoming.bookSourceUrl)
-            }
-        }
-        val nextList = mergedByCanonical.values.toList()
-        _sources.value = nextList
-        persistSources(nextList)
-        touchedUrls.forEach { exploreKindsCache.remove(it) }
-        parsed.size to changedCount
-    }
 
     suspend fun importSourcesFromUrl(url: String): Int = withContext(Dispatchers.IO) {
         val trimmed = url.trim()
@@ -1475,6 +662,7 @@ class LegadoSourceRepository internal constructor(
      * Re-syncs a subscribed Legado JSON URL and returns the number of sources that were newly
      * added or actually had rule changes (0 when everything is already up to date).
      */
+
     suspend fun syncSourcesFromUrl(url: String): Int = withContext(Dispatchers.IO) {
         val trimmed = url.trim()
         require(trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
@@ -1656,83 +844,6 @@ class LegadoSourceRepository internal constructor(
         }
     }
 
-    private suspend fun executeSearchOnce(
-        src: LegadoBookSource,
-        rule: LegadoBookListRule,
-        sourceHeaders: Map<String, String>,
-        cleanKey: String,
-        page: Int,
-        searchUrlOverride: String? = null,
-    ): OnlineNovelSearchResult {
-        val searchConnectTimeoutMs = 10_000
-        val searchReadTimeoutMs = 15_000
-        val t0 = System.currentTimeMillis()
-        val effectiveSearchTemplate = searchUrlOverride?.takeIf { it.isNotBlank() } ?: src.searchUrl
-        val jsCtx = jsContextFor(
-            src = src,
-            sourceHeaders = sourceHeaders,
-            key = cleanKey,
-            page = page,
-            connectTimeoutMs = searchConnectTimeoutMs,
-            readTimeoutMs = searchReadTimeoutMs,
-        )
-        val req = LegadoRuleEngine.buildRequestSpecAsync(
-            rawTemplate = effectiveSearchTemplate,
-            baseUrl = src.bookSourceUrl,
-            sourceHeaders = sourceHeaders,
-            key = cleanKey,
-            page = page,
-            jsCtx = jsCtx,
-        )
-        val targetSearchUrl = rewriteSiblingMirrorHostInText(req.url, src.bookSourceUrl)
-        val searchPath = runCatching { java.net.URL(targetSearchUrl).file }.getOrDefault("")
-        logNovelNet("search start method=${req.method} host=${extractHttpHost(targetSearchUrl)} path=$searchPath page=$page hasBody=${req.body != null}")
-        val resp = executeWithRateLimitRetry(
-            method = req.method,
-            url = targetSearchUrl,
-            headers = req.headers,
-            body = req.body,
-            maxAttempts = 2,
-            connectTimeoutMs = searchConnectTimeoutMs,
-            readTimeoutMs = searchReadTimeoutMs,
-        )
-        if (resp.status !in 200..299) {
-            val errBody = runCatching { LegadoRuleEngine.decodeResponseText(resp.bodyBytes, resp.headers, req.charset) }.getOrDefault("")
-            logNovelNet("search host=${extractHttpHost(targetSearchUrl)} page=$page status=${resp.status} ms=${System.currentTimeMillis() - t0}")
-            return OnlineNovelSearchResult(
-                sourceUrl = src.bookSourceUrl,
-                sourceName = src.bookSourceName,
-                novels = emptyList(),
-                hasMore = false,
-                error = formatHttpFailureMessage(resp.status, resp.headers, errBody, "搜索失败"),
-            )
-        }
-        val resolvedSearchUrl = resp.finalUrl.ifBlank { targetSearchUrl }
-        val body = LegadoRuleEngine.decodeResponseText(resp.bodyBytes, resp.headers, req.charset)
-        val novels = parseNovelList(src, body, rule, resolvedSearchUrl, jsCtx)
-        logNovelNet("search host=${extractHttpHost(resolvedSearchUrl)} page=$page status=${resp.status} count=${novels.size} ms=${System.currentTimeMillis() - t0}")
-        if (novels.isEmpty() && (
-            LegadoRuleEngine.isLoginRedirectUrl(req.url, resp.finalUrl) ||
-                LegadoRuleEngine.isLoginRequiredBody(resp.status, body)
-            )
-        ) {
-            return OnlineNovelSearchResult(
-                sourceUrl = src.bookSourceUrl,
-                sourceName = src.bookSourceName,
-                novels = emptyList(),
-                hasMore = false,
-                error = "该书源需要先登录账号（或当前登录态已失效），请登录 / 同步 Cookie 后重试",
-            )
-        }
-        return OnlineNovelSearchResult(
-            sourceUrl = src.bookSourceUrl,
-            sourceName = src.bookSourceName,
-            novels = novels,
-            hasMore = computeHasMore(effectiveSearchTemplate, req.url, body, page, novels.size),
-            error = null,
-        )
-    }
-
     suspend fun searchSource(
         sourceUrl: String,
         keyword: String,
@@ -1808,58 +919,6 @@ class LegadoSourceRepository internal constructor(
         }
     }
 
-    private suspend fun parseNovelList(
-        src: LegadoBookSource,
-        body: String,
-        rule: LegadoBookListRule,
-        responseUrl: String,
-        jsCtx: LegadoJsContext,
-    ): List<OnlineNovelSummary> {
-        val items = LegadoRuleEngine.evalList(body, rule.bookList, responseUrl, jsCtx = jsCtx)
-        val seenUrls = HashSet<String>()
-        val out = ArrayList<OnlineNovelSummary>(items.size)
-        for (item in items) {
-            val title = LegadoRuleEngine.evalString(item, rule.name, responseUrl, jsCtx = jsCtx)
-                .replace(Regex("\\s+"), " ")
-                .trim()
-            if (title.isEmpty()) continue
-            val bookUrl = LegadoRuleEngine.evalString(item, rule.bookUrl, responseUrl, isUrl = true, jsCtx = jsCtx)
-                .ifBlank { responseUrl }
-            val dedupeKey = "$bookUrl::$title"
-            if (!seenUrls.add(dedupeKey)) continue
-            val author = LegadoRuleEngine.evalString(item, rule.author, responseUrl, jsCtx = jsCtx)
-                .removePrefix("作者：").removePrefix("作者:").trim()
-            val coverUrl = LegadoRuleEngine.evalString(item, rule.coverUrl, responseUrl, isUrl = true, jsCtx = jsCtx)
-            val rawIntro = LegadoRuleEngine.evalString(item, rule.intro, responseUrl, jsCtx = jsCtx)
-            val rawTags = LegadoRuleEngine.evalStringList(item, rule.kind, responseUrl, jsCtx = jsCtx)
-            val lastChapter = LegadoRuleEngine.evalString(item, rule.lastChapter, responseUrl, jsCtx = jsCtx)
-                .removePrefix("最新章节：").removePrefix("最新章节:").removePrefix("最新：").removePrefix("最新:").trim()
-            val rawWordCount = LegadoRuleEngine.evalString(item, rule.wordCount, responseUrl, jsCtx = jsCtx)
-            val normalized = normalizeLegadoMetadata(
-                rawIntro = rawIntro,
-                rawTags = rawTags,
-                rawWordCount = rawWordCount,
-                maxTags = 16,
-            )
-            out.add(
-                OnlineNovelSummary(
-                    sourceUrl = src.bookSourceUrl,
-                    sourceName = src.bookSourceName,
-                    bookUrl = bookUrl,
-                    title = title,
-                    author = author,
-                    coverUrl = coverUrl,
-                    intro = normalized.intro,
-                    tags = normalized.tags,
-                    lastChapter = lastChapter,
-                    wordCount = normalized.wordCount,
-                    updateDate = normalized.updateDate,
-                ),
-            )
-        }
-        return out
-    }
-
     fun peekCachedDetails(sourceUrl: String, bookUrl: String): OnlineNovelDetails? =
         detailsCache["$sourceUrl::$bookUrl"]
 
@@ -1868,246 +927,7 @@ class LegadoSourceRepository internal constructor(
         bookUrl: String,
         fallbackSummary: OnlineNovelSummary? = null,
         forceRefresh: Boolean = false,
-    ): OnlineNovelDetails = withContext(Dispatchers.IO) {
-        val cacheKey = "$sourceUrl::$bookUrl"
-        if (!forceRefresh) {
-            detailsCache[cacheKey]?.let { return@withContext it }
-        }
-        val src = findSource(sourceUrl, fallbackSourceName = fallbackSummary?.sourceName)
-            ?: throw IllegalStateException("找不到对应轻小说书源")
-        val effectiveBookUrl = rewriteUrlIfSourceRedirected(sourceUrl, src, bookUrl)
-        ensureFreshCredentialsBeforeRequest(src)
-        var sourceHeaders = effectiveSourceHeaders(src)
-        var infoReq = LegadoRuleEngine.buildRequestSpecAsync(
-            rawTemplate = effectiveBookUrl,
-            baseUrl = src.bookSourceUrl,
-            sourceHeaders = sourceHeaders,
-            jsCtx = jsContextFor(src, sourceHeaders, bookUrl = effectiveBookUrl, bookName = fallbackSummary?.title.orEmpty()),
-        )
-        var targetInfoUrl = rewriteSiblingMirrorHostInText(infoReq.url, src.bookSourceUrl)
-        val detailStartMs = System.currentTimeMillis()
-        var infoResp = executeWithRateLimitRetry(infoReq.method, targetInfoUrl, infoReq.headers, infoReq.body)
-        if ((infoResp.status == 401 && trySilentRefreshCredentials(src, forceWebView = true)) ||
-            (infoResp.status == 403 && tryPassiveCookieManagerSync(src))
-        ) {
-            sourceHeaders = effectiveSourceHeaders(src)
-            infoReq = LegadoRuleEngine.buildRequestSpecAsync(
-                rawTemplate = effectiveBookUrl,
-                baseUrl = src.bookSourceUrl,
-                sourceHeaders = sourceHeaders,
-                jsCtx = jsContextFor(src, sourceHeaders, bookUrl = effectiveBookUrl, bookName = fallbackSummary?.title.orEmpty()),
-            )
-            targetInfoUrl = rewriteSiblingMirrorHostInText(infoReq.url, src.bookSourceUrl)
-            infoResp = executeWithRateLimitRetry(infoReq.method, targetInfoUrl, infoReq.headers, infoReq.body)
-        }
-        logNovelNet("detail host=${extractHttpHost(targetInfoUrl)} status=${infoResp.status} ms=${System.currentTimeMillis() - detailStartMs}")
-        if (infoResp.status !in 200..299) {
-            val errBody = runCatching { LegadoRuleEngine.decodeResponseText(infoResp.bodyBytes, infoResp.headers, infoReq.charset) }.getOrDefault("")
-            val detailErr = formatHttpFailureMessage(infoResp.status, infoResp.headers, errBody, "加载详情页失败")
-            throw IllegalStateException(detailErr)
-        }
-        val resolvedInfoUrl = infoResp.finalUrl.ifBlank { targetInfoUrl }
-        val infoBody = LegadoRuleEngine.decodeResponseText(infoResp.bodyBytes, infoResp.headers, infoReq.charset)
-        val infoJsCtx = jsContextFor(
-            src = src,
-            sourceHeaders = sourceHeaders,
-            bookUrl = resolvedInfoUrl,
-            bookName = fallbackSummary?.title.orEmpty(),
-        )
-        val infoRule = src.ruleBookInfo
-        // Standard Legado 3.x: `ruleBookInfo.init` returns a body string (e.g. `JSON.stringify(result)`)
-        // so downstream `@js:` rules like `const $ = JSON.parse(result)` receive a String while JSONPath
-        // rules (`$.xxx`) and `ruleToc.chapterList` (`$.toc`) still parse JSON transparently via `toJsonValue`.
-        val infoCtx: Any = if (infoRule != null && infoRule.init.isNotBlank()) {
-            when (val rawInit = LegadoRuleEngine.evalList(infoBody, infoRule.init, resolvedInfoUrl, jsCtx = infoJsCtx).firstOrNull()) {
-                is JSONObject -> rawInit.toString()
-                is JSONArray -> rawInit.toString()
-                null -> infoBody
-                else -> rawInit
-            }
-        } else {
-            infoBody
-        }
-        val resolvedTitle = infoRule?.name?.takeIf { it.isNotBlank() }?.let {
-            LegadoRuleEngine.evalString(infoCtx, it, resolvedInfoUrl, jsCtx = infoJsCtx)
-        }.orEmpty().ifBlank { fallbackSummary?.title.orEmpty() }.ifBlank { "未命名轻小说" }
-        val resolvedAuthor = infoRule?.author?.takeIf { it.isNotBlank() }?.let {
-            LegadoRuleEngine.evalString(infoCtx, it, resolvedInfoUrl, jsCtx = infoJsCtx)
-                .removePrefix("作者：").removePrefix("作者:").trim()
-        }.orEmpty().ifBlank { fallbackSummary?.author.orEmpty() }
-        val rawDetailIntro = infoRule?.intro?.takeIf { it.isNotBlank() }?.let {
-            LegadoRuleEngine.evalString(infoCtx, it, resolvedInfoUrl, jsCtx = infoJsCtx)
-        }.orEmpty().ifBlank { fallbackSummary?.intro.orEmpty() }
-        val resolvedCover = infoRule?.coverUrl?.takeIf { it.isNotBlank() }?.let {
-            LegadoRuleEngine.evalString(infoCtx, it, resolvedInfoUrl, isUrl = true, jsCtx = infoJsCtx)
-        }.orEmpty().ifBlank { fallbackSummary?.coverUrl.orEmpty() }
-        val resolvedLast = infoRule?.lastChapter?.takeIf { it.isNotBlank() }?.let {
-            LegadoRuleEngine.evalString(infoCtx, it, resolvedInfoUrl, jsCtx = infoJsCtx)
-                .removePrefix("最新章节：").removePrefix("最新章节:").removePrefix("最新：").removePrefix("最新:").trim()
-        }.orEmpty().ifBlank { fallbackSummary?.lastChapter.orEmpty() }
-        val rawDetailTags = infoRule?.kind?.takeIf { it.isNotBlank() }?.let {
-            LegadoRuleEngine.evalStringList(infoCtx, it, resolvedInfoUrl, jsCtx = infoJsCtx)
-        }.orEmpty().ifEmpty { fallbackSummary?.tags.orEmpty() }
-        val rawDetailWordCount = infoRule?.wordCount?.takeIf { it.isNotBlank() }?.let {
-            LegadoRuleEngine.evalString(infoCtx, it, resolvedInfoUrl, jsCtx = infoJsCtx)
-        }.orEmpty().ifBlank { fallbackSummary?.wordCount.orEmpty() }
-        val normalizedDetail = normalizeLegadoMetadata(
-            rawIntro = rawDetailIntro,
-            rawTags = rawDetailTags,
-            rawWordCount = rawDetailWordCount,
-            maxTags = 18,
-        )
-        val resolvedIntro = normalizedDetail.intro
-        val resolvedTags = normalizedDetail.tags
-        val resolvedComments = if (normalizedDetail.comments.isNotEmpty() && infoBody.contains("<img", ignoreCase = true)) {
-            LegadoMetadataNormalizer.enrichCommentsWithHtmlAvatars(
-                html = infoBody,
-                baseUrl = resolvedInfoUrl,
-                comments = normalizedDetail.comments,
-                excludeCoverUrl = resolvedCover,
-            )
-        } else {
-            normalizedDetail.comments
-        }
-        val resolvedWordCount = normalizedDetail.wordCount.ifBlank { fallbackSummary?.wordCount.orEmpty() }
-        val resolvedUpdateDate = normalizedDetail.updateDate.ifBlank { fallbackSummary?.updateDate.orEmpty() }
-        val tocUrl = infoRule?.tocUrl?.takeIf { it.isNotBlank() }?.let {
-            LegadoRuleEngine.evalString(infoCtx, it, resolvedInfoUrl, isUrl = true, jsCtx = infoJsCtx)
-        }.orEmpty().ifBlank { resolvedInfoUrl }
-            .let { rewriteSiblingMirrorHostInText(it, src.bookSourceUrl) }
-
-        val tocRule = src.ruleToc ?: throw IllegalStateException("该书源未配置目录规则（ruleToc）")
-        val tocJsCtx = infoJsCtx.copy(bookName = resolvedTitle)
-        val chapters = ArrayList<OnlineNovelChapter>()
-        var currentTocUrl = tocUrl
-        var currentTocPayload: Any? = if (
-            currentTocUrl == resolvedInfoUrl ||
-            currentTocUrl == targetInfoUrl ||
-            currentTocUrl == infoReq.url
-        ) {
-            infoCtx
-        } else {
-            null
-        }
-        var activeVolumeTitle: String? = null
-        val visitedTocUrls = HashSet<String>()
-        var pageCount = 0
-        var tocRefreshedAuth = false
-        while (currentTocUrl.isNotBlank() && visitedTocUrls.add(currentTocUrl) && pageCount < 24) {
-            pageCount++
-            val fetchedIndependentToc = currentTocPayload == null
-            var lastTocStatus = 200
-            val payloadForPage: Any = currentTocPayload ?: run {
-                var tocReq = LegadoRuleEngine.buildRequestSpecAsync(currentTocUrl, src.bookSourceUrl, sourceHeaders, jsCtx = tocJsCtx)
-                var targetTocUrl = rewriteSiblingMirrorHostInText(tocReq.url, src.bookSourceUrl)
-                var tocResp = executeWithRateLimitRetry(tocReq.method, targetTocUrl, tocReq.headers, tocReq.body)
-                if (!tocRefreshedAuth && (
-                    (tocResp.status == 401 && trySilentRefreshCredentials(src, forceWebView = true)) ||
-                        (tocResp.status == 403 && tryPassiveCookieManagerSync(src))
-                    )
-                ) {
-                    tocRefreshedAuth = true
-                    sourceHeaders = effectiveSourceHeaders(src)
-                    val refreshedTocJsCtx = jsContextFor(
-                        src = src,
-                        sourceHeaders = sourceHeaders,
-                        bookUrl = effectiveBookUrl,
-                        bookName = resolvedTitle,
-                    )
-                    tocReq = LegadoRuleEngine.buildRequestSpecAsync(currentTocUrl, src.bookSourceUrl, sourceHeaders, jsCtx = refreshedTocJsCtx)
-                    targetTocUrl = rewriteSiblingMirrorHostInText(tocReq.url, src.bookSourceUrl)
-                    tocResp = executeWithRateLimitRetry(tocReq.method, targetTocUrl, tocReq.headers, tocReq.body)
-                }
-                lastTocStatus = tocResp.status
-                if (tocResp.status !in 200..299) {
-                    // 独立目录页首页失败时显式抛错，避免静默渲染空目录；翻页后续页失败则保留已拉取章节
-                    if (pageCount == 1 && chapters.isEmpty()) {
-                        val errBody = runCatching {
-                            LegadoRuleEngine.decodeResponseText(tocResp.bodyBytes, tocResp.headers, tocReq.charset)
-                        }.getOrDefault("")
-                        throw IllegalStateException(formatHttpFailureMessage(tocResp.status, tocResp.headers, errBody, "加载目录页失败"))
-                    }
-                    break
-                }
-                LegadoRuleEngine.decodeResponseText(tocResp.bodyBytes, tocResp.headers, tocReq.charset)
-            }
-            currentTocPayload = null
-            val listItems = LegadoRuleEngine.evalList(payloadForPage, tocRule.chapterList, currentTocUrl, jsCtx = tocJsCtx)
-            if (fetchedIndependentToc && pageCount == 1 && listItems.isEmpty() && chapters.isEmpty()) {
-                val tocText = payloadForPage as? String
-                if (tocText != null && LegadoRuleEngine.isLoginRequiredBody(lastTocStatus, tocText)) {
-                    throw IllegalStateException("该书源目录页需要先登录账号（或当前登录态已失效），请登录 / 同步 Cookie 后重试")
-                }
-            }
-            for (item in listItems) {
-                val chTitle = LegadoRuleEngine.evalString(item, tocRule.chapterName, currentTocUrl, jsCtx = tocJsCtx)
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
-                if (chTitle.isEmpty()) continue
-                val chUrl = LegadoRuleEngine.evalString(item, tocRule.chapterUrl, currentTocUrl, isUrl = true, jsCtx = tocJsCtx)
-                val isVolByRule = tocRule.isVolume.takeIf { it.isNotBlank() }?.let { vr ->
-                    val v = LegadoRuleEngine.evalString(item, vr, currentTocUrl, jsCtx = tocJsCtx)
-                    v.equals("true", ignoreCase = true) || v == "1" || (v.isNotEmpty() && !v.equals("false", ignoreCase = true) && !v.equals("0", ignoreCase = true))
-                } ?: false
-                val isPseudoUrl = chUrl.isBlank() || chUrl == "#" || chUrl.startsWith("javascript:", ignoreCase = true)
-                val isVolume = isVolByRule || isPseudoUrl
-                if (isVolume) {
-                    activeVolumeTitle = chTitle
-                    chapters.add(
-                        OnlineNovelChapter(
-                            title = chTitle,
-                            url = "",
-                            isVolume = true,
-                            volumeTitle = chTitle,
-                        ),
-                    )
-                } else {
-                    val upd = tocRule.updateTime.takeIf { it.isNotBlank() }?.let {
-                        LegadoRuleEngine.evalString(item, it, currentTocUrl, jsCtx = tocJsCtx).takeIf { s -> s.isNotEmpty() }
-                    }
-                    chapters.add(
-                        OnlineNovelChapter(
-                            title = chTitle,
-                            url = chUrl,
-                            isVolume = false,
-                            volumeTitle = activeVolumeTitle,
-                            updateTime = upd,
-                        ),
-                    )
-                }
-            }
-            val nextUrl = tocRule.nextTocUrl.takeIf { it.isNotBlank() }?.let {
-                LegadoRuleEngine.evalString(payloadForPage, it, currentTocUrl, isUrl = true, jsCtx = tocJsCtx)
-            }.orEmpty()
-            currentTocUrl = if (nextUrl != currentTocUrl) nextUrl else ""
-        }
-
-        val summary = OnlineNovelSummary(
-            sourceUrl = src.bookSourceUrl,
-            sourceName = src.bookSourceName,
-            bookUrl = infoReq.url,
-            title = resolvedTitle,
-            author = resolvedAuthor,
-            coverUrl = resolvedCover,
-            intro = resolvedIntro,
-            tags = resolvedTags,
-            lastChapter = resolvedLast.ifBlank { chapters.lastOrNull { !it.isVolume }?.title.orEmpty() },
-            wordCount = resolvedWordCount,
-            updateDate = resolvedUpdateDate,
-        )
-        val details = OnlineNovelDetails(
-            summary = summary,
-            tocUrl = tocUrl,
-            chapters = chapters,
-            description = resolvedIntro,
-            tags = resolvedTags,
-            coverUrl = resolvedCover,
-            lastChapter = summary.lastChapter,
-            comments = resolvedComments,
-        )
-        detailsCache[cacheKey] = details
-        details
-    }
+    ): OnlineNovelDetails = loadNovelDetailsImpl(sourceUrl, bookUrl, fallbackSummary, forceRefresh)
 
     fun peekCachedChapterBlocks(
         sourceUrl: String,
@@ -2124,6 +944,7 @@ class LegadoSourceRepository internal constructor(
      * Fetches and caches chapter blocks (paragraphs + inline light novel illustrations),
      * automatically stitching multi-page chapters (`ruleContent.nextContentUrl`) up to 16 sub-pages.
      */
+
     suspend fun loadChapterBlocks(
         sourceUrl: String,
         chapterUrl: String,
@@ -2218,10 +1039,6 @@ class LegadoSourceRepository internal constructor(
         }
     }
 
-    private fun putChapterBlocksMemory(key: String, blocks: List<EpubBlock>) {
-        chapterBlocksMemoryCache[key] = blocks
-    }
-
     internal fun pruneDiskCacheIfNeeded(
         maxBytes: Long = DEFAULT_DISK_CACHE_MAX_BYTES,
         targetBytes: Long = DEFAULT_DISK_CACHE_TARGET_BYTES,
@@ -2241,7 +1058,7 @@ class LegadoSourceRepository internal constructor(
 
     companion object {
         @Volatile
-        private var instance: LegadoSourceRepository? = null
+        internal var instance: LegadoSourceRepository? = null
 
         internal fun rewriteMirrorHostInText(
             text: String,
