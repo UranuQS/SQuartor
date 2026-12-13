@@ -1026,41 +1026,14 @@ internal fun BoxScope.SharedTopChromeBar(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    if (isTopBar3DFlipState.value) {
-                        val t = when (activeChromeTabState.value) {
-                            0 -> homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
-                            2 -> statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
-                            else -> 0f
-                        }.coerceIn(0f, 1f)
-                        val lift = kotlin.math.sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
-                        val s = 1f - com.squartor.reader.ui.glass.DUAL_FACE_FLIP_MIN_SCALE_DROP * lift
-                        val barTop = topBarTopPxState.floatValue.takeIf { it >= 0f } ?: fallbackTopBarTopPx
-                        val rootH = topBarRootHeightPxState.floatValue
-                        val pivotY = if (size.height > 1f && rootH > 1f) {
-                            (rootH * 0.5f - barTop) / size.height
-                        } else {
-                            0.5f
-                        }
-                        if (t < 0.5f) {
-                            rotationY = -180f * t
-                            rotationX = com.squartor.reader.ui.glass.DUAL_FACE_FLIP_TILT_X_DEG * lift
-                        } else {
-                            rotationY = 180f * (1f - t)
-                            rotationX = -com.squartor.reader.ui.glass.DUAL_FACE_FLIP_TILT_X_DEG * lift
-                        }
-                        scaleX = s
-                        scaleY = s
-                        cameraDistance = com.squartor.reader.ui.glass.DUAL_FACE_FLIP_CAMERA_DISTANCE_DP * density
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, pivotY)
-                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
-                    } else {
-                        rotationY = 0f
-                        rotationX = 0f
-                        scaleX = 1f
-                        scaleY = 1f
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
-                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
-                    }
+                    // Under flat Parallax Dissolve, the shared Liquid Glass top bar stays rock-solid
+                    // in place while its left & right capsules continuously morph across faces.
+                    rotationY = 0f
+                    rotationX = 0f
+                    scaleX = 1f
+                    scaleY = 1f
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
                 },
         ) {
             androidx.compose.runtime.CompositionLocalProvider(
@@ -1354,32 +1327,16 @@ private fun SharedSecondaryMorphCapsule(
                     }
                     val off0 = host.tab0ComicSecondaryBarOffsetYDpProvider?.invoke() ?: 0f
                     translationY = off0.dp.toPx()
-                    if (flipT < 0.5f || comicAlpha <= 0.004f) {
-                        alpha = 0f
-                        rotationY = 90f
-                        rotationX = 0f
-                        scaleX = 0.875f
-                        scaleY = 0.875f
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
-                    } else {
-                        val lift = kotlin.math.sin(flipT * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
-                        val s = 1f - com.squartor.reader.ui.glass.DUAL_FACE_FLIP_MIN_SCALE_DROP * lift
-                        val barTop = secondaryBarTopPxState.floatValue.takeIf { it >= 0f } ?: fallbackStatusTopPx
-                        val rootH = rootHeightPxState.floatValue
-                        val pivotY = if (size.height > 1f && rootH > 1f) {
-                            (rootH * 0.5f - barTop) / size.height
-                        } else {
-                            0.5f
-                        }
-                        alpha = comicAlpha
-                        rotationY = 180f * (1f - flipT)
-                        rotationX = -com.squartor.reader.ui.glass.DUAL_FACE_FLIP_TILT_X_DEG * lift
-                        scaleX = s
-                        scaleY = s
-                        cameraDistance = com.squartor.reader.ui.glass.DUAL_FACE_FLIP_CAMERA_DISTANCE_DP * density
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, pivotY)
-                    }
-                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
+                    val u = ((flipT - 0.16f) / 0.74f).coerceIn(0f, 1f)
+                    val smoothU = u * u * (3f - 2f * u)
+                    alpha = comicAlpha * smoothU
+                    rotationY = 0f
+                    rotationX = 0f
+                    val s = lerp(0.96f, 1f, smoothU)
+                    scaleX = s
+                    scaleY = s
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                 } else {
                     val (w0, w1, w2, _) = resolveWeights()
                     val combined = (w0 + w1 + w2).coerceIn(0f, 1f)

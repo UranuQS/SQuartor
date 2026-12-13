@@ -721,6 +721,14 @@ private fun OnlineComicDetailFullScreenContent(
                                     springJob.cancel()
                                     break
                                 }
+                                // Early sub-pixel card-landing handoff (within ~1.5dp of resting slot):
+                                // eliminates the ~180-220ms asymptotic critical-damping tail where a Row-4
+                                // cover hangs bright-white ABOVE the floating Mini-Dock before popping behind it.
+                                if (!isOrbContainerMorph && !isCoverlessRowContainerMorph && pNow <= 0.012f) {
+                                    handoffEarly = true
+                                    springJob.cancel()
+                                    break
+                                }
                                 if (host != null) {
                                     val tabSwitchedOrSliding =
                                         (closeOriginTab != null && host.activeTabIndexProvider?.invoke() != closeOriginTab) ||

@@ -449,9 +449,10 @@ internal fun computeOnlineComicDetailAlpha(
 ): Float {
     val c = p.coerceIn(0f, 1f)
     return if (!closing) {
-        heroFlightSmoothstep01(((c - 0.04f) / 0.46f).coerceIn(0f, 1f))
+        // Broad smooth overlap across flight (0.10 -> 0.66) eliminates 1-frame mid-air hard cuts.
+        heroFlightSmoothstep01(((c - 0.10f) / 0.56f).coerceIn(0f, 1f))
     } else {
-        heroFlightSmoothstep01(((c - 0.18f) / 0.62f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
+        heroFlightSmoothstep01(((c - 0.22f) / 0.68f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
     }
 }
 
@@ -461,9 +462,9 @@ internal fun computeOnlineComicCoverOverlayAlpha(
 ): Float {
     val c = p.coerceIn(0f, 1f)
     return if (!closing) {
-        1f - heroFlightSmoothstep01(((c - 0.02f) / 0.38f).coerceIn(0f, 1f))
+        1f - heroFlightSmoothstep01(((c - 0.06f) / 0.50f).coerceIn(0f, 1f))
     } else {
-        1f - heroFlightSmoothstep01(((c - 0.10f) / 0.48f).coerceIn(0f, 1f))
+        1f - heroFlightSmoothstep01(((c - 0.14f) / 0.54f).coerceIn(0f, 1f))
     }
 }
 

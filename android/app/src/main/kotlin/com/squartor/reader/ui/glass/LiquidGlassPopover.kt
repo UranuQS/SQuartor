@@ -603,9 +603,10 @@ private fun VitroGlassPopoverMenuCore(
     val active = items.isNotEmpty() && !closingSettledOut
 
     val isStretchMode = opening == LiquidGlassPopupOpening.Stretch
+    val isDetachedMode = opening == LiquidGlassPopupOpening.DetachedPop
     // Borderless text/inline/cover long-press anchors (corner <= 14dp or custom anchorContent/Icon with corner < 20dp)
     // melt their glass rim smoothly with openProgress; glass-pill anchors (22dp+ capsules / Mini-Dock / Dock orb) stay solid 1f.
-    val hasBorderlessAnchor = !isStretchMode && (
+    val hasBorderlessAnchor = !isStretchMode && !isDetachedMode && (
         anchorCornerDp <= 14.dp ||
             ((anchorContent != null || anchorPortal != null || anchorIcon != null) && anchorCornerDp < 20.dp)
         )
@@ -623,7 +624,7 @@ private fun VitroGlassPopoverMenuCore(
         }
     }
     val useSinglePassAgsl = agslHolder != null
-    val keepRealAnchorInStretchFallback = isStretchMode && !useSinglePassAgsl
+    val keepRealAnchorInStretchFallback = isDetachedMode || (isStretchMode && !useSinglePassAgsl)
 
     fun resolveOrbVisibility(): Float = when {
         !hasItemsState.value -> 1f
@@ -636,6 +637,11 @@ private fun VitroGlassPopoverMenuCore(
     fun resolveSurfaceAlpha(): Float = when {
         !hasItemsState.value -> 0f
         arrivedAtStart -> 0f
+        isDetachedMode -> {
+            @Suppress("UNUSED_EXPRESSION")
+            driver.frameTickState.intValue
+            driver.detachedSurfaceAlpha
+        }
         hasBorderlessAnchor -> {
             // Subscribe draw/derivedStateOf callers to physics frame ticks so VitroPopoverGlassPane
             // (`isPaneHiddenState` + `graphicsLayer`) never freezes hidden at Frame-0 openProgress=0f.
@@ -650,7 +656,7 @@ private fun VitroGlassPopoverMenuCore(
         SideEffect {
             if (visible && items.isNotEmpty()) {
                 currentOnPresentingChanged?.invoke(true)
-                currentOnOrbVisibilityChanged?.invoke(0f)
+                currentOnOrbVisibilityChanged?.invoke(if (keepRealAnchorInStretchFallback) 1f else 0f)
             } else if (!visible && (items.isEmpty() || arrivedAtStart)) {
                 currentOnOrbVisibilityChanged?.invoke(1f)
                 currentOnPresentingChanged?.invoke(false)

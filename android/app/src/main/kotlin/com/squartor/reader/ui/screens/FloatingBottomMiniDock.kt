@@ -484,10 +484,9 @@ internal fun UnifiedFloatingBottomMiniDock(
             val fp = homeSearchFlipHost.flipProgressState.floatValue.coerceIn(0f, 1f)
             if (fp in 0.002f..0.998f) {
                 externalHandoffState.wasExternallyDriven = true
-                // Rise strictly over fp in [0.50, 0.96] (after Discovery back face swings past 90° and mounts)
-                // so Mini-Dock NEVER jumps from 0 -> 0.41 in 1 frame when `tab0MiniDockVisible` flips true!
-                return if (latestDiscoveryVisible && fp >= 0.50f) {
-                    smoothStep((fp - 0.50f) / 0.46f)
+                // Smooth Parallax Dissolve handoff across fp in [0.12, 0.88] with zero 90° delay pop-in.
+                return if (latestDiscoveryVisible && fp >= 0.12f) {
+                    smoothStep((fp - 0.12f) / 0.76f)
                 } else {
                     0f
                 }
@@ -1043,14 +1042,29 @@ internal fun UnifiedFloatingBottomMiniDock(
         if (fullRect.isEmpty) return
         val liveW = with(density) { discoveryWidthDp.toPx() }.coerceAtMost(fullRect.width)
         val insetX = (fullRect.width - liveW) * 0.5f
-        val exactRect = Rect(
-            left = fullRect.left + insetX,
+        val pillLeft = fullRect.left + insetX
+        val pillRight = fullRect.right - insetX
+        val leftZoneW = with(density) { animDiscLeftW.toPx() }.coerceIn(28f, (liveW - 28f).coerceAtLeast(28f))
+        val padPxH = with(density) { 4.dp.toPx() }
+        val divPx = with(density) { 1.dp.toPx() }
+        val chevronPx = with(density) { 34.dp.toPx() }
+        // Exact sub-button bounds: left `分类` zone & right-center page number (`1`) inside `< 1 >`.
+        val leftAnchorRect = Rect(
+            left = (pillLeft + padPxH).coerceAtMost(pillRight - 16f),
             top = fullRect.top,
-            right = fullRect.right - insetX,
+            right = (pillLeft + leftZoneW).coerceIn(pillLeft + 24f, pillRight),
             bottom = fullRect.bottom,
         )
-        latestOnLeftPlaced(exactRect)
-        latestOnCenterPlaced(exactRect)
+        val pageLeft = (pillLeft + leftZoneW + divPx + chevronPx).coerceIn(pillLeft + leftZoneW, (pillRight - chevronPx - 12f).coerceAtLeast(pillLeft + leftZoneW))
+        val pageRight = (pillRight - padPxH - chevronPx).coerceAtLeast(pageLeft + 24f).coerceAtMost(pillRight)
+        val pageAnchorRect = Rect(
+            left = pageLeft,
+            top = fullRect.top,
+            right = pageRight,
+            bottom = fullRect.bottom,
+        )
+        latestOnLeftPlaced(leftAnchorRect)
+        latestOnCenterPlaced(pageAnchorRect)
     }
     LaunchedEffect(curSettledMode, discoveryWidthDp, isTabPagerTransitioningState.value) {
         if (curSettledMode == UnifiedMiniDockMode.Discovery && !isTabPagerTransitioningState.value) {

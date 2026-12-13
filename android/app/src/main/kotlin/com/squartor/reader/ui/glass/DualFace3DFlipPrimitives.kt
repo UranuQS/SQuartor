@@ -40,31 +40,30 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 internal const val DUAL_FACE_FLIP_REST_LOW = 0.0015f
 internal const val DUAL_FACE_FLIP_REST_HIGH = 0.9985f
 
 private const val DUAL_FACE_FLIP_OFFSCREEN_PARK_PX = -10000
-internal const val DUAL_FACE_FLIP_CAMERA_DISTANCE_DP = 15f
-private const val DUAL_FACE_FLIP_MAX_CORNER_DP = 32f
-internal const val DUAL_FACE_FLIP_MIN_SCALE_DROP = 0.125f
-internal const val DUAL_FACE_FLIP_TILT_X_DEG = 2.5f
+private const val DUAL_FACE_PARALLAX_SHIFT_DP = 24f
+private const val DUAL_FACE_PARALLAX_SCALE_DROP = 0.015f
 private const val DUAL_FACE_FLIP_BOTTOM_GLOW_ALPHA = 0.085f
 
+private fun dualFaceSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
+    val u = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return u * u * (3f - 2f * u)
+}
+
 /**
- * Shared 3D card-flip animation spec for dual-face root tabs (`ReadingNowScreen` & `StatsScreen`).
- * Preserves full spring dynamics (damping 0.84, stiffness 360) unless power-save mode is active.
+ * Shared Apple Music / Photos style Parallax Dissolve animation spec for dual-face root tabs
+ * (`ReadingNowScreen <-> Discovery` & `StatsPoster <-> AnnotationsWall`, ~255ms crisp settle).
  */
 internal fun dualFace3DFlipAnimationSpec(powerSave: Boolean): AnimationSpec<Float> =
     if (powerSave) {
-        tween(durationMillis = 160, easing = FastOutSlowInEasing)
+        tween(durationMillis = 150, easing = FastOutSlowInEasing)
     } else {
-        spring(dampingRatio = 0.84f, stiffness = 360f, visibilityThreshold = DUAL_FACE_FLIP_REST_LOW)
+        spring(dampingRatio = 0.94f, stiffness = 460f, visibilityThreshold = DUAL_FACE_FLIP_REST_LOW)
     }
 
 @Stable
@@ -203,21 +202,13 @@ internal fun rememberDualFaceFlipVisuals(
 /**
  * Dynamic lift-responsive rounded card shape (`0.dp` at rest, expanding smoothly up to `32.dp` at peak lift).
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun rememberDualFaceFlipCardShape(
     progressState: State<Float>,
     densityVal: Float,
-): RoundedCornerShape = remember(progressState, densityVal) {
-    RoundedCornerShape(
-        corner = object : CornerSize {
-            override fun toPx(shapeSize: Size, density: Density): Float {
-                val t = progressState.value.coerceIn(0f, 1f)
-                if (t <= DUAL_FACE_FLIP_REST_LOW || t >= DUAL_FACE_FLIP_REST_HIGH) return 0f
-                val lift = sin(t * PI).toFloat().coerceIn(0f, 1f)
-                return with(density) { (DUAL_FACE_FLIP_MAX_CORNER_DP * lift).dp.toPx() }
-            }
-        },
-    )
+): RoundedCornerShape = remember {
+    RoundedCornerShape(CornerSize(0.dp))
 }
 
 internal class DualFaceFlipFaceCacheSlot(
@@ -302,12 +293,8 @@ internal fun Modifier.dualFaceFlipParkWhenHidden(
 }
 
 /**
- * Applies the 3D perspective card-flip transform (`0° <-> -90°` for front, `+90° <-> 0°` for back).
- *
- * Uses `CompositingStrategy.Offscreen` with `clip = false` strictly while rotating so the child
- * flat-2D `applyDualFace3DFlipFlatClip` executes its rounded-corner clip in identity 2D space
- * (hardware analytic RRect SDF on GPU) instead of triggering Skia Ganesh CPU `SWMaskHelper`
- * software mask rasterization and full-screen texture uploads under a 3D perspective matrix.
+ * Applies Apple Music / Photos style Parallax Dissolve (`24dp` restrained horizontal glide +
+ * `0.985 <-> 1.0` whisper depth scale + smooth overlapping crossfade, zero 3D rotationY).
  */
 internal fun GraphicsLayerScope.applyDualFace3DFlipTransform(
     progress: Float,
@@ -315,102 +302,75 @@ internal fun GraphicsLayerScope.applyDualFace3DFlipTransform(
     densityVal: Float,
 ) {
     val t = progress.coerceIn(0f, 1f)
+    val shiftPx = DUAL_FACE_PARALLAX_SHIFT_DP * densityVal
+    rotationY = 0f
+    rotationX = 0f
+    clip = false
+    shape = RectangleShape
     if (isFrontFace) {
-        if (t >= 0.5f) {
+        if (t >= 0.78f) {
             alpha = 0f
-            rotationY = -90f
-            rotationX = 0f
-            scaleX = 1f - DUAL_FACE_FLIP_MIN_SCALE_DROP
-            scaleY = 1f - DUAL_FACE_FLIP_MIN_SCALE_DROP
+            translationX = -shiftPx
+            scaleX = 1f - DUAL_FACE_PARALLAX_SCALE_DROP
+            scaleY = 1f - DUAL_FACE_PARALLAX_SCALE_DROP
             compositingStrategy = ScopeCompositingStrategy.Auto
-            clip = false
-            shape = RectangleShape
         } else if (t <= DUAL_FACE_FLIP_REST_LOW) {
             alpha = 1f
-            rotationY = 0f
-            rotationX = 0f
+            translationX = 0f
             scaleX = 1f
             scaleY = 1f
-            cameraDistance = DUAL_FACE_FLIP_CAMERA_DISTANCE_DP * densityVal
             compositingStrategy = ScopeCompositingStrategy.Auto
-            clip = false
-            shape = RectangleShape
         } else {
-            val lift = sin(t * PI).toFloat().coerceIn(0f, 1f)
-            val s = 1f - DUAL_FACE_FLIP_MIN_SCALE_DROP * lift
-            alpha = 1f
-            rotationY = -180f * t
-            rotationX = DUAL_FACE_FLIP_TILT_X_DEG * lift
+            val ease = 1f - (1f - t) * (1f - t)
+            val s = 1f - DUAL_FACE_PARALLAX_SCALE_DROP * ease
+            alpha = (1f - dualFaceSmoothstep(0.04f, 0.76f, t)).coerceIn(0f, 1f)
+            translationX = -shiftPx * ease
             scaleX = s
             scaleY = s
-            cameraDistance = DUAL_FACE_FLIP_CAMERA_DISTANCE_DP * densityVal
-            compositingStrategy = ScopeCompositingStrategy.Offscreen
-            clip = false
-            shape = RectangleShape
+            compositingStrategy = ScopeCompositingStrategy.ModulateAlpha
         }
     } else {
-        if (t < 0.5f) {
+        if (t <= 0.14f) {
             alpha = 0f
-            rotationY = 90f
-            rotationX = 0f
-            scaleX = 1f - DUAL_FACE_FLIP_MIN_SCALE_DROP
-            scaleY = 1f - DUAL_FACE_FLIP_MIN_SCALE_DROP
+            translationX = shiftPx
+            scaleX = 1f - DUAL_FACE_PARALLAX_SCALE_DROP
+            scaleY = 1f - DUAL_FACE_PARALLAX_SCALE_DROP
             compositingStrategy = ScopeCompositingStrategy.Auto
-            clip = false
-            shape = RectangleShape
         } else if (t >= DUAL_FACE_FLIP_REST_HIGH) {
             alpha = 1f
-            rotationY = 0f
-            rotationX = 0f
+            translationX = 0f
             scaleX = 1f
             scaleY = 1f
-            cameraDistance = DUAL_FACE_FLIP_CAMERA_DISTANCE_DP * densityVal
             compositingStrategy = ScopeCompositingStrategy.Auto
-            clip = false
-            shape = RectangleShape
         } else {
-            val lift = sin(t * PI).toFloat().coerceIn(0f, 1f)
-            val s = 1f - DUAL_FACE_FLIP_MIN_SCALE_DROP * lift
-            alpha = 1f
-            rotationY = 180f * (1f - t)
-            rotationX = -DUAL_FACE_FLIP_TILT_X_DEG * lift
+            val ease = 1f - (1f - t) * (1f - t)
+            val s = (1f - DUAL_FACE_PARALLAX_SCALE_DROP) + DUAL_FACE_PARALLAX_SCALE_DROP * ease
+            alpha = dualFaceSmoothstep(0.16f, 0.92f, t).coerceIn(0f, 1f)
+            translationX = shiftPx * (1f - ease)
             scaleX = s
             scaleY = s
-            cameraDistance = DUAL_FACE_FLIP_CAMERA_DISTANCE_DP * densityVal
-            compositingStrategy = ScopeCompositingStrategy.Offscreen
-            clip = false
-            shape = RectangleShape
+            compositingStrategy = ScopeCompositingStrategy.ModulateAlpha
         }
     }
 }
 
 /**
- * Applies the dynamic lift-responsive rounded-corner clip in flat 2D space (inside the parent
- * `Offscreen` 3D-transform layer) so Skia Ganesh clips via hardware analytic RRect SDF.
+ * Identity flat clip for Parallax Dissolve (keeps full-bleed screen geometry with zero spinning rounded corners).
  */
+@Suppress("UNUSED_PARAMETER")
 internal fun GraphicsLayerScope.applyDualFace3DFlipFlatClip(
     progress: Float,
     isFrontFace: Boolean,
     flipCardShape: Shape,
 ) {
-    val t = progress.coerceIn(0f, 1f)
-    val active = if (isFrontFace) {
-        t > DUAL_FACE_FLIP_REST_LOW && t < 0.5f
-    } else {
-        t >= 0.5f && t < DUAL_FACE_FLIP_REST_HIGH
-    }
-    if (active) {
-        clip = true
-        shape = flipCardShape
-    } else {
-        clip = false
-        shape = RectangleShape
-    }
+    clip = false
+    shape = RectangleShape
 }
 
 /**
- * Renders the recessed stage backdrop, dimming scrim, and elliptical drop shadow behind the spinning card.
+ * Clean canvas backdrop behind overlapping Parallax Dissolve faces (zero dark stage dim or spinning drop shadow).
  */
+@Suppress("UNUSED_PARAMETER")
 internal fun DrawScope.drawDualFaceFlipStageBackdrop(
     progress: Float,
     canvasBg: Color,
@@ -418,28 +378,7 @@ internal fun DrawScope.drawDualFaceFlipStageBackdrop(
     densityVal: Float,
     stageShadowBrush: Brush,
 ) {
-    val t = progress.coerceIn(0f, 1f)
-    val theta = t * PI
-    val lift = sin(theta).toFloat().coerceIn(0f, 1f)
     drawRect(canvasBg)
-    drawRect(color = Color.Black.copy(alpha = (if (isDark) 0.55f else 0.055f) * lift))
-    val cosAbs = abs(cos(theta)).toFloat().coerceIn(0.16f, 1f)
-    val cardScale = 1f - DUAL_FACE_FLIP_MIN_SCALE_DROP * lift
-    val shW = (size.width * cardScale * (0.20f + 0.44f * cosAbs)).coerceAtLeast(32f)
-    val shH = (size.height * cardScale * 0.48f).coerceAtLeast(32f)
-    val shiftX = (if (t < 0.5f) 1f else -1f) * (14f * densityVal) * lift
-    val shiftY = (20f * densityVal) * lift
-    withTransform({
-        translate(left = size.width * 0.5f + shiftX, top = size.height * 0.5f + shiftY)
-        scale(scaleX = shW, scaleY = shH, pivot = Offset.Zero)
-    }) {
-        drawCircle(
-            brush = stageShadowBrush,
-            radius = 1f,
-            center = Offset.Zero,
-            alpha = lift,
-        )
-    }
 }
 
 internal fun DrawScope.drawDualFaceFlipTopSkylight(visuals: DualFaceFlipVisuals) {
@@ -459,21 +398,13 @@ internal fun DrawScope.drawDualFaceFlipBottomGlow(visuals: DualFaceFlipVisuals) 
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 internal fun DrawScope.drawDualFaceFlipCardRim(
     lift: Float,
     densityVal: Float,
     visuals: DualFaceFlipVisuals,
 ) {
-    val cornerPx = (DUAL_FACE_FLIP_MAX_CORNER_DP * lift) * densityVal
-    val strokePx = visuals.rimStroke.width
-    drawRoundRect(
-        brush = visuals.rimBrush,
-        topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
-        size = Size(size.width - strokePx, size.height - strokePx),
-        cornerRadius = CornerRadius(cornerPx, cornerPx),
-        alpha = lift,
-        style = visuals.rimStroke,
-    )
+    // Parallax Dissolve stays full-bleed flat with zero floating card outline.
 }
 
 /**
@@ -580,6 +511,7 @@ internal fun resolveBackdropSampleOrigin(
  * child AGSL `RuntimeShader` `RenderEffect` surfaces (`SinglePassAgslLiquidGlass`) sample backdrop
  * pixels in unscaled local coordinates and HWUI clips their input at the parent RenderNode width.
  */
+@Suppress("UNUSED_PARAMETER")
 internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
     progress: Float,
     isFrontFace: Boolean,
@@ -591,9 +523,9 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
 ) {
     val t = progress.coerceIn(0f, 1f)
     if (isFrontFace) {
-        if (t >= 0.5f) return
+        if (t >= 0.78f) return
     } else {
-        if (t < 0.5f) return
+        if (t <= 0.14f) return
     }
     if (t in DUAL_FACE_FLIP_REST_LOW..DUAL_FACE_FLIP_REST_HIGH) {
         val wPx = size.width.roundToInt()
@@ -606,13 +538,11 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
                 slot.frozenBitmapSize == sz &&
                 slot.frozenBitmapSignature == expectedSignature
             ) {
-                val lift = sin(t * PI).toFloat().coerceIn(0f, 1f)
                 drawImage(
                     image = frozenBmp,
                     dstSize = sz,
                     filterQuality = FilterQuality.Low,
                 )
-                drawDualFaceFlipCardRim(lift = lift, densityVal = densityVal, visuals = visuals)
                 return
             }
             if (!slot.recorded || slot.dirty || slot.size != sz || slot.signature != expectedSignature) {
@@ -621,9 +551,6 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
                 val prevFaceCoords = activeDualFaceFlipFaceCoords
                 activeDualFaceFlipFaceCoords = slot.faceCoords
                 try {
-                    // Record the static card backdrop (canvasBg + frozen waterfall + bottom glow)
-                    // INSIDE `slot.layer` so every 144Hz flip frame blits ONE single opaque GPU quad
-                    // instead of 2x full-screen overdraw + per-frame waterfall DisplayList replay!
                     slot.layer.record(size = sz) {
                         drawCardBackdrop()
                         this@drawDualFaceFlipCachedFace.drawContent()
@@ -636,9 +563,7 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
                 slot.size = sz
                 slot.signature = expectedSignature
             }
-            val lift = sin(t * PI).toFloat().coerceIn(0f, 1f)
             drawLayer(slot.layer)
-            drawDualFaceFlipCardRim(lift = lift, densityVal = densityVal, visuals = visuals)
             return
         }
     }
@@ -646,8 +571,9 @@ internal inline fun ContentDrawScope.drawDualFaceFlipCachedFace(
 }
 
 /**
- * Thick-card 3D lighting overlay (bevel shading + sweeping specular sheen + 4.5dp rotating glass edge).
+ * No-op under flat Parallax Dissolve (eliminates 3D bevel dimming & thick glass-edge stripe).
  */
+@Suppress("UNUSED_PARAMETER")
 internal fun DrawScope.drawDualFaceFlipThickSpecularLighting(
     progress: Float,
     isFrontFace: Boolean,
@@ -655,74 +581,14 @@ internal fun DrawScope.drawDualFaceFlipThickSpecularLighting(
     densityVal: Float,
     visuals: DualFaceFlipVisuals,
 ) {
-    val t = progress.coerceIn(0f, 1f)
-    if (isFrontFace) {
-        if (t <= DUAL_FACE_FLIP_REST_LOW || t >= 0.5f) return
-    } else {
-        if (t < 0.5f || t >= DUAL_FACE_FLIP_REST_HIGH) return
-    }
-    val lift = sin(t * PI).toFloat().coerceIn(0f, 1f)
-    val angleFrac = (if (isFrontFace) t * 2f else (1f - t) * 2f).coerceIn(0f, 1f)
-    val bevelDark = (if (isDark) 0.22f else 0.11f) * angleFrac * angleFrac
-    if (bevelDark > 0.002f) {
-        drawRect(Color.Black.copy(alpha = bevelDark))
-    }
-    val sheenCenterX = size.width * if (isFrontFace) (1.15f - angleFrac * 1.30f) else (angleFrac * 1.30f - 0.15f)
-    val sheenBrush = visuals.resolveSheenBrush(size)
-    withTransform({
-        translate(left = sheenCenterX)
-    }) {
-        drawRect(
-            brush = sheenBrush,
-            topLeft = Offset(-sheenCenterX, 0f),
-            size = size,
-            alpha = lift,
-        )
-    }
-    val edgeW = (4.5f * densityVal * angleFrac).coerceAtLeast(1f)
-    val edgeBandW = edgeW * 2.2f
-    if (isFrontFace) {
-        withTransform({
-            translate(left = size.width - edgeBandW)
-            scale(scaleX = edgeBandW, scaleY = 1f, pivot = Offset.Zero)
-        }) {
-            drawRect(
-                brush = visuals.rightThickEdgeBrush,
-                topLeft = Offset.Zero,
-                size = Size(1f, size.height),
-                alpha = lift,
-            )
-        }
-    } else {
-        withTransform({
-            scale(scaleX = edgeBandW, scaleY = 1f, pivot = Offset.Zero)
-        }) {
-            drawRect(
-                brush = visuals.leftThickEdgeBrush,
-                topLeft = Offset.Zero,
-                size = Size(1f, size.height),
-                alpha = lift,
-            )
-        }
-    }
 }
 
 /**
- * Whisper-subtle cosine bevel shading overlay used by `StatsScreen` dual-wall 3D flip.
+ * No-op under flat Parallax Dissolve (eliminates 3D bevel dimming on Stats dual-wall switch).
  */
+@Suppress("UNUSED_PARAMETER")
 internal fun DrawScope.drawDualFaceFlipSubtleBevelLighting(
     progress: Float,
     isFrontFace: Boolean,
 ) {
-    val t = progress.coerceIn(0f, 1f)
-    if (isFrontFace) {
-        if (t <= DUAL_FACE_FLIP_REST_LOW || t >= 0.5f) return
-    } else {
-        if (t < 0.5f || t >= DUAL_FACE_FLIP_REST_HIGH) return
-    }
-    val angleFrac = (if (isFrontFace) t * 2f else (1f - t) * 2f).coerceIn(0f, 1f)
-    val bevelDark = 0.08f * angleFrac * angleFrac
-    if (bevelDark > 0.002f) {
-        drawRect(Color.Black.copy(alpha = bevelDark))
-    }
 }

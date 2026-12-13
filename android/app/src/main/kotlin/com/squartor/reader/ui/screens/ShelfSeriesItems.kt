@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +55,10 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -141,6 +146,7 @@ internal fun SeriesVolumeGridTile(
     val tileDensity = LocalDensity.current
     val progressPct = com.squartor.reader.model.formatReadingProgressPercent(book.progress, book.isFinished)
     val coverCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
+    val actionIconCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
     val currentCoverAlphaProvider by rememberUpdatedState(coverAlphaProvider)
     val currentChromeAlphaProvider by rememberUpdatedState(chromeAlphaProvider)
@@ -324,16 +330,60 @@ internal fun SeriesVolumeGridTile(
                 else -> "未读"
             }
             val statusInProgress = !book.isFinished && progressPct in 1..99
-            Text(
-                text = statusText,
-                color = if (statusInProgress) {
-                    accentOnGlass
-                } else {
-                    palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
-                },
-                fontSize = 10.5.sp,
-                maxLines = 1,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = statusText,
+                    color = if (statusInProgress) {
+                        accentOnGlass
+                    } else {
+                        palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
+                    },
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!skipCoverAndAnimationsForClosing && !isReorderMode) {
+                    val actionIconInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        contentAlignment = Alignment.CenterEnd,
+                        modifier = Modifier
+                            .size(width = 24.dp, height = 18.dp)
+                            .onPlaced { actionIconCoordsHolder[0] = it }
+                            .then(
+                                if (interactive) {
+                                    Modifier
+                                        .semantics {
+                                            role = Role.Button
+                                            contentDescription = "分卷操作"
+                                        }
+                                        .clickable(
+                                            interactionSource = actionIconInteraction,
+                                            indication = null,
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                val anchor = actionIconCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
+                                                    ?: coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
+                                                onOpenActions(anchor)
+                                            },
+                                        )
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreHoriz,
+                            contentDescription = null,
+                            tint = palette.text.copy(alpha = if (isLight) 0.44f else 0.52f),
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -186,62 +186,6 @@ internal fun OnlineBrowsePopoversLayer(
             }
         }
     }
-    val pageJumpAnchorLabel = if (activeJumpMaxPage != null && activeJumpMaxPage > 1) {
-        "$activeJumpPage/$activeJumpMaxPage"
-    } else {
-        "$activeJumpPage"
-    }
-    val activeCategoryForAnchor = if (!isNovelBrowseNow && !searchExpanded) activeTagCategory else null
-    val categoryAnchorLabel = if (isNovelBrowseNow) {
-        buildCompactNovelCategoryAnchorLabel(novelController.activeKind, t2sEnabled)
-    } else {
-        buildCompactCategoryAnchorLabel(activeCategoryForAnchor, t2sEnabled)
-    }
-    val categoryAnchorIsActive = if (isNovelBrowseNow) {
-        novelController.activeKind != null
-    } else {
-        activeCategoryForAnchor != null
-    }
-    val categoryAnchorIsRanking = if (isNovelBrowseNow) {
-        novelController.activeKind?.title?.let { isRankingLabel(it) } == true
-    } else {
-        activeCategoryForAnchor != null && (
-            activeCategoryForAnchor.isDedicatedRanking ||
-                isRankingLabel(activeCategoryForAnchor.category) ||
-                isRankingLabel(activeCategoryForAnchor.displayLabel)
-            )
-    }
-    // 1:1 Discovery Mini-Dock visual clone rendered atop the Stretch anchor body so the pill stays
-    // intact, sags gently toward the stretching liquid neck, and hands back with zero seam!
-    val discoveryAnchorHasMaxPage = activeJumpMaxPage != null && activeJumpMaxPage > 1
-    val (discAnchorLeftW, discAnchorRightW) = resolveDiscoveryMiniDockSegmentWidths(
-        categoryLabel = categoryAnchorLabel,
-        pageText = pageJumpAnchorLabel,
-        hasMaxPage = discoveryAnchorHasMaxPage,
-    )
-    val discoveryAnchorCanPrev = activeJumpPage > 1
-    val discoveryAnchorCanNext = activeJumpMaxPage == null || activeJumpPage < activeJumpMaxPage
-    val discoveryAnchorCanJump = discoveryAnchorCanPrev || discoveryAnchorCanNext || discoveryAnchorHasMaxPage
-    val discoveryMiniDockAnchorContent: @Composable () -> Unit = {
-        DiscoveryMiniDockInnerRow(
-            leftWidth = discAnchorLeftW,
-            rightWidth = discAnchorRightW,
-            categoryLabel = categoryAnchorLabel.trim().ifEmpty { "分类" },
-            categoryActive = categoryAnchorIsActive,
-            categoryIsRanking = categoryAnchorIsRanking,
-            pageText = pageJumpAnchorLabel,
-            canGoPrev = discoveryAnchorCanPrev,
-            canGoNext = discoveryAnchorCanNext,
-            canJumpPage = discoveryAnchorCanJump,
-            isLoading = false,
-            appPalette = palette,
-            interactive = false,
-            onCategoryClick = {},
-            onPrevPage = {},
-            onNextPage = {},
-            onPageJumpClick = {},
-        )
-    }
     VitroGlassPopoverMenu(
         visible = showPageJumpMenu,
         anchorBoundsInRoot = pageJumpAnchorRect,
@@ -251,23 +195,18 @@ internal fun OnlineBrowsePopoversLayer(
         backdrop = effectivePopoverBackdrop,
         width = 176.dp,
         anchorCornerDp = 22.dp,
-        anchorContent = discoveryMiniDockAnchorContent,
+        anchorContent = null,
         tintOverride = Color.Unspecified,
         placement = VitroPopoverPlacement.AdjacentVertical,
-        opening = LiquidGlassPopupOpening.Stretch,
+        opening = LiquidGlassPopupOpening.DetachedPop,
         anchorGapDp = 10.dp,
         onPresentingChanged = onPageJumpPresentingChanged,
         onOrbVisibilityChanged = onPageJumpAnchorVisibilityChanged,
     )
 
-    // ── Popover 0B: Left Category & Ranking High-Frost Liquid Glass Panel (Video 2 Stretch liquid neck!) ──
+    // ── Popover 0B: Left Category & Ranking Liquid Glass Panel (iOS 27 DetachedPop from `分类`) ──
     val categoryTargetSource = activeExploreSource ?: selectedSource ?: enabledSources.firstOrNull()
     val hasCategoryTarget = if (isNovelBrowseNow) activeNovelSource != null else categoryTargetSource != null
-    val categoryPanelFrostTint = if (isDark) {
-        Color(0xFF171A24).copy(alpha = 0.84f)
-    } else {
-        Color(0xFFF6F5F9).copy(alpha = 0.86f)
-    }
     VitroGlassMorphingPanel(
         visible = showCategoryPanel && !searchExpanded && hasCategoryTarget,
         anchorBoundsInRoot = categoryAnchorRect,
@@ -277,11 +216,11 @@ internal fun OnlineBrowsePopoversLayer(
         horizontalMarginDp = 16.dp,
         anchorCornerDp = 22.dp,
         panelCornerDp = 24.dp,
-        opening = LiquidGlassPopupOpening.Stretch,
+        opening = LiquidGlassPopupOpening.DetachedPop,
         anchorGapDp = 10.dp,
-        anchorContent = discoveryMiniDockAnchorContent,
-        tintOverride = categoryPanelFrostTint,
-        scrimAlpha = if (isDark) 0.34f else 0.16f,
+        anchorContent = null,
+        tintOverride = Color.Unspecified,
+        scrimAlpha = if (isDark) 0.24f else 0.12f,
         onPresentingChanged = onCategoryPanelPresentingChanged,
         onOrbVisibilityChanged = onCategoryAnchorVisibilityChanged,
     ) {
@@ -322,7 +261,7 @@ internal fun OnlineBrowsePopoversLayer(
                     source = src,
                     schema = activeSchema,
                     isLoadingSchema = categorySchemaLoading && activeSchema == null,
-                    activeCategory = activeCategoryForAnchor,
+                    activeCategory = if (!searchExpanded) activeTagCategory else null,
                     palette = palette,
                     accentTint = if (palette.isLight) palette.accentText else lerpColor(palette.primarySoft, Color.White, 0.22f),
                     onSelectDefaultExplore = {

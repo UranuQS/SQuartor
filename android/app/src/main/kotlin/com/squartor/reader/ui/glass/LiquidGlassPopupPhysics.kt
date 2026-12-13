@@ -16,6 +16,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Rect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
@@ -38,10 +39,30 @@ import kotlin.math.sqrt
  *   peaked `smooth-min` liquid glass neck (`bilalgursen/liquid-glass`, MIT —
  *   https://github.com/bilalgursen/liquid-glass) that thins, snaps with subtle recoil, and
  *   staggers items in; closing rewinds the exact recorded opening frames in reverse at 2.36× speed.
+ * - [DetachedPop]: Separate attached iOS 27 Liquid Glass pop-out (`morphFromAnchor = false` in
+ *   UIKitCore `_UIContextMenuLiquidMorphPresentationAnimation` / `AnimationKit`). Source trigger
+ *   pill/button stays intact in place while the floating glass panel + interior content scale
+ *   uniformly (`0.20 <-> 1.0`) and fade continuously from the anchor-facing edge pivot on a single
+ *   unit-mass spring (`damping = 0.80, response = 0.30s` for menus; `0.82 / 0.33s` open &
+ *   `0.92 / 0.32s` close for large Reader sheets).
  */
 enum class LiquidGlassPopupOpening {
     Grow,
     Stretch,
+    DetachedPop,
+}
+
+/**
+ * Native iOS 27 `morphFromAnchor = false` separate attached pop-out spring parameters
+ * (`AnimationKit MorphAnimationSettings`: unit-mass spring `omega = 2π / response`).
+ */
+internal object DetachedPopMotionSpec {
+    private val TWO_PI = (2.0 * PI).toFloat()
+    val MENU_OPEN = PopupSpringParams(omega = TWO_PI / 0.30f, zeta = 0.80f)
+    val MENU_CLOSE = PopupSpringParams(omega = TWO_PI / 0.28f, zeta = 0.90f)
+    val SHEET_OPEN = PopupSpringParams(omega = TWO_PI / 0.33f, zeta = 0.82f)
+    val SHEET_CLOSE = PopupSpringParams(omega = TWO_PI / 0.32f, zeta = 0.92f)
+    const val MIN_SCALE = 0.20f
 }
 
 internal class PopupSpring(
@@ -265,6 +286,15 @@ internal class LiquidGlassPopupDriver(
                 openSpring.x.coerceIn(0f, 1f)
             }
             LiquidGlassPopupOpening.Stretch -> openSpring.x.coerceIn(0f, 1f)
+            LiquidGlassPopupOpening.DetachedPop -> openSpring.x.coerceIn(0f, 1f)
+        }
+
+    /** Smooth glass-shell opacity for [LiquidGlassPopupOpening.DetachedPop] (`0.02..0.42` smoothstep). */
+    val detachedSurfaceAlpha: Float
+        get() = if (isSettledClosed && !lastGoal) {
+            0f
+        } else {
+            popupSmoothStep(0.02f, 0.42f, openSpring.x)
         }
 
     /** Peak collapse metric across all active shape springs (`0f` = completely back at anchor). */
@@ -275,6 +305,7 @@ internal class LiquidGlassPopupDriver(
                 openSpring.x.coerceIn(0f, 1f),
                 bridgeSpring.x.coerceIn(0f, 1f) * 0.25f,
             )
+            LiquidGlassPopupOpening.DetachedPop -> openSpring.x.coerceIn(0f, 1f)
         }
 
     fun requestGoal(goalOpen: Boolean, instant: Boolean = false) {
@@ -361,6 +392,7 @@ internal class LiquidGlassPopupDriver(
         val stillMoving = when (opening) {
             LiquidGlassPopupOpening.Grow -> stepGrow(dt, goalOpen, anchorRect, targetRect, panelRadiusPx, density)
             LiquidGlassPopupOpening.Stretch -> stepStretch(dt, goalOpen, itemCount, anchorRect, targetRect, density)
+            LiquidGlassPopupOpening.DetachedPop -> stepDetachedPop(dt, goalOpen)
         }
         isMoving = stillMoving
         frameTickState.intValue++
@@ -426,6 +458,26 @@ internal class LiquidGlassPopupDriver(
             return false
         }
         return !settled
+    }
+
+    private fun stepDetachedPop(
+        dt: Float,
+        goalOpen: Boolean,
+    ): Boolean {
+        val params = if (largeSheetMode) {
+            if (goalOpen) DetachedPopMotionSpec.SHEET_OPEN else DetachedPopMotionSpec.SHEET_CLOSE
+        } else {
+            if (goalOpen) DetachedPopMotionSpec.MENU_OPEN else DetachedPopMotionSpec.MENU_CLOSE
+        }
+        val target = if (goalOpen) 1f else 0f
+        val moving = stepPopupSpring(openSpring, target, params, dt)
+        if (!goalOpen && (!moving || (openSpring.x <= 0.008f && abs(openSpring.v) < 0.08f))) {
+            openSpring.snapTo(0f)
+            landedClosed = true
+            isSettledClosed = true
+            return false
+        }
+        return moving
     }
 
     private fun stepStretch(
@@ -660,7 +712,79 @@ internal class LiquidGlassPopupDriver(
                 sourceHasGlassBackground = sourceHasGlassBackground,
             )
             LiquidGlassPopupOpening.Stretch -> evaluateStretch(anchorRect, targetRect, anchorCornerPx, panelRadiusPx, density)
+            LiquidGlassPopupOpening.DetachedPop -> evaluateDetachedPop(anchorRect, targetRect, panelRadiusPx)
         }
+    }
+
+    private fun evaluateDetachedPop(
+        a: Rect,
+        c: Rect,
+        panelRadiusPx: Float,
+    ): LiquidPopupFrameSnapshot {
+        val rawP = openSpring.x.coerceIn(0f, 1.06f)
+        val pClamped = rawP.coerceIn(0f, 1f)
+        val opensAbove = c.center.y < a.center.y
+        val scale = (DetachedPopMotionSpec.MIN_SCALE + (1f - DetachedPopMotionSpec.MIN_SCALE) * rawP)
+            .coerceAtLeast(0.16f)
+        val safeTargetW = c.width.coerceAtLeast(1f)
+        val safeTargetH = c.height.coerceAtLeast(1f)
+        val curW = (safeTargetW * scale).coerceAtLeast(4f)
+        val curH = (safeTargetH * scale).coerceAtLeast(4f)
+        val inset = panelRadiusPx.coerceAtMost(safeTargetW * 0.35f)
+        val targetPivotX = a.center.x.coerceIn(c.left + inset, (c.right - inset).coerceAtLeast(c.left + inset))
+        val targetPivotY = if (opensAbove) c.bottom else c.top
+        val anchorEdgeY = if (opensAbove) a.top else a.bottom
+        val pivotFracX = ((targetPivotX - c.left) / safeTargetW).coerceIn(0.08f, 0.92f)
+        val pivotFracY = if (opensAbove) 1f else 0f
+        val curPivotX = lerpFloat(a.center.x, targetPivotX, rawP.coerceIn(0f, 1.04f))
+        val curPivotY = lerpFloat(anchorEdgeY, targetPivotY, rawP.coerceIn(0f, 1.04f))
+        val panelRect = Rect(
+            left = curPivotX - curW * pivotFracX,
+            top = curPivotY - curH * pivotFracY,
+            right = curPivotX + curW * (1f - pivotFracX),
+            bottom = curPivotY + curH * (1f - pivotFracY),
+        )
+        val cornerPx = (panelRadiusPx * scale).coerceIn(4f, min(curW, curH) * 0.5f)
+        val contentAlpha = popupSmoothStep(0.06f, 0.55f, rawP)
+        return LiquidPopupFrameSnapshot(
+            opening = LiquidGlassPopupOpening.DetachedPop,
+            panelRect = panelRect,
+            panelRadiusPx = cornerPx,
+            hasAnchorBody = false,
+            anchorBodyRect = a,
+            anchorBodyRadiusPx = min(a.width, a.height) * 0.5f,
+            anchorSwayY = 0f,
+            anchorSwaySx = 1f,
+            anchorSwaySy = 1f,
+            neckBlendPx = 0f,
+            neckCenterX = curPivotX,
+            neckWidthPx = 0f,
+            joined = false,
+            outFactor = pClamped,
+            openProgress = pClamped,
+            contentAlpha = contentAlpha,
+            contentBlurDp = 0f,
+            contentZoom = 1f,
+            contentShiftX = 0f,
+            contentShiftY = 0f,
+            contentOriginX = pivotFracX,
+            contentOriginY = pivotFracY,
+            openGlow = 0f,
+            anchorLabelAlpha = 0f,
+            anchorLabelBlurDp = 0f,
+            stretchRevealSec = 99f,
+            stretchListOut = contentAlpha,
+            opensUpward = opensAbove,
+            panelRadiusXPx = cornerPx,
+            panelRadiusYPx = cornerPx,
+            anchorRadiusXPx = 0f,
+            anchorRadiusYPx = 0f,
+            anchorLabelZoom = 1f,
+            morphLensHeightPx = 0f,
+            morphLensAmountPx = 0f,
+            useOpposingGradientUnion = false,
+            contentUsesLiveBoundsScale = true,
+        )
     }
 
     private fun evaluateGrow(

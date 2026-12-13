@@ -690,4 +690,51 @@ class LiquidGlassPopupPhysicsTest {
             minPanelWidthAfterArrive >= tocOrbAnchor.width * 0.94f,
         )
     }
+
+    @Test
+    fun detachedPop_discoveryAndLargeSheet_smoothUniformScaleAndZeroEarlyWipeout() {
+        for (isLargeSheet in listOf(false, true)) {
+            val driver = LiquidGlassPopupDriver(
+                opening = LiquidGlassPopupOpening.DetachedPop,
+                initiallyOpen = false,
+                largeSheetMode = isLargeSheet,
+            )
+            val anchor = if (isLargeSheet) Rect(39f, 2019f, 201f, 2181f) else Rect(520f, 1980f, 640f, 2112f)
+            val target = if (isLargeSheet) Rect(38f, 156f, 1042f, 2004f) else Rect(380f, 1340f, 908f, 1950f)
+            val panelCornerPx = (if (isLargeSheet) 28f else 24f) * density
+            val targetAspect = target.width / target.height
+            val dt = 1f / 120f
+
+            driver.requestGoal(goalOpen = true)
+            var openSteps = 0
+            var sawEarlyContent = false
+            while (driver.isMoving && openSteps < 240) {
+                driver.step(dt, goalOpen = true, instant = false, itemCount = 5, anchorRect = anchor, targetRect = target, density = density, panelRadiusPx = panelCornerPx)
+                val snap = driver.evaluateSnapshot(anchor, target, 22f * density, panelCornerPx, density)
+                assertFalse("DetachedPop must keep source anchor intact (hasAnchorBody=false)", snap.hasAnchorBody)
+                val aspect = snap.panelRect.width / snap.panelRect.height
+                assertEquals("DetachedPop must preserve exact uniform aspect ratio", targetAspect, aspect, 0.02f)
+                if (openSteps in 8..22 && snap.contentAlpha > 0.25f) sawEarlyContent = true
+                openSteps++
+            }
+            assertTrue("DetachedPop open must settle smoothly (largeSheet=$isLargeSheet, steps=$openSteps)", !driver.isMoving && openSteps in 24..140)
+            assertTrue("DetachedPop open must reveal content early without blank dark box (largeSheet=$isLargeSheet)", sawEarlyContent)
+
+            driver.requestGoal(goalOpen = false)
+            var closeSteps = 0
+            var sawMidCloseContent = false
+            var lastNonZeroScale = 1f
+            while (driver.isMoving && closeSteps < 240) {
+                driver.step(dt, goalOpen = false, instant = false, itemCount = 5, anchorRect = anchor, targetRect = target, density = density, panelRadiusPx = panelCornerPx)
+                val snap = driver.evaluateSnapshot(anchor, target, 22f * density, panelCornerPx, density)
+                val scale = snap.panelRect.width / target.width
+                if (driver.detachedSurfaceAlpha > 0.01f) lastNonZeroScale = scale
+                if (scale in 0.45f..0.75f && snap.contentAlpha > 0.20f) sawMidCloseContent = true
+                closeSteps++
+            }
+            assertTrue("DetachedPop close must settle smoothly (largeSheet=$isLargeSheet, steps=$closeSteps)", driver.isSettledClosed && closeSteps in 24..140)
+            assertTrue("DetachedPop close must keep content alive mid-shrink instead of 1-frame wipeout (largeSheet=$isLargeSheet)", sawMidCloseContent)
+            assertTrue("DetachedPop close must shrink down near 0.20x before vanishing (lastScale=$lastNonZeroScale)", lastNonZeroScale <= 0.35f)
+        }
+    }
 }

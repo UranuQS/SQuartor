@@ -571,11 +571,12 @@ internal fun resolvePopoverTargetGeometry(
     }
     val maxEndLeft = (overlayWf - marginPx - endW).coerceAtLeast(marginPx)
     val maxEndTop = (overlayHf - marginPx - endH).coerceAtLeast(marginPx)
-    val anchoredCentered = opening == LiquidGlassPopupOpening.Stretch ||
+    val isAdjacentOpening = opening == LiquidGlassPopupOpening.Stretch || opening == LiquidGlassPopupOpening.DetachedPop
+    val anchoredCentered = isAdjacentOpening ||
         kotlin.math.abs(anchorRect.center.x - overlayWf * 0.5f) <= overlayWf * 0.14f
     val anchoredRight = !anchoredCentered && anchorRect.center.x >= overlayWf * 0.5f
 
-    val useAdjacent = opening == LiquidGlassPopupOpening.Stretch || placement == VitroPopoverPlacement.AdjacentVertical
+    val useAdjacent = isAdjacentOpening || placement == VitroPopoverPlacement.AdjacentVertical
     val anchoredBottom: Boolean
     val endLeft: Float
     val endTop: Float
@@ -586,7 +587,7 @@ internal fun resolvePopoverTargetGeometry(
         val aboveTop = anchorRect.top - anchorGapPx - endH
         val fitsBelow = belowTop + endH <= effectiveBottomLimit
         val fitsAbove = aboveTop >= marginPx
-        val openAbove = if (opening == LiquidGlassPopupOpening.Stretch && anchorRect.center.y >= overlayHf * 0.50f) {
+        val openAbove = if (isAdjacentOpening && anchorRect.center.y >= overlayHf * 0.50f) {
             fitsAbove || (anchorRect.top - marginPx) >= (effectiveBottomLimit - anchorRect.bottom)
         } else {
             !fitsBelow && (fitsAbove || (anchorRect.top - marginPx) > (effectiveBottomLimit - anchorRect.bottom))
@@ -640,10 +641,11 @@ internal fun resolveMorphPanelTargetGeometry(
     val endH = contentHeightPx.toFloat().coerceAtLeast(1f)
     val maxEndLeft = (overlayWf - marginPx - endW).coerceAtLeast(marginPx)
     val maxEndTop = (overlayHf - bottomClearancePx - endH).coerceAtLeast(marginPx)
+    val isAdjacentOpening = opening == LiquidGlassPopupOpening.Stretch || opening == LiquidGlassPopupOpening.DetachedPop
     val anchoredRight = startRect.center.x >= overlayWf * 0.55f
     val endLeft = if (!hasExplicitWidth) {
         marginPx
-    } else if (opening == LiquidGlassPopupOpening.Stretch) {
+    } else if (isAdjacentOpening) {
         (startRect.center.x - endW * 0.5f).coerceIn(marginPx, maxEndLeft)
     } else if (anchoredRight) {
         (startRect.right - endW).coerceIn(marginPx, maxEndLeft)
@@ -652,7 +654,7 @@ internal fun resolveMorphPanelTargetGeometry(
     }
     val anchoredBottom: Boolean
     val endTop: Float
-    if (opening == LiquidGlassPopupOpening.Stretch) {
+    if (isAdjacentOpening) {
         val preferAbove = !hasBottomClearance && startRect.center.y >= overlayHf * 0.50f
         anchoredBottom = preferAbove
         endTop = if (preferAbove) {
@@ -949,7 +951,9 @@ internal fun VitroGlassMorphingPanelCore(
     val active = !closingSettledOut
 
     val isStretchMode = opening == LiquidGlassPopupOpening.Stretch
-    val hasBorderlessAnchor = (anchorContent != null || anchorPortal != null) && !isStretchMode && anchorCornerDp < 20.dp
+    val isDetachedMode = opening == LiquidGlassPopupOpening.DetachedPop
+    val isAdjacentMode = isStretchMode || isDetachedMode
+    val hasBorderlessAnchor = (anchorContent != null || anchorPortal != null) && !isAdjacentMode && anchorCornerDp < 20.dp
     val preBlurredBackdropsRoot = LocalPreBlurredVitroBackdrops.current
     val agslHolder = remember(backdrop, preBlurredBackdropsRoot, powerSave, surfaceMaterial) {
         if (!powerSave &&
@@ -963,7 +967,7 @@ internal fun VitroGlassMorphingPanelCore(
         }
     }
     val useSinglePassAgsl = agslHolder != null
-    val keepRealAnchorInStretchFallback = isStretchMode && !useSinglePassAgsl
+    val keepRealAnchorInStretchFallback = isDetachedMode || (isStretchMode && !useSinglePassAgsl)
 
     fun resolveSmoothOrbVisibility(): Float = when {
         keepRealAnchorInStretchFallback -> 1f
@@ -973,6 +977,11 @@ internal fun VitroGlassMorphingPanelCore(
     }
     fun resolveSmoothSurfaceAlpha(): Float = when {
         arrivedAtStart -> 0f
+        isDetachedMode -> {
+            @Suppress("UNUSED_EXPRESSION")
+            driver.frameTickState.intValue
+            driver.detachedSurfaceAlpha
+        }
         hasBorderlessAnchor -> {
             @Suppress("UNUSED_EXPRESSION")
             driver.frameTickState.intValue
@@ -985,7 +994,7 @@ internal fun VitroGlassMorphingPanelCore(
         SideEffect {
             if (visible) {
                 currentOnPresentingChanged?.invoke(true)
-                currentOnOrbVisibilityChanged?.invoke(0f)
+                currentOnOrbVisibilityChanged?.invoke(if (keepRealAnchorInStretchFallback) 1f else 0f)
             } else if (arrivedAtStart) {
                 currentOnOrbVisibilityChanged?.invoke(1f)
                 currentOnPresentingChanged?.invoke(false)
@@ -1419,7 +1428,7 @@ internal fun VitroGlassMorphingPanelCore(
             }
             val maxPanelHeightPx = if (hasBottomClearance) {
                 (overlayHf - startRect.top - bottomClearancePx).roundToInt().coerceAtLeast(180)
-            } else if (isStretchMode && startRect.center.y >= overlayHf * 0.50f) {
+            } else if (isAdjacentMode && startRect.center.y >= overlayHf * 0.50f) {
                 (startRect.top - anchorGapPx - marginPx).roundToInt().coerceAtLeast(160)
             } else {
                 (overlayH - (marginPx * 2f).roundToInt()).coerceAtLeast(120)

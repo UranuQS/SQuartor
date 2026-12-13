@@ -1735,16 +1735,10 @@ class ShelfScreenComposeTest {
         composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
 
-        // Per-cover `...` corner glass badges are removed for clean artwork & 144Hz series open;
-        // long-pressing any volume tile opens the borderless cover-anchored Liquid Glass context menu.
-        composeRule.onAllNodesWithContentDescription("分卷操作").assertCountEquals(0)
-        // Use Volume 2 (exists exclusively inside the Series modal, never behind the scrim on the Shelf stack)
-        val tileNode = composeRule.onAllNodesWithText("星尘物语 第二卷").onFirst().assertIsDisplayed()
-        tileNode.performTouchInput {
-            down(center)
-            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100L)
-            up()
-        }
+        // Cover artwork stays unobstructed while each volume's status row exposes a lightweight
+        // monochrome `⋯` button ("分卷操作") that opens the borderless Liquid Glass context menu.
+        val actionBtnNode = composeRule.onAllNodesWithContentDescription("分卷操作").onFirst().assertIsDisplayed()
+        actionBtnNode.performClick()
         composeRule.mainClock.advanceTimeBy(400L)
         composeRule.waitForIdle()
 

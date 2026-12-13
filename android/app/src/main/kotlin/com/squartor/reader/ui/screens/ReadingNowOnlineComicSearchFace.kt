@@ -1887,8 +1887,8 @@ internal fun ReadingNowOnlineComicSearchFace(
         val gridBasePageTopDp = topStartDp + extraStageSlackDp * 0.30f
         val pagePitchDp = (dockTopDp - gridBasePageTopDp + 4.dp).coerceAtLeast(pageContentHeightDp + 14.dp)
         // Continuous-scroll 4th-row alignment (1:1 unified with ShelfGridContinuousScroll):
-        // +2.5dp optical compensation aligns Row 4's cover top visually flush with Mini-Dock's glass body.
-        val continuousGridTargetTopDp = dockTopDp + 2.5.dp
+        // +0.5dp optical alignment keeps Row 4's cover top flush with Mini-Dock top.
+        val continuousGridTargetTopDp = dockTopDp + 0.5.dp
         val continuousGridSpanDp = (continuousGridTargetTopDp - topStartDp - stackHeadroomDp).coerceAtLeast(rowCellHeightDp * 3f)
         val continuousGridRowGapDp = ((continuousGridSpanDp - rowCellHeightDp * 3f) / 3f).coerceIn(6.dp, 24.dp)
         val continuousGridTopDp = (continuousGridTargetTopDp - stackHeadroomDp - (rowCellHeightDp + continuousGridRowGapDp) * 3f)
@@ -1905,9 +1905,9 @@ internal fun ReadingNowOnlineComicSearchFace(
         val listRowSlotHeightDp = (listAvailStageHeightDp / 3f).coerceAtLeast(140.dp)
         val listRowVerticalPadDp = ((listRowSlotHeightDp - 158.dp) * 0.5f).coerceIn(14.dp, 26.dp)
         // Continuous-scroll List 4th-row alignment (1:1 unified with ShelfListContinuousScroll):
-        // +2.5dp optical compensation aligns Row 4's cover top visually flush with Mini-Dock's glass body.
+        // +0.5dp optical alignment keeps Row 4's cover top flush with Mini-Dock top.
         val continuousListRowVerticalPadDp = ((listRowSlotHeightDp - 158.dp) * 0.5f).coerceIn(14.dp, 24.dp)
-        val continuousListRowSlotHeightDp = ((listAvailStageHeightDp + 2.5.dp - continuousListRowVerticalPadDp) / 3f).coerceAtLeast(140.dp)
+        val continuousListRowSlotHeightDp = ((listAvailStageHeightDp + 0.5.dp - continuousListRowVerticalPadDp) / 3f).coerceAtLeast(140.dp)
         val listCoverWidthDp = ((listRowSlotHeightDp - listRowVerticalPadDp * 2).coerceAtLeast(112.dp).value * 0.67f).dp
         val listDividerStartIndentDp = listCoverWidthDp + 20.dp
         val listRowDividerColor = if (palette.isLight) {

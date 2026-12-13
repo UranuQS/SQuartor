@@ -216,7 +216,7 @@ internal fun rememberMorphSheetHandle(
     val panelCornerPxRef = remember(density) { floatArrayOf(with(density) { 28.dp.toPx() }) }
     val driver = rememberLiquidGlassPopupDriver(
         visible = targetOpen,
-        opening = LiquidGlassPopupOpening.Grow,
+        opening = if (usePageWheelSpring) LiquidGlassPopupOpening.Grow else LiquidGlassPopupOpening.DetachedPop,
         animateOnEnter = true,
         instant = powerSave,
         itemCount = 1,
@@ -259,6 +259,7 @@ internal fun rememberMorphSheetDockRevealProvider(
     return remember(morph) {
         {
             when {
+                morph.driver.opening == LiquidGlassPopupOpening.DetachedPop -> 1f
                 latestTargetOpen.value -> 0f
                 !latestSheetVisible.value || morph.isSettledClosed -> 1f
                 else -> 0f
@@ -384,9 +385,18 @@ internal fun rememberMorphSheetPullDismissController(
 }
 
 private fun computeSheetSurfaceAlpha(
+    morph: ReaderSheetMorphValues,
     targetOpen: Boolean,
     isSettledClosed: Boolean,
-): Float = if (!targetOpen && isSettledClosed) 0f else 1f
+): Float = when {
+    !targetOpen && isSettledClosed -> 0f
+    morph.driver.opening == LiquidGlassPopupOpening.DetachedPop -> {
+        @Suppress("UNUSED_EXPRESSION")
+        morph.driver.frameTickState.intValue
+        morph.driver.detachedSurfaceAlpha
+    }
+    else -> 1f
+}
 
 /**
  * Isolated ultra-thin leaf hosting Vitro glass + 1dp-quantized RoundedCornerShape for slot [1]
@@ -444,6 +454,7 @@ private fun ReaderMorphGlassShell(
         modifier = Modifier
             .graphicsLayer {
                 val fadeAlpha = computeSheetSurfaceAlpha(
+                    morph = morph,
                     targetOpen = targetOpen,
                     isSettledClosed = morph.isSettledClosed,
                 )
@@ -822,6 +833,7 @@ internal fun ReaderMorphingSheetHost(
                         if (useSinglePassAgsl || powerSave) return@drawBehind
                         val curBoundsT = morph.boundsT
                         val curSurfaceA = computeSheetSurfaceAlpha(
+                            morph = morph,
                             targetOpen = targetOpen,
                             isSettledClosed = morph.isSettledClosed,
                         )
@@ -853,6 +865,7 @@ internal fun ReaderMorphingSheetHost(
                     dragPullProvider = { Offset(0f, resolveEffectiveDragY() * 0.85f) },
                     surfaceAlphaProvider = {
                         computeSheetSurfaceAlpha(
+                            morph = morph,
                             targetOpen = targetOpen,
                             isSettledClosed = morph.isSettledClosed,
                         ) * sheetGhostAlphaProvider().coerceIn(0f, 1f)
@@ -1056,10 +1069,15 @@ internal fun ReaderMorphingSheetHost(
                         val snap = evaluateSheetSnapshot()
                         val baseAnchor = morph.anchorRectRef[0]
                         val surfaceA = computeSheetSurfaceAlpha(
+                            morph = morph,
                             targetOpen = targetOpen,
                             isSettledClosed = morph.isSettledClosed,
                         )
-                        if (!hasOriginGlyph || snap == null || surfaceA <= 0.002f) {
+                        if (!hasOriginGlyph ||
+                            morph.driver.opening == LiquidGlassPopupOpening.DetachedPop ||
+                            snap == null ||
+                            surfaceA <= 0.002f
+                        ) {
                             alpha = 0f
                             renderEffect = null
                         } else {

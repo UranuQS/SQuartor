@@ -1577,7 +1577,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             // 懒烘焙模糊金字塔：首帧 (tAvg <= 0.004f) 仅录 sharp 层；
                             // 关书首帧 (tAvg >= 0.90f) L3 已接近 100% 不透明，先只烘焙 L3，待 tAvg 落入 0.90f 下再错峰烘焙 L2，
                             // 避免关书首帧同帧录制 sharp + 双级高斯模糊 (L2+L3) 造成掉帧尖峰！
-                            val needL1 = tAvg < 0.52f
+                            val needL1 = tAvg < 0.72f
                             val needL2 = tAvg in 0.14f..0.90f
                             val needL3 = tAvg >= 0.45f
                             // Cap lazy pyramid bakes to at most ONE Gaussian level per frame, AND
