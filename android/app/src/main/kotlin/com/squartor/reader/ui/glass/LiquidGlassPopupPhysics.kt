@@ -146,21 +146,22 @@ internal object StretchGooeyMotionSpec {
     const val TRIGGER_SAG_DP = 6f
     const val NEAR_EDGE_T = 0.30f
 
-    const val KICK = 6f
-    const val RECOIL_SPEED = 4f
+    const val KICK = 10f
+    const val RECOIL_SPEED = 18f
     const val RECOIL_DAMPING = 1f
 
     const val SMALL_NECK = 0.6f
     const val SMALL_NECK_WIDE = 1.2f
 
-    const val ITEMS_AT = 0.78f
-    const val ITEMS_GAP_SEC = 0.028f
-    const val ITEMS_FADE_SEC = 0.13f
+    const val ITEMS_AT = 0.72f
+    const val ITEMS_GAP_SEC = 0.024f
+    const val ITEMS_FADE_SEC = 0.12f
     const val LIST_OUT_SEC = 0.055f
 
-    // Crisp mobile tempo (~280ms open with unmistakable liquid neck stretch & snap, ~160ms rewind close)
-    const val MOBILE_OPEN_TIME_SCALE = 2.15f
-    const val MOBILE_CLOSE_TIME_SCALE = 2.00f
+    // 1:1 Delivery-style liquid-neck tempo (~460-540ms open stretch->thin->snap, ~300-360ms rewind close)
+    const val MOBILE_OPEN_TIME_SCALE = 1.25f
+    const val MOBILE_CLOSE_TIME_SCALE = 1.00f
+    const val REWIND_PLAYBACK_RATIO = 1.65f
 }
 
 private data class StretchRecordedFrame(
@@ -520,10 +521,12 @@ internal class LiquidGlassPopupDriver(
             pushed = openSpring.x > 0.02f
         }
 
-        // Active rewind playback (2.36× opening speed, matching bilalgursen/liquid-glass closeSpeed / openSpeed)
+        // Active rewind playback (~1.62x opening tempo: content fades first, then liquid neck rejoins & sucks cleanly back)
         val currentRewind = rewindT
         if (currentRewind != null) {
-            val nextRewind = currentRewind - dt * (StretchGooeyMotionSpec.CLOSE_SPEED / StretchGooeyMotionSpec.OPEN_SPEED)
+            val nextRewind = currentRewind - rawDt *
+                StretchGooeyMotionSpec.MOBILE_OPEN_TIME_SCALE *
+                StretchGooeyMotionSpec.REWIND_PLAYBACK_RATIO
             if (nextRewind <= 0f) {
                 rewindT = null
                 rec.clear()
@@ -610,7 +613,7 @@ internal class LiquidGlassPopupDriver(
             ),
             dt,
         )
-        if (m3 && abs(recoilSpring.x) < 0.006f && abs(recoilSpring.v) < 0.02f) {
+        if (m3 && abs(recoilSpring.x) < 0.010f && abs(recoilSpring.v) < 0.035f) {
             recoilSpring.snapTo(0f)
             m3 = false
         }
@@ -698,6 +701,7 @@ internal class LiquidGlassPopupDriver(
         panelRadiusPx: Float,
         density: Float,
         sourceHasGlassBackground: Boolean = true,
+        neckAnchorCenterX: Float? = null,
     ): LiquidPopupFrameSnapshot {
         // Touch frameTickState so draw/layout callers invalidate cleanly on every animation step.
         @Suppress("UNUSED_EXPRESSION")
@@ -711,7 +715,14 @@ internal class LiquidGlassPopupDriver(
                 density = density,
                 sourceHasGlassBackground = sourceHasGlassBackground,
             )
-            LiquidGlassPopupOpening.Stretch -> evaluateStretch(anchorRect, targetRect, anchorCornerPx, panelRadiusPx, density)
+            LiquidGlassPopupOpening.Stretch -> evaluateStretch(
+                a = anchorRect,
+                c = targetRect,
+                anchorCornerPx = anchorCornerPx,
+                panelRadiusPx = panelRadiusPx,
+                density = density,
+                neckAnchorCenterX = neckAnchorCenterX,
+            )
             LiquidGlassPopupOpening.DetachedPop -> evaluateDetachedPop(anchorRect, targetRect, panelRadiusPx)
         }
     }
@@ -826,9 +837,11 @@ internal class LiquidGlassPopupDriver(
         val outgoingVisible = sourceHasGlassBackground &&
             rawOutgoing != null &&
             !isGlasmioOutgoingBuried(rawOutgoing, f.bounds, f.radiusX, f.radiusY, f.smoothing)
-        // Once contentProgress is below 0.12f while sourceLobe is visible, tuck any lagging empty
-        // incoming circle cleanly inside sourceLobe (goal-invariant so mid-close reopen has 0px jump).
-        val resolvedPanelRect = if (outgoingVisible && f.contentProgress < 0.12f) {
+        // For compact menus, once contentProgress drops below 0.12f while sourceLobe is visible, tuck any
+        // lagging empty incoming circle cleanly inside sourceLobe (goal-invariant so mid-close reopen has 0px jump).
+        // Large Reader sheets drive bounds directly to the exact anchor orb via SheetClosePosSpring/ScaleSpring,
+        // so never hijack them mid-air when SheetCloseContentSpring finishes earlier than vertical travel.
+        val resolvedPanelRect = if (!largeSheetMode && outgoingVisible && f.contentProgress < 0.12f) {
             val outgoing = rawOutgoing
             val rawTuck = ((0.12f - f.contentProgress) / 0.09f).coerceIn(0f, 1f)
             val tuck = rawTuck * rawTuck * (3f - 2f * rawTuck)
@@ -851,10 +864,20 @@ internal class LiquidGlassPopupDriver(
             !outgoingVisible && f.smoothing * f.smoothing <= minRadius -> 0f
             else -> f.smoothing
         }
-        // Taper dual-lobe union smoothing smoothly to 0 across contentProgress 0.09 -> 0.045 once tucked
-        // so entering single-lobe resting parity (<= 0.045) has zero contour or bevel step.
+        // Taper dual-lobe union smoothing smoothly to 0 before single-lobe resting parity so there is
+        // zero contour or bevel step (compact menus gate by contentProgress; large sheets by geometric arrival).
         val smoothingTaper = if (outgoingVisible) {
-            ((f.contentProgress - 0.045f) / 0.045f).coerceIn(0f, 1f)
+            if (largeSheetMode) {
+                val geomGapDp = maxOf(
+                    abs(f.bounds.left - rawOutgoing.left),
+                    abs(f.bounds.top - rawOutgoing.top),
+                    abs(f.bounds.right - rawOutgoing.right),
+                    abs(f.bounds.bottom - rawOutgoing.bottom),
+                ) / d
+                ((geomGapDp - 2f) / 14f).coerceIn(0f, 1f)
+            } else {
+                ((f.contentProgress - 0.045f) / 0.045f).coerceIn(0f, 1f)
+            }
         } else {
             1f
         }
@@ -932,6 +955,7 @@ internal class LiquidGlassPopupDriver(
         anchorCornerPx: Float,
         panelRadiusPx: Float,
         density: Float,
+        neckAnchorCenterX: Float? = null,
     ): LiquidPopupFrameSnapshot {
         val d = density.coerceAtLeast(1f)
         val dir = if (c.top < a.top) -1f else 1f
@@ -947,6 +971,10 @@ internal class LiquidGlassPopupDriver(
         val bodyHy = max(a.height * 0.5f + 1.0f * d * hold - 2.0f * d * rc, 8f)
         val bodyR = min(anchorCornerPx, min(bodyHx, bodyHy))
         val bodyRect = Rect(bodyCx - bodyHx, bodyCy - bodyHy, bodyCx + bodyHx, bodyCy + bodyHy)
+        val pullMinX = a.left + bodyR
+        val pullMaxX = (a.right - bodyR).coerceAtLeast(pullMinX)
+        val pullOriginX = (neckAnchorCenterX ?: bodyCx).coerceIn(pullMinX, pullMaxX)
+        val effectiveAnchorSpan = if (neckAnchorCenterX != null) min(a.width, 132f * d) else a.width
 
         val edge = if (dir < 0f) a.top else a.bottom
         val panelNear = if (dir < 0f) c.bottom else c.top
@@ -957,9 +985,9 @@ internal class LiquidGlassPopupDriver(
             popupSmoothStep(0f, StretchGooeyMotionSpec.NEAR_EDGE_T, t),
         )
         val far = lerpFloat(edge - dir * d, panelFar, y)
-        val blobHx = max(lerpFloat(a.width * 0.30f, c.width * 0.5f, y) * (1f - 0.012f * rc), 8f)
+        val blobHx = max(lerpFloat(effectiveAnchorSpan * 0.28f, c.width * 0.5f, y) * (1f - 0.012f * rc), 8f)
         val blobHy = max(abs(far - near) * 0.5f, 1f)
-        val blobCx = lerpFloat(bodyCx, c.center.x, t)
+        val blobCx = lerpFloat(pullOriginX, c.center.x, t)
         val blobCy = (near + far) * 0.5f
         val blobR = min(lerpFloat(panelRadiusPx, panelRadiusPx * 1.8f, b), min(blobHx, blobHy)).coerceAtLeast(2f)
         val blobRect = Rect(blobCx - blobHx, blobCy - blobHy, blobCx + blobHx, blobCy + blobHy)
@@ -979,7 +1007,7 @@ internal class LiquidGlassPopupDriver(
             0f
         }
         val neckW = max(
-            a.width * lerpFloat(0.20f, 0.60f, b.coerceIn(0f, 1f)),
+            effectiveAnchorSpan * lerpFloat(0.22f, 0.56f, b.coerceIn(0f, 1f)),
             small * a.height * lerpFloat(StretchGooeyMotionSpec.SMALL_NECK, StretchGooeyMotionSpec.SMALL_NECK_WIDE, b.coerceIn(0f, 1f)),
         )
         val isJoined = k > 2f * max(dir * (near - (bodyCy + dir * bodyHy)), 0f)
@@ -1006,7 +1034,7 @@ internal class LiquidGlassPopupDriver(
             anchorSwaySx = swaySx.coerceIn(0.88f, 1.12f),
             anchorSwaySy = swaySy.coerceIn(0.88f, 1.12f),
             neckBlendPx = k,
-            neckCenterX = bodyCx,
+            neckCenterX = lerpFloat(pullOriginX, c.center.x, t * 0.25f),
             neckWidthPx = neckW,
             joined = isJoined,
             outFactor = outFactor,

@@ -86,6 +86,7 @@ internal fun VitroGlassPopoverMenuCore(
     opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
     anchorGapDp: Dp = 8.dp,
     bottomClearanceDp: Dp = 0.dp,
+    neckAnchorCenterXInRoot: Float? = null,
     animateOnEnter: Boolean,
     onPresentingChanged: ((Boolean) -> Unit)?,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
@@ -210,7 +211,7 @@ internal fun VitroGlassPopoverMenuCore(
     LaunchedEffect(visible, arrivedAtStart, items.isEmpty()) {
         if (visible && items.isNotEmpty()) {
             currentOnPresentingChanged?.invoke(true)
-            currentOnOrbVisibilityChanged?.invoke(0f)
+            currentOnOrbVisibilityChanged?.invoke(if (keepRealAnchorInStretchFallback) 1f else 0f)
         } else if (!visible && (items.isEmpty() || arrivedAtStart)) {
             currentOnOrbVisibilityChanged?.invoke(1f)
             currentOnPresentingChanged?.invoke(false)
@@ -449,6 +450,7 @@ internal fun VitroGlassPopoverMenuCore(
         fun evaluateSnapshot(): LiquidPopupFrameSnapshot? {
             val a = anchorRectRef[0] ?: return null
             val rawT = targetRectRef[0] ?: return null
+            val neckLocalX = neckAnchorCenterXInRoot?.let { it - overlayOriginInRoot.x }
             val baseSnap = driver.evaluateSnapshot(
                 anchorRect = a,
                 targetRect = rawT,
@@ -456,6 +458,7 @@ internal fun VitroGlassPopoverMenuCore(
                 panelRadiusPx = panelCornerPx,
                 density = density.density,
                 sourceHasGlassBackground = !hasBorderlessAnchor,
+                neckAnchorCenterX = neckLocalX,
             )
             val pCascade = cascadeProgressState.value.coerceIn(0f, 1f)
             if (pCascade <= 0.0005f) return baseSnap
@@ -831,6 +834,7 @@ internal fun VitroGlassPopoverMenuCore(
                 opening = opening,
                 anchorGapPx = with(density) { anchorGapDp.toPx() },
                 bottomClearancePx = with(density) { bottomClearanceDp.toPx() },
+                neckAnchorCenterX = neckAnchorCenterXInRoot?.let { it - overlayOriginInRoot.x },
             )
             anchorRectRef[0] = targetGeo.anchorRect
             targetRectRef[0] = targetGeo.targetRect
@@ -1009,6 +1013,7 @@ fun VitroGlassMorphingPanel(
     panelCornerDp: Dp = 28.dp,
     opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
     anchorGapDp: Dp = 10.dp,
+    neckAnchorCenterXInRoot: Float? = null,
     anchorContent: (@Composable () -> Unit)? = null,
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
@@ -1041,6 +1046,7 @@ fun VitroGlassMorphingPanel(
                 panelCornerDp = panelCornerDp,
                 opening = opening,
                 anchorGapDp = anchorGapDp,
+                neckAnchorCenterXInRoot = neckAnchorCenterXInRoot,
                 anchorContent = anchorContent,
                 anchorPortal = anchorPortal,
                 tintOverride = tintOverride,
@@ -1074,6 +1080,7 @@ fun VitroGlassMorphingPanel(
         panelCornerDp = panelCornerDp,
         opening = opening,
         anchorGapDp = anchorGapDp,
+        neckAnchorCenterXInRoot = neckAnchorCenterXInRoot,
         anchorContent = anchorContent,
         anchorPortal = anchorPortal,
         tintOverride = tintOverride,

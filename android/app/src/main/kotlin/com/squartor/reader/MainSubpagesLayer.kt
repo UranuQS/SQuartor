@@ -157,6 +157,8 @@ internal fun BoxScope.MainStatsMiniDockSlot(
         discoveryCenterVisProvider = { sharedTopChromeHost.tab0MiniDockCenterVisProvider?.invoke() ?: 1f },
         onDiscoveryLeftPlaced = { rect -> sharedTopChromeHost.tab0MiniDockOnLeftPlaced?.invoke(rect) },
         onDiscoveryCenterPlaced = { rect -> sharedTopChromeHost.tab0MiniDockOnCenterPlaced?.invoke(rect) },
+        onDiscoveryFullPillPlaced = { rect -> sharedTopChromeHost.tab0MiniDockFullRect = rect },
+        onDiscoveryForegroundPortalChanged = { portal -> sharedTopChromeHost.tab0MiniDockForegroundPortal = portal },
         onDiscoveryCategoryClick = { sharedTopChromeHost.tab0MiniDockOnCategoryClick?.invoke() },
         onDiscoveryPrevPage = { sharedTopChromeHost.tab0MiniDockOnPrevPage?.invoke() },
         onDiscoveryNextPage = { sharedTopChromeHost.tab0MiniDockOnNextPage?.invoke() },

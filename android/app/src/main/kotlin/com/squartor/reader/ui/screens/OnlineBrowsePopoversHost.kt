@@ -108,6 +108,9 @@ internal fun OnlineBrowsePopoversLayer(
 ) {
     val haptics = LocalHapticFeedback.current
     val isDark = !palette.isLight
+    val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
+    val fullMiniDockRect = sharedTopChromeHost?.tab0MiniDockFullRect?.takeIf { !it.isEmpty }
+    val miniDockPortal = sharedTopChromeHost?.tab0MiniDockForegroundPortal
 
     // ── Popover 0: Center Page-Jump Popover — pure neutral Liquid Glass (includes quick `‹ 上一页` when page > 1!) ──
     val isNovelBrowseNow = browseMode == OnlineBrowseMode.LightNovel
@@ -188,7 +191,7 @@ internal fun OnlineBrowsePopoversLayer(
     }
     VitroGlassPopoverMenu(
         visible = showPageJumpMenu,
-        anchorBoundsInRoot = pageJumpAnchorRect,
+        anchorBoundsInRoot = fullMiniDockRect ?: pageJumpAnchorRect,
         items = pageJumpItems,
         palette = palette,
         onDismiss = onDismissPageJumpMenu,
@@ -196,31 +199,35 @@ internal fun OnlineBrowsePopoversLayer(
         width = 176.dp,
         anchorCornerDp = 22.dp,
         anchorContent = null,
+        anchorPortal = if (fullMiniDockRect != null) miniDockPortal else null,
         tintOverride = Color.Unspecified,
         placement = VitroPopoverPlacement.AdjacentVertical,
-        opening = LiquidGlassPopupOpening.DetachedPop,
-        anchorGapDp = 10.dp,
+        opening = LiquidGlassPopupOpening.Stretch,
+        anchorGapDp = 12.dp,
+        neckAnchorCenterXInRoot = pageJumpAnchorRect?.center?.x,
         onPresentingChanged = onPageJumpPresentingChanged,
         onOrbVisibilityChanged = onPageJumpAnchorVisibilityChanged,
     )
 
-    // ── Popover 0B: Left Category & Ranking Liquid Glass Panel (iOS 27 DetachedPop from `分类`) ──
+    // ── Popover 0B: Left Category & Ranking Liquid Glass Panel (1:1 Stretch liquid-neck from `分类`) ──
     val categoryTargetSource = activeExploreSource ?: selectedSource ?: enabledSources.firstOrNull()
     val hasCategoryTarget = if (isNovelBrowseNow) activeNovelSource != null else categoryTargetSource != null
     VitroGlassMorphingPanel(
         visible = showCategoryPanel && !searchExpanded && hasCategoryTarget,
-        anchorBoundsInRoot = categoryAnchorRect,
+        anchorBoundsInRoot = fullMiniDockRect ?: categoryAnchorRect,
         palette = palette,
         onDismiss = onDismissCategoryPanel,
         backdrop = effectivePopoverBackdrop,
         horizontalMarginDp = 16.dp,
         anchorCornerDp = 22.dp,
         panelCornerDp = 24.dp,
-        opening = LiquidGlassPopupOpening.DetachedPop,
-        anchorGapDp = 10.dp,
+        opening = LiquidGlassPopupOpening.Stretch,
+        anchorGapDp = 12.dp,
+        neckAnchorCenterXInRoot = categoryAnchorRect?.center?.x,
         anchorContent = null,
+        anchorPortal = if (fullMiniDockRect != null) miniDockPortal else null,
         tintOverride = Color.Unspecified,
-        scrimAlpha = if (isDark) 0.24f else 0.12f,
+        scrimAlpha = if (isDark) 0.14f else 0.06f,
         onPresentingChanged = onCategoryPanelPresentingChanged,
         onOrbVisibilityChanged = onCategoryAnchorVisibilityChanged,
     ) {
@@ -286,7 +293,6 @@ internal fun OnlineBrowsePopoversLayer(
 
     // ── Popover 1: Top-Left `[ • 漫画/轻小说 | <当前书源> ⌄ ]` Finger-Tracking Liquid Glass Source Switcher! ──
     if (flipHost != null) {
-        val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
         val activeSourceKey = selectedSourceKey ?: activeExploreSource?.key
         val orderedSources = remember(enabledSources, explorableSources) {
             explorableSources + enabledSources.filter { s ->

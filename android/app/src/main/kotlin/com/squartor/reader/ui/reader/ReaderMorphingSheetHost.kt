@@ -216,7 +216,7 @@ internal fun rememberMorphSheetHandle(
     val panelCornerPxRef = remember(density) { floatArrayOf(with(density) { 28.dp.toPx() }) }
     val driver = rememberLiquidGlassPopupDriver(
         visible = targetOpen,
-        opening = if (usePageWheelSpring) LiquidGlassPopupOpening.Grow else LiquidGlassPopupOpening.DetachedPop,
+        opening = LiquidGlassPopupOpening.Grow,
         animateOnEnter = true,
         instant = powerSave,
         itemCount = 1,

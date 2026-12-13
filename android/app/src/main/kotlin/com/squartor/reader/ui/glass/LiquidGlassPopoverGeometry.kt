@@ -479,6 +479,7 @@ internal fun resolvePopoverTargetGeometry(
     opening: LiquidGlassPopupOpening,
     anchorGapPx: Float,
     bottomClearancePx: Float,
+    neckAnchorCenterX: Float? = null,
 ): PopoverTargetGeometry {
     val endW = effectiveWidthPx.toFloat().coerceAtLeast(1f)
     val endH = contentHeightPx.toFloat().coerceAtLeast(1f)
@@ -516,8 +517,9 @@ internal fun resolvePopoverTargetGeometry(
             !fitsBelow && (fitsAbove || (anchorRect.top - marginPx) > (effectiveBottomLimit - anchorRect.bottom))
         }
         anchoredBottom = openAbove
+        val alignCenterX = if (isAdjacentOpening && neckAnchorCenterX != null) neckAnchorCenterX else anchorRect.center.x
         endLeft = when {
-            anchoredCentered -> (anchorRect.center.x - endW * 0.5f).coerceIn(marginPx, maxEndLeft)
+            anchoredCentered -> (alignCenterX - endW * 0.5f).coerceIn(marginPx, maxEndLeft)
             anchoredRight -> (anchorRect.right - endW).coerceIn(marginPx, maxEndLeft)
             else -> anchorRect.left.coerceIn(marginPx, maxEndLeft)
         }
@@ -624,6 +626,7 @@ internal class VitroPopoverEntry(
     opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
     anchorGapDp: Dp = 8.dp,
     bottomClearanceDp: Dp = 0.dp,
+    neckAnchorCenterXInRoot: Float? = null,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
     preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop> = emptyList(),
@@ -650,6 +653,7 @@ internal class VitroPopoverEntry(
     var opening by mutableStateOf(opening)
     var anchorGapDp by mutableStateOf(anchorGapDp)
     var bottomClearanceDp by mutableStateOf(bottomClearanceDp)
+    var neckAnchorCenterXInRoot by mutableStateOf(neckAnchorCenterXInRoot)
     var onPresentingChanged by mutableStateOf(onPresentingChanged)
     internal var onOrbVisibilityChanged by mutableStateOf(onOrbVisibilityChanged)
     var preBlurredBackdrops by mutableStateOf(preBlurredBackdrops)
@@ -672,6 +676,7 @@ internal class VitroMorphingPanelEntry(
     panelCornerDp: Dp,
     opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
     anchorGapDp: Dp = 10.dp,
+    neckAnchorCenterXInRoot: Float? = null,
     anchorContent: (@Composable () -> Unit)? = null,
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color,
@@ -695,6 +700,7 @@ internal class VitroMorphingPanelEntry(
     var panelCornerDp by mutableStateOf(panelCornerDp)
     var opening by mutableStateOf(opening)
     var anchorGapDp by mutableStateOf(anchorGapDp)
+    var neckAnchorCenterXInRoot by mutableStateOf(neckAnchorCenterXInRoot)
     var anchorContent by mutableStateOf(anchorContent)
     var anchorPortal by mutableStateOf(anchorPortal)
     var tintOverride by mutableStateOf(tintOverride)

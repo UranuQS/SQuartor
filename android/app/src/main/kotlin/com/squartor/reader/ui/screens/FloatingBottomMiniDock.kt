@@ -208,6 +208,8 @@ internal fun UnifiedFloatingBottomMiniDock(
     discoveryCenterVisProvider: () -> Float,
     onDiscoveryLeftPlaced: (Rect) -> Unit,
     onDiscoveryCenterPlaced: (Rect) -> Unit,
+    onDiscoveryFullPillPlaced: ((Rect) -> Unit)? = null,
+    onDiscoveryForegroundPortalChanged: ((com.squartor.reader.ui.glass.PopoverAnchorPortal?) -> Unit)? = null,
     onDiscoveryCategoryClick: () -> Unit,
     onDiscoveryPrevPage: () -> Unit,
     onDiscoveryNextPage: () -> Unit,
@@ -247,6 +249,8 @@ internal fun UnifiedFloatingBottomMiniDock(
     val latestOnAnnotSelect by rememberUpdatedState(onAnnotSelectIndex)
     val latestOnLeftPlaced by rememberUpdatedState(onDiscoveryLeftPlaced)
     val latestOnCenterPlaced by rememberUpdatedState(onDiscoveryCenterPlaced)
+    val latestOnFullPillPlaced by rememberUpdatedState(onDiscoveryFullPillPlaced)
+    val latestOnForegroundPortalChanged by rememberUpdatedState(onDiscoveryForegroundPortalChanged)
 
     // Discovery dynamic width (compact Scheme A `[ ⊞ 分类 | ‹ 1 › ]`, smoothly animated when label changes)
     val cleanCatLabel = discoveryCategoryLabel.trim().ifEmpty { "分类" }
@@ -1019,6 +1023,29 @@ internal fun UnifiedFloatingBottomMiniDock(
     val miniDockOuterBottomPad = (mainDockBottom + 62.dp + 12.dp - MINI_DOCK_OVERFLOW_PAD).coerceAtLeast(0.dp)
     val capsuleClipPath = remember { Path() }
     val pillContainerCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val discoveryFgLayer = rememberGraphicsLayer()
+    val discoveryFgCropRef = remember { arrayOf(Rect.Zero) }
+    val discoveryFgPortal = remember(discoveryFgLayer) {
+        com.squartor.reader.ui.glass.PopoverAnchorPortal(
+            layer = discoveryFgLayer,
+            cropRectProvider = { discoveryFgCropRef[0] },
+        )
+    }
+    SideEffect {
+        latestOnForegroundPortalChanged?.invoke(discoveryFgPortal)
+    }
+    DisposableEffect(discoveryFgPortal) {
+        onDispose {
+            latestOnForegroundPortalChanged?.invoke(null)
+        }
+    }
+
+    fun evalDiscoveryPopoverVis(): Float =
+        if (settledModeState.value == UnifiedMiniDockMode.Discovery && !isTabPagerTransitioningState.value) {
+            minOf(discoveryLeftVisProvider(), discoveryCenterVisProvider()).coerceIn(0f, 1f)
+        } else {
+            1f
+        }
 
     fun publishDiscoveryAnchorIfReady() {
         val coords = pillContainerCoordsRef[0]?.takeIf { it.isAttached } ?: return
@@ -1029,6 +1056,12 @@ internal fun UnifiedFloatingBottomMiniDock(
         val insetX = (fullRect.width - liveW) * 0.5f
         val pillLeft = fullRect.left + insetX
         val pillRight = fullRect.right - insetX
+        val fullPillRect = Rect(
+            left = pillLeft,
+            top = fullRect.top,
+            right = pillRight,
+            bottom = fullRect.bottom,
+        )
         val leftZoneW = with(density) { animDiscLeftW.toPx() }.coerceIn(28f, (liveW - 28f).coerceAtLeast(28f))
         val padPxH = with(density) { 4.dp.toPx() }
         val divPx = with(density) { 1.dp.toPx() }
@@ -1048,6 +1081,7 @@ internal fun UnifiedFloatingBottomMiniDock(
             right = pageRight,
             bottom = fullRect.bottom,
         )
+        latestOnFullPillPlaced?.invoke(fullPillRect)
         latestOnLeftPlaced(leftAnchorRect)
         latestOnCenterPlaced(pageAnchorRect)
     }
@@ -1110,16 +1144,11 @@ internal fun UnifiedFloatingBottomMiniDock(
                 .graphicsLayer {
                     val p = evalLiveRise()
                     val revealAlpha = computeStatsMiniDockRevealAlpha(p, isBehindMainDockSlot = true)
-                    val discPopoverVis = if (settledModeState.value == UnifiedMiniDockMode.Discovery && !isTabPagerTransitioningState.value) {
-                        minOf(discoveryLeftVisProvider(), discoveryCenterVisProvider()).coerceIn(0f, 1f)
-                    } else {
-                        1f
-                    }
                     translationY = (1f - p) * riseOffsetPx
                     val riseScale = 0.80f + 0.20f * p.coerceIn(0f, 1.06f)
                     scaleX = riseScale
                     scaleY = riseScale
-                    alpha = (revealAlpha * discPopoverVis).coerceIn(0f, 1f)
+                    alpha = revealAlpha.coerceIn(0f, 1f)
                 },
         ) {
             // Layer A: Single Persistent Liquid Glass Shell + Continuous Cross-Morphing Slot Content
@@ -1152,10 +1181,16 @@ internal fun UnifiedFloatingBottomMiniDock(
                             if (settledModeState.value == UnifiedMiniDockMode.Discovery && !isTabPagerTransitioningState.value) {
                                 publishDiscoveryAnchorIfReady()
                             }
-                        }
-                        .then(
-                            if (agslHolder != null) {
-                                Modifier.trueRefractionFusedDockGlass(
+                        },
+                ) {
+                    if (agslHolder != null) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .graphicsLayer {
+                                    alpha = evalDiscoveryPopoverVis()
+                                }
+                                .trueRefractionFusedDockGlass(
                                     geometry = miniDockGlassGeo,
                                     holder = agslHolder,
                                     fusionSpacing = 0.dp,
@@ -1204,12 +1239,9 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     fallbackBorderColor = fallbackBorderColor,
                                     suspended = false,
                                     shadowScaleProvider = { 1f },
-                                )
-                            } else {
-                                Modifier
-                            },
-                        ),
-                ) {
+                                ),
+                        )
+                    }
                     // Fallback single-capsule glass for FrostedGlass / Solid / PowerSave / Robolectric
                     if (agslHolder == null) {
                         val fallbackWidthDp = evalLiveWidthDp().dp
@@ -1225,6 +1257,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     scaleX = zScale
                                     scaleY = zScale
                                     translationX = stretchSpringVal.value
+                                    alpha = evalDiscoveryPopoverVis()
                                 }
                                 .ios27GlassSurface(
                                     shape = CircleShape,
@@ -1300,6 +1333,20 @@ internal fun UnifiedFloatingBottomMiniDock(
                                             val (a, dxDp) = evalModeVisual(UnifiedMiniDockMode.Discovery)
                                             alpha = a
                                             translationX = dxDp.dp.toPx()
+                                        }
+                                        .drawWithContent {
+                                            if (size.width > 1f && size.height > 1f) {
+                                                val recW = kotlin.math.ceil(size.width).toInt().coerceAtLeast(1)
+                                                val recH = kotlin.math.ceil(size.height).toInt().coerceAtLeast(1)
+                                                discoveryFgCropRef[0] = Rect(0f, 0f, size.width, size.height)
+                                                discoveryFgLayer.record(size = IntSize(recW, recH)) {
+                                                    this@drawWithContent.drawContent()
+                                                }
+                                                discoveryFgPortal.markUpdated()
+                                            }
+                                            if (evalDiscoveryPopoverVis() > 0.005f) {
+                                                drawLayer(discoveryFgLayer)
+                                            }
                                         },
                                 )
                             }

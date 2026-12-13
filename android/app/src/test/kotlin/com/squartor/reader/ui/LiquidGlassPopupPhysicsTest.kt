@@ -737,4 +737,93 @@ class LiquidGlassPopupPhysicsTest {
             assertTrue("DetachedPop close must shrink down near 0.20x before vanishing (lastScale=$lastNonZeroScale)", lastNonZeroScale <= 0.35f)
         }
     }
+
+    @Test
+    fun largeSheetGrowClose_hasZeroMidAirTuckVelocitySpikeAcrossContentThreshold() {
+        val driver = LiquidGlassPopupDriver(
+            opening = LiquidGlassPopupOpening.Grow,
+            initiallyOpen = true,
+            largeSheetMode = true,
+        )
+        val tocOrbAnchor = Rect(39f, 2019f, 201f, 2181f)
+        val tocSheetTarget = Rect(38f, 156f, 1042f, 2004f)
+        val anchorCornerPx = 27f * density
+        val panelCornerPx = 28f * density
+        val dt = 1f / 120f
+
+        var prev = driver.evaluateSnapshot(tocOrbAnchor, tocSheetTarget, anchorCornerPx, panelCornerPx, density)
+        driver.requestGoal(goalOpen = false)
+
+        var prevDh = Float.POSITIVE_INFINITY
+        var maxUpwardAccelJumpUnderLowContent = 0f
+        var steps = 0
+        while (driver.isMoving && steps < 400) {
+            driver.step(dt, goalOpen = false, instant = false, itemCount = 1, anchorRect = tocOrbAnchor, targetRect = tocSheetTarget, density = density, panelRadiusPx = panelCornerPx)
+            val snap = driver.evaluateSnapshot(tocOrbAnchor, tocSheetTarget, anchorCornerPx, panelCornerPx, density)
+            val dh = abs(prev.panelRect.height - snap.panelRect.height)
+            if (snap.contentAlpha < 0.14f && prevDh.isFinite()) {
+                val accelSpike = (dh - prevDh).coerceAtLeast(0f)
+                if (accelSpike > maxUpwardAccelJumpUnderLowContent) {
+                    maxUpwardAccelJumpUnderLowContent = accelSpike
+                }
+            }
+            prevDh = dh
+            prev = snap
+            steps++
+        }
+        assertTrue("Large sheet Grow close must settle cleanly (steps=$steps)", driver.isSettledClosed && steps in 30..179)
+        assertTrue(
+            "Large sheet Grow close must decelerate smoothly with zero mid-air tuck acceleration spike below 0.14 contentAlpha (spike=$maxUpwardAccelJumpUnderLowContent)",
+            maxUpwardAccelJumpUnderLowContent < 1.5f,
+        )
+    }
+
+    @Test
+    fun stretchSubAnchorAlignment_preservesDeliveryTempoAndAlignsLiquidNeckToSubButton() {
+        val driver = LiquidGlassPopupDriver(opening = LiquidGlassPopupOpening.Stretch, initiallyOpen = false)
+        val anchorCornerPx = 22f * density
+        val panelCornerPx = 24f * density
+        val subButtonCenterX = bottomMiniDockAnchor.left + 95f // left `分类` sub-zone inside full Mini-Dock
+        val dt = 1f / 120f
+
+        driver.requestGoal(goalOpen = true)
+        var openSec = 0f
+        var visualArriveSec = -1f
+        var sawAlignedNeck = false
+        var steps = 0
+        while (driver.isMoving && steps < 400) {
+            driver.step(dt, goalOpen = true, instant = false, itemCount = 6, anchorRect = bottomMiniDockAnchor, targetRect = bottomStretchTarget, density = density)
+            openSec += dt
+            steps++
+            val snap = driver.evaluateSnapshot(
+                anchorRect = bottomMiniDockAnchor,
+                targetRect = bottomStretchTarget,
+                anchorCornerPx = anchorCornerPx,
+                panelRadiusPx = panelCornerPx,
+                density = density,
+                neckAnchorCenterX = subButtonCenterX,
+            )
+            if (snap.joined && snap.neckBlendPx > 20f && snap.neckCenterX < bottomMiniDockAnchor.center.x - 40f) {
+                sawAlignedNeck = true
+            }
+            if (visualArriveSec < 0f && snap.openProgress >= 0.96f && !snap.joined && snap.contentAlpha >= 0.95f) {
+                visualArriveSec = openSec
+            }
+        }
+        assertTrue(
+            "Delivery-tempo Stretch visual open should arrive in ~0.35-0.65s (got visualArriveSec=${visualArriveSec}s, fullSettle=${openSec}s)",
+            !driver.isMoving && visualArriveSec in 0.32f..0.68f && openSec <= 1.25f,
+        )
+        assertTrue("Liquid neck must pull directly from clicked sub-button side rather than pill center", sawAlignedNeck)
+
+        driver.requestGoal(goalOpen = false)
+        var closeSec = 0f
+        var closeSteps = 0
+        while (driver.isMoving && closeSteps < 300) {
+            driver.step(dt, goalOpen = false, instant = false, itemCount = 6, anchorRect = bottomMiniDockAnchor, targetRect = bottomStretchTarget, density = density)
+            closeSec += dt
+            closeSteps++
+        }
+        assertTrue("Stretch rewind close must finish in ~0.22-0.55s without 4.7x rush (got ${closeSec}s)", driver.isSettledClosed && closeSec in 0.20f..0.60f)
+    }
 }

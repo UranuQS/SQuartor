@@ -80,11 +80,14 @@ class VitroPopoverHostState internal constructor() {
         opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
         anchorGapDp: Dp = 8.dp,
         bottomClearanceDp: Dp = 0.dp,
+        neckAnchorCenterXInRoot: Float? = null,
         onPresentingChanged: ((Boolean) -> Unit)?,
         onOrbVisibilityChanged: ((Float) -> Unit)?,
         preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop> = emptyList(),
         preBlurredLayers: List<androidx.compose.ui.graphics.layer.GraphicsLayer> = emptyList(),
     ) {
+        val keepRealAnchor = opening == LiquidGlassPopupOpening.DetachedPop ||
+            (opening == LiquidGlassPopupOpening.Stretch && preBlurredBackdrops.isEmpty())
         val existing = entries.firstOrNull { it.token === token }
         if (existing != null) {
             existing.visible = visible
@@ -110,6 +113,7 @@ class VitroPopoverHostState internal constructor() {
             existing.opening = opening
             existing.anchorGapDp = anchorGapDp
             existing.bottomClearanceDp = bottomClearanceDp
+            existing.neckAnchorCenterXInRoot = neckAnchorCenterXInRoot
             existing.onPresentingChanged = onPresentingChanged
             existing.onOrbVisibilityChanged = onOrbVisibilityChanged
             existing.preBlurredBackdrops = preBlurredBackdrops
@@ -117,12 +121,12 @@ class VitroPopoverHostState internal constructor() {
             if (visible && items.isNotEmpty()) {
                 evictClosingAtSameAnchor(token, existing.anchorBoundsInRoot)
                 onPresentingChanged?.invoke(true)
-                onOrbVisibilityChanged?.invoke(0f)
+                onOrbVisibilityChanged?.invoke(if (keepRealAnchor) 1f else 0f)
             }
         } else if (visible && items.isNotEmpty()) {
             evictClosingAtSameAnchor(token, anchorBoundsInRoot)
             onPresentingChanged?.invoke(true)
-            onOrbVisibilityChanged?.invoke(0f)
+            onOrbVisibilityChanged?.invoke(if (keepRealAnchor) 1f else 0f)
             entries.add(
                 VitroPopoverEntry(
                     token = token,
@@ -147,6 +151,7 @@ class VitroPopoverHostState internal constructor() {
                     opening = opening,
                     anchorGapDp = anchorGapDp,
                     bottomClearanceDp = bottomClearanceDp,
+                    neckAnchorCenterXInRoot = neckAnchorCenterXInRoot,
                     onPresentingChanged = onPresentingChanged,
                     onOrbVisibilityChanged = onOrbVisibilityChanged,
                     preBlurredBackdrops = preBlurredBackdrops,
@@ -191,6 +196,7 @@ class VitroPopoverHostState internal constructor() {
         panelCornerDp: Dp,
         opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
         anchorGapDp: Dp = 10.dp,
+        neckAnchorCenterXInRoot: Float? = null,
         anchorContent: (@Composable () -> Unit)? = null,
         anchorPortal: PopoverAnchorPortal? = null,
         tintOverride: Color,
@@ -201,6 +207,8 @@ class VitroPopoverHostState internal constructor() {
         preBlurredLayers: List<androidx.compose.ui.graphics.layer.GraphicsLayer> = emptyList(),
         content: @Composable () -> Unit,
     ) {
+        val keepRealAnchor = opening == LiquidGlassPopupOpening.DetachedPop ||
+            (opening == LiquidGlassPopupOpening.Stretch && preBlurredBackdrops.isEmpty())
         val existing = panelEntries.firstOrNull { it.token === token }
         if (existing != null) {
             existing.visible = visible
@@ -218,6 +226,7 @@ class VitroPopoverHostState internal constructor() {
             existing.panelCornerDp = panelCornerDp
             existing.opening = opening
             existing.anchorGapDp = anchorGapDp
+            existing.neckAnchorCenterXInRoot = neckAnchorCenterXInRoot
             existing.anchorContent = anchorContent
             existing.anchorPortal = anchorPortal
             existing.tintOverride = tintOverride
@@ -230,12 +239,12 @@ class VitroPopoverHostState internal constructor() {
             if (visible) {
                 evictClosingAtSameAnchor(token, existing.anchorBoundsInRoot)
                 onPresentingChanged?.invoke(true)
-                onOrbVisibilityChanged?.invoke(0f)
+                onOrbVisibilityChanged?.invoke(if (keepRealAnchor) 1f else 0f)
             }
         } else if (visible) {
             evictClosingAtSameAnchor(token, anchorBoundsInRoot)
             onPresentingChanged?.invoke(true)
-            onOrbVisibilityChanged?.invoke(0f)
+            onOrbVisibilityChanged?.invoke(if (keepRealAnchor) 1f else 0f)
             panelEntries.add(
                 VitroMorphingPanelEntry(
                     token = token,
@@ -252,6 +261,7 @@ class VitroPopoverHostState internal constructor() {
                     panelCornerDp = panelCornerDp,
                     opening = opening,
                     anchorGapDp = anchorGapDp,
+                    neckAnchorCenterXInRoot = neckAnchorCenterXInRoot,
                     anchorContent = anchorContent,
                     anchorPortal = anchorPortal,
                     tintOverride = tintOverride,
@@ -336,6 +346,7 @@ fun VitroPopoverOverlayHost(
                         opening = entry.opening,
                         anchorGapDp = entry.anchorGapDp,
                         bottomClearanceDp = entry.bottomClearanceDp,
+                        neckAnchorCenterXInRoot = entry.neckAnchorCenterXInRoot,
                         animateOnEnter = true,
                         onPresentingChanged = entry.onPresentingChanged,
                         onOrbVisibilityChanged = entry.onOrbVisibilityChanged,
@@ -366,6 +377,7 @@ fun VitroPopoverOverlayHost(
                         panelCornerDp = panel.panelCornerDp,
                         opening = panel.opening,
                         anchorGapDp = panel.anchorGapDp,
+                        neckAnchorCenterXInRoot = panel.neckAnchorCenterXInRoot,
                         anchorContent = panel.anchorContent,
                         anchorPortal = panel.anchorPortal,
                         tintOverride = panel.tintOverride,
@@ -412,6 +424,7 @@ fun VitroGlassPopoverMenu(
     opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
     anchorGapDp: Dp = 8.dp,
     bottomClearanceDp: Dp = 0.dp,
+    neckAnchorCenterXInRoot: Float? = null,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
     onOrbVisibilityChanged: ((Float) -> Unit)? = null,
 ) {
@@ -447,6 +460,7 @@ fun VitroGlassPopoverMenu(
                 opening = opening,
                 anchorGapDp = anchorGapDp,
                 bottomClearanceDp = bottomClearanceDp,
+                neckAnchorCenterXInRoot = neckAnchorCenterXInRoot,
                 onPresentingChanged = onPresentingChanged,
                 onOrbVisibilityChanged = onOrbVisibilityChanged,
                 preBlurredBackdrops = preBlurredBackdrops,
@@ -483,6 +497,7 @@ fun VitroGlassPopoverMenu(
         opening = opening,
         anchorGapDp = anchorGapDp,
         bottomClearanceDp = bottomClearanceDp,
+        neckAnchorCenterXInRoot = neckAnchorCenterXInRoot,
         animateOnEnter = false,
         onPresentingChanged = onPresentingChanged,
         onOrbVisibilityChanged = onOrbVisibilityChanged,

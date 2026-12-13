@@ -257,7 +257,8 @@ half4 main(float2 coord) {
     float4 activeTint = mix(uPanelTint, uAnchorTint, anchorMix);
     color = mix(color, activeTint.rgb, activeTint.a);
 
-    color += float3(edge * uRimGain * activeTint.a);
+    float neckSpec = (uUnionMode < 0.5) ? smoothstep(0.5, 16.0, uBlend) * 0.58 : 0.0;
+    color += float3(edge * uRimGain * max(activeTint.a, neckSpec));
     color *= 1.0 - uDimming;
 
     // Subtle tactile inner finger spotlight inside glass
@@ -404,8 +405,16 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 val blur = latestBlur
                 val ease = 0.25f * blur + 0.75f * blur * blur
 
-                // Crisp milky porcelain Light tint & velvety smoked Dark tint (optical parity with resting Chrome/Dock)
-                val defaultPanelTint = if (latestIsDark) {
+                // Crisp milky porcelain Light tint & velvety smoked Dark tint (optical parity with resting Chrome/Dock);
+                // Stretch liquid-neck popovers use lighter crystal translucency so refracted covers & rim gleam shine cleanly.
+                val isStretchSnap = snap.opening == LiquidGlassPopupOpening.Stretch
+                val defaultPanelTint = if (isStretchSnap) {
+                    if (latestIsDark) {
+                        Color(0xFF1D1E28).copy(alpha = (0.44f + ease * 0.14f).coerceIn(0.42f, 0.58f))
+                    } else {
+                        Color(0xFFFAFAFC).copy(alpha = (0.46f + ease * 0.14f).coerceIn(0.44f, 0.60f))
+                    }
+                } else if (latestIsDark) {
                     Color(0xFF1D1E28).copy(alpha = (0.58f + ease * 0.16f).coerceIn(0.56f, 0.74f))
                 } else {
                     Color(0xFFFAFAFC).copy(alpha = (0.58f + ease * 0.16f).coerceIn(0.56f, 0.74f))
@@ -415,14 +424,16 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 } else {
                     defaultPanelTint
                 }
-                // Match resting SinglePassAgslLiquidGlass (Chrome top capsule) and TRUE_REFRACTION_FUSED_DUAL_AGSL (Dock orb) 1:1
-                // including the * 0.85f tint-alpha scaling applied by those resting pipelines.
+                // Match resting SinglePassAgslLiquidGlass (Chrome top capsule), FloatingBottomMiniDock, and
+                // TRUE_REFRACTION_FUSED_DUAL_AGSL (Dock orb) 1:1 including their exact tint-alpha scaling.
                 val defaultAnchorTint = if (latestIsDark) {
                     if (latestIsDockOrbAnchor) {
                         Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f) * 0.85f)
                     } else {
                         Color(0xFF1E1E28).copy(alpha = (0.26f + ease * 0.28f * 0.65f).coerceIn(0.24f, 0.44f) * 0.85f)
                     }
+                } else if (isStretchSnap) {
+                    Color(0xFFFAFAFC).copy(alpha = 0.28f)
                 } else {
                     Color(0xFFFAFAFC).copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f)
                 }
@@ -439,13 +450,26 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 } else {
                     1f
                 }
-                val settledOnAnchor = snap.useOpposingGradientUnion && snap.hasAnchorBody && snap.contentAlpha <= 0.045f
+                val panelContainedInAnchor = pRect.left >= aRect.left - 1.5f &&
+                    pRect.top >= aRect.top - 1.5f &&
+                    pRect.right <= aRect.right + 1.5f &&
+                    pRect.bottom <= aRect.bottom + 1.5f
+                val settledOnAnchor = snap.useOpposingGradientUnion &&
+                    snap.hasAnchorBody &&
+                    snap.contentAlpha <= 0.045f &&
+                    panelContainedInAnchor
                 val effectivePanelTint: Color
                 val effectiveAnchorTint: Color
                 if (snap.useOpposingGradientUnion) {
                     val unifiedTint = lerpColor(anchorTint, panelTint, tMat)
                     effectivePanelTint = unifiedTint
                     effectiveAnchorTint = unifiedTint
+                } else if (isStretchSnap) {
+                    // Keep the stretching liquid neck crystal-clear (matching anchor glass) and ramp smoothly
+                    // to readable translucent panel glass only as content emerges after neck thinning.
+                    val stretchPanelMix = max(snap.contentAlpha, (snap.openProgress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                    effectivePanelTint = lerpColor(anchorTint, panelTint, stretchPanelMix)
+                    effectiveAnchorTint = anchorTint
                 } else {
                     effectivePanelTint = panelTint
                     effectiveAnchorTint = anchorTint

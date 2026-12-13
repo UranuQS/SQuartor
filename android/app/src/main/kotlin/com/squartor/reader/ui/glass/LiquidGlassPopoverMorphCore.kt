@@ -181,6 +181,7 @@ internal fun VitroGlassMorphingPanelCore(
     panelCornerDp: Dp,
     opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
     anchorGapDp: Dp = 10.dp,
+    neckAnchorCenterXInRoot: Float? = null,
     anchorContent: (@Composable () -> Unit)? = null,
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color,
@@ -299,7 +300,7 @@ internal fun VitroGlassMorphingPanelCore(
     LaunchedEffect(visible, arrivedAtStart) {
         if (visible) {
             currentOnPresentingChanged?.invoke(true)
-            currentOnOrbVisibilityChanged?.invoke(0f)
+            currentOnOrbVisibilityChanged?.invoke(if (keepRealAnchorInStretchFallback) 1f else 0f)
         } else if (arrivedAtStart) {
             currentOnOrbVisibilityChanged?.invoke(1f)
             currentOnPresentingChanged?.invoke(false)
@@ -382,6 +383,7 @@ internal fun VitroGlassMorphingPanelCore(
         fun evaluateSnapshot(): LiquidPopupFrameSnapshot? {
             val a = anchorRectRef[0] ?: return null
             val t = targetRectRef[0] ?: return null
+            val neckLocalX = neckAnchorCenterXInRoot?.let { it - overlayOriginInRoot.x }
             return driver.evaluateSnapshot(
                 anchorRect = a,
                 targetRect = t,
@@ -389,6 +391,7 @@ internal fun VitroGlassMorphingPanelCore(
                 panelRadiusPx = panelCornerPx,
                 density = density.density,
                 sourceHasGlassBackground = !hasBorderlessAnchor,
+                neckAnchorCenterX = neckLocalX,
             )
         }
 

@@ -99,6 +99,8 @@ internal class SharedTopChromeHost {
     var tab0MiniDockCenterVisProvider by mutableStateOf<(() -> Float)?>(null)
     var tab0MiniDockOnLeftPlaced by mutableStateOf<((Rect) -> Unit)?>(null)
     var tab0MiniDockOnCenterPlaced by mutableStateOf<((Rect) -> Unit)?>(null)
+    var tab0MiniDockFullRect by mutableStateOf<Rect?>(null)
+    var tab0MiniDockForegroundPortal by mutableStateOf<com.squartor.reader.ui.glass.PopoverAnchorPortal?>(null)
     var tab0MiniDockOnCategoryClick by mutableStateOf<(() -> Unit)?>(null)
     var tab0MiniDockOnPrevPage by mutableStateOf<(() -> Unit)?>(null)
     var tab0MiniDockOnNextPage by mutableStateOf<(() -> Unit)?>(null)
