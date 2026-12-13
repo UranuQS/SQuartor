@@ -921,7 +921,7 @@ internal fun UnifiedFloatingBottomMiniDock(
     val padPx = with(density) { MINI_DOCK_PAD.toPx() }
     val barHeightPx = with(density) { MINI_DOCK_HEIGHT.toPx() }
     val overflowPadPx = with(density) { MINI_DOCK_OVERFLOW_PAD.toPx() }
-    val growthPx = with(density) { 10.dp.toPx() }
+    val growthPx = with(density) { 6.dp.toPx() }
     val riseOffsetPx = with(density) { 66.dp.toPx() }
     val dockTopRimOffsetFromBoxBottomPx = with(density) { 3.dp.toPx() }
     val clipHorizontalMarginPx = with(density) { 64.dp.toPx() }
@@ -1278,7 +1278,6 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     lensSpring = shelfLens,
                                     liftSpring = if (activeSegmentedMode == UnifiedMiniDockMode.Shelf) liftSpringVal else null,
                                     jellySpring = if (activeSegmentedMode == UnifiedMiniDockMode.Shelf) jellySpringVal else null,
-                                    stretchSpring = if (activeSegmentedMode == UnifiedMiniDockMode.Shelf) stretchSpringVal else null,
                                     useKyantDroplet = useKyantDroplet && activeSegmentedMode == UnifiedMiniDockMode.Shelf,
                                     growthPx = growthPx,
                                     barHeightPx = barHeightPx,
@@ -1317,7 +1316,6 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     lensSpring = posterLens,
                                     liftSpring = if (activeSegmentedMode == UnifiedMiniDockMode.StatsPoster) liftSpringVal else null,
                                     jellySpring = if (activeSegmentedMode == UnifiedMiniDockMode.StatsPoster) jellySpringVal else null,
-                                    stretchSpring = if (activeSegmentedMode == UnifiedMiniDockMode.StatsPoster) stretchSpringVal else null,
                                     useKyantDroplet = useKyantDroplet && activeSegmentedMode == UnifiedMiniDockMode.StatsPoster,
                                     growthPx = growthPx,
                                     barHeightPx = barHeightPx,
@@ -1356,7 +1354,6 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     lensSpring = annotLens,
                                     liftSpring = if (activeSegmentedMode == UnifiedMiniDockMode.StatsAnnotations) liftSpringVal else null,
                                     jellySpring = if (activeSegmentedMode == UnifiedMiniDockMode.StatsAnnotations) jellySpringVal else null,
-                                    stretchSpring = if (activeSegmentedMode == UnifiedMiniDockMode.StatsAnnotations) stretchSpringVal else null,
                                     useKyantDroplet = useKyantDroplet && activeSegmentedMode == UnifiedMiniDockMode.StatsAnnotations,
                                     growthPx = growthPx,
                                     barHeightPx = barHeightPx,
@@ -1556,7 +1553,8 @@ internal fun UnifiedFloatingBottomMiniDock(
                         .padding(MINI_DOCK_PAD),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    activeSegLabels.forEach { label ->
+                    activeSegLabels.forEachIndexed { idx, label ->
+                        val isTargetSelected = idx == activeSegSelectedIdx
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -1564,10 +1562,13 @@ internal fun UnifiedFloatingBottomMiniDock(
                                 .fillMaxHeight()
                                 .graphicsLayer {
                                     val t = liftSpringVal.value.coerceIn(0f, 1f)
-                                    val mag = 1f + 0.24f * t
+                                    val mag = 1f + 0.16f * t
                                     scaleX = mag
                                     scaleY = mag
-                                    alpha = t
+                                    // Keep full 1f opacity throughout the droplet punchout window (t > 0.008f)
+                                    // because Layer A punches out base text via ClipOp.Difference; fading alpha
+                                    // by t caused a 5-frame text blackout before snapping back at t <= 0.008f.
+                                    alpha = 1f
                                 },
                         ) {
                             BasicText(
@@ -1575,7 +1576,16 @@ internal fun UnifiedFloatingBottomMiniDock(
                                 style = selectedLabelStyle,
                                 color = ColorProducer {
                                     val lf = evalEffectiveLightFrac()
-                                    lerpColor(darkSelectedInk, lightSelectedInk, lf)
+                                    val activeCol = lerpColor(darkSelectedInk, lightSelectedInk, lf)
+                                    if (isTargetSelected) {
+                                        activeCol
+                                    } else {
+                                        val photoW = if (activeSegmentedMode == UnifiedMiniDockMode.StatsPoster) evalPhotoWallWeight() else 0f
+                                        val darkInactive = lerpColor(MINI_DOCK_DARK_INACTIVE_INK, darkPhotoInactiveInk, photoW)
+                                        val restInactive = lerpColor(darkInactive, MINI_DOCK_LIGHT_INACTIVE_INK, lf)
+                                        val boost = (liftSpringVal.value.coerceIn(0f, 1f) / 0.25f).coerceIn(0f, 1f)
+                                        lerpColor(restInactive, activeCol, boost)
+                                    }
                                 },
                                 maxLines = 1,
                             )
@@ -1749,7 +1759,6 @@ private fun MiniDockSegmentedInnerTrack(
     lensSpring: DockSpring,
     liftSpring: DockSpring?,
     jellySpring: DockSpring?,
-    stretchSpring: DockSpring?,
     useKyantDroplet: Boolean,
     growthPx: Float,
     barHeightPx: Float,
@@ -1810,11 +1819,10 @@ private fun MiniDockSegmentedInnerTrack(
                     val t = if (useKyantDroplet) (liftSpring?.value?.coerceIn(0f, 1f) ?: 0f) else 0f
                     if (t > 0.008f) {
                         val j = jellySpring?.value?.coerceIn(-0.18f, 0.22f) ?: 0f
-                        val st = stretchSpring?.value ?: 0f
                         val curW = (slotWidthPx + growthPx * 2f * t) * (1f + j)
                         val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
                         val curH = ((barHeightPx - padPx * 2f).coerceAtLeast(1f) + growthPx * 2f * t) * jellyVert
-                        val cx = (lensSpring.value + 0.5f) * slotWidthPx + st
+                        val cx = (lensSpring.value + 0.5f) * slotWidthPx
                         val cy = size.height * 0.5f
                         baseLabelPunchPath.rewind()
                         baseLabelPunchPath.addRoundRect(

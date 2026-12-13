@@ -472,22 +472,28 @@ internal class GlasmioLiquidMenuMorphMotion {
     }
 
     private fun visuallyCollapsed(frame: GlasmioLiquidMenuMorphFrame): Boolean {
-        if (!x.isSettled || !sourceScale.isSettled || !sourceWidth.isSettled || !sourceHeight.isSettled) return false
-        if (!recoilY.isSettled && (sourcePositionMerge.velocity >= 0f || abs(recoilY.velocity) > 30f)) return false
+        if (abs(sourceScale.value - 1f) > 0.008f || abs(sourceScale.velocity) > 0.08f) return false
+        if (abs(sourceX.velocity) > 14f || abs(sourceY.velocity) > 14f ||
+            abs(sourceWidth.velocity) > 14f || abs(sourceHeight.velocity) > 14f
+        ) return false
+        if (!recoilY.isSettled && (sourcePositionMerge.velocity >= 0f || abs(recoilY.velocity) > 28f)) return false
         val shell = frame.sourceLobe ?: return false
-        val epsilon = 0.25f
+        val shellEps = 0.65f
         val target = closingBounds
-        if (abs(shell.left - target.left) > epsilon || abs(shell.top - target.top) > epsilon ||
-            abs(shell.right - target.right) > epsilon || abs(shell.bottom - target.bottom) > epsilon
+        if (abs(shell.left - target.left) > shellEps || abs(shell.top - target.top) > shellEps ||
+            abs(shell.right - target.right) > shellEps || abs(shell.bottom - target.bottom) > shellEps
         ) return false
         val incoming = frame.bounds
-        val sourceOpacitySettled = if (closingPoint != null) frame.sourceOpacity < 0.02f else frame.sourceOpacity > 0.98f
-        return incoming.left >= target.left - epsilon && incoming.top >= target.top - epsilon &&
-            incoming.right <= target.right + epsilon && incoming.bottom <= target.bottom + epsilon &&
-            frame.contentProgress < 0.02f && sourceOpacitySettled &&
-            portalBlur.value < 0.015f &&
-            abs(kick.value) < epsilon && abs(sourceKick.value) < epsilon &&
-            frame.smoothing < epsilon && frame.lensProgress < 0.02f
+        val inEps = 1.0f
+        val sourceOpacitySettled = if (closingPoint != null) frame.sourceOpacity < 0.025f else frame.sourceOpacity > 0.975f
+        // Once incoming is tucked inside shell, opposing-gradient smoothing contributes 0px on the outer
+        // boundary; allowing smoothing < 5f avoids a ~350-400ms motionless tail hang after visual landing.
+        return incoming.left >= target.left - inEps && incoming.top >= target.top - inEps &&
+            incoming.right <= target.right + inEps && incoming.bottom <= target.bottom + inEps &&
+            frame.contentProgress < 0.025f && sourceOpacitySettled &&
+            portalBlur.value < 0.025f &&
+            abs(kick.value) < 1.25f && abs(sourceKick.value) < 1.25f &&
+            frame.smoothing < 5.0f && frame.lensProgress < 0.05f
     }
 
     private fun collapsedPivot(): Offset {

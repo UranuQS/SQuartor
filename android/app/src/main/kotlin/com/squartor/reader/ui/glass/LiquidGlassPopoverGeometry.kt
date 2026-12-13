@@ -202,9 +202,9 @@ internal fun resolveMorphPanelStableTint(
 internal fun createPopoverChildOpticalRimBrush(isDark: Boolean, hasLightInk: Boolean): Brush =
     if (isDark || hasLightInk) {
         Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.30f),
-            0.35f to Color.White.copy(alpha = 0.10f),
-            1f to Color.White.copy(alpha = 0.16f),
+            0f to Color.White.copy(alpha = 0.18f),
+            0.35f to Color.White.copy(alpha = 0.06f),
+            1f to Color.White.copy(alpha = 0.12f),
         )
     } else {
         Brush.verticalGradient(
@@ -689,6 +689,7 @@ internal class VitroPopoverEntry(
     anchorCornerDp: Dp,
     anchorIcon: ImageVector?,
     anchorIconSize: Dp,
+    anchorIconTint: Color = Color.Unspecified,
     anchorContent: (@Composable () -> Unit)? = null,
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
@@ -714,6 +715,7 @@ internal class VitroPopoverEntry(
     var anchorCornerDp by mutableStateOf(anchorCornerDp)
     var anchorIcon by mutableStateOf(anchorIcon)
     var anchorIconSize by mutableStateOf(anchorIconSize)
+    var anchorIconTint by mutableStateOf(anchorIconTint)
     var anchorContent by mutableStateOf(anchorContent)
     var anchorPortal by mutableStateOf(anchorPortal)
     var tintOverride by mutableStateOf(tintOverride)

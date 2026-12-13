@@ -729,10 +729,14 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         dockBottom = dockBottom,
     )
 
-    // Capture the bottom Dock into a lightweight GraphicsLayer ONLY while the `+` orb popover is active,
-    // compositing `rootBackdrop + Dock` so the `+` orb menu refracts BOTH page content AND the Dock tabs underneath!
+    // Capture the bottom Dock into a lightweight GraphicsLayer ONLY on legacy API < 33 / fallback Vitro paths
+    // where SinglePassAgslPopoverGlass is unavailable; on API 33+ AGSL, Dock `+` shares activeDockBackdrop
+    // directly for 1:1 circular orb optical parity and zero extra offscreen compositing overhead.
+    val useCompositeAddBackdrop = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+        !com.squartor.reader.ui.glass.RenderPerfLabState.singlePassAgslGlass
     val addMenuTargetVisible = showAddBookMenuState.value && !hideDockState.value && !isShelfBatchDockActive
-    val addMenuBackdropActive = addMenuTargetVisible || addPopoverPresentingState.value || addPopoverRawPresentingState.value
+    val addMenuBackdropActive = useCompositeAddBackdrop &&
+        (addMenuTargetVisible || addPopoverPresentingState.value || addPopoverRawPresentingState.value)
     val latestAddMenuBackdropActive by rememberUpdatedState(addMenuBackdropActive)
     val dockCaptureLayer = rememberGraphicsLayer()
     val dockOriginInRootRef = remember { arrayOf(Offset.Zero) }
@@ -862,9 +866,10 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         palette = palette,
         anchorIcon = Icons.Rounded.Add,
         anchorIconSize = 23.dp,
+        anchorIconTint = if (palette.isLight) palette.text else Color(0xFF9EA2B0),
         anchorCornerDp = 29.dp,
         width = 218.dp,
-        backdrop = addMenuCompositeBackdrop ?: activeDockBackdrop,
+        backdrop = if (useCompositeAddBackdrop) (addMenuCompositeBackdrop ?: activeDockBackdrop) else activeDockBackdrop,
         onPresentingChanged = { presenting ->
             addPopoverRawPresentingState.value = presenting
             if (!presenting) {

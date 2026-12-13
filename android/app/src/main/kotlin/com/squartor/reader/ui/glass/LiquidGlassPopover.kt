@@ -113,6 +113,7 @@ class VitroPopoverHostState internal constructor() {
         anchorCornerDp: Dp,
         anchorIcon: ImageVector?,
         anchorIconSize: Dp,
+        anchorIconTint: Color = Color.Unspecified,
         anchorContent: (@Composable () -> Unit)? = null,
         anchorPortal: PopoverAnchorPortal? = null,
         tintOverride: Color = Color.Unspecified,
@@ -142,6 +143,7 @@ class VitroPopoverHostState internal constructor() {
             existing.anchorCornerDp = anchorCornerDp
             existing.anchorIcon = anchorIcon
             existing.anchorIconSize = anchorIconSize
+            existing.anchorIconTint = anchorIconTint
             existing.anchorContent = anchorContent
             existing.anchorPortal = anchorPortal
             existing.tintOverride = tintOverride
@@ -178,6 +180,7 @@ class VitroPopoverHostState internal constructor() {
                     anchorCornerDp = anchorCornerDp,
                     anchorIcon = anchorIcon,
                     anchorIconSize = anchorIconSize,
+                    anchorIconTint = anchorIconTint,
                     anchorContent = anchorContent,
                     anchorPortal = anchorPortal,
                     tintOverride = tintOverride,
@@ -345,7 +348,7 @@ fun VitroPopoverOverlayHost(
     val panelEntries = hostState.panelEntries
     if (entries.isEmpty() && panelEntries.isEmpty()) return
 
-    Box(modifier = Modifier.fillMaxSize().graphicsLayer()) {
+    Box(modifier = Modifier.fillMaxSize()) {
         for (entry in entries) {
             key(entry.token) {
                 val rootPreBlurs = LocalPreBlurredVitroBackdrops.current
@@ -366,6 +369,7 @@ fun VitroPopoverOverlayHost(
                         anchorCornerDp = entry.anchorCornerDp,
                         anchorIcon = entry.anchorIcon,
                         anchorIconSize = entry.anchorIconSize,
+                        anchorIconTint = entry.anchorIconTint,
                         anchorContent = entry.anchorContent,
                         anchorPortal = entry.anchorPortal,
                         tintOverride = entry.tintOverride,
@@ -441,6 +445,7 @@ fun VitroGlassPopoverMenu(
     anchorCornerDp: Dp = 22.dp,
     anchorIcon: ImageVector? = null,
     anchorIconSize: Dp = 20.dp,
+    anchorIconTint: Color = Color.Unspecified,
     anchorContent: (@Composable () -> Unit)? = null,
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
@@ -475,6 +480,7 @@ fun VitroGlassPopoverMenu(
                 anchorCornerDp = anchorCornerDp,
                 anchorIcon = anchorIcon,
                 anchorIconSize = anchorIconSize,
+                anchorIconTint = anchorIconTint,
                 anchorContent = anchorContent,
                 anchorPortal = anchorPortal,
                 tintOverride = tintOverride,
@@ -510,6 +516,7 @@ fun VitroGlassPopoverMenu(
         anchorCornerDp = anchorCornerDp,
         anchorIcon = anchorIcon,
         anchorIconSize = anchorIconSize,
+        anchorIconTint = anchorIconTint,
         anchorContent = anchorContent,
         anchorPortal = anchorPortal,
         tintOverride = tintOverride,
@@ -539,6 +546,7 @@ private fun VitroGlassPopoverMenuCore(
     anchorCornerDp: Dp,
     anchorIcon: ImageVector?,
     anchorIconSize: Dp,
+    anchorIconTint: Color = Color.Unspecified,
     anchorContent: (@Composable () -> Unit)? = null,
     anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
@@ -891,14 +899,32 @@ private fun VitroGlassPopoverMenuCore(
 
         fun evaluateSnapshot(): LiquidPopupFrameSnapshot? {
             val a = anchorRectRef[0] ?: return null
-            val adjT = resolveCascadedTargetRect() ?: return null
-            return driver.evaluateSnapshot(
+            val rawT = targetRectRef[0] ?: return null
+            val baseSnap = driver.evaluateSnapshot(
                 anchorRect = a,
-                targetRect = adjT,
+                targetRect = rawT,
                 anchorCornerPx = anchorCornerPx,
                 panelRadiusPx = panelCornerPx,
                 density = density.density,
                 sourceHasGlassBackground = !hasBorderlessAnchor,
+            )
+            val pCascade = cascadeProgressState.value.coerceIn(0f, 1f)
+            if (pCascade <= 0.0005f) return baseSnap
+            // Apply L2 stacked-cascade inset/rise deterministically in lockstep with resolveCascadedTargetRect()
+            // so parent glass & content never snap when glasmioMotion.isExpandedSettled flips during L2 expansion.
+            val weight = baseSnap.openProgress.coerceIn(0f, 1f)
+            val dx = parentInsetPx * pCascade * weight
+            val dy = parentRisePx * pCascade * weight
+            val p = baseSnap.panelRect
+            val maxInset = ((p.width - 16f) * 0.5f).coerceAtLeast(0f)
+            val safeDx = dx.coerceAtMost(maxInset)
+            return baseSnap.copy(
+                panelRect = Rect(
+                    left = p.left + safeDx,
+                    top = p.top - dy,
+                    right = p.right - safeDx,
+                    bottom = p.bottom - dy,
+                ),
             )
         }
 
@@ -925,8 +951,14 @@ private fun VitroGlassPopoverMenuCore(
         val dynamicGlassShape = remember(anchorCornerDp, driver) {
             RoundedCornerShape(
                 corner = object : CornerSize {
-                    override fun toPx(shapeSize: Size, density: Density): Float =
-                        evaluateSnapshot()?.panelRadiusPx ?: (24f * density.density)
+                    override fun toPx(shapeSize: Size, density: Density): Float {
+                        val snap = evaluateSnapshot() ?: return 24f * density.density
+                        return if (snap.hasAnchorBody && snap.openProgress < 0.08f) {
+                            snap.anchorBodyRadiusPx
+                        } else {
+                            snap.panelRadiusPx
+                        }
+                    }
                 },
             )
         }
@@ -980,6 +1012,7 @@ private fun VitroGlassPopoverMenuCore(
                         surfaceAlphaProvider = { resolveSurfaceAlpha() },
                         isDark = isDark,
                         blurLevel = blurLevel,
+                        isDockOrbAnchor = isFromLargeOrbCore,
                         panelTintOverride = tintOverride,
                         anchorTintOverride = tintOverride,
                         pointerOverlayProvider = {
@@ -995,7 +1028,7 @@ private fun VitroGlassPopoverMenuCore(
                             val _dragY = dragPullY.value
                             val cw = childRectRef[2]
                             val ch = childRectRef[3]
-                            if (cascadeP >= 0.35f && cw > 12f && ch > 12f) {
+                            if (cascadeP >= 0.55f && cw > 12f && ch > 12f) {
                                 val cl = childRectRef[0] + (if (submenuShowTarget) _dragX else 0f) - 0.75f
                                 val ct = childRectRef[1] + (if (submenuShowTarget) _dragY else 0f) - 0.75f
                                 val cr = cl + cw + 1.5f
@@ -1035,7 +1068,7 @@ private fun VitroGlassPopoverMenuCore(
                                 val _dragY = dragPullY.value
                                 val cw = childCutoutInParentRef[2]
                                 val ch = childCutoutInParentRef[3]
-                                if (cascadeP >= 0.35f && cw > 12f && ch > 12f) {
+                                if (cascadeP >= 0.55f && cw > 12f && ch > 12f) {
                                     val cl = childCutoutInParentRef[0] - 0.75f
                                     val ct = childCutoutInParentRef[1] - 0.75f
                                     val cr = childCutoutInParentRef[0] + cw + 0.75f
@@ -1209,7 +1242,7 @@ private fun VitroGlassPopoverMenuCore(
                     VitroPopoverAnchorIconOverlay(
                         anchorIcon = anchorIcon,
                         anchorIconSize = anchorIconSize,
-                        tint = palette.text,
+                        tint = if (anchorIconTint.isSpecified) anchorIconTint else palette.text,
                         snapshotProvider = { evaluateSnapshot() },
                         anchorRectProvider = { anchorRectRef[0] },
                         surfaceAlphaProvider = { resolveSurfaceAlpha() },

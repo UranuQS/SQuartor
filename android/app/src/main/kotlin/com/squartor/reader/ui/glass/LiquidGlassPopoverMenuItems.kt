@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
@@ -87,7 +88,9 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.GlassEffectState
+import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.tanh
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -454,7 +457,7 @@ internal fun VitroPopoverParentMenuContent(
                     val cascadeP = cascadeProgressProvider()
                     val cw = childCutoutInParentRef[2]
                     val ch = childCutoutInParentRef[3]
-                    if (cascadeP >= 0.35f && cw > 12f && ch > 12f) {
+                    if (cascadeP >= 0.55f && cw > 12f && ch > 12f) {
                         val cl = childCutoutInParentRef[0] - 0.75f
                         val ct = childCutoutInParentRef[1] - 0.75f
                         val cr = childCutoutInParentRef[0] + cw + 0.75f
@@ -1385,12 +1388,21 @@ internal fun VitroPopoverAnchorPortalOverlay(
                 }
 
                 fun drawTransformedPortal() {
-                    withTransform({
-                        translate(left = target.center.x, top = target.center.y)
-                        scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero)
-                        translate(left = -crop.width * 0.5f, top = -crop.height * 0.5f)
-                    }) {
-                        drawLayer(sourceContents)
+                    val nearUnitScale = abs(sx - 1f) < 0.004f && abs(sy - 1f) < 0.004f
+                    if (nearUnitScale) {
+                        val drawLeft = (target.center.x - crop.width * 0.5f).roundToInt().toFloat()
+                        val drawTop = (target.center.y - crop.height * 0.5f).roundToInt().toFloat()
+                        translate(left = drawLeft, top = drawTop) {
+                            drawLayer(sourceContents)
+                        }
+                    } else {
+                        withTransform({
+                            translate(left = target.center.x, top = target.center.y)
+                            scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero)
+                            translate(left = -crop.width * 0.5f, top = -crop.height * 0.5f)
+                        }) {
+                            drawLayer(sourceContents)
+                        }
                     }
                 }
 

@@ -538,10 +538,15 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
     var snapBackJob by remember { mutableStateOf<Job?>(null) }
 
     val pressScaleState = animateFloatAsState(
-        targetValue = if (fingerPressedState.value && !powerSave) pressScaleTarget else 1f,
+        targetValue = if (fingerPressedState.value && !powerSave && !currentSuppressVisuals()) pressScaleTarget else 1f,
         animationSpec = spring(dampingRatio = 0.48f, stiffness = 460f),
         label = "sharedTopRightPressScale",
     )
+    SideEffect {
+        if (currentSuppressVisuals() && fingerPressedState.value) {
+            fingerPressedState.value = false
+        }
+    }
 
     fun triggerSnapBack(vx: Float = 0f, vy: Float = 0f) {
         val sx = dragOffsetX.floatValue
@@ -709,7 +714,7 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
             shape = CircleShape,
             accentColor = palette.primary,
             isDarkSurface = currentIsDark(),
-            enabled = !powerSave && enabled,
+            enabled = !powerSave && enabled && !currentSuppressVisuals(),
             externalPointer = true,
             pressedState = fingerPressedState,
             pointerProvider = { rawFingerPosRef[0] },

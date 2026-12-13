@@ -78,6 +78,7 @@ uniform float uHighlight;
 uniform float2 uLight;
 uniform float4 uPanelTint;   // panel frost/color tint (rgb + alpha)
 uniform float4 uAnchorTint;  // anchor frost/color tint (rgb + alpha)
+uniform float uRimGain;      // specular rim restoration gain matching resting Chrome / Dock AGSL
 uniform float3 uShadow;      // (spreadPx, offsetYPx, opacity)
 uniform float4 uPointer;     // (px, py, radiusPx, strength)
 uniform float uAlpha;        // overall opacity (0..1)
@@ -155,7 +156,11 @@ float4 evalPopoverField(float2 coord) {
         if (uHasAnchor <= 0.5) {
             return float4(f0, 0.0);
         }
-        float3 f1 = supercircleIsoField(coord - uFrame1.xy, uFrame1.zw, uRadius1);
+        // Anchor lobes are CircleShape capsules/orbs rendered by sdRoundBox in SinglePassAgslLiquidGlass;
+        // matching their exact circular SDF eliminates any endcap contour jump on resting handoff.
+        float r1 = min(uRadius1.x, uRadius1.y);
+        float2 p1 = coord - uFrame1.xy;
+        float3 f1 = float3(sdRoundBox(p1, uFrame1.zw, r1), outwardRoundBox(p1, uFrame1.zw, r1));
         float k = uBlend * clamp(0.5 - 0.5 * dot(f0.yz, f1.yz), 0.0, 1.0);
         if (k <= 0.0001) {
             return f0.x <= f1.x ? float4(f0, 0.0) : float4(f1, 1.0);
@@ -251,8 +256,7 @@ half4 main(float2 coord) {
     float4 activeTint = mix(uPanelTint, uAnchorTint, anchorMix);
     color = mix(color, activeTint.rgb, activeTint.a);
 
-    float rimGain = mix(0.30, 0.10, uDark);
-    color += float3(edge * rimGain * max(activeTint.a, 0.35));
+    color += float3(edge * uRimGain * activeTint.a);
     color *= 1.0 - uDimming;
 
     // Subtle tactile inner finger spotlight inside glass
@@ -332,6 +336,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
     surfaceAlphaProvider: () -> Float,
     isDark: Boolean,
     blurLevel: Float,
+    isDockOrbAnchor: Boolean = false,
     panelTintOverride: Color = Color.Unspecified,
     anchorTintOverride: Color = Color.Unspecified,
     pointerOverlayProvider: () -> Offset = { Offset.Unspecified },
@@ -345,6 +350,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
     val latestSurfaceAlpha by rememberUpdatedState(surfaceAlphaProvider)
     val latestIsDark by rememberUpdatedState(isDark)
     val latestBlur by rememberUpdatedState(blurLevel.coerceIn(0f, 1f))
+    val latestIsDockOrbAnchor by rememberUpdatedState(isDockOrbAnchor)
     val latestPanelTintOverride by rememberUpdatedState(panelTintOverride)
     val latestAnchorTintOverride by rememberUpdatedState(anchorTintOverride)
     val latestPointer by rememberUpdatedState(pointerOverlayProvider)
@@ -397,7 +403,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 val blur = latestBlur
                 val ease = 0.25f * blur + 0.75f * blur * blur
 
-                // Crisp milky porcelain Light tint & velvety smoked Dark tint (optical parity with Dock)
+                // Crisp milky porcelain Light tint & velvety smoked Dark tint (optical parity with resting Chrome/Dock)
                 val defaultPanelTint = if (latestIsDark) {
                     Color(0xFF1D1E28).copy(alpha = (0.58f + ease * 0.16f).coerceIn(0.56f, 0.74f))
                 } else {
@@ -408,10 +414,16 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 } else {
                     defaultPanelTint
                 }
+                // Match resting SinglePassAgslLiquidGlass (Chrome top capsule) and TRUE_REFRACTION_FUSED_DUAL_AGSL (Dock orb) 1:1
+                // including the * 0.85f tint-alpha scaling applied by those resting pipelines.
                 val defaultAnchorTint = if (latestIsDark) {
-                    Color(0xFF1F1E2A).copy(alpha = ((0.34f + ease * 0.24f) * 0.85f).coerceIn(0.28f, 0.50f))
+                    if (latestIsDockOrbAnchor) {
+                        Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f) * 0.85f)
+                    } else {
+                        Color(0xFF1E1E28).copy(alpha = (0.26f + ease * 0.28f * 0.65f).coerceIn(0.24f, 0.44f) * 0.85f)
+                    }
                 } else {
-                    Color(0xFFFAFAFC).copy(alpha = (0.28f + ease * 0.15f).coerceIn(0.28f, 0.45f))
+                    Color(0xFFFAFAFC).copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f)
                 }
                 val anchorTint = if (latestAnchorTintOverride.isSpecified) {
                     latestAnchorTintOverride
@@ -419,11 +431,16 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     defaultAnchorTint
                 }
                 // In Glasmio dual-lobe morph mode, both lobes share ONE continuous liquid material
-                // interpolating seamlessly from source capsule tint (progress=0) to menu tint (progress=1).
+                // interpolating seamlessly from exact resting anchor tint (progress=0) to menu tint (progress=1).
+                val tMat = if (snap.hasAnchorBody) {
+                    if (snap.useOpposingGradientUnion) snap.contentAlpha.coerceIn(0f, 1f) else snap.outFactor.coerceIn(0f, 1f)
+                } else {
+                    1f
+                }
                 val effectivePanelTint: Color
                 val effectiveAnchorTint: Color
                 if (snap.useOpposingGradientUnion) {
-                    val unifiedTint = lerpColor(anchorTint, panelTint, snap.contentAlpha.coerceIn(0f, 1f))
+                    val unifiedTint = lerpColor(anchorTint, panelTint, tMat)
                     effectivePanelTint = unifiedTint
                     effectiveAnchorTint = unifiedTint
                 } else {
@@ -447,11 +464,28 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 }
 
                 if (overlayRelInBackdrop != null && shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    val shadowSpreadPx = 15.dp.toPx()
-                    val shadowOffYPx = 6.dp.toPx()
-                    val shadowOp = (if (latestIsDark) 0.34f else 0.15f) * snap.outFactor.coerceIn(0f, 1f)
+                    val panelShadowSpreadPx = 15.dp.toPx()
+                    val panelShadowOffYPx = 6.dp.toPx()
+                    val panelShadowOp = if (latestIsDark) 0.34f else 0.15f
+                    val shadowT = snap.outFactor.coerceIn(0f, 1f)
+                    val hasRestingLightShadow = snap.hasAnchorBody && !latestIsDark
+                    val shadowSpreadPx: Float
+                    val shadowOffYPx: Float
+                    val shadowOp: Float
+                    if (hasRestingLightShadow) {
+                        val restSpreadPx = 2.4.dp.toPx()
+                        val restOffYPx = 0.6.dp.toPx()
+                        val restOp = 0.095f
+                        shadowSpreadPx = restSpreadPx + (panelShadowSpreadPx - restSpreadPx) * shadowT
+                        shadowOffYPx = restOffYPx + (panelShadowOffYPx - restOffYPx) * shadowT
+                        shadowOp = restOp + (panelShadowOp - restOp) * shadowT
+                    } else {
+                        shadowSpreadPx = panelShadowSpreadPx
+                        shadowOffYPx = panelShadowOffYPx
+                        shadowOp = panelShadowOp * shadowT
+                    }
                     val neckPadPx = if (snap.hasAnchorBody) ceil(snap.neckBlendPx * 0.5f) else 0f
-                    val padPx = max(shadowSpreadPx + shadowOffYPx + 12.dp.toPx(), neckPadPx + 14.dp.toPx())
+                    val padPx = max(panelShadowSpreadPx + panelShadowOffYPx + 12.dp.toPx(), neckPadPx + 14.dp.toPx())
 
                     var minX = pRect.left
                     var minY = pRect.top
@@ -540,10 +574,24 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         drawCache.lastBakeVersion = h.bakeVersion
                     }
 
-                    val effBright = (0.06f + blur * 0.52f) * lightF + (0.22f + blur * 0.16f) * darkF
-                    val effSat = ((1.24f + blur * 0.14f).coerceAtLeast(1.22f)) * lightF + 1.04f * darkF
+                    val anchorDarkBright = if (latestIsDockOrbAnchor) (0.22f + blur * 0.16f) else (0.36f + blur * 0.28f)
+                    val panelDarkBright = 0.24f + blur * 0.18f
+                    val effDarkBright = anchorDarkBright + (panelDarkBright - anchorDarkBright) * tMat
+                    val effBright = (0.06f + blur * 0.52f) * lightF + effDarkBright * darkF
+
+                    val anchorDarkSat = if (latestIsDockOrbAnchor) 1.04f else 1.12f
+                    val panelDarkSat = 1.06f
+                    val effDarkSat = anchorDarkSat + (panelDarkSat - anchorDarkSat) * tMat
+                    val effSat = ((1.24f + blur * 0.14f).coerceAtLeast(1.22f)) * lightF + effDarkSat * darkF
+
                     val effDimming = (0.014f + blur * 0.010f) * lightF
                     val effHighlight = (0.98f + blur * 0.14f) * lightF + (0.94f + blur * 0.14f) * darkF
+
+                    val anchorDarkRimGain = if (latestIsDockOrbAnchor) 0.06f else 0.09f
+                    val panelDarkRimGain = 0.10f
+                    val effDarkRimGain = anchorDarkRimGain + (panelDarkRimGain - anchorDarkRimGain) * tMat
+                    val effRimGain = 0.30f * lightF + effDarkRimGain * darkF
+
                     val bevelPx = 12.dp.toPx()
                     val depthPx = 26.dp.toPx()
 
@@ -587,6 +635,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     shader.setFloatUniform("uLight", lightDir.x, lightDir.y)
                     shader.setFloatUniform("uPanelTint", effectivePanelTint.red, effectivePanelTint.green, effectivePanelTint.blue, effectivePanelTint.alpha)
                     shader.setFloatUniform("uAnchorTint", effectiveAnchorTint.red, effectiveAnchorTint.green, effectiveAnchorTint.blue, effectiveAnchorTint.alpha)
+                    shader.setFloatUniform("uRimGain", effRimGain)
                     shader.setFloatUniform("uShadow", shadowSpreadPx, shadowOffYPx, shadowOp)
                     shader.setFloatUniform("uPointer", ptrX, ptrY, ptrRad.coerceAtLeast(24f), ptrStr)
                     shader.setFloatUniform("uAlpha", alphaNow)

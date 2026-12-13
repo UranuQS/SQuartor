@@ -556,4 +556,54 @@ class LiquidGlassPopupPhysicsTest {
         assertTrue("More entry must be presenting", morePresenting)
         assertEquals("More entry must hide real right capsule", 0f, moreOrbVis, 0.001f)
     }
+
+    @Test
+    fun growPolishGuardrails_capMorphLensAndBlur_clearSourceBlurEarly_andTuckTrailingStub() {
+        val driver = LiquidGlassPopupDriver(opening = LiquidGlassPopupOpening.Grow, initiallyOpen = false)
+        val anchorCornerPx = 22f * density
+        val panelCornerPx = 24f * density
+        val dt = 1f / 120f
+
+        driver.requestGoal(goalOpen = true)
+        var maxLensAmountDp = 0f
+        var maxContentBlurDp = 0f
+        var maxSourceBlurDp = 0f
+        var steps = 0
+        while (driver.isMoving && steps < 400) {
+            driver.step(dt, goalOpen = true, instant = false, itemCount = 5, anchorRect = topRightAnchor, targetRect = topRightMenuTarget, density = density, panelRadiusPx = panelCornerPx)
+            val snap = driver.evaluateSnapshot(topRightAnchor, topRightMenuTarget, anchorCornerPx, panelCornerPx, density)
+            maxLensAmountDp = maxOf(maxLensAmountDp, snap.morphLensAmountPx / density)
+            maxContentBlurDp = maxOf(maxContentBlurDp, snap.contentBlurDp)
+            maxSourceBlurDp = maxOf(maxSourceBlurDp, snap.anchorLabelBlurDp)
+            steps++
+        }
+        assertTrue("Morph lens displacement must stay <= 9dp (got $maxLensAmountDp)", maxLensAmountDp <= 9.05f)
+        assertTrue("Content blur must stay <= 2.6dp (got $maxContentBlurDp)", maxContentBlurDp <= 2.65f)
+        assertTrue("Source blur must stay <= 2.6dp (got $maxSourceBlurDp)", maxSourceBlurDp <= 2.65f)
+
+        driver.requestGoal(goalOpen = false)
+        var closeSec = 0f
+        var sawEarlyZeroBlur = false
+        var closeSteps = 0
+        while (driver.isMoving && closeSteps < 400) {
+            driver.step(dt, goalOpen = false, instant = false, itemCount = 5, anchorRect = topRightAnchor, targetRect = topRightMenuTarget, density = density, panelRadiusPx = panelCornerPx)
+            closeSec += dt
+            closeSteps++
+            val snap = driver.evaluateSnapshot(topRightAnchor, topRightMenuTarget, anchorCornerPx, panelCornerPx, density)
+            maxLensAmountDp = maxOf(maxLensAmountDp, snap.morphLensAmountPx / density)
+            if (snap.anchorLabelAlpha >= 0.90f && driver.isMoving) {
+                assertEquals("Source blur must clear to 0dp before resting settle to prevent late HWUI snap", 0f, snap.anchorLabelBlurDp, 0.001f)
+                sawEarlyZeroBlur = true
+            }
+            if (snap.hasAnchorBody && snap.contentAlpha <= 0.03f) {
+                assertTrue(
+                    "Trailing panelRect bottom (${snap.panelRect.bottom}) must tuck cleanly inside anchorBodyRect (${snap.anchorBodyRect.bottom})",
+                    snap.panelRect.bottom <= snap.anchorBodyRect.bottom + 0.5f,
+                )
+            }
+        }
+        assertTrue("Grow close must settle promptly without a long motionless tail (closeSec=$closeSec)", driver.isSettledClosed && closeSec < 0.72f)
+        assertTrue("Close must pass through >= 0.90 sourceOpacity with 0dp blur while still gliding", sawEarlyZeroBlur)
+        assertTrue("Close morph lens displacement must stay <= 9dp (got $maxLensAmountDp)", maxLensAmountDp <= 9.05f)
+    }
 }

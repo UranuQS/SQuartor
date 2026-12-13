@@ -689,12 +689,31 @@ internal class LiquidGlassPopupDriver(
         } else {
             1f
         }
-        val lensHeightPx = f.lensHeight * transitionOptics
-        val lensAmountPx = (lensHeightPx * 0.52f).coerceAtMost(34f * d)
+        val lensHeightPx = (f.lensHeight * transitionOptics).coerceAtMost(28f * d)
+        val lensAmountPx = (lensHeightPx * 0.22f).coerceAtMost(9f * d)
         val rawOutgoing = f.sourceLobe
         val outgoingVisible = sourceHasGlassBackground &&
             rawOutgoing != null &&
             !isGlasmioOutgoingBuried(rawOutgoing, f.bounds, f.radiusX, f.radiusY, f.smoothing)
+        // Once contentProgress is below 0.12f while sourceLobe is visible, tuck any lagging empty
+        // incoming circle cleanly inside sourceLobe (goal-invariant so mid-close reopen has 0px jump).
+        val resolvedPanelRect = if (outgoingVisible && f.contentProgress < 0.12f) {
+            val outgoing = rawOutgoing
+            val rawTuck = ((0.12f - f.contentProgress) / 0.09f).coerceIn(0f, 1f)
+            val tuck = rawTuck * rawTuck * (3f - 2f * rawTuck)
+            val clampedL = f.bounds.left.coerceIn(outgoing.left, outgoing.right - 2f)
+            val clampedT = f.bounds.top.coerceIn(outgoing.top, outgoing.bottom - 2f)
+            val clampedR = f.bounds.right.coerceIn(clampedL + 2f, outgoing.right)
+            val clampedB = f.bounds.bottom.coerceIn(clampedT + 2f, outgoing.bottom)
+            Rect(
+                left = lerpFloat(f.bounds.left, clampedL, tuck),
+                top = lerpFloat(f.bounds.top, clampedT, tuck),
+                right = lerpFloat(f.bounds.right, clampedR, tuck),
+                bottom = lerpFloat(f.bounds.bottom, clampedB, tuck),
+            )
+        } else {
+            f.bounds
+        }
         val minRadius = min(f.radiusX, f.radiusY)
         val effectiveSmoothing = when {
             !sourceHasGlassBackground || rawOutgoing == null -> 0f
@@ -711,13 +730,18 @@ internal class LiquidGlassPopupDriver(
         } else {
             0f
         }
+        // Keep optical defocus restrained (<= 2.6dp) instead of stacking 4dp + 4dp = 8dp fog, and
+        // clear source blur smoothly while still gliding into place (sourceOpacity 0.78 -> 0.90) so
+        // HWUI never snaps from offscreen blur RenderEffect to direct draw on a stationary pill.
         val portalBlurPx = f.portalBlur * transitionOptics
-        val contentBlurDp = ((f.contentBlur + portalBlurPx) / d).coerceIn(0f, 8f)
-        val sourceBlurDp = ((f.sourceBlur + portalBlurPx) / d).coerceIn(0f, 8f)
+        val contentBlurDp = (maxOf(f.contentBlur, portalBlurPx * 0.55f) / d).coerceIn(0f, 2.6f)
+        val rawSourceBlurDp = (maxOf(f.sourceBlur, portalBlurPx * 0.55f) / d).coerceIn(0f, 2.6f)
+        val sourceBlurSettleGate = (1f - ((f.sourceOpacity - 0.78f) / 0.12f).coerceIn(0f, 1f))
+        val sourceBlurDp = rawSourceBlurDp * sourceBlurSettleGate
 
         return LiquidPopupFrameSnapshot(
             opening = LiquidGlassPopupOpening.Grow,
-            panelRect = f.bounds,
+            panelRect = resolvedPanelRect,
             panelRadiusPx = minRadius.coerceAtLeast(1f),
             hasAnchorBody = outgoingVisible,
             anchorBodyRect = rawOutgoing ?: a,
