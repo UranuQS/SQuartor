@@ -282,7 +282,6 @@ internal object LegadoSilentWebAuthRefresher {
                 webView.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
-                    databaseEnabled = true
                     cacheMode = WebSettings.LOAD_DEFAULT
                     loadsImagesAutomatically = false
                     blockNetworkImage = true

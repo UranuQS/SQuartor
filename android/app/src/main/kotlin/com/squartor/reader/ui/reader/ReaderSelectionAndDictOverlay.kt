@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.reader
 
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.view.HapticFeedbackConstants
@@ -54,11 +55,10 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -196,7 +196,7 @@ internal fun ReaderSelectionToolbarOverlay(
     val context = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val powerSave = LocalPowerSaveMode.current
     val latestOnDismissed by rememberUpdatedState(onDismissed)
     val latestOnDismissRequest by rememberUpdatedState(onDismissRequest)
@@ -692,7 +692,9 @@ internal fun ReaderSelectionToolbarOverlay(
                                             },
                                             onTapCopy = {
                                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                clipboard.setText(AnnotatedString(selectedText))
+                                                clipboard.nativeClipboard.setPrimaryClip(
+                                                    ClipData.newPlainText("plain text", selectedText),
+                                                )
                                                 onDismissRequest()
                                             },
                                             onTapDict = {

@@ -359,7 +359,7 @@ internal fun MainReaderHeroOverlay(
             shelfDismissSeriesRef[0]?.invoke()
         } else if (canForwardDoubleBackToDetail) {
             doubleBackClosingDetail = true
-            homeFlipHost?.detailPageDismissRequestState?.value?.invoke()
+            homeFlipHost.detailPageDismissRequestState.value?.invoke()
         }
     }
 

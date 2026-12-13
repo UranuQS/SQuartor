@@ -5,7 +5,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Matrix
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.reader.CurlPageGeometry
 import com.squartor.reader.ui.reader.ReaderCurlController

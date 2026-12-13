@@ -7,7 +7,7 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -617,7 +617,7 @@ private fun InWindowVitroModalCore(
 ) {
     BackHandler(enabled = visible, onBack = onDismissRequest)
 
-    val transition = updateTransition(
+    val transition = rememberTransition(
         transitionState = visibleState,
         label = "inWindowVitroModalTransition",
     )
@@ -856,7 +856,7 @@ private fun InWindowVitroBottomSheetCore(
 ) {
     BackHandler(enabled = visible, onBack = onDismissRequest)
 
-    val transition = updateTransition(
+    val transition = rememberTransition(
         transitionState = visibleState,
         label = "inWindowVitroBottomSheetTransition",
     )

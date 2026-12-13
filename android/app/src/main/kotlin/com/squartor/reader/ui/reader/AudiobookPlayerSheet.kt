@@ -1146,7 +1146,7 @@ private fun AudiobookFlyingCoverLayer(
                 }
                 .background(colors.coverPrimary.copy(alpha = 0.34f)),
         ) {
-            if (showImage && coverBitmap != null) {
+            if (showImage) {
                 Image(
                     bitmap = coverBitmap,
                     contentDescription = null,

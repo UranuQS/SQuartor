@@ -1201,7 +1201,6 @@ fun Modifier.ios27GlassSurface(
         findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops)
     }
     val useDirectSharpAgsl = preBlurredHolder == null &&
-        effectiveBackdrop != null &&
         blur <= 0.001f &&
         readVitroBackdropLayer(effectiveBackdrop) != null
     val useSinglePassAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&

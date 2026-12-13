@@ -1010,7 +1010,7 @@ internal fun FullscreenReaderImageViewer(
                             )
                         }
 
-                        if (canLocateInText && currentGalleryItem != null) {
+                        if (canLocateInText) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier

@@ -585,7 +585,7 @@ internal fun OnlineComicDetailMainBody(
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
             total > 0 && lastVisible >= (total - 4).coerceAtLeast(0)
         }.collect { nearEnd ->
-            if (nearEnd && !commentsLoading && !commentsLoadingMore && commentsPage < commentsMaxPage && commentsLoadMoreError == null) {
+            if (nearEnd && !commentsLoading && !commentsLoadingMore && commentsPage < commentsMaxPage) {
                 onFetchCommentsPage(commentsPage + 1, true)
             }
         }

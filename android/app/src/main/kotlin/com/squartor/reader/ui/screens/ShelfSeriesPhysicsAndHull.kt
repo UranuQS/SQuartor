@@ -260,7 +260,7 @@ internal fun buildSeriesCloseFlyingEntries(
         )
     val captured = ArrayList<SeriesFlyingEntry>(maxItems)
     if (leadBook != null) {
-        if (leadMeaningfullyVisible && leadResolved != null) {
+        if (leadMeaningfullyVisible) {
             captured.add(
                 SeriesFlyingEntry(
                     book = leadBook,

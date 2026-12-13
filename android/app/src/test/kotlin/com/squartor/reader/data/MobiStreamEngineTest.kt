@@ -171,7 +171,7 @@ class MobiStreamEngineTest {
             val imgBlock = ch0Blocks.firstOrNull { !it.imageSrc.isNullOrBlank() }
             assertNotNull(imgBlock)
             assertTrue(imgBlock!!.imageSrc!!.startsWith("sq-mobi://"))
-            val imgBytes = MobiStreamEngine.readMobiImageBytes(imgBlock.imageSrc!!)
+            val imgBytes = MobiStreamEngine.readMobiImageBytes(imgBlock.imageSrc)
             assertNotNull(imgBytes)
             assertEquals(minimalPng.size, imgBytes!!.size)
         } finally {

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import android.content.ClipData
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
@@ -54,11 +55,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
@@ -130,7 +130,7 @@ fun StatsScreen(
     val adaptiveChromeHost = LocalStatsAdaptiveChromeHost.current
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val density = LocalDensity.current.density
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -541,7 +541,7 @@ fun StatsScreen(
                 periodLabel = snapshot.periodLabel,
                 colorSemantics = loadedColorSemantics,
             )
-            clipboard.setText(AnnotatedString(md))
+            clipboard.nativeClipboard.setPrimaryClip(ClipData.newPlainText("plain text", md))
             posterFeedbackToast = "已复制 ${itemsToExport.size} 条 Markdown 标注到剪贴板"
         }
     }
@@ -1231,7 +1231,7 @@ fun StatsScreen(
                 periodLabel = latestSnapshotPeriodLabel,
                 colorSemantics = latestColorSemantics,
             )
-            clipboard.setText(AnnotatedString(singleMd))
+            clipboard.nativeClipboard.setPrimaryClip(ClipData.newPlainText("plain text", singleMd))
             posterFeedbackToast = "已复制 Markdown 卡片到剪贴板"
         }
     }
@@ -1261,7 +1261,7 @@ fun StatsScreen(
     }
     val stableOnExportAllMarkdown = remember(clipboard) {
         { md: String, _: String ->
-            clipboard.setText(AnnotatedString(md))
+            clipboard.nativeClipboard.setPrimaryClip(ClipData.newPlainText("plain text", md))
             posterFeedbackToast = "已复制 Markdown 标注到剪贴板"
         }
     }

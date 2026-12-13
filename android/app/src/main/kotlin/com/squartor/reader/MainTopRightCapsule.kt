@@ -1369,7 +1369,7 @@ internal fun SharedTopRightActionCapsule(
                                 onClick = {
                                     if (activeChromeTabState.value == 0 && resolveRightTabWeight(0) > 0.6f) {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        homeSearchFlipHost?.toggleBrowseMode()
+                                        homeSearchFlipHost.toggleBrowseMode()
                                     }
                                 },
                             ),

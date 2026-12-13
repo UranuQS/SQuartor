@@ -8,7 +8,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
@@ -405,7 +405,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         val novelExtensionEnabledForUpdates = recentFlipHost?.onlineNovelEnabledState?.value == true
         val anyOnlineExtensionEnabledForUpdates = comicExtensionEnabledForUpdates || novelExtensionEnabledForUpdates
         val showComicUpdatesPage = anyOnlineExtensionEnabledForUpdates &&
-            recentFlipHost?.showComicUpdatesPageState?.value == true
+            recentFlipHost.showComicUpdatesPageState.value
         val updatesContext = androidx.compose.ui.platform.LocalContext.current
         LaunchedEffect(
             displayTabBooks,
@@ -886,7 +886,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         BackHandler(enabled = showCreateShelfFromDockState.value) {
             showCreateShelfFromDockState.value = false
         }
-        val createShelfDockTransition = updateTransition(
+        val createShelfDockTransition = rememberTransition(
             transitionState = createShelfDockVisibleState,
             label = "dockCreateShelfTransition",
         )
@@ -1063,7 +1063,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     val allFilesPromptTransitionState = remember { MutableTransitionState(false) }
     allFilesPromptTransitionState.targetState = allFilesPromptVisible
     if (allFilesPromptTransitionState.currentState || allFilesPromptTransitionState.targetState) {
-        val promptTransition = updateTransition(allFilesPromptTransitionState, label = "allFilesPromptModal")
+        val promptTransition = rememberTransition(allFilesPromptTransitionState, label = "allFilesPromptModal")
         val promptScale by promptTransition.animateFloat(
             transitionSpec = {
                 if (targetState) {

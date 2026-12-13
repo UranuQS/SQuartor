@@ -582,7 +582,7 @@ internal fun Modifier.heroSeriesModalEdgeBlurFade(
             strength > 0.01f &&
             shader != null &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-        if (!needEffect || modalRect == null || shader == null) {
+        if (!needEffect) {
             renderEffect = null
             compositingStrategy = CompositingStrategy.Auto
         } else {

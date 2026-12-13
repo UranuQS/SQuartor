@@ -34,7 +34,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.layout.NestedPrefetchScope
-import androidx.compose.foundation.lazy.layout.PrefetchScheduler
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -975,9 +974,6 @@ internal class TransitionGatedGridPrefetchStrategy(
     private val isBusy: () -> Boolean,
     private val delegate: LazyGridPrefetchStrategy = LazyGridPrefetchStrategy(),
 ) : LazyGridPrefetchStrategy {
-    override val prefetchScheduler: PrefetchScheduler?
-        get() = delegate.prefetchScheduler
-
     override fun LazyGridPrefetchScope.onScroll(delta: Float, layoutInfo: LazyGridLayoutInfo) {
         if (!isBusy()) with(delegate) { onScroll(delta, layoutInfo) }
     }
@@ -996,9 +992,6 @@ internal class TransitionGatedListPrefetchStrategy(
     private val isBusy: () -> Boolean,
     private val delegate: LazyListPrefetchStrategy = LazyListPrefetchStrategy(),
 ) : LazyListPrefetchStrategy {
-    override val prefetchScheduler: PrefetchScheduler?
-        get() = delegate.prefetchScheduler
-
     override fun LazyListPrefetchScope.onScroll(delta: Float, layoutInfo: LazyListLayoutInfo) {
         if (!isBusy()) with(delegate) { onScroll(delta, layoutInfo) }
     }

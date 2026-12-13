@@ -523,7 +523,7 @@ internal fun OnlineComicShimmerBlock(
     } else {
         val useLocalClock = sharedPhaseProvider == null && localClock != null
         DisposableEffect(localClock, useLocalClock) {
-            if (useLocalClock && localClock != null) {
+            if (useLocalClock) {
                 localClock.acquire()
                 onDispose { localClock.release() }
             } else {

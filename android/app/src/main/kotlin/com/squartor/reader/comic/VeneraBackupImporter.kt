@@ -355,7 +355,8 @@ internal class VeneraBackupImporter(
         val knownBooks = existingBooks
             .filter { it.remoteComicMeta != null }
             .associateByTo(linkedMapOf()) {
-                "${it.remoteComicMeta!!.sourceKey}\u0000${it.remoteComicMeta!!.comicId}"
+                val meta = requireNotNull(it.remoteComicMeta)
+                "${meta.sourceKey}\u0000${meta.comicId}"
             }
 
         if (options.importFavorites) {

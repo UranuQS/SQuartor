@@ -284,7 +284,7 @@ internal suspend fun AppViewModel.prepareWebComicForReadingImpl(
 ): BookEntry = withContext(Dispatchers.IO) {
     val repo = com.squartor.reader.comic.VeneraSourceRepository.getInstance(getApplication())
     val existingOnShelf = _books.value.firstOrNull {
-        it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+        it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta.comicId == details.id
     }
     if (existingOnShelf != null) {
         if (deferredReorderBusy) {
@@ -332,7 +332,7 @@ internal suspend fun AppViewModel.prepareWebComicForReadingImpl(
                 pendingBookPatches[built.id] = PendingBookProgress(
                     chapterIndex = built.currentChapterIndex,
                     page = built.currentPage,
-                    pageCount = if (sameChAsPatch) prevPatch!!.pageCount else built.pageCount,
+                    pageCount = if (sameChAsPatch) prevPatch.pageCount else built.pageCount,
                     progress = prevPatch?.progress ?: curStored.progress,
                     lastReadAtMillis = prevPatch?.lastReadAtMillis ?: curStored.lastReadAtMillis,
                     chapterPageCounts = prevPatch?.chapterPageCounts ?: emptyMap(),
@@ -358,9 +358,9 @@ internal suspend fun AppViewModel.prepareWebComicForReadingImpl(
     }
     val sessionRoot = File(getApplication<Application>().filesDir, "transient_covers").apply { mkdirs() }
     val prevTransient = _transientOnlineBook.value?.takeIf {
-        it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+        it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta.comicId == details.id
     } ?: _recentTransientBooks.value.firstOrNull {
-        it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+        it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta.comicId == details.id
     }
     val savedProg = loadTransientComicProgress(details.sourceKey, details.id)
     val built = com.squartor.reader.comic.WebComicStreamEngine.buildBookEntryFromDetails(
@@ -455,7 +455,7 @@ internal suspend fun AppViewModel.prepareWebNovelForReadingImpl(
                 pendingBookPatches[built.id] = PendingBookProgress(
                     chapterIndex = built.currentChapterIndex,
                     page = built.currentPage,
-                    pageCount = if (sameChAsPatch) prevPatch!!.pageCount else built.pageCount,
+                    pageCount = if (sameChAsPatch) prevPatch.pageCount else built.pageCount,
                     progress = prevPatch?.progress ?: curStored.progress,
                     lastReadAtMillis = prevPatch?.lastReadAtMillis ?: curStored.lastReadAtMillis,
                     chapterPageCounts = prevPatch?.chapterPageCounts ?: emptyMap(),
@@ -723,7 +723,7 @@ internal suspend fun AppViewModel.syncExistingWebComicDetailsIfTrackedImpl(
     val repo = com.squartor.reader.comic.VeneraSourceRepository.getInstance(app)
     val booksDir = File(app.filesDir, "books").apply { mkdirs() }
     val rawShelf = _books.value.firstOrNull {
-        it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+        it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta.comicId == details.id
     }
     if (rawShelf != null) {
         val built = com.squartor.reader.comic.WebComicStreamEngine.buildBookEntryFromDetails(
@@ -992,7 +992,7 @@ internal fun AppViewModel.loadRecentTransientBooksFromPrefs(app: Application): L
     buildList {
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
-            BookEntry.fromJson(obj)?.let { add(it) }
+            add(BookEntry.fromJson(obj))
         }
     }
 }.getOrElse { emptyList() }
@@ -1012,7 +1012,7 @@ internal suspend fun AppViewModel.upsertWebComicBookImpl(
     val repo = com.squartor.reader.comic.VeneraSourceRepository.getInstance(getApplication())
     val booksDir = File(getApplication<Application>().filesDir, "books").apply { mkdirs() }
     val rawExisting = _books.value.firstOrNull {
-        it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+        it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta.comicId == details.id
     }
     val existing = rawExisting?.let { stored ->
         val patch = synchronized(patchLock) { pendingBookPatches[stored.id] }
@@ -1020,9 +1020,9 @@ internal suspend fun AppViewModel.upsertWebComicBookImpl(
     }
     val inheritedTransientOverride = if (existing == null) {
         (_transientOnlineBook.value?.takeIf {
-            it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+            it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta.comicId == details.id
         } ?: _recentTransientBooks.value.firstOrNull {
-            it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta?.comicId == details.id
+            it.remoteComicMeta?.sourceKey == details.sourceKey && it.remoteComicMeta.comicId == details.id
         })?.readingOverride
     } else {
         null

@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import android.content.ClipData
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -70,13 +71,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.LocalSharedTopChromeHost
@@ -147,7 +147,7 @@ internal fun StatsAnnotationsWallContent(
     val localContentBackdrop = rememberGlassBackdrop()
     val useLivePopoverBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
     val effectiveBackdrop = if (useLivePopoverBackdrop) (backdrop ?: localContentBackdrop) else null
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
@@ -916,7 +916,9 @@ internal fun StatsAnnotationsWallContent(
                                         append(note)
                                     }
                                 }
-                                clipboard.setText(AnnotatedString(textToCopy))
+                                clipboard.nativeClipboard.setPrimaryClip(
+                                    ClipData.newPlainText("plain text", textToCopy),
+                                )
                                 onCopySnippet?.invoke(activeTarget)
                                 actionTargetItem = null
                             },
@@ -935,7 +937,9 @@ internal fun StatsAnnotationsWallContent(
                                         periodLabel = periodLabel,
                                         colorSemantics = colorSemantics,
                                     )
-                                    clipboard.setText(AnnotatedString(singleMd))
+                                    clipboard.nativeClipboard.setPrimaryClip(
+                                        ClipData.newPlainText("plain text", singleMd),
+                                    )
                                 }
                                 actionTargetItem = null
                             },
@@ -1066,7 +1070,9 @@ internal fun StatsAnnotationsWallContent(
                                 if (onExportAllMarkdown != null) {
                                     onExportAllMarkdown.invoke(md, periodLabel)
                                 } else {
-                                    clipboard.setText(AnnotatedString(md))
+                                    clipboard.nativeClipboard.setPrimaryClip(
+                                        ClipData.newPlainText("plain text", md),
+                                    )
                                 }
                             }
                             bookMenuExpanded = false

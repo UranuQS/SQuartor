@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -183,28 +184,31 @@ class AudiobookPlaybackService : Service() {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_previous,
+                    Icon.createWithResource(this, android.R.drawable.ic_media_previous),
                     "上一句",
                     prevPending,
                 ).build(),
             )
             .addAction(
                 Notification.Action.Builder(
-                    if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    Icon.createWithResource(
+                        this,
+                        if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    ),
                     if (isPlaying) "暂停" else "播放",
                     togglePending,
                 ).build(),
             )
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_next,
+                    Icon.createWithResource(this, android.R.drawable.ic_media_next),
                     "下一句",
                     nextPending,
                 ).build(),
             )
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_menu_close_clear_cancel,
+                    Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
                     "关闭",
                     stopPending,
                 ).build(),

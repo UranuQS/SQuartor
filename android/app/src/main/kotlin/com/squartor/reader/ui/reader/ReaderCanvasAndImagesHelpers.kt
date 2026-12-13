@@ -1080,7 +1080,7 @@ internal fun ReaderPageViewport(
                                             indication = null,
                                         ) {
                                             pullView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                            onRequestStepChapter?.invoke(1)
+                                            onRequestStepChapter(1)
                                         }
                                         .padding(horizontal = 18.dp, vertical = 10.dp),
                                 ) {

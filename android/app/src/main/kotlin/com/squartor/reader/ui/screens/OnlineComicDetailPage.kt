@@ -711,7 +711,7 @@ internal fun OnlineComicDetailFullScreenContent(
             snapshotFlow { heroProgress.value >= 0.985f || isClosing }.first { it }
             if (isClosing) return@LaunchedEffect
         }
-        if (isLightNovel && novelSummary != null && novelRepo != null) {
+        if (isLightNovel && novelRepo != null) {
             if (coverBmp == null && novelSummary.coverUrl.isNotBlank()) {
                 val loaded = novelRepo.loadCoverBitmap(novelSummary.sourceUrl, novelSummary.coverUrl)
                 if (loaded != null) {

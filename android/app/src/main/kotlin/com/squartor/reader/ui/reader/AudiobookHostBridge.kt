@@ -604,7 +604,7 @@ fun GlobalAudiobookMiniBar(
                     }
                     .then(
                         when {
-                            useNativeFrosted && preBlurredHolder != null -> {
+                            useNativeFrosted -> {
                                 Modifier.nativePreBlurredFrostedSurface(
                                     shape = barShape,
                                     holder = preBlurredHolder,

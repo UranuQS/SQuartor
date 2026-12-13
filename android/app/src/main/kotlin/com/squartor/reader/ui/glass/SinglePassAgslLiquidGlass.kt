@@ -457,7 +457,7 @@ private class DockFusedAgslDrawCache {
     }
 }
 
-private inline fun nearEq(a: Float, b: Float, eps: Float = 1e-4f): Boolean =
+private fun nearEq(a: Float, b: Float, eps: Float = 1e-4f): Boolean =
     !a.isNaN() && abs(a - b) <= eps
 
 internal fun computeClampedBackdropSampleOrigin(
@@ -621,7 +621,7 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 bCoords.isAttached &&
                 (customRectProvider != null || (pCoords != null && pCoords.isAttached)) &&
                 drawContext.canvas.nativeCanvas.isHardwareAccelerated
-            val sampleRect = if (canRefract && bCoords != null) {
+            val sampleRect = if (canRefract) {
                 if (customRectProvider != null) {
                     runCatching { customRectProvider(bCoords) }.getOrNull()
                         ?.takeIf {
@@ -1223,7 +1223,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 bCoords != null &&
                 bCoords.isAttached &&
                 drawContext.canvas.nativeCanvas.isHardwareAccelerated
-            val rowRelInBackdrop = if (canRefract && bCoords != null) {
+            val rowRelInBackdrop = if (canRefract) {
                 runCatching { bCoords.localPositionOf(rCoords, Offset.Zero) }.getOrNull()
                     ?.takeIf { it.x.isFinite() && it.y.isFinite() }
             } else {

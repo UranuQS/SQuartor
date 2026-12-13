@@ -447,12 +447,12 @@ internal fun OnlineBrowseFeedGridView(
         }
         isSingleSearch -> refinedSingleSearchComics
         isTagCategory && isContinuousScroll -> if (target.tabId == currentTagTabId) {
-            if (tagCat!!.loading) emptyList() else tagCat.comics
+            if (tagCat.loading) emptyList() else tagCat.comics
         } else {
             tagSnapshotsByTabId[target.tabId].orEmpty()
         }
         isTagCategory -> tagSnapshotsByTabId[target.tabId]
-            ?: if (target.tabId == currentTagTabId) tagCat!!.comics else emptyList()
+            ?: if (target.tabId == currentTagTabId) tagCat.comics else emptyList()
         isContinuousScroll -> if (target.tabId == currentExploreTabId) {
             if (exploreLoading) emptyList() else exploreComics
         } else {
@@ -465,7 +465,7 @@ internal fun OnlineBrowseFeedGridView(
         isNovelSearchTarget -> singleSearchSec?.loading == true && activeComics.isEmpty()
         isNovelTarget -> (target.tabId == currentNovelExploreTabId && (novelController.kindsLoading || novelController.exploreLoading)) && activeComics.isEmpty()
         isSingleSearch -> singleSearchSec?.loading == true
-        isTagCategory -> (target.tabId == currentTagTabId && tagCat!!.loading) && activeComics.isEmpty()
+        isTagCategory -> (target.tabId == currentTagTabId && tagCat.loading) && activeComics.isEmpty()
         else -> (target.tabId == currentExploreTabId && exploreLoading) && activeComics.isEmpty()
     }
     val activeHasMore = if (isSingleSearch) (singleSearchSec?.hasMore == true) else false
@@ -504,20 +504,20 @@ internal fun OnlineBrowseFeedGridView(
     val activeLoadingMore = when {
         isSingleSearch -> singleSearchSec?.loadingMore == true
         isContinuousScroll && isNovelTarget -> novelController.exploreLoadingMore
-        isContinuousScroll && isTagCategory -> tagCat!!.loadingMore
+        isContinuousScroll && isTagCategory -> tagCat.loadingMore
         isContinuousScroll -> exploreLoadingMore
         else -> false
     }
     val activePageHasNext = when {
         isNovelSearchTarget -> false
         isNovelTarget -> novelController.exploreHasMore
-        isTagCategory -> tagCat!!.hasMore
+        isTagCategory -> tagCat.hasMore
         !isSingleSearch -> exploreHasMore
         else -> false
     }
     val activeNextPageNumber = when {
         isNovelTarget -> novelController.explorePage + 1
-        isTagCategory -> tagCat!!.page + 1
+        isTagCategory -> tagCat.page + 1
         else -> explorePage + 1
     }
     val sourceIsLikelyCoverless = isNovelTarget &&
@@ -594,7 +594,7 @@ internal fun OnlineBrowseFeedGridView(
     val latestFallbackPage by rememberUpdatedState(
         when {
             isNovelTarget -> novelController.explorePage
-            isTagCategory -> tagCat!!.page
+            isTagCategory -> tagCat.page
             else -> explorePage
         },
     )
@@ -712,7 +712,7 @@ internal fun OnlineBrowseFeedGridView(
             if (nearEnd && !isContinuousScrollResetting && pendingContinuousScrollToken == 0) {
                 when {
                     isNovelTarget -> novelController.loadMoreExplore(activeNovelSource, novelController.activeKind)
-                    isTagCategory && tagCat != null -> onLoadMoreTagCategoryPage(tagCat)
+                    isTagCategory -> onLoadMoreTagCategoryPage(tagCat)
                     else -> onLoadMoreExplorePage()
                 }
             }
@@ -834,7 +834,7 @@ internal fun OnlineBrowseFeedGridView(
                     novelController.activeKind,
                     novelController.explorePage + 1,
                 )
-            } else if (isTagCategory && tagCat != null) {
+            } else if (isTagCategory) {
                 onLoadNextTagCategoryPage(tagCat)
             } else {
                 onLoadNextExplorePage()
@@ -1007,7 +1007,7 @@ internal fun OnlineBrowseFeedGridView(
                             isNovelSearchTarget -> novelController.searchError.orEmpty()
                             isNovelTarget -> novelController.exploreError?.takeIf { it.isNotBlank() }
                                 ?: novelController.kindsError.orEmpty()
-                            isTagCategory -> tagCat?.error.orEmpty()
+                            isTagCategory -> tagCat.error.orEmpty()
                             else -> exploreError.orEmpty()
                         }
                         val isNovelLoginOrVerify = isNovelTarget &&
@@ -1085,7 +1085,7 @@ internal fun OnlineBrowseFeedGridView(
                                                                 forceRefresh = true,
                                                             )
                                                         }
-                                                    } else if (isTagCategory && tagCat != null) {
+                                                    } else if (isTagCategory) {
                                                         onRetryTagCategory(tagCat)
                                                     } else {
                                                         onRetryExplore()
@@ -1124,7 +1124,7 @@ internal fun OnlineBrowseFeedGridView(
                                         }
                                     }
                                 }
-                                if (isNovelLoginOrVerify && activeNovelSource != null) {
+                                if (isNovelLoginOrVerify) {
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
@@ -1322,7 +1322,7 @@ internal fun OnlineBrowseFeedGridView(
                                                 novelController.activeKind,
                                                 novelController.explorePage + 1,
                                             )
-                                        } else if (isTagCategory && tagCat != null) {
+                                        } else if (isTagCategory) {
                                             onLoadNextTagCategoryPage(tagCat)
                                         } else {
                                             onLoadNextExplorePage()
@@ -1353,7 +1353,7 @@ internal fun OnlineBrowseFeedGridView(
                                                             novelController.activeKind,
                                                             novelController.explorePage + 1,
                                                         )
-                                                    } else if (isTagCategory && tagCat != null) {
+                                                    } else if (isTagCategory) {
                                                         onLoadNextTagCategoryPage(tagCat)
                                                     } else {
                                                         onLoadNextExplorePage()

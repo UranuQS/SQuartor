@@ -247,7 +247,7 @@ internal fun OnlineComicDetailChapterCloseRetargetRegistration(
                         rect.height >= 16f &&
                         rect.bottom > topVisibleThresholdPx &&
                         rect.top < windowHeightPx - 8f
-                    if (chapter != null && isOnScreen && rect != null) {
+                    if (chapter != null && isOnScreen) {
                         val tileHeroKey = "comic_chapter_${summaryKey}_${closingChIdx}"
                         val rawTileLabel = chapter.title.ifBlank { "第 ${chapter.index + 1} 话" }
                         val darkNow = latestIsDark

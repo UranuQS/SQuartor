@@ -863,7 +863,6 @@ internal fun LegadoSourceLoginDialog(
                                                     settings.javaScriptCanOpenWindowsAutomatically = true
                                                     settings.setSupportMultipleWindows(false)
                                                     settings.domStorageEnabled = true
-                                                    settings.databaseEnabled = true
                                                     settings.cacheMode = WebSettings.LOAD_NO_CACHE
                                                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                                                     settings.useWideViewPort = true

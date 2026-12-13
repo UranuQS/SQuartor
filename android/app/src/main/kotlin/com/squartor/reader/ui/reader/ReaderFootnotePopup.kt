@@ -223,7 +223,7 @@ internal fun ReaderFootnoteGlassPopup(
     }
     val displayFootnote = footnote ?: lastFootnoteRef[0]
     val isPresenting = displayFootnote != null && (targetOpen || !isSettledClosed)
-    if (!isPresenting || displayFootnote == null) return
+    if (!isPresenting) return
 
     val scrimAlpha by animateFloatAsState(
         targetValue = if (targetOpen) (if (isPaperDark) 0.14f else 0.06f) else 0f,

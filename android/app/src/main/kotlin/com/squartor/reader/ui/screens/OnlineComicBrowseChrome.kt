@@ -516,7 +516,7 @@ internal fun OnlineComicCategoryMorphPanelContent(
     val rankingOptionGroups = remember(schema, promotedRankingItem, isDedicatedRanking) {
         when {
             promotedRankingItem != null -> schema?.activeOptionGroupsFor(promotedRankingItem.label).orEmpty()
-            isDedicatedRanking && schema != null && schema.rankingOptions.isNotEmpty() ->
+            isDedicatedRanking && schema.rankingOptions.isNotEmpty() ->
                 listOf(VeneraCategoryOptionGroup(options = schema.rankingOptions))
             else -> emptyList()
         }
@@ -558,7 +558,7 @@ internal fun OnlineComicCategoryMorphPanelContent(
     }
 
     val currentRankingSelectedOpts = remember(activeCategory, isRankingActive, rankingOptionGroups) {
-        if (isRankingActive && activeCategory != null && activeCategory.selectedOptions.size == rankingOptionGroups.size) {
+        if (isRankingActive && activeCategory.selectedOptions.size == rankingOptionGroups.size) {
             activeCategory.selectedOptions
         } else {
             rankingOptionGroups.map { it.options.firstOrNull()?.value.orEmpty() }

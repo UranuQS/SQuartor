@@ -1150,6 +1150,85 @@ fun ShelfScreen(
                 toggleBlockSelection(block)
             }
         }
+        val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
+        val renderSeriesModal: @Composable (GlassBackdrop?) -> Unit = { modalBackdrop ->
+            ShelfSeriesModalOverlay(
+                activeSeriesBlockState = activeSeriesBlockState,
+                retainedSeriesBlockState = retainedSeriesBlockState,
+                activeSeriesBlockKeyState = activeSeriesBlockKeyState,
+                seriesOriginRect = null,
+                seriesOriginRectState = seriesOriginRectState,
+                isFromCompactList = viewMode == ShelfViewMode.ListView,
+                onClearSeriesOriginRect = { seriesOriginRectState.value = null },
+                activeSeriesBoundsT = activeSeriesBoundsT,
+                activeSeriesSlotAlpha = activeSeriesSlotAlpha,
+                seriesLiveState = seriesLiveState,
+                seriesActionTargetBookState = seriesActionTargetBookState,
+                shelfBlockOriginCoords = shelfBlockOriginCoords,
+                seriesTileCoverCoords = seriesTileCoverCoords,
+                seriesModalViewportCoords = seriesModalViewportCoords,
+                preparedThumbCache = preparedThumbCache,
+                sortedBlocks = sortedBlocks,
+                resolvedAccelerateSeriesCloseState = resolvedAccelerateSeriesCloseState,
+                resolvedIsReaderOverlayActiveState = resolvedIsReaderOverlayActiveState,
+                activeScreenBackdrop = modalBackdrop,
+                palette = palette,
+                accentOnGlass = accentOnGlass,
+                topInset = topInset,
+                bottomInset = bottomInset,
+                powerSave = powerSave,
+                onReorderSeriesBooks = mergedReorderSeriesBooks,
+                onRemoveFromSeries = onRemoveFromSeries,
+                onRestartReading = onRestartReading,
+                onGroupSeries = mergedGroupSeries,
+                onLaunchBook = { b, r, k -> launchBook(b, r, k) },
+                onEditBook = { editingBook = it },
+                seriesDrawerGridModeState = seriesDrawerGridModeState,
+                onPersistSeriesDrawerGridMode = onPersistSeriesDrawerGridMode,
+            )
+        }
+        val renderShelfDialogs: @Composable (GlassBackdrop?) -> Unit = { modalBackdrop ->
+            ShelfManagementDialogsAndSheets(
+                editingBook = editingBook,
+                onEditingBookChange = { editingBook = it },
+                createShelfRendered = createShelfRendered,
+                showCreateShelfDialog = showCreateShelfDialog,
+                onShowCreateShelfDialogChange = { show ->
+                    if (show) {
+                        shelfAnchorRect = shelfAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                    }
+                    showCreateShelfDialog = show
+                },
+                createShelfVisibleState = createShelfVisibleState,
+                shelfPendingDelete = shelfPendingDelete,
+                onShelfPendingDeleteChange = { shelfPendingDelete = it },
+                showMoveShelfSheet = showMoveShelfSheet,
+                onShowMoveShelfSheetChange = { showMoveShelfSheet = it },
+                showGroupSeriesDialog = showGroupSeriesDialog,
+                onShowGroupSeriesDialogChange = { showGroupSeriesDialog = it },
+                selectedTab = selectedShelf,
+                onSelectedTabChange = { selectedShelf = it },
+                selectedBookIds = selectedBookIds,
+                onClearSelection = {
+                    batchDeleteArmed = false
+                    forceSelectionMode = false
+                    selectedBookIds = emptySet()
+                },
+                books = books,
+                customShelves = customShelves,
+                palette = palette,
+                accentOnGlass = accentOnGlass,
+                activeScreenBackdrop = if (!useRealtimeBackdrop) null else modalBackdrop,
+                onUpdateBookMeta = onUpdateBookMeta,
+                onAddShelf = onAddShelf,
+                onDeleteShelf = onDeleteShelf,
+                onMoveBooksToShelf = onMoveBooksToShelf,
+                onGroupSeries = onGroupSeries,
+                onDeleteBooks = onDeleteBooks,
+                onRestartReading = onRestartReading,
+                onMarkBookFinished = onMarkBookFinished,
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1574,7 +1653,6 @@ fun ShelfScreen(
                     }
                     val leftShelfPillHidden = showShelfMenu || showCreateShelfDialog || shelfPopoverPresenting
                     val actionPillHidden = showSortMenu || sortPopoverPresenting || showMoreMenu || morePopoverPresenting
-                    val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
                     val renderSecondaryChrome: @Composable (GlassBackdrop?, com.kyant.backdrop.Backdrop?) -> Unit = { vitroBg, kyantBg ->
                         CompositionLocalProvider(
                             LocalKyantBackdrop provides kyantBg,
@@ -1617,84 +1695,6 @@ fun ShelfScreen(
                                 }
                             }
                         }
-                    }
-                    val renderSeriesModal: @Composable (GlassBackdrop?) -> Unit = { modalBackdrop ->
-                        ShelfSeriesModalOverlay(
-                            activeSeriesBlockState = activeSeriesBlockState,
-                            retainedSeriesBlockState = retainedSeriesBlockState,
-                            activeSeriesBlockKeyState = activeSeriesBlockKeyState,
-                            seriesOriginRect = null,
-                            seriesOriginRectState = seriesOriginRectState,
-                            isFromCompactList = viewMode == ShelfViewMode.ListView,
-                            onClearSeriesOriginRect = { seriesOriginRectState.value = null },
-                            activeSeriesBoundsT = activeSeriesBoundsT,
-                            activeSeriesSlotAlpha = activeSeriesSlotAlpha,
-                            seriesLiveState = seriesLiveState,
-                            seriesActionTargetBookState = seriesActionTargetBookState,
-                            shelfBlockOriginCoords = shelfBlockOriginCoords,
-                            seriesTileCoverCoords = seriesTileCoverCoords,
-                            seriesModalViewportCoords = seriesModalViewportCoords,
-                            preparedThumbCache = preparedThumbCache,
-                            sortedBlocks = sortedBlocks,
-                            resolvedAccelerateSeriesCloseState = resolvedAccelerateSeriesCloseState,
-                            resolvedIsReaderOverlayActiveState = resolvedIsReaderOverlayActiveState,
-                            activeScreenBackdrop = modalBackdrop,
-                            palette = palette,
-                            accentOnGlass = accentOnGlass,
-                            topInset = topInset,
-                            bottomInset = bottomInset,
-                            powerSave = powerSave,
-                            onReorderSeriesBooks = mergedReorderSeriesBooks,
-                            onRemoveFromSeries = onRemoveFromSeries,
-                            onRestartReading = onRestartReading,
-                            onGroupSeries = mergedGroupSeries,
-                            onLaunchBook = { b, r, k -> launchBook(b, r, k) },
-                            onEditBook = { editingBook = it },
-                            seriesDrawerGridModeState = seriesDrawerGridModeState,
-                            onPersistSeriesDrawerGridMode = onPersistSeriesDrawerGridMode,
-                        )
-                    }
-                    val renderShelfDialogs: @Composable (GlassBackdrop?) -> Unit = { modalBackdrop ->
-                        ShelfManagementDialogsAndSheets(
-                            editingBook = editingBook,
-                            onEditingBookChange = { editingBook = it },
-                            createShelfRendered = createShelfRendered,
-                            showCreateShelfDialog = showCreateShelfDialog,
-                            onShowCreateShelfDialogChange = { show ->
-                                if (show) {
-                                    shelfAnchorRect = shelfAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
-                                }
-                                showCreateShelfDialog = show
-                            },
-                            createShelfVisibleState = createShelfVisibleState,
-                            shelfPendingDelete = shelfPendingDelete,
-                            onShelfPendingDeleteChange = { shelfPendingDelete = it },
-                            showMoveShelfSheet = showMoveShelfSheet,
-                            onShowMoveShelfSheetChange = { showMoveShelfSheet = it },
-                            showGroupSeriesDialog = showGroupSeriesDialog,
-                            onShowGroupSeriesDialogChange = { showGroupSeriesDialog = it },
-                            selectedTab = selectedShelf,
-                            onSelectedTabChange = { selectedShelf = it },
-                            selectedBookIds = selectedBookIds,
-                            onClearSelection = {
-                                batchDeleteArmed = false
-                                forceSelectionMode = false
-                                selectedBookIds = emptySet()
-                            },
-                            books = books,
-                            customShelves = customShelves,
-                            palette = palette,
-                            accentOnGlass = accentOnGlass,
-                            activeScreenBackdrop = if (!useRealtimeBackdrop) null else modalBackdrop,
-                            onUpdateBookMeta = onUpdateBookMeta,
-                            onAddShelf = onAddShelf,
-                            onDeleteShelf = onDeleteShelf,
-                            onMoveBooksToShelf = onMoveBooksToShelf,
-                            onGroupSeries = onGroupSeries,
-                            onDeleteBooks = onDeleteBooks,
-                            onRestartReading = onRestartReading,
-                            onMarkBookFinished = onMarkBookFinished,
-                        )
                     }
                     if (sharedTopChromeHost != null) {
                         // Read ALL dialog states in the composition body BEFORE SideEffect so Compose
@@ -1847,79 +1847,9 @@ fun ShelfScreen(
             )
         }
 
-        if (com.squartor.reader.LocalSharedTopChromeHost.current == null) {
-            ShelfSeriesModalOverlay(
-                activeSeriesBlockState = activeSeriesBlockState,
-                retainedSeriesBlockState = retainedSeriesBlockState,
-                activeSeriesBlockKeyState = activeSeriesBlockKeyState,
-                seriesOriginRect = null,
-                seriesOriginRectState = seriesOriginRectState,
-                isFromCompactList = viewMode == ShelfViewMode.ListView,
-                onClearSeriesOriginRect = { seriesOriginRectState.value = null },
-                activeSeriesBoundsT = activeSeriesBoundsT,
-                activeSeriesSlotAlpha = activeSeriesSlotAlpha,
-                seriesLiveState = seriesLiveState,
-                seriesActionTargetBookState = seriesActionTargetBookState,
-                shelfBlockOriginCoords = shelfBlockOriginCoords,
-                seriesTileCoverCoords = seriesTileCoverCoords,
-                seriesModalViewportCoords = seriesModalViewportCoords,
-                preparedThumbCache = preparedThumbCache,
-                sortedBlocks = sortedBlocks,
-                resolvedAccelerateSeriesCloseState = resolvedAccelerateSeriesCloseState,
-                resolvedIsReaderOverlayActiveState = resolvedIsReaderOverlayActiveState,
-                activeScreenBackdrop = if (powerSave) null else (rootVitroBackdrop ?: activeScreenBackdrop),
-                palette = palette,
-                accentOnGlass = accentOnGlass,
-                topInset = topInset,
-                bottomInset = bottomInset,
-                powerSave = powerSave,
-                onReorderSeriesBooks = mergedReorderSeriesBooks,
-                onRemoveFromSeries = onRemoveFromSeries,
-                onRestartReading = onRestartReading,
-                onGroupSeries = mergedGroupSeries,
-                onLaunchBook = { b, r, k -> launchBook(b, r, k) },
-                onEditBook = { editingBook = it },
-                seriesDrawerGridModeState = seriesDrawerGridModeState,
-                onPersistSeriesDrawerGridMode = onPersistSeriesDrawerGridMode,
-            )
-        }
-
-        if (com.squartor.reader.LocalSharedTopChromeHost.current == null) {
-            ShelfManagementDialogsAndSheets(
-                editingBook = editingBook,
-                onEditingBookChange = { editingBook = it },
-                createShelfRendered = createShelfRendered,
-                showCreateShelfDialog = showCreateShelfDialog,
-                onShowCreateShelfDialogChange = { showCreateShelfDialog = it },
-                createShelfVisibleState = createShelfVisibleState,
-                shelfPendingDelete = shelfPendingDelete,
-                onShelfPendingDeleteChange = { shelfPendingDelete = it },
-                showMoveShelfSheet = showMoveShelfSheet,
-                onShowMoveShelfSheetChange = { showMoveShelfSheet = it },
-                showGroupSeriesDialog = showGroupSeriesDialog,
-                onShowGroupSeriesDialogChange = { showGroupSeriesDialog = it },
-                selectedTab = selectedShelf,
-                onSelectedTabChange = { selectedShelf = it },
-                selectedBookIds = selectedBookIds,
-                onClearSelection = {
-                    batchDeleteArmed = false
-                    forceSelectionMode = false
-                    selectedBookIds = emptySet()
-                },
-                books = books,
-                customShelves = customShelves,
-                palette = palette,
-                accentOnGlass = accentOnGlass,
-                activeScreenBackdrop = null,
-                onUpdateBookMeta = onUpdateBookMeta,
-                onAddShelf = onAddShelf,
-                onDeleteShelf = onDeleteShelf,
-                onMoveBooksToShelf = onMoveBooksToShelf,
-                onGroupSeries = onGroupSeries,
-                onDeleteBooks = onDeleteBooks,
-                onRestartReading = onRestartReading,
-                onMarkBookFinished = onMarkBookFinished,
-            )
+        if (sharedTopChromeHost == null) {
+            renderSeriesModal(if (powerSave) null else (rootVitroBackdrop ?: activeScreenBackdrop))
+            renderShelfDialogs(null)
         }
     }
 }

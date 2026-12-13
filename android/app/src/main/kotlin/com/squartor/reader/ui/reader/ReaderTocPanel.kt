@@ -930,7 +930,7 @@ internal fun ReaderTocFloatingPanel(
                                 .glassPressable(
                                     onClick = {
                                         if (isWebComicPageGrid) {
-                                            onSelectPageInCurrentChapter?.invoke(idx)
+                                            onSelectPageInCurrentChapter(idx)
                                         } else {
                                             onSelectChapter(idx)
                                         }

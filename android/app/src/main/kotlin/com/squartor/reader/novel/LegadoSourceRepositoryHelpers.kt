@@ -816,7 +816,7 @@ internal suspend fun LegadoSourceRepository.importSourcesFromJsonTextDetailed(js
         }
         val existing = matchedKey?.let { mergedByCanonical[it] }
         if (existing != null) {
-            val resolvedMatchedKey = matchedKey!!
+            val resolvedMatchedKey = matchedKey
             val migratedMirror = resolvedMatchedKey != key
             val preserveExistingUrl = migratedMirror || (
                 existing.bookSourceUrl != incoming.bookSourceUrl && (
