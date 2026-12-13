@@ -948,7 +948,6 @@ fun SettingsScreen(
                     isSyncing = isSyncing,
                     scrollState = catalogScrollState,
                     showFloatingChrome = sharedTopChromeHost == null && activeSubPage == null,
-                    sharedBackdrop = sharedBackdrop,
                     catalogGlassEnv = catalogGlassEnv,
                     isVisible = isVisible && (catalogVisibleNow || retainedSubPage != null),
                     isVisibleState = isVisibleState,
@@ -993,10 +992,6 @@ fun SettingsScreen(
                             cardCoordsMap[slot] = coords
                         }
                     },
-                    onOpenWebDavConfig = { showWebDavConfigSheet = true },
-                    onSyncNow = onSyncUpload,
-                    onSetKeepScreenOn = resolvedSetKeepScreenOn,
-                    onSetTrackReadingStats = resolvedSetTrackReadingStats,
                 )
             }
 

@@ -1108,97 +1108,12 @@ internal fun VitroPopoverAnchorIconOverlay(
     surfaceAlphaProvider: () -> Float,
     hasBorderlessAnchor: Boolean = false,
 ) {
-    val powerSave = LocalPowerSaveMode.current
-    val blurCache = remember { PopoverBlurEffectCache() }
-    val unionClipPath = remember { Path() }
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(anchorIconSize + 6.dp)
-            .drawWithContent {
-                val snap = snapshotProvider()
-                val baseAnchor = anchorRectProvider()
-                if (!hasBorderlessAnchor &&
-                    snap != null &&
-                    snap.contentUsesLiveBoundsScale &&
-                    baseAnchor != null &&
-                    snap.anchorLabelAlpha > 0.002f
-                ) {
-                    val placeL = baseAnchor.center.x - size.width * 0.5f
-                    val placeT = baseAnchor.center.y - size.height * 0.5f
-                    val localPanel = snap.panelRect.translate(-placeL, -placeT)
-                    val localSource = snap.anchorBodyRect.translate(-placeL, -placeT)
-                    unionClipPath.rewind()
-                    if (localPanel.width > 1f && localPanel.height > 1f) {
-                        unionClipPath.addRoundRect(
-                            RoundRect(
-                                rect = localPanel,
-                                cornerRadius = CornerRadius(snap.panelRadiusXPx, snap.panelRadiusYPx),
-                            ),
-                        )
-                    }
-                    if (snap.hasAnchorBody && localSource.width > 1f && localSource.height > 1f) {
-                        unionClipPath.addRoundRect(
-                            RoundRect(
-                                rect = localSource,
-                                cornerRadius = CornerRadius(snap.anchorRadiusXPx, snap.anchorRadiusYPx),
-                            ),
-                        )
-                    }
-                    clipPath(unionClipPath) {
-                        this@drawWithContent.drawContent()
-                    }
-                } else {
-                    drawContent()
-                }
-            }
-            .graphicsLayer {
-                val snap = snapshotProvider()
-                val surfaceA = surfaceAlphaProvider().coerceIn(0f, 1f)
-                if (snap != null && snap.opening == LiquidGlassPopupOpening.Stretch) {
-                    translationX = 0f
-                    translationY = snap.anchorSwayY
-                    scaleX = snap.anchorSwaySx
-                    scaleY = snap.anchorSwaySy
-                    alpha = surfaceA
-                    renderEffect = null
-                } else if (snap != null && snap.contentUsesLiveBoundsScale) {
-                    val baseAnchor = anchorRectProvider()
-                    val sourceLobe = snap.anchorBodyRect
-                    transformOrigin = TransformOrigin.Center
-                    if (baseAnchor != null && baseAnchor.width > 1f && baseAnchor.height > 1f) {
-                        translationX = sourceLobe.center.x - baseAnchor.center.x
-                        translationY = sourceLobe.center.y - baseAnchor.center.y
-                        scaleX = (sourceLobe.width / baseAnchor.width) * snap.anchorLabelZoom
-                        scaleY = (sourceLobe.height / baseAnchor.height) * snap.anchorLabelZoom
-                    } else {
-                        translationX = 0f
-                        translationY = 0f
-                        scaleX = snap.anchorLabelZoom
-                        scaleY = snap.anchorLabelZoom
-                    }
-                    val gate = if (hasBorderlessAnchor) 1f else surfaceA
-                    alpha = (snap.anchorLabelAlpha * gate).coerceIn(0f, 1f)
-                    renderEffect = blurCache.resolveBlurEffect(
-                        blurDp = snap.anchorLabelBlurDp,
-                        densityVal = this.density,
-                        enabled = !powerSave,
-                    )
-                } else if (snap != null) {
-                    translationX = 0f
-                    translationY = 0f
-                    scaleX = 1f
-                    scaleY = 1f
-                    alpha = (snap.anchorLabelAlpha * surfaceA).coerceIn(0f, 1f)
-                    renderEffect = blurCache.resolveBlurEffect(
-                        blurDp = snap.anchorLabelBlurDp,
-                        densityVal = this.density,
-                        enabled = !powerSave,
-                    )
-                } else {
-                    alpha = 0f
-                }
-            },
+    VitroPopoverAnchorContentOverlay(
+        snapshotProvider = snapshotProvider,
+        anchorRectProvider = anchorRectProvider,
+        surfaceAlphaProvider = surfaceAlphaProvider,
+        hasBorderlessAnchor = hasBorderlessAnchor,
+        modifier = Modifier.size(anchorIconSize + 6.dp),
     ) {
         Icon(
             imageVector = anchorIcon,
@@ -1215,6 +1130,7 @@ internal fun VitroPopoverAnchorContentOverlay(
     anchorRectProvider: () -> Rect?,
     surfaceAlphaProvider: () -> Float,
     hasBorderlessAnchor: Boolean = false,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val powerSave = LocalPowerSaveMode.current
@@ -1222,7 +1138,7 @@ internal fun VitroPopoverAnchorContentOverlay(
     val unionClipPath = remember { Path() }
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .drawWithContent {
                 val snap = snapshotProvider()
                 val baseAnchor = anchorRectProvider()

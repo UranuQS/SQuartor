@@ -363,6 +363,78 @@ internal fun MainReaderHeroOverlay(
         }
     }
 
+    val renderReaderWithMissingOverlay: @Composable (
+        readerPalette: AppPalette,
+        immersiveReady: Boolean,
+        isClosing: Boolean,
+        manageSystemBars: Boolean,
+        heroHiddenCoverSrc: String?,
+        onHeroCoverTargetChanged: ((String?, Rect?) -> Unit)?,
+        initialAnchorCharOffset: Int,
+    ) -> Unit = { readerPalette, immersiveReady, isClosing, manageSystemBars, heroHiddenCoverSrc, onHeroCoverTargetChanged, initialAnchorCharOffset ->
+        androidx.compose.runtime.key(readerBook.id, openSessionNonce) {
+            ReaderScreen(
+                book = readerBook,
+                style = style,
+                palette = readerPalette,
+                loadChapterBlocks = callbacks.loadChapterBlocks,
+                loadImageBytes = callbacks.loadImageBytes,
+                onProgressChanged = callbacks.onProgressChanged,
+                onUpdateStyle = viewModel::updateStyle,
+                onToggleBookmark = callbacks.onToggleBookmark,
+                onRemoveBookmark = callbacks.onRemoveBookmark,
+                onSaveImageToGallery = onSaveImageToGallery,
+                onBack = callbacks.onBack,
+                onFirstContentReady = callbacks.onFirstContentReady,
+                immersiveReady = immersiveReady,
+                isClosing = isClosing,
+                suspendLoading = suspendReaderLoading,
+                manageSystemBars = manageSystemBars,
+                heroHiddenCoverSrc = heroHiddenCoverSrc,
+                onHeroCoverTargetChanged = onHeroCoverTargetChanged ?: { _, _ -> },
+                importedFonts = importedFonts,
+                onImportFontClick = onImportFontClick,
+                onEnableBookOverride = callbacks.onEnableBookOverride,
+                onUpdateBookOverride = callbacks.onUpdateBookOverride,
+                onResetBookOverride = callbacks.onResetBookOverride,
+                onPromoteBookOverrideToGlobal = callbacks.onPromoteBookOverrideToGlobal,
+                totalReadSeconds = totalReadSeconds,
+                onUpdateBookRatingAndFavorite = callbacks.onUpdateBookRatingAndFavorite,
+                onCacheBookExtendedMeta = callbacks.onCacheBookExtendedMeta,
+                onRenameBookmark = callbacks.onRenameBookmark,
+                onAddBookmark = callbacks.onAddBookmark,
+                onUpdateBookMeta = viewModel::updateBookMeta,
+                loadBookAnnotations = callbacks.loadBookAnnotations,
+                onUpsertAnnotation = callbacks.onUpsertAnnotation,
+                onDeleteAnnotation = callbacks.onDeleteAnnotation,
+                loadCharacterNotes = callbacks.loadCharacterNotes,
+                onUpsertCharacterNote = callbacks.onUpsertCharacterNote,
+                onDeleteCharacterNote = callbacks.onDeleteCharacterNote,
+                loadColorSemantics = callbacks.loadColorSemantics,
+                onUpdateColorSemantic = callbacks.onUpdateColorSemantic,
+                onExportAnnotationsMarkdown = callbacks.onExportAnnotationsMarkdown,
+                onRestartReading = callbacks.onRestartReading,
+                onMarkBookFinished = callbacks.onMarkBookFinished,
+                initialAnchorCharOffset = initialAnchorCharOffset,
+            )
+        }
+        if (showMissingSourceInsideHero) {
+            MissingBookSourceOverlay(
+                viewModel = viewModel,
+                book = readerBook,
+                palette = readerPalette,
+                isActiveReader = activeReaderBookIdState.value == readerBook.id,
+                onExitReader = {
+                    val currentActiveId = activeReaderBookIdState.value
+                    if (currentActiveId != null) {
+                        viewModel.closeActiveBook(currentActiveId)
+                        activeReaderBookIdState.value = null
+                    }
+                },
+            )
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1057,25 +1129,12 @@ internal fun MainReaderHeroOverlay(
                         resolveCoverBoxState = resolveCoverBoxState,
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            androidx.compose.runtime.key(readerBook.id, openSessionNonce) {
-                            ReaderScreen(
-                                book = readerBook,
-                                style = style,
-                                palette = targetReaderThemePalette,
-                                loadChapterBlocks = callbacks.loadChapterBlocks,
-                                loadImageBytes = callbacks.loadImageBytes,
-                                onProgressChanged = callbacks.onProgressChanged,
-                                onUpdateStyle = viewModel::updateStyle,
-                                onToggleBookmark = callbacks.onToggleBookmark,
-                                onRemoveBookmark = callbacks.onRemoveBookmark,
-                                onSaveImageToGallery = onSaveImageToGallery,
-                                onBack = callbacks.onBack,
-                                onFirstContentReady = callbacks.onFirstContentReady,
-                                immersiveReady = readerImmersiveReady,
-                                isClosing = isClosingNow,
-                                suspendLoading = suspendReaderLoading,
-                                manageSystemBars = false,
-                                heroHiddenCoverSrc = if (
+                            renderReaderWithMissingOverlay(
+                                targetReaderThemePalette,
+                                readerImmersiveReady,
+                                isClosingNow,
+                                false,
+                                if (
                                     activeReaderBookIdState.value != null &&
                                     resolveIsSeamlessActive() &&
                                     !seamlessState.seamlessHandedOff
@@ -1084,51 +1143,12 @@ internal fun MainReaderHeroOverlay(
                                 } else {
                                     null
                                 },
-                                onHeroCoverTargetChanged = stableOnHeroCoverTargetChanged,
-                                importedFonts = importedFonts,
-                                onImportFontClick = onImportFontClick,
-                                onEnableBookOverride = callbacks.onEnableBookOverride,
-                                onUpdateBookOverride = callbacks.onUpdateBookOverride,
-                                onResetBookOverride = callbacks.onResetBookOverride,
-                                onPromoteBookOverrideToGlobal = callbacks.onPromoteBookOverrideToGlobal,
-                                totalReadSeconds = totalReadSeconds,
-                                onUpdateBookRatingAndFavorite = callbacks.onUpdateBookRatingAndFavorite,
-                                onCacheBookExtendedMeta = callbacks.onCacheBookExtendedMeta,
-                                onRenameBookmark = callbacks.onRenameBookmark,
-                                onAddBookmark = callbacks.onAddBookmark,
-                                onUpdateBookMeta = viewModel::updateBookMeta,
-                                loadBookAnnotations = callbacks.loadBookAnnotations,
-                                onUpsertAnnotation = callbacks.onUpsertAnnotation,
-                                onDeleteAnnotation = callbacks.onDeleteAnnotation,
-                                loadCharacterNotes = callbacks.loadCharacterNotes,
-                                onUpsertCharacterNote = callbacks.onUpsertCharacterNote,
-                                onDeleteCharacterNote = callbacks.onDeleteCharacterNote,
-                                loadColorSemantics = callbacks.loadColorSemantics,
-                                onUpdateColorSemantic = callbacks.onUpdateColorSemantic,
-                                onExportAnnotationsMarkdown = callbacks.onExportAnnotationsMarkdown,
-                                onRestartReading = callbacks.onRestartReading,
-                                onMarkBookFinished = callbacks.onMarkBookFinished,
-                                initialAnchorCharOffset = launchAnnotationJumpTargetState?.value
+                                stableOnHeroCoverTargetChanged,
+                                launchAnnotationJumpTargetState?.value
                                     ?.takeIf { it.bookId == readerBook.id }
                                     ?.charOffset
                                     ?: -1,
                             )
-                            }
-                            if (showMissingSourceInsideHero) {
-                                MissingBookSourceOverlay(
-                                    viewModel = viewModel,
-                                    book = readerBook,
-                                    palette = targetReaderThemePalette,
-                                    isActiveReader = activeReaderBookIdState.value == readerBook.id,
-                                    onExitReader = {
-                                        val currentActiveId = activeReaderBookIdState.value
-                                        if (currentActiveId != null) {
-                                            viewModel.closeActiveBook(currentActiveId)
-                                            activeReaderBookIdState.value = null
-                                        }
-                                    },
-                                )
-                            }
                         }
                     }
                 }
@@ -1205,60 +1225,15 @@ internal fun MainReaderHeroOverlay(
                 readerPaperBgState = readerPaperBgState,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    androidx.compose.runtime.key(readerBook.id, openSessionNonce) {
-                    ReaderScreen(
-                        book = readerBook,
-                        style = style,
-                        palette = palette,
-                        loadChapterBlocks = callbacks.loadChapterBlocks,
-                        loadImageBytes = callbacks.loadImageBytes,
-                        onProgressChanged = callbacks.onProgressChanged,
-                        onUpdateStyle = viewModel::updateStyle,
-                        onToggleBookmark = callbacks.onToggleBookmark,
-                        onRemoveBookmark = callbacks.onRemoveBookmark,
-                        onSaveImageToGallery = onSaveImageToGallery,
-                        onBack = callbacks.onBack,
-                        onFirstContentReady = callbacks.onFirstContentReady,
-                        isClosing = activeReaderBookIdState.value == null,
-                        suspendLoading = suspendReaderLoading,
-                        importedFonts = importedFonts,
-                        onImportFontClick = onImportFontClick,
-                        onEnableBookOverride = callbacks.onEnableBookOverride,
-                        onUpdateBookOverride = callbacks.onUpdateBookOverride,
-                        onResetBookOverride = callbacks.onResetBookOverride,
-                        onPromoteBookOverrideToGlobal = callbacks.onPromoteBookOverrideToGlobal,
-                        totalReadSeconds = totalReadSeconds,
-                        onUpdateBookRatingAndFavorite = callbacks.onUpdateBookRatingAndFavorite,
-                        onCacheBookExtendedMeta = callbacks.onCacheBookExtendedMeta,
-                        onRenameBookmark = callbacks.onRenameBookmark,
-                        onAddBookmark = callbacks.onAddBookmark,
-                        onUpdateBookMeta = viewModel::updateBookMeta,
-                        loadBookAnnotations = callbacks.loadBookAnnotations,
-                        onUpsertAnnotation = callbacks.onUpsertAnnotation,
-                        onDeleteAnnotation = callbacks.onDeleteAnnotation,
-                        loadCharacterNotes = callbacks.loadCharacterNotes,
-                        onUpsertCharacterNote = callbacks.onUpsertCharacterNote,
-                        onDeleteCharacterNote = callbacks.onDeleteCharacterNote,
-                        loadColorSemantics = callbacks.loadColorSemantics,
-                        onUpdateColorSemantic = callbacks.onUpdateColorSemantic,
-                        onExportAnnotationsMarkdown = callbacks.onExportAnnotationsMarkdown,
+                    renderReaderWithMissingOverlay(
+                        palette,
+                        true,
+                        activeReaderBookIdState.value == null,
+                        true,
+                        null,
+                        null,
+                        -1,
                     )
-                    }
-                    if (showMissingSourceInsideHero) {
-                        MissingBookSourceOverlay(
-                            viewModel = viewModel,
-                            book = readerBook,
-                            palette = palette,
-                            isActiveReader = activeReaderBookIdState.value == readerBook.id,
-                            onExitReader = {
-                                val currentActiveId = activeReaderBookIdState.value
-                                if (currentActiveId != null) {
-                                    viewModel.closeActiveBook(currentActiveId)
-                                    activeReaderBookIdState.value = null
-                                }
-                            },
-                        )
-                    }
                 }
             }
         }

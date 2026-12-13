@@ -1,16 +1,20 @@
 package com.squartor.reader
 
 import android.view.Choreographer
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -485,4 +489,83 @@ internal data class LeftAnchoredCapsuleShape(
             ),
         )
     }
+}
+
+/**
+ * Shared Tab 2 (Stats) adaptive glass tone & clean-canvas fraction driver used in lockstep
+ * by both [SharedTopLeftTitlePill] and [SharedTopRightActionCapsule].
+ */
+@Composable
+internal fun rememberTab2AdaptiveGlassFractions(
+    host: SharedTopChromeHost,
+    statsAdaptiveChrome: com.squartor.reader.ui.screens.StatsAdaptiveChromeHost?,
+    isLight: Boolean,
+    powerSave: Boolean,
+): Pair<Animatable<Float, AnimationVector1D>, Animatable<Float, AnimationVector1D>> {
+    val tab2LightFracAnim = remember {
+        val initIsLight = Snapshot.withoutReadObservation {
+            val isAnnot = statsAdaptiveChrome?.wallFaceState?.value ==
+                com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
+            if (isAnnot || !hasPoster) isLight else host.tab2TopIsLightState.value
+        }
+        Animatable(if (initIsLight) 1f else 0f)
+    }
+    val annotationsWallFracAnim = remember {
+        val initClean = Snapshot.withoutReadObservation {
+            val isAnnot = statsAdaptiveChrome?.wallFaceState?.value ==
+                com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
+            isAnnot || !hasPoster
+        }
+        Animatable(if (initClean) 1f else 0f)
+    }
+    LaunchedEffect(host, statsAdaptiveChrome, isLight, powerSave) {
+        snapshotFlow {
+            val isAnnotTarget = statsAdaptiveChrome?.wallFaceState?.value ==
+                com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            val flipP = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+            val isAnnot = if (flipP != null) flipP >= 0.50f else isAnnotTarget
+            val isMidFlip = flipP != null && (
+                flipP in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
+                    (isAnnotTarget && flipP < 0.50f) ||
+                    (!isAnnotTarget && flipP >= 0.50f)
+                )
+            val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
+            val isCleanCanvas = isAnnot || !hasPoster
+            val effLight = if (isCleanCanvas) isLight else host.tab2TopIsLightState.value
+            Triple(effLight, isCleanCanvas, isMidFlip)
+        }.collectLatest { (isLightNow, isCleanCanvasNow, isMidFlip) ->
+            val targetLight = if (isLightNow) 1f else 0f
+            val targetAnnot = if (isCleanCanvasNow) 1f else 0f
+            if (powerSave || isMidFlip) {
+                tab2LightFracAnim.snapTo(targetLight)
+                annotationsWallFracAnim.snapTo(targetAnnot)
+            } else {
+                kotlinx.coroutines.coroutineScope {
+                    if (abs(tab2LightFracAnim.value - targetLight) > 0.001f) {
+                        launch {
+                            tab2LightFracAnim.animateTo(
+                                targetValue = targetLight,
+                                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                            )
+                        }
+                    } else {
+                        tab2LightFracAnim.snapTo(targetLight)
+                    }
+                    if (abs(annotationsWallFracAnim.value - targetAnnot) > 0.001f) {
+                        launch {
+                            annotationsWallFracAnim.animateTo(
+                                targetValue = targetAnnot,
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            )
+                        }
+                    } else {
+                        annotationsWallFracAnim.snapTo(targetAnnot)
+                    }
+                }
+            }
+        }
+    }
+    return tab2LightFracAnim to annotationsWallFracAnim
 }

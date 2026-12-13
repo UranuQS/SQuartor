@@ -108,7 +108,6 @@ import com.squartor.reader.ui.glass.trueRefractionAgslLiquidGlass
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import io.github.itshedimisawi.vitro.Glass
 import io.github.itshedimisawi.vitro.GlassAppearance
-import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.glassEffect
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
@@ -134,7 +133,6 @@ internal fun MainSettingsCatalog(
     isSyncing: Boolean,
     scrollState: ScrollState,
     showFloatingChrome: Boolean,
-    @Suppress("UNUSED_PARAMETER") sharedBackdrop: GlassBackdrop?,
     catalogGlassEnv: SettingsCatalogGlassEnv? = null,
     isVisible: Boolean,
     isVisibleState: State<Boolean>? = null,
@@ -144,10 +142,6 @@ internal fun MainSettingsCatalog(
     onOpenSubPage: (SettingsSubPage) -> Unit,
     onCatalogCoordsChanged: (LayoutCoordinates) -> Unit = {},
     onCardBoundsChanged: (SettingsCardSlot, LayoutCoordinates) -> Unit = { _, _ -> },
-    @Suppress("UNUSED_PARAMETER") onOpenWebDavConfig: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onSyncNow: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onSetKeepScreenOn: (Boolean) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onSetTrackReadingStats: (Boolean) -> Unit,
 ) {
     val latestIsVisibleParam = rememberUpdatedState(isVisible)
     val resolvedIsVisibleState = remember(isVisibleState) {

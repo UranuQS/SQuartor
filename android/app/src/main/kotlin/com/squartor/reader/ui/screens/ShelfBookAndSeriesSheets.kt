@@ -96,7 +96,6 @@ import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.glassPressable
 import io.github.itshedimisawi.vitro.GlassBackdrop
-import kotlinx.coroutines.launch
 
 @Composable
 internal fun ShelfSeriesVolumeAndRenameDialogs(

@@ -633,6 +633,24 @@ fun RecentReadingFullScreenPage(
                                                 translationY = -(1f - p) * 16.dp.toPx()
                                             }
                                         }
+                                    val onItemClick: (Rect?) -> Unit = { rect ->
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (isSelectionMode) {
+                                            toggleSelection(model.book.id)
+                                        } else {
+                                            onOpenBook(model.book, rect)
+                                        }
+                                    }
+                                    val onItemLongPress: (Rect?) -> Unit = { rect ->
+                                        if (isSelectionMode) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            toggleSelection(model.book.id)
+                                        } else if (!model.isOnShelf) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            contextTargetBook = model
+                                            contextAnchorRect = rect
+                                        }
+                                    }
                                     if (listMode) {
                                         RecentReadingListRow(
                                             model = model,
@@ -643,24 +661,8 @@ fun RecentReadingFullScreenPage(
                                             isSelectionMode = isSelectionMode,
                                             isSelected = isSelected,
                                             selectionAccent = selectionAccent,
-                                            onClick = { rect ->
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                if (isSelectionMode) {
-                                                    toggleSelection(model.book.id)
-                                                } else {
-                                                    onOpenBook(model.book, rect)
-                                                }
-                                            },
-                                            onLongPress = { rect ->
-                                                if (isSelectionMode) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    toggleSelection(model.book.id)
-                                                } else if (!model.isOnShelf) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    contextTargetBook = model
-                                                    contextAnchorRect = rect
-                                                }
-                                            },
+                                            onClick = onItemClick,
+                                            onLongPress = onItemLongPress,
                                             modifier = itemModifier,
                                         )
                                     } else {
@@ -671,24 +673,8 @@ fun RecentReadingFullScreenPage(
                                             isSelectionMode = isSelectionMode,
                                             isSelected = isSelected,
                                             selectionAccent = selectionAccent,
-                                            onClick = { rect ->
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                if (isSelectionMode) {
-                                                    toggleSelection(model.book.id)
-                                                } else {
-                                                    onOpenBook(model.book, rect)
-                                                }
-                                            },
-                                            onLongPress = { rect ->
-                                                if (isSelectionMode) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    toggleSelection(model.book.id)
-                                                } else if (!model.isOnShelf) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    contextTargetBook = model
-                                                    contextAnchorRect = rect
-                                                }
-                                            },
+                                            onClick = onItemClick,
+                                            onLongPress = onItemLongPress,
                                             modifier = itemModifier,
                                         )
                                     }

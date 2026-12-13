@@ -346,119 +346,62 @@ internal fun rememberMainReaderHeroCoordinator(
             }
             val validLaunchRect = launchSourceRectState.value?.takeIf { it.width >= 8f && it.height >= 8f }
             val hasHeroCover = validLaunchRect != null
-            if (hasHeroCover) {
-                readerContentReveal.snapTo(0f)
-                coroutineScope {
-                    launch {
-                        heroExpandX.animateTo(
-                            targetValue = 1f,
-                            initialVelocity = HeroMotionSpec.OPEN_X_INITIAL_VELOCITY,
-                            animationSpec = spring(
-                                dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
-                                stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
-                                visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
-                            ),
-                        )
-                    }
-                    launch {
-                        heroExpandY.animateTo(
-                            targetValue = 1f,
-                            initialVelocity = HeroMotionSpec.OPEN_Y_INITIAL_VELOCITY,
-                            animationSpec = spring(
-                                dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
-                                stiffness = HeroMotionSpec.OPEN_Y_STIFFNESS,
-                                visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
-                            ),
-                        )
-                    }
-                    launch {
-                        heroBackdropDepth.animateTo(
-                            targetValue = 1f,
-                            initialVelocity = HeroMotionSpec.OPEN_BACKDROP_INITIAL_VELOCITY,
-                            animationSpec = spring(
-                                dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
-                                stiffness = HeroMotionSpec.OPEN_BACKDROP_STIFFNESS,
-                                visibilityThreshold = HeroMotionSpec.BACKDROP_VISIBILITY_THRESHOLD,
-                            ),
-                        )
-                    }
-                    launch {
-                        delay(HeroMotionSpec.OPEN_MOUNT_READER_DELAY_MS)
-                        heroMountReaderState.value = true
-                    }
-                    launch {
-                        delay(HeroMotionSpec.REVEAL_BURST_HOLD_MS)
-                        withTimeoutOrNull(HeroMotionSpec.REVEAL_READY_TIMEOUT_MS) {
-                            snapshotFlow { readerFirstContentReadyState.value }.first { it }
-                        }
-                        readerContentReveal.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(
-                                durationMillis = HeroMotionSpec.REVEAL_FADE_DURATION_MS,
-                                easing = FastOutSlowInEasing,
-                            ),
-                        )
-                    }
+            readerContentReveal.snapTo(0f)
+            coroutineScope {
+                launch {
+                    heroExpandX.animateTo(
+                        targetValue = 1f,
+                        initialVelocity = HeroMotionSpec.OPEN_X_INITIAL_VELOCITY,
+                        animationSpec = spring(
+                            dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
+                            stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
+                            visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                        ),
+                    )
                 }
-                readerExpandSettledState.value = true
-            } else {
-                readerContentReveal.snapTo(0f)
-                coroutineScope {
-                    launch {
-                        heroExpandX.animateTo(
-                            targetValue = 1f,
-                            initialVelocity = HeroMotionSpec.OPEN_X_INITIAL_VELOCITY,
-                            animationSpec = spring(
-                                dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
-                                stiffness = HeroMotionSpec.OPEN_X_STIFFNESS,
-                                visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
-                            ),
-                        )
-                    }
-                    launch {
-                        heroExpandY.animateTo(
-                            targetValue = 1f,
-                            initialVelocity = HeroMotionSpec.OPEN_Y_INITIAL_VELOCITY,
-                            animationSpec = spring(
-                                dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
-                                stiffness = HeroMotionSpec.OPEN_Y_STIFFNESS,
-                                visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
-                            ),
-                        )
-                    }
-                    launch {
-                        heroBackdropDepth.animateTo(
-                            targetValue = 1f,
-                            initialVelocity = HeroMotionSpec.OPEN_BACKDROP_INITIAL_VELOCITY,
-                            animationSpec = spring(
-                                dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
-                                stiffness = HeroMotionSpec.OPEN_BACKDROP_STIFFNESS,
-                                visibilityThreshold = HeroMotionSpec.BACKDROP_VISIBILITY_THRESHOLD,
-                            ),
-                        )
-                    }
-                    launch {
-                        delay(HeroMotionSpec.OPEN_MOUNT_READER_DELAY_MS)
-                        heroMountReaderState.value = true
-                    }
-                    launch {
-                        delay(HeroMotionSpec.REVEAL_BURST_HOLD_MS)
-                        withTimeoutOrNull(HeroMotionSpec.REVEAL_READY_TIMEOUT_MS) {
-                            snapshotFlow { readerFirstContentReadyState.value }.first { it }
-                        }
-                        readerContentReveal.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(
-                                durationMillis = HeroMotionSpec.REVEAL_FADE_DURATION_MS,
-                                easing = FastOutSlowInEasing,
-                            ),
-                        )
-                    }
+                launch {
+                    heroExpandY.animateTo(
+                        targetValue = 1f,
+                        initialVelocity = HeroMotionSpec.OPEN_Y_INITIAL_VELOCITY,
+                        animationSpec = spring(
+                            dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
+                            stiffness = HeroMotionSpec.OPEN_Y_STIFFNESS,
+                            visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                        ),
+                    )
                 }
-                readerExpandSettledState.value = true
-                if (readerContentReveal.value < 1f) {
-                    readerContentReveal.snapTo(1f)
+                launch {
+                    heroBackdropDepth.animateTo(
+                        targetValue = 1f,
+                        initialVelocity = HeroMotionSpec.OPEN_BACKDROP_INITIAL_VELOCITY,
+                        animationSpec = spring(
+                            dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
+                            stiffness = HeroMotionSpec.OPEN_BACKDROP_STIFFNESS,
+                            visibilityThreshold = HeroMotionSpec.BACKDROP_VISIBILITY_THRESHOLD,
+                        ),
+                    )
                 }
+                launch {
+                    delay(HeroMotionSpec.OPEN_MOUNT_READER_DELAY_MS)
+                    heroMountReaderState.value = true
+                }
+                launch {
+                    delay(HeroMotionSpec.REVEAL_BURST_HOLD_MS)
+                    withTimeoutOrNull(HeroMotionSpec.REVEAL_READY_TIMEOUT_MS) {
+                        snapshotFlow { readerFirstContentReadyState.value }.first { it }
+                    }
+                    readerContentReveal.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = HeroMotionSpec.REVEAL_FADE_DURATION_MS,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    )
+                }
+            }
+            readerExpandSettledState.value = true
+            if (!hasHeroCover && readerContentReveal.value < 1f) {
+                readerContentReveal.snapTo(1f)
             }
         } else {
             readerExpandSettledState.value = false

@@ -234,73 +234,12 @@ internal fun SharedTopLeftTitlePill(
         }
     }
 
-    val tab2LightFracAnim = remember {
-        val initIsLight = Snapshot.withoutReadObservation {
-            val isAnnot = statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
-            val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
-            if (isAnnot || !hasPoster) {
-                isLight
-            } else {
-                host.tab2TopIsLightState.value
-            }
-        }
-        Animatable(if (initIsLight) 1f else 0f)
-    }
-    val annotationsWallFracAnim = remember {
-        val initClean = Snapshot.withoutReadObservation {
-            val isAnnot = statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
-            val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
-            isAnnot || !hasPoster
-        }
-        Animatable(if (initClean) 1f else 0f)
-    }
-    LaunchedEffect(host, statsAdaptiveChrome, isLight, powerSave) {
-        snapshotFlow {
-            val isAnnotTarget = statsAdaptiveChrome?.wallFaceState?.value ==
-                com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
-            val flipP = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
-            val isAnnot = if (flipP != null) flipP >= 0.50f else isAnnotTarget
-            val isMidFlip = flipP != null && (
-                flipP in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
-                    (isAnnotTarget && flipP < 0.50f) ||
-                    (!isAnnotTarget && flipP >= 0.50f)
-                )
-            val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
-            val isCleanCanvas = isAnnot || !hasPoster
-            val effLight = if (isCleanCanvas) isLight else host.tab2TopIsLightState.value
-            Triple(effLight, isCleanCanvas, isMidFlip)
-        }.collectLatest { (isLightNow, isCleanCanvasNow, isMidFlip) ->
-            val targetLight = if (isLightNow) 1f else 0f
-            val targetAnnot = if (isCleanCanvasNow) 1f else 0f
-            if (powerSave || isMidFlip) {
-                tab2LightFracAnim.snapTo(targetLight)
-                annotationsWallFracAnim.snapTo(targetAnnot)
-            } else {
-                kotlinx.coroutines.coroutineScope {
-                    if (abs(tab2LightFracAnim.value - targetLight) > 0.001f) {
-                        launch {
-                            tab2LightFracAnim.animateTo(
-                                targetValue = targetLight,
-                                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-                            )
-                        }
-                    } else {
-                        tab2LightFracAnim.snapTo(targetLight)
-                    }
-                    if (abs(annotationsWallFracAnim.value - targetAnnot) > 0.001f) {
-                        launch {
-                            annotationsWallFracAnim.animateTo(
-                                targetValue = targetAnnot,
-                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                            )
-                        }
-                    } else {
-                        annotationsWallFracAnim.snapTo(targetAnnot)
-                    }
-                }
-            }
-        }
-    }
+    val (tab2LightFracAnim, annotationsWallFracAnim) = rememberTab2AdaptiveGlassFractions(
+        host = host,
+        statsAdaptiveChrome = statsAdaptiveChrome,
+        isLight = isLight,
+        powerSave = powerSave,
+    )
     val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
     val isHomeSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
     val homeBrowseMode = homeSearchFlipHost?.browseModeState?.value

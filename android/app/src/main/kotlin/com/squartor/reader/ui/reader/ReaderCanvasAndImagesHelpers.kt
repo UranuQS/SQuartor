@@ -90,9 +90,7 @@ import com.squartor.reader.model.ReaderAnnotation
 import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingFlowMode
 import com.squartor.reader.model.ReadingStyle
-import kotlin.math.abs
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @Composable
 internal fun ReaderPageViewport(

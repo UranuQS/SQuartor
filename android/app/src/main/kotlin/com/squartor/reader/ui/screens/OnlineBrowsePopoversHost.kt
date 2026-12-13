@@ -502,39 +502,38 @@ internal fun OnlineBrowsePopoversLayer(
             (items.isNotEmpty() && items.count { it.coverUrl.isNotBlank() } * 4 < items.size) ||
                 (items.isEmpty() && sourceLikelyCoverless)
         }
+        fun buildViewModeSubMenuItem(): VitroGlassPopoverItem = VitroGlassPopoverItem(
+            label = "视图样式",
+            icon = if (viewMode == OnlineComicViewMode.Grid3) {
+                Icons.Rounded.GridView
+            } else {
+                Icons.AutoMirrored.Rounded.ViewList
+            },
+            subItems = listOf(
+                VitroGlassPopoverItem(
+                    label = "三列网格",
+                    icon = Icons.Rounded.GridView,
+                    selected = viewMode == OnlineComicViewMode.Grid3,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        flipHost.setViewMode(OnlineComicViewMode.Grid3)
+                    },
+                ),
+                VitroGlassPopoverItem(
+                    label = "列表视图",
+                    icon = Icons.AutoMirrored.Rounded.ViewList,
+                    selected = viewMode == OnlineComicViewMode.List,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        flipHost.setViewMode(OnlineComicViewMode.List)
+                    },
+                ),
+            ),
+        )
         val moreMenuItems = remember(viewMode, feedBrowseFlow, isCoverlessNovelFeedNow, haptics) {
             buildList {
                 if (!isCoverlessNovelFeedNow) {
-                    add(
-                        VitroGlassPopoverItem(
-                            label = "视图样式",
-                            icon = if (viewMode == OnlineComicViewMode.Grid3) {
-                                Icons.Rounded.GridView
-                            } else {
-                                Icons.AutoMirrored.Rounded.ViewList
-                            },
-                            subItems = listOf(
-                                VitroGlassPopoverItem(
-                                    label = "三列网格",
-                                    icon = Icons.Rounded.GridView,
-                                    selected = viewMode == OnlineComicViewMode.Grid3,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        flipHost.setViewMode(OnlineComicViewMode.Grid3)
-                                    },
-                                ),
-                                VitroGlassPopoverItem(
-                                    label = "列表视图",
-                                    icon = Icons.AutoMirrored.Rounded.ViewList,
-                                    selected = viewMode == OnlineComicViewMode.List,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        flipHost.setViewMode(OnlineComicViewMode.List)
-                                    },
-                                ),
-                            ),
-                        ),
-                    )
+                    add(buildViewModeSubMenuItem())
                 } else {
                     add(
                         VitroGlassPopoverItem(
@@ -903,36 +902,7 @@ internal fun OnlineBrowsePopoversLayer(
                     )
                 }
                 if (!isCoverlessDrillNow) {
-                    add(
-                        VitroGlassPopoverItem(
-                            label = "视图样式",
-                            icon = if (viewMode == OnlineComicViewMode.Grid3) {
-                                Icons.Rounded.GridView
-                            } else {
-                                Icons.AutoMirrored.Rounded.ViewList
-                            },
-                            subItems = listOf(
-                                VitroGlassPopoverItem(
-                                    label = "三列网格",
-                                    icon = Icons.Rounded.GridView,
-                                    selected = viewMode == OnlineComicViewMode.Grid3,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        flipHost.setViewMode(OnlineComicViewMode.Grid3)
-                                    },
-                                ),
-                                VitroGlassPopoverItem(
-                                    label = "列表视图",
-                                    icon = Icons.AutoMirrored.Rounded.ViewList,
-                                    selected = viewMode == OnlineComicViewMode.List,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        flipHost.setViewMode(OnlineComicViewMode.List)
-                                    },
-                                ),
-                            ),
-                        ),
-                    )
+                    add(buildViewModeSubMenuItem())
                 }
                 if (isEmpty()) {
                     add(

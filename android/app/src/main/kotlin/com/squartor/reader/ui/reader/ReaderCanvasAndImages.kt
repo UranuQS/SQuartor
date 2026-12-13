@@ -33,8 +33,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlinx.coroutines.launch
 
 internal val LocalReaderMangaMode = staticCompositionLocalOf { false }
 
