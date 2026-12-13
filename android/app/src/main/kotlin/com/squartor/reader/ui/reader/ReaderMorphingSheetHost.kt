@@ -1086,14 +1086,14 @@ internal fun ReaderMorphingSheetHost(
                             if (baseAnchor != null && baseAnchor.width > 1f && baseAnchor.height > 1f) {
                                 val sx = (sourceLobe.width / baseAnchor.width) * snap.anchorLabelZoom
                                 val sy = (sourceLobe.height / baseAnchor.height) * snap.anchorLabelZoom
+                                val dx = sourceLobe.center.x - baseAnchor.center.x
+                                val dy = sourceLobe.center.y - baseAnchor.center.y
+                                translationX = if (abs(dx) < 0.15f) 0f else dx
+                                translationY = if (abs(dy) < 0.15f) 0f else dy
                                 if (abs(sx - 1f) < 0.004f && abs(sy - 1f) < 0.004f) {
-                                    translationX = (sourceLobe.center.x - baseAnchor.center.x).roundToInt().toFloat()
-                                    translationY = (sourceLobe.center.y - baseAnchor.center.y).roundToInt().toFloat()
                                     scaleX = 1f
                                     scaleY = 1f
                                 } else {
-                                    translationX = sourceLobe.center.x - baseAnchor.center.x
-                                    translationY = sourceLobe.center.y - baseAnchor.center.y
                                     scaleX = sx
                                     scaleY = sy
                                 }

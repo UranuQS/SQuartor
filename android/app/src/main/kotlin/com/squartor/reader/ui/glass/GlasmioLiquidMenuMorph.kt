@@ -362,6 +362,28 @@ internal class GlasmioLiquidMenuMorphMotion {
     }
 
     private fun configureExpansionGeometry() {
+        if (largeSheetMode) {
+            // Keep the Dock orb anchored close to its resting slot on Frame 1 instead of rocket-launching
+            // 200+ px upward with small-menu collapsedPivot + -80dp kick.
+            val sheetPivot = Offset(
+                x = through.center.x * 0.92f + destination.center.x * 0.08f,
+                y = through.center.y * 0.92f + destination.center.y * 0.08f,
+            )
+            sourceX.target(sheetPivot.x, SheetOpenSpring)
+            sourceY.target(sheetPivot.y, SheetOpenSpring)
+            sourceWidth.target(source.size.minDimension, CollapseSpring)
+            sourceHeight.target(source.size.minDimension, CollapseSpring)
+            sourceScale.target(0.45f, SheetOpenSpring)
+            x.target(destination.center.x, SheetOpenSpring)
+            y.target(destination.center.y, SheetOpenSpring)
+            recoilY.target(destination.center.y, SheetOpenSpring)
+            width.target(destination.width, SheetOpenSpring)
+            height.target(destination.height, SheetOpenSpring)
+            radiusX.target(if (correctionApplied) destinationRadius else destination.width * 0.42f, SheetOpenSpring)
+            radiusY.target(if (correctionApplied) destinationRadius else destination.width * 0.42f, SheetOpenSpring)
+            kick.target(0f, KickSpring)
+            return
+        }
         val pivot = collapsedPivot()
         sourceX.target(pivot.x, EjectSpring)
         sourceY.target(pivot.y, EjectSpring)
@@ -518,13 +540,13 @@ internal class GlasmioLiquidMenuMorphMotion {
         ) return false
         if (!recoilY.isSettled && (sourcePositionMerge.velocity >= 0f || abs(recoilY.velocity) > 28f)) return false
         val shell = frame.sourceLobe ?: return false
-        val shellEps = 0.35f
+        val shellEps = if (largeSheetMode) 0.70f else 0.35f
         val target = closingBounds
         if (abs(shell.left - target.left) > shellEps || abs(shell.top - target.top) > shellEps ||
             abs(shell.right - target.right) > shellEps || abs(shell.bottom - target.bottom) > shellEps
         ) return false
         val incoming = frame.bounds
-        val inEps = 1.0f
+        val inEps = if (largeSheetMode) 1.5f else 1.0f
         val sourceOpacitySettled = if (closingPoint != null) frame.sourceOpacity < 0.025f else frame.sourceOpacity > 0.975f
         // Once incoming is tucked inside shell, opposing-gradient smoothing contributes 0px on the outer
         // boundary; allowing smoothing < 5f avoids a ~350-400ms motionless tail hang after visual landing.
@@ -663,11 +685,12 @@ internal class GlasmioLiquidMenuMorphMotion {
         val AbsorbSpring = GlasmioLiquidMenuSpringSpec(0.8f, 0.7f * GeometrySpeed)
         val AbsorbSmoothingSpring = GlasmioLiquidMenuSpringSpec(1f, 0.1f * GeometrySpeed)
         val SmoothingReleaseSpring = GlasmioLiquidMenuSpringSpec(1f, 0.6f * GeometrySpeed)
-        val SheetClosePosSpring = GlasmioLiquidMenuSpringSpec(0.90f, 0.43f * GeometrySpeed)
-        val SheetCloseScaleSpring = GlasmioLiquidMenuSpringSpec(0.92f, 0.41f * GeometrySpeed)
-        val SheetCloseSrcSpring = GlasmioLiquidMenuSpringSpec(0.94f, 0.34f * GeometrySpeed)
-        val SheetCloseMergeSpring = GlasmioLiquidMenuSpringSpec(1f, 0.33f * GeometrySpeed)
-        val SheetCloseContentSpring = GlasmioLiquidMenuSpringSpec(1f, 0.35f * GeometrySpeed)
+        val SheetOpenSpring = GlasmioLiquidMenuSpringSpec(0.84f, 0.46f * GeometrySpeed)
+        val SheetClosePosSpring = GlasmioLiquidMenuSpringSpec(1.0f, 0.38f * GeometrySpeed)
+        val SheetCloseScaleSpring = GlasmioLiquidMenuSpringSpec(1.0f, 0.38f * GeometrySpeed)
+        val SheetCloseSrcSpring = GlasmioLiquidMenuSpringSpec(1.0f, 0.32f * GeometrySpeed)
+        val SheetCloseMergeSpring = GlasmioLiquidMenuSpringSpec(1.0f, 0.32f * GeometrySpeed)
+        val SheetCloseContentSpring = GlasmioLiquidMenuSpringSpec(1.0f, 0.36f * GeometrySpeed)
         val RecoilPlaybackRate = PI.toFloat() / (GlasmioGlassExpansionSpring.frequency * 0.250f)
     }
 }

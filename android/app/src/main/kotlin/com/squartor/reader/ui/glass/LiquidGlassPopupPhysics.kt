@@ -836,8 +836,10 @@ internal class LiquidGlassPopupDriver(
         } else {
             1f
         }
-        val lensHeightPx = (f.lensHeight * transitionOptics).coerceAtMost(28f * d)
-        val lensAmountPx = (lensHeightPx * 0.22f).coerceAtMost(9f * d)
+        val maxLensHeightDp = if (largeSheetMode) 14f else 28f
+        val maxLensAmountDp = if (largeSheetMode) 4.2f else 9f
+        val lensHeightPx = (f.lensHeight * transitionOptics).coerceAtMost(maxLensHeightDp * d)
+        val lensAmountPx = (lensHeightPx * 0.22f).coerceAtMost(maxLensAmountDp * d)
         val rawOutgoing = f.sourceLobe
         val outgoingVisible = sourceHasGlassBackground &&
             rawOutgoing != null &&

@@ -438,11 +438,23 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 }
                 // In Glasmio dual-lobe morph mode, both lobes share ONE continuous liquid material
                 // interpolating seamlessly from exact resting anchor tint (progress<=0.045) to menu tint (progress=1).
+                // For large opaque-tinted Reader sheets (`panelTintOverride` specified), also keep sheet tint
+                // anchored smoothly to geometric contraction so the shrinking panel never turns into a huge
+                // see-through blurry window while still 3x-5x larger than the resting orb.
                 val rawT = if (snap.useOpposingGradientUnion) snap.contentAlpha.coerceIn(0f, 1f) else snap.outFactor.coerceIn(0f, 1f)
-                val tMat = if (snap.hasAnchorBody) {
+                val baseTMat = if (snap.hasAnchorBody) {
                     ((rawT - 0.045f) / 0.955f).coerceIn(0f, 1f)
                 } else {
                     1f
+                }
+                val tMat = if (snap.useOpposingGradientUnion && snap.hasAnchorBody && latestPanelTintOverride.isSpecified) {
+                    val anchorSpan = max(aRect.width, aRect.height).coerceAtLeast(1f)
+                    val excessRatio = (max(pRect.width - aRect.width, pRect.height - aRect.height) / anchorSpan)
+                        .coerceIn(0f, 1.5f)
+                    val geomTintFloor = popupSmoothStep(0.18f, 1.35f, excessRatio) * 0.92f
+                    max(baseTMat, geomTintFloor).coerceIn(0f, 1f)
+                } else {
+                    baseTMat
                 }
                 val panelContainedInAnchor = pRect.left >= aRect.left - 1.5f &&
                     pRect.top >= aRect.top - 1.5f &&
@@ -607,7 +619,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         drawCache.lastBakeVersion = h.bakeVersion
                     }
 
-                    val anchorDarkBright = if (latestIsDockOrbAnchor) (0.22f + blur * 0.16f) else (0.36f + blur * 0.28f)
+                    val anchorDarkBright = if (latestIsDockOrbAnchor) (0.22f + blur * 0.16f) else (0.39f + blur * 0.28f)
                     val panelDarkBright = 0.24f + blur * 0.18f
                     val effDarkBright = anchorDarkBright + (panelDarkBright - anchorDarkBright) * tMat
                     val effBright = (0.06f + blur * 0.52f) * lightF + effDarkBright * darkF
@@ -618,9 +630,9 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val effSat = ((1.24f + blur * 0.14f).coerceAtLeast(1.22f)) * lightF + effDarkSat * darkF
 
                     val effDimming = (0.014f + blur * 0.010f) * lightF
-                    val effHighlight = (0.98f + blur * 0.14f) * lightF + (0.94f + blur * 0.14f) * darkF
+                    val effHighlight = (0.98f + blur * 0.14f) * lightF + (0.98f + blur * 0.14f) * darkF
 
-                    val anchorDarkRimGain = if (latestIsDockOrbAnchor) 0.06f else 0.09f
+                    val anchorDarkRimGain = if (latestIsDockOrbAnchor) 0.06f else 0.26f
                     val panelDarkRimGain = 0.10f
                     val effDarkRimGain = anchorDarkRimGain + (panelDarkRimGain - anchorDarkRimGain) * tMat
                     val effRimGain = 0.30f * lightF + effDarkRimGain * darkF
