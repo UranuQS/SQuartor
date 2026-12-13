@@ -150,7 +150,7 @@ internal fun ShelfSeriesModalHeader(
                         morphState.heightT.value.coerceIn(0f, 1f),
                     )
                 }
-                val headerAlpha = smoothstepSeries(((boundsT - 0.56f) / 0.34f).coerceIn(0f, 1f))
+                val headerAlpha = smoothstepSeries(((boundsT - 0.44f) / 0.36f).coerceIn(0f, 1f))
                 alpha = headerAlpha
                 translationY = (1f - headerAlpha) * headerSlidePx
             }

@@ -1,15 +1,9 @@
 package com.squartor.reader.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -17,7 +11,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,20 +28,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -57,17 +47,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -144,7 +130,6 @@ internal fun SeriesVolumeGridTile(
     interactive: Boolean = true,
     dragHighlightProgress: Float = if (isDragged) 1f else 0f,
     dragHandleModifier: Modifier = Modifier,
-    actionOrbVisibilityProvider: () -> Float = { 1f },
     onHandlePlaced: ((LayoutCoordinates) -> Unit)? = null,
     onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
     onOpen: (Rect?) -> Unit,
@@ -152,9 +137,10 @@ internal fun SeriesVolumeGridTile(
     skipCoverAndAnimationsForClosing: Boolean = false,
 ) {
     val isLight = palette.isLight
+    val haptics = LocalHapticFeedback.current
+    val tileDensity = LocalDensity.current
     val progressPct = com.squartor.reader.model.formatReadingProgressPercent(book.progress, book.isFinished)
     val coverCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
-    val actionBadgeCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
     val currentCoverAlphaProvider by rememberUpdatedState(coverAlphaProvider)
     val currentChromeAlphaProvider by rememberUpdatedState(chromeAlphaProvider)
@@ -180,7 +166,6 @@ internal fun SeriesVolumeGridTile(
     val hairline = lerpColor(normalHairline, reorderHairline, reorderProgress.coerceIn(0f, 1f))
     val borderWidthDp = (0.5f + 0.5f * reorderProgress + 0.5f * hl * reorderProgress).dp
     val tileInteraction = remember { MutableInteractionSource() }
-    val actionInteraction = remember { MutableInteractionSource() }
 
     Column(
         modifier = Modifier
@@ -194,8 +179,20 @@ internal fun SeriesVolumeGridTile(
                         indication = null,
                         onClick = { onOpen(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
                         onLongClick = {
-                            val anchor = actionBadgeCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
-                                ?: coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val coverRect = coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
+                            val anchor = if (coverRect != null) {
+                                val halfPx = with(tileDensity) { 18.dp.toPx() }
+                                val anchorCy = coverRect.top + kotlin.math.min(coverRect.height * 0.36f, with(tileDensity) { 52.dp.toPx() })
+                                Rect(
+                                    left = coverRect.center.x - halfPx,
+                                    top = anchorCy - halfPx,
+                                    right = coverRect.center.x + halfPx,
+                                    bottom = anchorCy + halfPx,
+                                )
+                            } else {
+                                null
+                            }
                             onOpenActions(anchor)
                         },
                     )
@@ -274,129 +271,16 @@ internal fun SeriesVolumeGridTile(
                     }
                 }
             }
-            if (!skipCoverAndAnimationsForClosing && reorderProgress < 0.99f) {
-                val currentOrbVisibility by rememberUpdatedState(actionOrbVisibilityProvider)
-                val actionPressed by actionInteraction.collectIsPressedAsState()
-                val orbScale by animateFloatAsState(
-                    targetValue = if (actionPressed) 0.90f else 1f,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
-                    label = "seriesVolumeOrbPress",
+            val hasProgress = book.progress > 0.0 || book.isFinished
+            if (!skipCoverAndAnimationsForClosing && hasProgress) {
+                val latestCoverAlpha by rememberUpdatedState(coverAlpha)
+                val latestHeroSlotAlpha by rememberUpdatedState(heroSlotAlpha)
+                val targetProgressFraction = if (book.isFinished) 1f else book.progress.toFloat().coerceIn(0.06f, 1f)
+                val animatedBarFraction by animateFloatAsState(
+                    targetValue = targetProgressFraction,
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+                    label = "seriesTileBarFraction",
                 )
-                val orbPowerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
-                val orbLandScale = remember { Animatable(1f) }
-                LaunchedEffect(orbPowerSave) {
-                    var armed = false
-                    snapshotFlow { currentOrbVisibility() < 0.15f }
-                        .distinctUntilChanged()
-                        .collect { hidden ->
-                            if (hidden) {
-                                armed = true
-                            } else if (armed) {
-                                armed = false
-                                if (orbLandScale.value != 1f) {
-                                    orbLandScale.snapTo(1f)
-                                }
-                            }
-                        }
-                }
-                val orbFillBrush = remember(isLight) {
-                    if (isLight) {
-                        Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = 0.80f),
-                            0.5f to Color(0xFFF6F7FB).copy(alpha = 0.72f),
-                            1f to Color(0xFFEAEEF6).copy(alpha = 0.66f),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            0f to Color(0xFF333845).copy(alpha = 0.74f),
-                            0.55f to Color(0xFF232732).copy(alpha = 0.66f),
-                            1f to Color(0xFF171A22).copy(alpha = 0.60f),
-                        )
-                    }
-                }
-                val orbRimBrush = remember(isLight) {
-                    if (isLight) {
-                        Brush.linearGradient(
-                            0f to Color.White.copy(alpha = 0.94f),
-                            0.48f to Color.Black.copy(alpha = 0.10f),
-                            1f to Color.White.copy(alpha = 0.64f),
-                            start = Offset.Zero,
-                            end = Offset(72f, 72f),
-                        )
-                    } else {
-                        Brush.linearGradient(
-                            0f to Color.White.copy(alpha = 0.58f),
-                            0.48f to Color.White.copy(alpha = 0.14f),
-                            1f to Color.White.copy(alpha = 0.34f),
-                            start = Offset.Zero,
-                            end = Offset(72f, 72f),
-                        )
-                    }
-                }
-                val orbIconTint = if (isLight) Color(0xFF1D2129) else Color.White
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(5.dp)
-                        .size(26.dp)
-                        .onPlaced { actionBadgeCoordsHolder[0] = it }
-                        .graphicsLayer {
-                            val modeVis = (1f - reorderProgress).coerceIn(0f, 1f)
-                            val vis = (coverAlpha * currentChromeAlphaProvider() * currentOrbVisibility() * modeVis).coerceIn(0f, 1f)
-                            val modeScale = 0.84f + 0.16f * modeVis
-                            val totalScale = (orbScale * orbLandScale.value * modeScale).coerceIn(0.6f, 1.35f)
-                            alpha = vis
-                            scaleX = totalScale
-                            scaleY = totalScale
-                        }
-                        .clip(CircleShape)
-                        .background(orbFillBrush, CircleShape)
-                        .border(width = 0.75.dp, brush = orbRimBrush, shape = CircleShape)
-                        .then(
-                            if (interactive && !isReorderMode) {
-                                Modifier
-                                    .semantics {
-                                        role = Role.Button
-                                        contentDescription = "分卷操作"
-                                    }
-                                    .clickable(
-                                        interactionSource = actionInteraction,
-                                        indication = null,
-                                        onClick = {
-                                            val anchor = actionBadgeCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
-                                                ?: coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
-                                            onOpenActions(anchor)
-                                        },
-                                    )
-                            } else {
-                                Modifier
-                            },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreHoriz,
-                        contentDescription = null,
-                        tint = orbIconTint,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
-            }
-            val latestCoverAlpha by rememberUpdatedState(coverAlpha)
-            val latestHeroSlotAlpha by rememberUpdatedState(heroSlotAlpha)
-            val targetProgressAlpha = if (book.progress > 0.0 || book.isFinished) 1f else 0f
-            val targetProgressFraction = if (book.isFinished) 1f else if (book.progress > 0.0) book.progress.toFloat().coerceIn(0.06f, 1f) else 0f
-            val animatedBarAlpha by animateFloatAsState(
-                targetValue = targetProgressAlpha,
-                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-                label = "seriesTileBarAlpha",
-            )
-            val animatedBarFraction by animateFloatAsState(
-                targetValue = targetProgressFraction,
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
-                label = "seriesTileBarFraction",
-            )
-            if (targetProgressAlpha > 0f || animatedBarAlpha > 0.004f) {
                 val primaryColor = palette.primary
                 Box(
                     modifier = Modifier
@@ -405,7 +289,7 @@ internal fun SeriesVolumeGridTile(
                         .height(3.dp)
                         .drawBehind {
                             val heroVis = if (latestHeroSlotAlpha(book.id) >= 0.5f) 1f else 0f
-                            val a = (latestCoverAlpha * heroVis * currentChromeAlphaProvider() * animatedBarAlpha).coerceIn(0f, 1f)
+                            val a = (latestCoverAlpha * heroVis * currentChromeAlphaProvider()).coerceIn(0f, 1f)
                             if (a > 0.002f) {
                                 drawRect(color = Color.Black.copy(alpha = 0.34f * a))
                                 drawRect(
@@ -440,25 +324,16 @@ internal fun SeriesVolumeGridTile(
                 else -> "未读"
             }
             val statusInProgress = !book.isFinished && progressPct in 1..99
-            AnimatedContent(
-                targetState = statusText to statusInProgress,
-                transitionSpec = {
-                    fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)) togetherWith
-                        fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
+            Text(
+                text = statusText,
+                color = if (statusInProgress) {
+                    accentOnGlass
+                } else {
+                    palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
                 },
-                label = "seriesTileStatusFade",
-            ) { (label, inProgress) ->
-                Text(
-                    text = label,
-                    color = if (inProgress) {
-                        accentOnGlass
-                    } else {
-                        palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
-                    },
-                    fontSize = 10.5.sp,
-                    maxLines = 1,
-                )
-            }
+                fontSize = 10.5.sp,
+                maxLines = 1,
+            )
         }
     }
 }

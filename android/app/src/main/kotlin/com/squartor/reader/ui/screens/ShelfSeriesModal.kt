@@ -598,7 +598,7 @@ internal fun ShelfSeriesModalOverlay(
                                     val isFullPanel = hullState.width >= hullState.panelW - 0.25f &&
                                         hullState.height >= hullState.panelH - 0.25f &&
                                         boundsT >= 0.995f
-                                    shape = if (isFullPanel || boundsT < 0.52f) {
+                                    shape = if (isFullPanel || boundsT < 0.44f) {
                                         stableGlassShape
                                     } else {
                                         val localW = (hullState.width / osX).coerceIn(1f, hullState.panelW)
@@ -619,7 +619,7 @@ internal fun ShelfSeriesModalOverlay(
                                         morphState.widthT.value.coerceIn(0f, 1f),
                                         morphState.heightT.value.coerceIn(0f, 1f),
                                     )
-                                    if (morphState.settledOpenState.value || boundsT >= 0.52f) {
+                                    if (morphState.settledOpenState.value || boundsT >= 0.44f) {
                                         drawContent()
                                     }
                                 }

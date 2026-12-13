@@ -596,9 +596,9 @@ internal class SeriesMorphState(
         val curDensity = density
         val originCornerPx = with(curDensity) { (if (isFromCompactList) 12.dp else 10.dp).toPx() }
         val targetCornerPx = with(curDensity) { 28.dp.toPx() }
-        val leadArcLiftPx = with(curDensity) { 11.dp.toPx() }
-        val popArcBaseLiftPx = with(curDensity) { 20.dp.toPx() }
-        val popArcColStepPx = with(curDensity) { 3.dp.toPx() }
+        val leadArcLiftPx = with(curDensity) { 7.dp.toPx() }
+        val popArcBaseLiftPx = with(curDensity) { 12.dp.toPx() }
+        val popArcColStepPx = with(curDensity) { 2.dp.toPx() }
 
         val safeW = rawW.coerceAtLeast(0f)
         val safeH = rawH.coerceAtLeast(0f)
@@ -607,10 +607,10 @@ internal class SeriesMorphState(
         val boundsT = maxOf(safeW.coerceIn(0f, 1f), safeH.coerceIn(0f, 1f))
         val panelBottom = hullState.panelTop + hullState.panelH
 
-        // 1. Live asymmetric Q-bounce glass container (~3.5-3.8% crisp elastic bloom overshoot, zero edge hit)
-        val shapedW = if (safeW > 1f) 1f + (safeW - 1f) * 0.72f else safeW
-        val shapedH = if (safeH > 1f) 1f + (safeH - 1f) * 0.72f else safeH
-        val shapedC = if (safeC > 1f) 1f + (safeC - 1f) * 0.72f else safeC
+        // 1. Glasmio-unified Liquid Glass container bloom (~2.4% crisp liquid overshoot, zero wobble)
+        val shapedW = if (safeW > 1f) 1f + (safeW - 1f) * 0.62f else safeW
+        val shapedH = if (safeH > 1f) 1f + (safeH - 1f) * 0.62f else safeH
+        val shapedC = if (safeC > 1f) 1f + (safeC - 1f) * 0.62f else safeC
         val panelCx = hullState.panelLeft + hullState.panelW * 0.5f
         val panelCy = hullState.panelTop + hullState.panelH * 0.5f
         val originCx = hullState.originLeft + hullState.originW * 0.5f
@@ -734,9 +734,9 @@ internal class SeriesMorphState(
             val baseW = lerpSeriesFloat(originR.width, targetW, u)
             val baseH = lerpSeriesFloat(originR.height, targetH, u)
             val popScaleMul = if (stackIdx == 0) {
-                1f + overshoot * 0.28f + 0.022f * sinArc * arcEnv
+                1f + overshoot * 0.22f + 0.014f * sinArc * arcEnv
             } else {
-                1f + overshoot * 0.40f + 0.032f * sinArc * u * arcEnv
+                1f + overshoot * 0.28f + 0.020f * sinArc * u * arcEnv
             }
             val w = (baseW * popScaleMul).coerceAtLeast(4f)
             val h = (baseH * popScaleMul).coerceAtLeast(4f)
@@ -763,7 +763,7 @@ internal class SeriesMorphState(
             hullState.itemBottoms[i] = cy + h * 0.5f
             hullState.itemPis[i] = u
             hullState.itemCorners[i] = lerpSeriesFloat(origCorner, entry.targetCornerPx, u)
-            hullState.itemRotations[i] = tiltBias * 3.2f * sinArc * arcEnv
+            hullState.itemRotations[i] = tiltBias * 1.8f * sinArc * arcEnv
             hullState.itemAlphas[i] = itemAlpha
             hullState.itemStackRanks[i] = stackIdx
 
@@ -778,7 +778,7 @@ internal class SeriesMorphState(
         hullState.activeNonLeadCount = activeIdx
 
         seriesLiveState.boundsT = boundsT
-        seriesLiveState.contentAlpha = smoothstepSeries(((boundsT - 0.56f) / 0.34f).coerceIn(0f, 1f))
+        seriesLiveState.contentAlpha = smoothstepSeries(((boundsT - 0.44f) / 0.36f).coerceIn(0f, 1f))
         hullState.lastComputedW = rawW
         hullState.lastComputedH = rawH
         hullState.lastComputedC = rawC
@@ -817,8 +817,8 @@ internal class SeriesMorphState(
                 hullState.activePiOf(bookId)
             }
             val p = if (pi >= 0f) minOf(boundsT, pi) else boundsT
-            // Strictly 0f below 0.62f so [child 3]'s 0.52f draw gate is 100% seamless
-            smoothstepSeries(((p - 0.62f) / 0.30f).coerceIn(0f, 1f))
+            // Strictly 0f below 0.48f so [child 3]'s 0.44f draw gate is 100% seamless
+            smoothstepSeries(((p - 0.48f) / 0.34f).coerceIn(0f, 1f))
         }
     }
 }
@@ -936,37 +936,38 @@ internal fun SeriesMorphEffects(
                         )
                     }
                 }
+                // Unified Glasmio V2 Liquid Glass open springs (matches EjectSpring 0.75 / 0.35s crisp bloom)
                 launch {
                     morphState.centerT.animateTo(
                         targetValue = 1f,
                         animationSpec = spring(
-                            dampingRatio = 0.64f,
-                            stiffness = 350f,
+                            dampingRatio = 0.78f,
+                            stiffness = 335f,
                             visibilityThreshold = 0.002f,
                         ),
-                        initialVelocity = if (fromRest) 0.90f else morphState.centerT.velocity,
+                        initialVelocity = if (fromRest) 0.32f else morphState.centerT.velocity,
                     )
                 }
                 launch {
                     morphState.widthT.animateTo(
                         targetValue = 1f,
                         animationSpec = spring(
-                            dampingRatio = 0.64f,
-                            stiffness = 350f,
+                            dampingRatio = 0.76f,
+                            stiffness = 345f,
                             visibilityThreshold = 0.002f,
                         ),
-                        initialVelocity = if (fromRest) 0.95f else morphState.widthT.velocity,
+                        initialVelocity = if (fromRest) 0.38f else morphState.widthT.velocity,
                     )
                 }
                 launch {
                     morphState.heightT.animateTo(
                         targetValue = 1f,
                         animationSpec = spring(
-                            dampingRatio = 0.68f,
-                            stiffness = 310f,
+                            dampingRatio = 0.78f,
+                            stiffness = 315f,
                             visibilityThreshold = 0.002f,
                         ),
-                        initialVelocity = if (fromRest) 0.85f else morphState.heightT.velocity,
+                        initialVelocity = if (fromRest) 0.30f else morphState.heightT.velocity,
                     )
                 }
                 for (slotIdx in 0 until MAX_SERIES_FLYING_ITEMS) {
@@ -976,18 +977,18 @@ internal fun SeriesMorphEffects(
                     }
                     launch {
                         if (fromRest && slotIdx > 0) {
-                            delay((slotIdx * 22L).coerceAtMost(176L))
+                            delay((slotIdx * 12L).coerceAtMost(96L))
                         }
                         val isLead = slotIdx == 0
                         morphState.bookPopTs[slotIdx].animateTo(
                             targetValue = 1f,
                             animationSpec = spring(
-                                dampingRatio = if (isLead) 0.62f else 0.54f,
-                                stiffness = if (isLead) 340f else 380f,
+                                dampingRatio = if (isLead) 0.80f else 0.76f,
+                                stiffness = if (isLead) 335f else 355f,
                                 visibilityThreshold = 0.002f,
                             ),
                             initialVelocity = if (fromRest) {
-                                if (isLead) 1.15f else 1.55f
+                                if (isLead) 0.42f else 0.62f
                             } else {
                                 morphState.bookPopTs[slotIdx].velocity
                             },
@@ -1019,7 +1020,7 @@ internal fun SeriesMorphEffects(
             val fastClose = latestAccelerateCloseState.value ||
                 dismissedDuringReaderCloseState.value ||
                 resolvedIsReaderOverlayActiveState.value
-            val closeDamping = 0.94f
+            val closeDamping = 0.88f
             val nearSettledAtClose = maxOf(
                 morphState.widthT.value,
                 morphState.heightT.value,
@@ -1037,12 +1038,13 @@ internal fun SeriesMorphEffects(
                         )
                     }
                 }
+                // Unified Glasmio V2 Liquid Glass absorb cadence (graceful synchronized hull + book gather)
                 launch {
                     morphState.centerT.animateTo(
                         targetValue = 0f,
                         animationSpec = spring(
                             dampingRatio = closeDamping,
-                            stiffness = if (fastClose) 780f else 560f,
+                            stiffness = if (fastClose) 640f else 345f,
                             visibilityThreshold = 0.004f,
                         ),
                     )
@@ -1052,7 +1054,7 @@ internal fun SeriesMorphEffects(
                         targetValue = 0f,
                         animationSpec = spring(
                             dampingRatio = closeDamping,
-                            stiffness = if (fastClose) 740f else 520f,
+                            stiffness = if (fastClose) 620f else 355f,
                             visibilityThreshold = 0.004f,
                         ),
                     )
@@ -1062,7 +1064,7 @@ internal fun SeriesMorphEffects(
                         targetValue = 0f,
                         animationSpec = spring(
                             dampingRatio = closeDamping,
-                            stiffness = if (fastClose) 700f else 490f,
+                            stiffness = if (fastClose) 600f else 330f,
                             visibilityThreshold = 0.004f,
                         ),
                     )
@@ -1074,12 +1076,12 @@ internal fun SeriesMorphEffects(
                             morphState.bookPopTs[slotIdx].animateTo(
                                 targetValue = 0f,
                                 animationSpec = spring(
-                                    dampingRatio = if (isLead) 0.95f else 0.96f,
+                                    dampingRatio = 0.90f,
                                     stiffness = when {
-                                        fastClose && isLead -> 780f
-                                        fastClose -> 880f
-                                        isLead -> 540f
-                                        else -> 680f
+                                        fastClose && isLead -> 640f
+                                        fastClose -> 700f
+                                        isLead -> 355f
+                                        else -> 400f
                                     },
                                     visibilityThreshold = 0.004f,
                                 ),
@@ -1135,7 +1137,7 @@ internal fun SeriesMorphEffects(
             if (!t.isNaN()) {
                 activeSeriesBoundsT.floatValue = t
                 seriesLiveState.boundsT = t
-                seriesLiveState.contentAlpha = smoothstepSeries(((t - 0.56f) / 0.34f).coerceIn(0f, 1f))
+                seriesLiveState.contentAlpha = smoothstepSeries(((t - 0.44f) / 0.36f).coerceIn(0f, 1f))
             }
         }
     }

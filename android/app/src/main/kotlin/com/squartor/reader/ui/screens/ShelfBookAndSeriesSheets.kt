@@ -37,7 +37,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.Icon
@@ -179,9 +178,8 @@ internal fun ShelfSeriesVolumeAndRenameDialogs(
         onDismiss = { seriesActionTargetBookState.value = null },
         backdrop = effectiveBackdrop,
         width = 184.dp,
-        anchorCornerDp = 13.dp,
-        anchorIcon = Icons.Rounded.MoreHoriz,
-        anchorIconSize = 15.dp,
+        anchorCornerDp = 12.dp,
+        anchorIcon = null,
         onPresentingChanged = onActionMenuPresentingChanged,
         onOrbVisibilityChanged = onActionMenuOrbVisibilityChanged,
     )

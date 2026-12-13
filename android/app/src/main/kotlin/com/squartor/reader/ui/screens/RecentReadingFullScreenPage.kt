@@ -741,8 +741,8 @@ fun RecentReadingFullScreenPage(
             topInset = topInset,
             palette = palette,
             extraFadeDp = 36.dp,
-            surfaceColor = if (isLight) Color.Black else canvasBg,
-            peakAlphaOverride = if (isLight) 0.22f else 0.38f,
+            surfaceColor = canvasBg,
+            peakAlphaOverride = if (isLight) 0.42f else 0.38f,
             modifier = Modifier.align(Alignment.TopCenter),
         )
 

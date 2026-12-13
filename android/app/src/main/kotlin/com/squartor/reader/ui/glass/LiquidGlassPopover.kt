@@ -603,9 +603,12 @@ private fun VitroGlassPopoverMenuCore(
     val active = items.isNotEmpty() && !closingSettledOut
 
     val isStretchMode = opening == LiquidGlassPopupOpening.Stretch
-    // Only borderless text/inline/mini-badge anchors (corner < 20dp, e.g. Settings dropdowns & Series `...` badge)
-    // melt their glass rim early; glass-pill anchors (22dp+ top capsules / Mini-Dock / Dock orb) stay solid 1f until handoff!
-    val hasBorderlessAnchor = (anchorContent != null || anchorPortal != null || anchorIcon != null) && !isStretchMode && anchorCornerDp < 20.dp
+    // Borderless text/inline/cover long-press anchors (corner <= 14dp or custom anchorContent/Icon with corner < 20dp)
+    // melt their glass rim smoothly with openProgress; glass-pill anchors (22dp+ capsules / Mini-Dock / Dock orb) stay solid 1f.
+    val hasBorderlessAnchor = !isStretchMode && (
+        anchorCornerDp <= 14.dp ||
+            ((anchorContent != null || anchorPortal != null || anchorIcon != null) && anchorCornerDp < 20.dp)
+        )
     val isFromLargeOrbCore = anchorCornerDp > 25.dp
     val preBlurredBackdropsRoot = LocalPreBlurredVitroBackdrops.current
     val agslHolder = remember(backdrop, preBlurredBackdropsRoot, powerSave, surfaceMaterial) {

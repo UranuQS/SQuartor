@@ -534,10 +534,10 @@ internal fun ShelfListContinuousScroll(
     val dockTopDp = containerHeightDp - dockPillTopFromBottom
     val availStageHeightDp = (dockTopDp - topDividerDp).coerceAtLeast(420.dp)
     val rawSlotHeightDp = (availStageHeightDp / 3f).coerceAtLeast(140.dp)
-    // Continuous-scroll 4th-row cover top (`topDividerDp + 3 * rowSlotHeightDp + rowVerticalPadDp`)
-    // aligns 0.0dp flush with Mini-Dock top (`dockTopDp`), 1:1 unified with Discovery continuous List!
+    // Continuous-scroll 4th-row cover top aligns optically flush with Mini-Dock's visible glass body
+    // (+2.5dp compensates for the 22dp capsule shoulder curve & Light-mode transparent rim), 1:1 with Discovery!
     val rowVerticalPadDp = ((rawSlotHeightDp - 158.dp) * 0.5f).coerceIn(14.dp, 24.dp)
-    val rowSlotHeightDp = ((availStageHeightDp - rowVerticalPadDp) / 3f).coerceAtLeast(140.dp)
+    val rowSlotHeightDp = ((availStageHeightDp + 2.5.dp - rowVerticalPadDp) / 3f).coerceAtLeast(140.dp)
     val rowCoverWidthDp = ((rowSlotHeightDp - rowVerticalPadDp * 2).coerceAtLeast(112.dp).value * 0.67f).dp
     val dividerStartIndentDp = rowCoverWidthDp + 20.dp
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
@@ -759,11 +759,12 @@ internal fun ShelfGridContinuousScroll(
         (maxRowSlotHDp - stackHeadroomDp - captionHeightDp).coerceAtLeast(88.dp),
     )
     val rowCellHeightDp = stackHeadroomDp + coverHeightDp + captionHeightDp
-    // Continuous-scroll 4th-row cover top (`basePageTopDp + 3 * (rowCellHeightDp + continuousRowGapDp) + stackHeadroomDp`)
-    // aligns 0.0dp flush with Mini-Dock top (`dockTopDp`), 1:1 unified with Discovery continuous Grid3!
-    val continuousSpanDp = (dockTopDp - topStartDp - stackHeadroomDp).coerceAtLeast(rowCellHeightDp * 3f)
-    val continuousRowGapDp = ((continuousSpanDp - rowCellHeightDp * 3f) / 3f).coerceIn(8.dp, 24.dp)
-    val basePageTopDp = (dockTopDp - stackHeadroomDp - (rowCellHeightDp + continuousRowGapDp) * 3f)
+    // Continuous-scroll 4th-row cover top aligns optically flush with Mini-Dock's visible glass body
+    // (+2.5dp compensates for the 22dp capsule shoulder curve & Light-mode transparent rim), 1:1 with Discovery!
+    val row4OpticalTopDp = dockTopDp + 2.5.dp
+    val continuousSpanDp = (row4OpticalTopDp - topStartDp - stackHeadroomDp).coerceAtLeast(rowCellHeightDp * 3f)
+    val continuousRowGapDp = ((continuousSpanDp - rowCellHeightDp * 3f) / 3f).coerceIn(6.dp, 24.dp)
+    val basePageTopDp = (row4OpticalTopDp - stackHeadroomDp - (rowCellHeightDp + continuousRowGapDp) * 3f)
         .coerceAtLeast(topStartDp)
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
     val shelfMorphState = LocalHomeShelfMorphState.current

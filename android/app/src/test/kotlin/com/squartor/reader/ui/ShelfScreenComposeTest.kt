@@ -1735,11 +1735,16 @@ class ShelfScreenComposeTest {
         composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
 
-        val orbNode = composeRule.onAllNodesWithContentDescription("分卷操作").onFirst()
-        // Press down long enough so vitroFingerSpotlight's glowAnim ramps > 0 and triggers small-orb maxRadiusDp guard
-        orbNode.performTouchInput { down(center) }
-        composeRule.mainClock.advanceTimeBy(90L)
-        orbNode.performTouchInput { up() }
+        // Per-cover `...` corner glass badges are removed for clean artwork & 144Hz series open;
+        // long-pressing any volume tile opens the borderless cover-anchored Liquid Glass context menu.
+        composeRule.onAllNodesWithContentDescription("分卷操作").assertCountEquals(0)
+        // Use Volume 2 (exists exclusively inside the Series modal, never behind the scrim on the Shelf stack)
+        val tileNode = composeRule.onAllNodesWithText("星尘物语 第二卷").onFirst().assertIsDisplayed()
+        tileNode.performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100L)
+            up()
+        }
         composeRule.mainClock.advanceTimeBy(400L)
         composeRule.waitForIdle()
 

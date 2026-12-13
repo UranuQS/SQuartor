@@ -613,9 +613,6 @@ private fun SeriesModalClosingChromeBranch(
                         isDragged = false,
                         interactive = false,
                         dragHandleModifier = Modifier,
-                        actionOrbVisibilityProvider = {
-                            subModalUiState.actionOrbVisibilityFor(volume.id, seriesActionTargetBookState)
-                        },
                         onHandlePlaced = null,
                         onCoverPlaced = null,
                         onOpen = { _ -> },
@@ -940,9 +937,6 @@ private fun SeriesModalGridBranch(
                         isDragged = isHiddenInSlot,
                         interactive = isSeriesOpen,
                         dragHandleModifier = Modifier,
-                        actionOrbVisibilityProvider = {
-                            subModalUiState.actionOrbVisibilityFor(volume.id, seriesActionTargetBookState)
-                        },
                         onHandlePlaced = onHandlePlacedVolume,
                         onCoverPlaced = onCoverPlacedVolume,
                         onOpen = onOpenVolume,

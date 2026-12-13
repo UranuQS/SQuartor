@@ -676,7 +676,10 @@ class LiquidGlassPopupPhysicsTest {
             }
             steps++
         }
-        assertTrue("Large Reader sheet close must settle cleanly (steps=$steps)", driver.isSettledClosed && steps < 180)
+        assertTrue(
+            "Large Reader sheet close must follow graceful iOS tempo without snapping too fast or hanging (steps=$steps)",
+            driver.isSettledClosed && steps in 30..179,
+        )
         assertTrue("Large sheet close must not slam left edge off-screen (minLeft=$minPanelLeft)", minPanelLeft >= 24f)
         assertTrue(
             "Large sheet close must not overshoot below the bottom dock orb (maxCenterY=$maxAnchorCenterY vs anchorCenterY=${tocOrbAnchor.center.y})",
