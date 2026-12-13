@@ -4,7 +4,6 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
-import com.squartor.reader.data.SafZipEntry
 import com.squartor.reader.data.SafZipReader
 import com.squartor.reader.model.BookEntry
 import java.io.Closeable

@@ -11,7 +11,6 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReaderChapter
 import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.novel.LegadoBookSource
 import com.squartor.reader.novel.LegadoSourceRepository
 import com.squartor.reader.novel.RemoteNovelMeta
 import org.json.JSONArray

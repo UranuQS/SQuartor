@@ -52,7 +52,6 @@ import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27EmbeddedIconButton
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * Shared UI state container for Series modal top controls, single-book action popover anchor/orb

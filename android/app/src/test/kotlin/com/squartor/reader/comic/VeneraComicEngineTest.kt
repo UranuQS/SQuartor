@@ -1,6 +1,5 @@
 package com.squartor.reader.comic
 
-import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals

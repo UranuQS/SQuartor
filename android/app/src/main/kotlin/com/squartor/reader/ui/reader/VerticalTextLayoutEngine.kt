@@ -16,7 +16,6 @@ import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.isBlankOrFullwidt
 import com.squartor.reader.ui.reader.NativeLayoutPaintAndCache.resolveImageAspectRatio
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 
 enum class VerticalRunKind {
     UPRIGHT,

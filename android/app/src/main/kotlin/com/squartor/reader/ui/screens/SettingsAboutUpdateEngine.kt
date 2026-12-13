@@ -9,7 +9,6 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Immutable
-import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.SurfaceMaterialMode
 import java.io.BufferedReader
 import java.io.File

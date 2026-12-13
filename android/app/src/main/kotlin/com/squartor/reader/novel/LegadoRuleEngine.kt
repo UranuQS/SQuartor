@@ -1,22 +1,14 @@
 package com.squartor.reader.novel
 
-import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.function
 import com.squartor.reader.comic.VeneraCookieStore
-import com.squartor.reader.comic.VeneraCryptoBridge
 import com.squartor.reader.comic.VeneraHttpClient
 import com.squartor.reader.data.EpubBlock
-import com.squartor.reader.data.TraditionalSimplifiedConverter
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.Charset
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup

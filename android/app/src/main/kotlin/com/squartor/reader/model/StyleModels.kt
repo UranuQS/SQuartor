@@ -9,8 +9,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalTime
 import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 enum class AppThemeId(val label: String, val seedColor: Color) {
