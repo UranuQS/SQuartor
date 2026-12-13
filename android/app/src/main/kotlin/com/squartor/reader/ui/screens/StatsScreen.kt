@@ -1,6 +1,8 @@
 package com.squartor.reader.ui.screens
 
 import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
@@ -55,7 +57,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -130,7 +131,9 @@ fun StatsScreen(
     val adaptiveChromeHost = LocalStatsAdaptiveChromeHost.current
     val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
     val context = LocalContext.current
-    val clipboard = LocalClipboard.current
+    val clipboardManager = remember(context) {
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    }
     val density = LocalDensity.current.density
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -541,7 +544,7 @@ fun StatsScreen(
                 periodLabel = snapshot.periodLabel,
                 colorSemantics = loadedColorSemantics,
             )
-            clipboard.nativeClipboard.setPrimaryClip(ClipData.newPlainText("plain text", md))
+            clipboardManager?.setPrimaryClip(ClipData.newPlainText("plain text", md))
             posterFeedbackToast = "已复制 ${itemsToExport.size} 条 Markdown 标注到剪贴板"
         }
     }
@@ -1224,14 +1227,14 @@ fun StatsScreen(
     }
     val stableResolveMangaThumb = remember { ::resolveStatsMangaBookmarkThumb }
     val stableOnCopySnippet = remember { { _: StatsAnnotationWallItem -> posterFeedbackToast = "已复制摘录到剪贴板" } }
-    val stableOnExportItemMarkdown = remember(clipboard) {
+    val stableOnExportItemMarkdown = remember(clipboardManager) {
         { item: StatsAnnotationWallItem ->
             val singleMd = buildAnnotationsMarkdownExport(
                 items = listOf(item),
                 periodLabel = latestSnapshotPeriodLabel,
                 colorSemantics = latestColorSemantics,
             )
-            clipboard.nativeClipboard.setPrimaryClip(ClipData.newPlainText("plain text", singleMd))
+            clipboardManager?.setPrimaryClip(ClipData.newPlainText("plain text", singleMd))
             posterFeedbackToast = "已复制 Markdown 卡片到剪贴板"
         }
     }
@@ -1259,9 +1262,9 @@ fun StatsScreen(
             }
         }
     }
-    val stableOnExportAllMarkdown = remember(clipboard) {
+    val stableOnExportAllMarkdown = remember(clipboardManager) {
         { md: String, _: String ->
-            clipboard.nativeClipboard.setPrimaryClip(ClipData.newPlainText("plain text", md))
+            clipboardManager?.setPrimaryClip(ClipData.newPlainText("plain text", md))
             posterFeedbackToast = "已复制 Markdown 标注到剪贴板"
         }
     }

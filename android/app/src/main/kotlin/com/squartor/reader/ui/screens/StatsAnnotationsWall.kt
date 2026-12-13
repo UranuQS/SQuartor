@@ -1,6 +1,8 @@
 package com.squartor.reader.ui.screens
 
 import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -71,7 +73,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -147,7 +149,10 @@ internal fun StatsAnnotationsWallContent(
     val localContentBackdrop = rememberGlassBackdrop()
     val useLivePopoverBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
     val effectiveBackdrop = if (useLivePopoverBackdrop) (backdrop ?: localContentBackdrop) else null
-    val clipboard = LocalClipboard.current
+    val context = LocalContext.current
+    val clipboardManager = remember(context) {
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    }
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
@@ -916,7 +921,7 @@ internal fun StatsAnnotationsWallContent(
                                         append(note)
                                     }
                                 }
-                                clipboard.nativeClipboard.setPrimaryClip(
+                                clipboardManager?.setPrimaryClip(
                                     ClipData.newPlainText("plain text", textToCopy),
                                 )
                                 onCopySnippet?.invoke(activeTarget)
@@ -937,7 +942,7 @@ internal fun StatsAnnotationsWallContent(
                                         periodLabel = periodLabel,
                                         colorSemantics = colorSemantics,
                                     )
-                                    clipboard.nativeClipboard.setPrimaryClip(
+                                    clipboardManager?.setPrimaryClip(
                                         ClipData.newPlainText("plain text", singleMd),
                                     )
                                 }
@@ -1070,7 +1075,7 @@ internal fun StatsAnnotationsWallContent(
                                 if (onExportAllMarkdown != null) {
                                     onExportAllMarkdown.invoke(md, periodLabel)
                                 } else {
-                                    clipboard.nativeClipboard.setPrimaryClip(
+                                    clipboardManager?.setPrimaryClip(
                                         ClipData.newPlainText("plain text", md),
                                     )
                                 }
