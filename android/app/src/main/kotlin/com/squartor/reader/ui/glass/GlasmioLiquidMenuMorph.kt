@@ -129,6 +129,13 @@ internal class GlasmioLiquidMenuMorphMotion {
     private var source = Rect.Zero
     val sourceBounds: Rect get() = source
     val isExpandedGoal: Boolean get() = expanded
+    val renderedSourceBlend: Float
+        get() = if (closingPoint != null) {
+            0f
+        } else {
+            ((1f - frame.contentProgress / 0.12f) * (sourcePositionMerge.value / 0.98f).coerceIn(0f, 1f))
+                .coerceIn(0f, 1f)
+        }
 
     private var through = Rect.Zero
     private var closingPoint: Offset? = null
@@ -478,6 +485,7 @@ internal class GlasmioLiquidMenuMorphMotion {
         return incoming.left >= target.left - epsilon && incoming.top >= target.top - epsilon &&
             incoming.right <= target.right + epsilon && incoming.bottom <= target.bottom + epsilon &&
             frame.contentProgress < 0.02f && sourceOpacitySettled &&
+            portalBlur.value < 0.015f &&
             abs(kick.value) < epsilon && abs(sourceKick.value) < epsilon &&
             frame.smoothing < epsilon && frame.lensProgress < 0.02f
     }

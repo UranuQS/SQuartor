@@ -1,8 +1,13 @@
 package com.squartor.reader.ui
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.dp
+import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.model.darkAppPalettes
 import com.squartor.reader.ui.glass.LiquidGlassPopupDriver
 import com.squartor.reader.ui.glass.LiquidGlassPopupOpening
+import com.squartor.reader.ui.glass.VitroGlassPopoverItem
+import com.squartor.reader.ui.glass.VitroPopoverHostState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -321,5 +326,234 @@ class LiquidGlassPopupPhysicsTest {
         val reopened = driver.evaluateSnapshot(bottomMiniDockAnchor, bottomStretchTarget, anchorCornerPx, panelCornerPx, density)
         assertTrue(abs(reopened.panelRect.top - bottomStretchTarget.top) <= 1.0f)
         assertEquals(1f, reopened.contentAlpha, 0.01f)
+    }
+
+    @Test
+    fun growRapidConsecutiveCloseReopenCycles_preserveLiveGeometryAndNeverStall() {
+        val driver = LiquidGlassPopupDriver(opening = LiquidGlassPopupOpening.Grow, initiallyOpen = true)
+        val anchorCornerPx = 22f * density
+        val panelCornerPx = 24f * density
+        val dt = 1f / 120f
+
+        driver.evaluateSnapshot(topRightAnchor, topRightMenuTarget, anchorCornerPx, panelCornerPx, density)
+
+        val interruptFrames = listOf(5, 14, 28, 42) // ~42ms, ~117ms, ~233ms, ~350ms mid-close
+        for (closeFrames in interruptFrames) {
+            driver.requestGoal(goalOpen = false)
+            repeat(closeFrames) {
+                driver.step(
+                    rawDtSec = dt,
+                    goalOpen = false,
+                    instant = false,
+                    itemCount = 4,
+                    anchorRect = topRightAnchor,
+                    targetRect = topRightMenuTarget,
+                    density = density,
+                    panelRadiusPx = panelCornerPx,
+                )
+            }
+            val beforeReopen = driver.evaluateSnapshot(topRightAnchor, topRightMenuTarget, anchorCornerPx, panelCornerPx, density)
+            assertFalse("Driver must not be settled closed at $closeFrames close frames", driver.isSettledClosed)
+
+            // Reopen immediately mid-close: must preserve live geometry (no jump back to 0) and keep moving!
+            driver.requestGoal(goalOpen = true)
+            assertFalse("requestGoal(true) must clear isSettledClosed synchronously", driver.isSettledClosed)
+            assertTrue("requestGoal(true) must keep driver moving", driver.isMoving)
+            val immediateAfterReopen = driver.evaluateSnapshot(topRightAnchor, topRightMenuTarget, anchorCornerPx, panelCornerPx, density)
+            assertEquals(
+                "Retargeting mid-close must preserve live bounds without snapping back to start",
+                beforeReopen.panelRect.center.y,
+                immediateAfterReopen.panelRect.center.y,
+                1.0f,
+            )
+
+            var steps = 0
+            while (driver.isMoving && steps < 400) {
+                driver.step(
+                    rawDtSec = dt,
+                    goalOpen = true,
+                    instant = false,
+                    itemCount = 4,
+                    anchorRect = topRightAnchor,
+                    targetRect = topRightMenuTarget,
+                    density = density,
+                    panelRadiusPx = panelCornerPx,
+                )
+                steps++
+            }
+            assertFalse("Cycle($closeFrames) reopen must settle cleanly", driver.isMoving)
+            val settled = driver.evaluateSnapshot(topRightAnchor, topRightMenuTarget, anchorCornerPx, panelCornerPx, density)
+            assertEquals(topRightMenuTarget.bottom, settled.panelRect.bottom, 0.5f)
+            assertEquals(1f, settled.contentAlpha, 0.01f)
+        }
+    }
+
+    @Test
+    fun growCloseSettle_completesPortalZoomAndSourceBlurBeforeHandoff() {
+        val driver = LiquidGlassPopupDriver(opening = LiquidGlassPopupOpening.Grow, initiallyOpen = true)
+        val anchorCornerPx = 22f * density
+        val panelCornerPx = 24f * density
+        val dt = 1f / 120f
+
+        driver.evaluateSnapshot(topRightAnchor, topRightMenuTarget, anchorCornerPx, panelCornerPx, density)
+        driver.requestGoal(goalOpen = false)
+
+        var lastPreSettleSnap = driver.evaluateSnapshot(topRightAnchor, topRightMenuTarget, anchorCornerPx, panelCornerPx, density)
+        var steps = 0
+        while (driver.isMoving && steps < 400) {
+            val prevSnap = driver.evaluateSnapshot(topRightAnchor, topRightMenuTarget, anchorCornerPx, panelCornerPx, density)
+            val stillMoving = driver.step(
+                rawDtSec = dt,
+                goalOpen = false,
+                instant = false,
+                itemCount = 4,
+                anchorRect = topRightAnchor,
+                targetRect = topRightMenuTarget,
+                density = density,
+                panelRadiusPx = panelCornerPx,
+            )
+            if (stillMoving) {
+                lastPreSettleSnap = driver.evaluateSnapshot(topRightAnchor, topRightMenuTarget, anchorCornerPx, panelCornerPx, density)
+            } else {
+                lastPreSettleSnap = prevSnap
+            }
+            steps++
+        }
+
+        assertTrue("Grow close must settle cleanly", driver.isSettledClosed)
+        assertTrue(
+            "Pre-handoff anchorLabelZoom (${lastPreSettleSnap.anchorLabelZoom}) must be settled near 1f to avoid text pop",
+            abs(lastPreSettleSnap.anchorLabelZoom - 1f) < 0.02f,
+        )
+        assertTrue(
+            "Pre-handoff anchorLabelBlurDp (${lastPreSettleSnap.anchorLabelBlurDp}) must be near 0dp before handoff",
+            lastPreSettleSnap.anchorLabelBlurDp < 0.15f,
+        )
+        assertTrue(
+            "Pre-handoff anchorLabelAlpha (${lastPreSettleSnap.anchorLabelAlpha}) must be near 1f before handoff",
+            lastPreSettleSnap.anchorLabelAlpha > 0.97f,
+        )
+        assertEquals(topRightAnchor.left, lastPreSettleSnap.anchorBodyRect.left, 1.0f)
+        assertEquals(topRightAnchor.top, lastPreSettleSnap.anchorBodyRect.top, 1.0f)
+        assertEquals(topRightAnchor.width, lastPreSettleSnap.anchorBodyRect.width, 1.0f)
+        assertEquals(topRightAnchor.height, lastPreSettleSnap.anchorBodyRect.height, 1.0f)
+    }
+
+    @Test
+    fun popoverHostState_evictsOverlappingClosingEntryWithoutTouchingOppositeSide() {
+        val host = VitroPopoverHostState()
+        val palette = darkAppPalettes.values.first()
+        val style = ReadingStyle()
+        val items = listOf(VitroGlassPopoverItem(label = "项"))
+        val tokenSort = Any()
+        val tokenMore = Any()
+        val tokenLeft = Any()
+
+        var sortPresenting = false
+        var sortOrbVis = 1f
+        var morePresenting = false
+        var moreOrbVis = 1f
+        var leftPresenting = false
+        var leftOrbVis = 1f
+
+        val topLeftAnchor = Rect(left = 36f, top = 120f, right = 360f, bottom = 236f)
+
+        // Open both Sort (top-right) and Left (top-left), then start closing both.
+        host.upsert(
+            token = tokenSort,
+            visible = true,
+            anchorBoundsInRoot = topRightAnchor,
+            items = items,
+            palette = palette,
+            style = style,
+            onDismiss = {},
+            backdrop = null,
+            width = 188.dp,
+            anchorCornerDp = 22.dp,
+            anchorIcon = null,
+            anchorIconSize = 20.dp,
+            onPresentingChanged = { sortPresenting = it },
+            onOrbVisibilityChanged = { sortOrbVis = it },
+        )
+        host.upsert(
+            token = tokenLeft,
+            visible = true,
+            anchorBoundsInRoot = topLeftAnchor,
+            items = items,
+            palette = palette,
+            style = style,
+            onDismiss = {},
+            backdrop = null,
+            width = 218.dp,
+            anchorCornerDp = 22.dp,
+            anchorIcon = null,
+            anchorIconSize = 20.dp,
+            onPresentingChanged = { leftPresenting = it },
+            onOrbVisibilityChanged = { leftOrbVis = it },
+        )
+        // Mark both closing (visible = false, still animating in host.entries)
+        host.upsert(
+            token = tokenSort,
+            visible = false,
+            anchorBoundsInRoot = topRightAnchor,
+            items = items,
+            palette = palette,
+            style = style,
+            onDismiss = {},
+            backdrop = null,
+            width = 188.dp,
+            anchorCornerDp = 22.dp,
+            anchorIcon = null,
+            anchorIconSize = 20.dp,
+            onPresentingChanged = { sortPresenting = it },
+            onOrbVisibilityChanged = { sortOrbVis = it },
+        )
+        host.upsert(
+            token = tokenLeft,
+            visible = false,
+            anchorBoundsInRoot = topLeftAnchor,
+            items = items,
+            palette = palette,
+            style = style,
+            onDismiss = {},
+            backdrop = null,
+            width = 218.dp,
+            anchorCornerDp = 22.dp,
+            anchorIcon = null,
+            anchorIconSize = 20.dp,
+            onPresentingChanged = { leftPresenting = it },
+            onOrbVisibilityChanged = { leftOrbVis = it },
+        )
+        assertEquals(2, host.entries.size)
+
+        // Immediately open sibling More menu on the SAME top-right capsule while Sort is closing!
+        host.upsert(
+            token = tokenMore,
+            visible = true,
+            anchorBoundsInRoot = topRightAnchor,
+            items = items,
+            palette = palette,
+            style = style,
+            onDismiss = {},
+            backdrop = null,
+            width = 204.dp,
+            anchorCornerDp = 22.dp,
+            anchorIcon = null,
+            anchorIconSize = 20.dp,
+            onPresentingChanged = { morePresenting = it },
+            onOrbVisibilityChanged = { moreOrbVis = it },
+        )
+
+        // Closing Sort at the overlapping right anchor must be evicted & reset cleanly;
+        // closing Left on the opposite side must keep finishing its close smoothly!
+        assertFalse("Overlapping closing Sort entry must be evicted", host.entries.any { it.token === tokenSort })
+        assertFalse("Evicted Sort entry must reset presenting=false", sortPresenting)
+        assertEquals("Evicted Sort entry must restore orbVis=1f", 1f, sortOrbVis, 0.001f)
+        assertTrue("Opposite-side closing Left entry should stay alive to finish closing", host.entries.any { it.token === tokenLeft })
+        assertTrue("Left entry remains presenting while closing", leftPresenting)
+        assertEquals(0f, leftOrbVis, 0.001f)
+        assertTrue("Newly opening More entry must be active", host.entries.any { it.token === tokenMore && it.visible })
+        assertTrue("More entry must be presenting", morePresenting)
+        assertEquals("More entry must hide real right capsule", 0f, moreOrbVis, 0.001f)
     }
 }

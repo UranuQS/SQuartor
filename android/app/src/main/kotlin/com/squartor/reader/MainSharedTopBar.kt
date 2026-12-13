@@ -242,6 +242,7 @@ internal class SharedTopChromeHost {
     var tab1ActionPillHidden by mutableStateOf(false)
     var tab1ActionPillVisibilityProvider by mutableStateOf<(() -> Float)?>(null)
     var tab1OnActionPillPlaced by mutableStateOf<((LayoutCoordinates) -> Unit)?>(null)
+    var tab1OnActionAnchorBounds by mutableStateOf<((Rect) -> Unit)?>(null)
     var tab1MenuOpen by mutableStateOf(false)
     var tab1FilterTrackMorphContent by mutableStateOf<(@Composable (AppPalette) -> Unit)?>(null)
     var tab1FilterContentSignature by mutableIntStateOf(0)
@@ -285,6 +286,7 @@ internal class SharedTopChromeHost {
     var tab2AnnotationsActionPillHidden by mutableStateOf(false)
     var tab2AnnotationsActionPillVisibilityProvider by mutableStateOf<(() -> Float)?>(null)
     var tab2OnAnnotationsActionPillPlaced by mutableStateOf<((LayoutCoordinates) -> Unit)?>(null)
+    var tab2OnAnnotationsActionAnchorBounds by mutableStateOf<((Rect) -> Unit)?>(null)
     var tab2AnnotSecondaryBarContent by mutableStateOf<(@Composable (AppPalette, GlassBackdrop?, Boolean) -> Unit)?>(null)
     var tab2AnnotSecondaryBarVisible by mutableStateOf(false)
     // Tab 2 背面（标注墙）底部悬浮小 Dock（[ 书签 | 划线 | 想法 ]）
@@ -308,6 +310,10 @@ internal class SharedTopChromeHost {
     var tab3ButtonRevealProgress by mutableFloatStateOf(1f)
     var tab3OnOpenAbout by mutableStateOf<(() -> Unit)?>(null)
     var tab3OnToggleBrightness by mutableStateOf<((Offset) -> Unit)?>(null)
+
+    // Live GPU foreground portals for zero-seam Glasmio menu morph handoff
+    var leftForegroundPortal by mutableStateOf<com.squartor.reader.ui.glass.PopoverAnchorPortal?>(null)
+    var rightForegroundPortal by mutableStateOf<com.squartor.reader.ui.glass.PopoverAnchorPortal?>(null)
 }
 
 internal fun resolveAppVersionName(context: android.content.Context): String = runCatching {
@@ -508,6 +514,9 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
     powerSave: Boolean,
     visibleWidthPxProvider: () -> Float,
     isDarkSurfaceProvider: () -> Boolean,
+    alignRight: Boolean = true,
+    enabled: Boolean = true,
+    suppressVisualsProvider: () -> Boolean = { false },
     onClick: () -> Unit,
 ): Modifier {
     val density = LocalDensity.current
@@ -519,6 +528,7 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
     val currentOnClick by rememberUpdatedState(onClick)
     val currentVisibleWidth by rememberUpdatedState(visibleWidthPxProvider)
     val currentIsDark by rememberUpdatedState(isDarkSurfaceProvider)
+    val currentSuppressVisuals by rememberUpdatedState(suppressVisualsProvider)
 
     val dragOffsetX = remember { mutableFloatStateOf(0f) }
     val dragOffsetY = remember { mutableFloatStateOf(0f) }
@@ -558,25 +568,33 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
     }
 
     return this
-        .semantics(mergeDescendants = false) {
-            role = Role.Button
-            onClick {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                currentOnClick()
-                true
-            }
-        }
-        .pointerInput(powerSave, maxPullPx, touchSlop) {
+        .then(
+            if (enabled) {
+                Modifier.semantics(mergeDescendants = false) {
+                    role = Role.Button
+                    onClick {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        currentOnClick()
+                        true
+                    }
+                }
+            } else {
+                Modifier
+            },
+        )
+        .pointerInput(powerSave, maxPullPx, touchSlop, alignRight, enabled) {
+            if (!enabled) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val fullW = size.width.toFloat().coerceAtLeast(1f)
                 boxWidthRef[0] = fullW
                 val visW = currentVisibleWidth().coerceIn(1f, fullW)
-                // Pass through touches outside the right-anchored visible capsule width (e.g. left of 44dp orb on Tab 0)
-                if (down.position.x < fullW - visW - 4f) {
+                // Pass through touches outside the anchored visible capsule width
+                if (if (alignRight) down.position.x < fullW - visW - 4f else down.position.x > visW + 4f) {
                     return@awaitEachGesture
                 }
-                if (powerSave) {
+                val suppressed = currentSuppressVisuals()
+                if (powerSave || suppressed) {
                     val startPos = down.position
                     var maxMoved = 0f
                     var committed = true
@@ -674,8 +692,13 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
             } else {
                 val fullW = size.width.coerceAtLeast(1f)
                 val visW = currentVisibleWidth().coerceIn(1f, fullW)
+                val pivotX = if (alignRight) {
+                    (1f - (visW * 0.5f / fullW)).coerceIn(0f, 1f)
+                } else {
+                    (visW * 0.5f / fullW).coerceIn(0f, 1f)
+                }
                 transformOrigin = TransformOrigin(
-                    pivotFractionX = (1f - (visW * 0.5f / fullW)).coerceIn(0f, 1f),
+                    pivotFractionX = pivotX,
                     pivotFractionY = 0.5f,
                 )
                 scaleX = s
@@ -686,14 +709,14 @@ internal fun Modifier.sharedTopRightCapsuleInteractive(
             shape = CircleShape,
             accentColor = palette.primary,
             isDarkSurface = currentIsDark(),
-            enabled = !powerSave,
+            enabled = !powerSave && enabled,
             externalPointer = true,
             pressedState = fingerPressedState,
             pointerProvider = { rawFingerPosRef[0] },
             maxRadiusDp = 64.dp,
             intensity = 1.15f,
             visibleWidthPxProvider = { currentVisibleWidth().coerceAtLeast(1f) },
-            alignRight = true,
+            alignRight = alignRight,
         )
 }
 

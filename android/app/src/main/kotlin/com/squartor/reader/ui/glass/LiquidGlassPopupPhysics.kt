@@ -2,6 +2,7 @@ package com.squartor.reader.ui.glass
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -9,8 +10,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Rect
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
@@ -882,30 +886,39 @@ internal fun rememberLiquidGlassPopupDriver(
     val latestDensity by rememberUpdatedState(densityVal)
     val latestPanelRadiusPx by rememberUpdatedState(panelRadiusPx)
 
-    LaunchedEffect(driver, visible, instant) {
+    // Retarget synchronously on commit so rapid open -> close -> open flips immediately preserve
+    // live spring velocities without waiting for LaunchedEffect cancellation/relaunch.
+    SideEffect {
         driver.requestGoal(goalOpen = visible, instant = instant)
-        if (instant || !driver.isMoving) return@LaunchedEffect
-        var lastNanos = 0L
-        while (driver.isMoving) {
-            withFrameNanos { frameNanos ->
-                val dtSec = if (lastNanos == 0L) {
-                    1f / 120f
-                } else {
-                    ((frameNanos - lastNanos).toFloat() / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+    }
+
+    LaunchedEffect(driver) {
+        snapshotFlow { driver.isMoving }
+            .distinctUntilChanged()
+            .collectLatest { moving ->
+                if (!moving) return@collectLatest
+                var lastNanos = 0L
+                while (driver.isMoving) {
+                    withFrameNanos { frameNanos ->
+                        val dtSec = if (lastNanos == 0L) {
+                            1f / 120f
+                        } else {
+                            ((frameNanos - lastNanos).toFloat() / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                        }
+                        lastNanos = frameNanos
+                        driver.step(
+                            rawDtSec = dtSec,
+                            goalOpen = latestVisible,
+                            instant = latestInstant,
+                            itemCount = latestItemCount,
+                            anchorRect = latestAnchorProvider(),
+                            targetRect = latestTargetProvider(),
+                            density = latestDensity,
+                            panelRadiusPx = latestPanelRadiusPx,
+                        )
+                    }
                 }
-                lastNanos = frameNanos
-                driver.step(
-                    rawDtSec = dtSec,
-                    goalOpen = latestVisible,
-                    instant = latestInstant,
-                    itemCount = latestItemCount,
-                    anchorRect = latestAnchorProvider(),
-                    targetRect = latestTargetProvider(),
-                    density = latestDensity,
-                    panelRadiusPx = latestPanelRadiusPx,
-                )
             }
-        }
     }
     return driver
 }

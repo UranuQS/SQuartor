@@ -178,6 +178,7 @@ internal fun StatsAnnotationsWallContent(
     var bookOrbVisibility by remember { mutableFloatStateOf(1f) }
     val rightActionAnchorCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     var rightActionAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+    var rightActionExactAnchorRect by remember { mutableStateOf<Rect?>(null) }
 
     LaunchedEffect(isAnnotationsWallActive) {
         if (!isAnnotationsWallActive) {
@@ -364,7 +365,8 @@ internal fun StatsAnnotationsWallContent(
         val onSortClick = remember(haptics) {
             {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                rightActionAnchorBounds = rightActionAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                rightActionAnchorBounds = rightActionExactAnchorRect
+                    ?: rightActionAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
                 bookMenuExpanded = false
                 actionTargetItem = null
                 sortMenuExpanded = true
@@ -373,7 +375,8 @@ internal fun StatsAnnotationsWallContent(
         val onBooksClick = remember(haptics) {
             {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                rightActionAnchorBounds = rightActionAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                rightActionAnchorBounds = rightActionExactAnchorRect
+                    ?: rightActionAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
                 sortMenuExpanded = false
                 actionTargetItem = null
                 bookMenuExpanded = true
@@ -428,6 +431,11 @@ internal fun StatsAnnotationsWallContent(
                 rightActionAnchorCoords[0] = coords
             }
         }
+        val onRightActionAnchorBounds = remember {
+            { rect: Rect ->
+                rightActionExactAnchorRect = rect
+            }
+        }
         val stableAnnotSecondaryBarSlot = remember(sharedTopChromeHost) {
             @Composable { livePalette: AppPalette, liveBackdrop: GlassBackdrop?, liveSuspended: Boolean ->
                 val (curKind, curSummary) = latestSecondaryProps.value
@@ -471,6 +479,9 @@ internal fun StatsAnnotationsWallContent(
             if (sharedTopChromeHost.tab2OnAnnotationsActionPillPlaced !== onRightActionPillPlaced) {
                 sharedTopChromeHost.tab2OnAnnotationsActionPillPlaced = onRightActionPillPlaced
             }
+            if (sharedTopChromeHost.tab2OnAnnotationsActionAnchorBounds !== onRightActionAnchorBounds) {
+                sharedTopChromeHost.tab2OnAnnotationsActionAnchorBounds = onRightActionAnchorBounds
+            }
             if (sharedTopChromeHost.tab2AnnotSecondaryBarContent !== stableAnnotSecondaryBarSlot) {
                 sharedTopChromeHost.tab2AnnotSecondaryBarContent = stableAnnotSecondaryBarSlot
             }
@@ -489,6 +500,7 @@ internal fun StatsAnnotationsWallContent(
                 sharedTopChromeHost.tab2AnnotationsActionPillHidden = false
                 sharedTopChromeHost.tab2AnnotationsActionPillVisibilityProvider = null
                 sharedTopChromeHost.tab2OnAnnotationsActionPillPlaced = null
+                sharedTopChromeHost.tab2OnAnnotationsActionAnchorBounds = null
                 sharedTopChromeHost.tab2AnnotSecondaryBarContent = null
                 sharedTopChromeHost.tab2AnnotSecondaryBarVisible = false
                 sharedTopChromeHost.tab2AnnotMiniDockVisible = false
@@ -986,7 +998,7 @@ internal fun StatsAnnotationsWallContent(
         }
         VitroGlassPopoverMenu(
             visible = sortMenuExpanded,
-            anchorBoundsInRoot = rightActionAnchorBounds,
+            anchorBoundsInRoot = rightActionExactAnchorRect ?: rightActionAnchorBounds,
             items = sortPopoverItems,
             palette = palette,
             onDismiss = { sortMenuExpanded = false },
@@ -994,6 +1006,7 @@ internal fun StatsAnnotationsWallContent(
             width = 188.dp,
             anchorCornerDp = 22.dp,
             anchorIcon = null,
+            anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
             placement = VitroPopoverPlacement.CoverAnchor,
             bottomClearanceDp = bottomDockPadding,
             onPresentingChanged = { sortPopoverPresenting = it },
@@ -1064,7 +1077,7 @@ internal fun StatsAnnotationsWallContent(
         }
         VitroGlassPopoverMenu(
             visible = bookMenuExpanded,
-            anchorBoundsInRoot = rightActionAnchorBounds,
+            anchorBoundsInRoot = rightActionExactAnchorRect ?: rightActionAnchorBounds,
             items = bookPopoverItems,
             palette = palette,
             onDismiss = { bookMenuExpanded = false },
@@ -1072,6 +1085,7 @@ internal fun StatsAnnotationsWallContent(
             width = 216.dp,
             anchorCornerDp = 22.dp,
             anchorIcon = null,
+            anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
             placement = VitroPopoverPlacement.CoverAnchor,
             bottomClearanceDp = bottomDockPadding,
             onPresentingChanged = { bookPopoverPresenting = it },

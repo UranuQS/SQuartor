@@ -6,9 +6,8 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CornerBasedShape
@@ -50,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -88,24 +88,51 @@ internal class PopoverHighlightBrushCache {
     var brush: Brush? = null
 }
 
+/**
+ * Live GPU DisplayList portal capturing a trigger capsule's pure foreground (text, dots, dividers,
+ * icons) without glass or blur, matching Glasmio's `ToolbarMenuPortal` for zero-seam morph handoff.
+ */
+@Stable
+class PopoverAnchorPortal internal constructor(
+    val layer: GraphicsLayer,
+    val cropRectProvider: () -> Rect,
+) {
+    /** Monotonic plain-field counter bumped on foreground redraws (zero Compose snapshot writes). */
+    var version: Long = 0L
+        internal set
+
+    fun markUpdated() {
+        version++
+    }
+}
+
 internal class PopoverBlurEffectCache {
     var lastQuant: Int = 0
     var effect: androidx.compose.ui.graphics.RenderEffect? = null
 
     fun resolveBlurEffect(blurDp: Float, densityVal: Float, enabled: Boolean): androidx.compose.ui.graphics.RenderEffect? {
-        if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || blurDp <= 0.35f) {
+        val rawPx = blurDp * densityVal
+        if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !rawPx.isFinite() || rawPx <= 0.12f) {
             if (lastQuant != 0) {
                 lastQuant = 0
                 effect = null
             }
             return null
         }
-        val q = (blurDp * 2f).roundToInt().coerceIn(1, 32)
+        // Fine sub-pixel quantization below 3px avoids any abrupt 1.5px -> 0px focus snap on text settle.
+        val clampedPx = rawPx.coerceAtMost(48f)
+        val q = if (clampedPx < 3f) {
+            (clampedPx * 4f).roundToInt().coerceAtLeast(1)
+        } else {
+            12 + ((clampedPx - 3f) * 2f).roundToInt().coerceAtLeast(0)
+        }
         if (q != lastQuant || effect == null) {
-            val rPx = ((q * 0.5f) * densityVal).coerceAtLeast(1f)
-            effect = AndroidRenderEffect
-                .createBlurEffect(rPx, rPx, AndroidShader.TileMode.CLAMP)
-                .asComposeRenderEffect()
+            val rPx = if (q <= 12) q * 0.25f else 3f + (q - 12) * 0.5f
+            effect = runCatching {
+                AndroidRenderEffect
+                    .createBlurEffect(rPx.coerceAtLeast(0.12f), rPx.coerceAtLeast(0.12f), AndroidShader.TileMode.DECAL)
+                    .asComposeRenderEffect()
+            }.getOrNull()
             lastQuant = q
         }
         return effect
@@ -663,6 +690,7 @@ internal class VitroPopoverEntry(
     anchorIcon: ImageVector?,
     anchorIconSize: Dp,
     anchorContent: (@Composable () -> Unit)? = null,
+    anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
@@ -687,6 +715,7 @@ internal class VitroPopoverEntry(
     var anchorIcon by mutableStateOf(anchorIcon)
     var anchorIconSize by mutableStateOf(anchorIconSize)
     var anchorContent by mutableStateOf(anchorContent)
+    var anchorPortal by mutableStateOf(anchorPortal)
     var tintOverride by mutableStateOf(tintOverride)
     var saturationOverride by mutableFloatStateOf(saturationOverride)
     var textShadow by mutableStateOf(textShadow)
@@ -717,6 +746,7 @@ internal class VitroMorphingPanelEntry(
     opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
     anchorGapDp: Dp = 10.dp,
     anchorContent: (@Composable () -> Unit)? = null,
+    anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color,
     scrimAlpha: Float = 0f,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
@@ -739,6 +769,7 @@ internal class VitroMorphingPanelEntry(
     var opening by mutableStateOf(opening)
     var anchorGapDp by mutableStateOf(anchorGapDp)
     var anchorContent by mutableStateOf(anchorContent)
+    var anchorPortal by mutableStateOf(anchorPortal)
     var tintOverride by mutableStateOf(tintOverride)
     var scrimAlpha by mutableFloatStateOf(scrimAlpha)
     var onPresentingChanged by mutableStateOf(onPresentingChanged)
@@ -867,6 +898,7 @@ internal fun VitroGlassMorphingPanelCore(
     opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
     anchorGapDp: Dp = 10.dp,
     anchorContent: (@Composable () -> Unit)? = null,
+    anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color,
     scrimAlpha: Float = 0f,
     animateOnEnter: Boolean,
@@ -911,7 +943,7 @@ internal fun VitroGlassMorphingPanelCore(
     val active = !closingSettledOut
 
     val isStretchMode = opening == LiquidGlassPopupOpening.Stretch
-    val hasBorderlessAnchor = anchorContent != null && !isStretchMode && anchorCornerDp < 20.dp
+    val hasBorderlessAnchor = (anchorContent != null || anchorPortal != null) && !isStretchMode && anchorCornerDp < 20.dp
     val preBlurredBackdropsRoot = LocalPreBlurredVitroBackdrops.current
     val agslHolder = remember(backdrop, preBlurredBackdropsRoot, powerSave, surfaceMaterial) {
         if (!powerSave &&
@@ -1094,11 +1126,13 @@ internal fun VitroGlassMorphingPanelCore(
                         }
                         .then(
                             if (visible) {
-                                Modifier.clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { currentOnDismiss() },
-                                )
+                                Modifier.pointerInput(visible) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        down.consume()
+                                        currentOnDismiss()
+                                    }
+                                }
                             } else {
                                 Modifier
                             },
@@ -1115,6 +1149,7 @@ internal fun VitroGlassMorphingPanelCore(
                         isDark = isDark,
                         blurLevel = blurLevel,
                         panelTintOverride = tintOverride,
+                        anchorTintOverride = tintOverride,
                         pointerOverlayProvider = {
                             val t = targetRectRef[0]
                             if (localPointer != Offset.Unspecified && t != null) {
@@ -1200,6 +1235,24 @@ internal fun VitroGlassMorphingPanelCore(
                                             cornerRadius = CornerRadius(radiusX, radiusY),
                                         ),
                                     )
+                                    if (snap.hasAnchorBody && snap.anchorBodyRect.width > 1f && snap.anchorBodyRect.height > 1f) {
+                                        val aL = snap.anchorBodyRect.left - t.left
+                                        val aT = snap.anchorBodyRect.top - t.top
+                                        val aR = snap.anchorBodyRect.right - t.left
+                                        val aB = snap.anchorBodyRect.bottom - t.top
+                                        panelLiveClipPath.addRoundRect(
+                                            RoundRect(
+                                                left = aL,
+                                                top = aT,
+                                                right = aR,
+                                                bottom = aB,
+                                                cornerRadius = CornerRadius(
+                                                    snap.anchorRadiusXPx.coerceIn(1f, snap.anchorBodyRect.width * 0.5f),
+                                                    snap.anchorRadiusYPx.coerceIn(1f, snap.anchorBodyRect.height * 0.5f),
+                                                ),
+                                            ),
+                                        )
+                                    }
                                     clipPath(panelLiveClipPath) {
                                         this@drawWithContent.drawContent()
                                     }
@@ -1313,8 +1366,15 @@ internal fun VitroGlassMorphingPanelCore(
                 // [3] Reserved slot
                 Box(modifier = Modifier)
 
-                // [4] Optional anchor content overlay (Glasmio sourceLobe tracking for Grow, swaying pill for Stretch)
-                if (anchorContent != null && !keepRealAnchorInStretchFallback) {
+                // [4] Optional anchor portal / content overlay (Glasmio sourceLobe tracking for Grow, swaying pill for Stretch)
+                if (anchorPortal != null && !keepRealAnchorInStretchFallback) {
+                    VitroPopoverAnchorPortalOverlay(
+                        portal = anchorPortal,
+                        snapshotProvider = { evaluateSnapshot() },
+                        surfaceAlphaProvider = { resolveSmoothSurfaceAlpha() },
+                        hasBorderlessAnchor = hasBorderlessAnchor,
+                    )
+                } else if (anchorContent != null && !keepRealAnchorInStretchFallback) {
                     VitroPopoverAnchorContentOverlay(
                         snapshotProvider = { evaluateSnapshot() },
                         anchorRectProvider = { anchorRectRef[0] },
@@ -1398,7 +1458,10 @@ internal fun VitroGlassMorphingPanelCore(
                 )
             }
             val rimPlaceable = measurables[3].measure(Constraints.fixed(0, 0))
-            val anchorPlaceable = if (anchorContent != null && !keepRealAnchorInStretchFallback) {
+            val useAnchorPortal = anchorPortal != null && !keepRealAnchorInStretchFallback
+            val anchorPlaceable = if (useAnchorPortal) {
+                measurables[4].measure(Constraints.fixed(overlayW, overlayH))
+            } else if (anchorContent != null && !keepRealAnchorInStretchFallback) {
                 measurables[4].measure(Constraints())
             } else {
                 measurables[4].measure(Constraints.fixed(0, 0))
@@ -1417,7 +1480,9 @@ internal fun VitroGlassMorphingPanelCore(
                     (targetGeo.targetRect.left + pullX).roundToInt(),
                     (targetGeo.targetRect.top + pullY).roundToInt(),
                 )
-                if (anchorContent != null && !keepRealAnchorInStretchFallback) {
+                if (useAnchorPortal) {
+                    anchorPlaceable.placeRelative(0, 0)
+                } else if (anchorContent != null && !keepRealAnchorInStretchFallback) {
                     anchorPlaceable.placeRelative(
                         (targetGeo.anchorRect.center.x - anchorPlaceable.width * 0.5f).roundToInt(),
                         (targetGeo.anchorRect.center.y - anchorPlaceable.height * 0.5f).roundToInt(),

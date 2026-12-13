@@ -57,9 +57,15 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.ceil
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -249,23 +255,10 @@ internal fun Modifier.popoverMenuPointerInteraction(
 
             val insideActiveCard = if (isChildOpen) insideChild else insideParent
             if (!insideActiveCard) {
-                // Consume outside tap directly here because this fillMaxSize Layout
-                // intercepts pointer events above sibling boxes underneath.
+                // Consume down immediately and start dismissing on touch-down (0ms iOS dismiss latency;
+                // avoids waiting for finger-lift so rapid dismiss -> reopen feels instantaneous!).
                 down.consume()
-                val pointerId = down.id
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Main)
-                    val change = event.changes.firstOrNull { it.id == pointerId }
-                    if (change == null) {
-                        onDismiss()
-                        break
-                    }
-                    change.consume()
-                    if (!change.pressed) {
-                        onDismiss()
-                        break
-                    }
-                }
+                onDismiss()
                 return@awaitEachGesture
             }
 
@@ -437,6 +430,26 @@ internal fun VitroPopoverParentMenuContent(
                         cornerRadius = CornerRadius(clipRadX, clipRadY),
                     ),
                 )
+                if (snap != null && target != null && snap.hasAnchorBody &&
+                    snap.anchorBodyRect.width > 1f && snap.anchorBodyRect.height > 1f
+                ) {
+                    val aL = snap.anchorBodyRect.left - target.left
+                    val aT = snap.anchorBodyRect.top - target.top
+                    val aR = snap.anchorBodyRect.right - target.left
+                    val aB = snap.anchorBodyRect.bottom - target.top
+                    parentLiveClipPath.addRoundRect(
+                        RoundRect(
+                            left = aL,
+                            top = aT,
+                            right = aR,
+                            bottom = aB,
+                            cornerRadius = CornerRadius(
+                                snap.anchorRadiusXPx.coerceIn(1f, snap.anchorBodyRect.width * 0.5f),
+                                snap.anchorRadiusYPx.coerceIn(1f, snap.anchorBodyRect.height * 0.5f),
+                            ),
+                        ),
+                    )
+                }
                 clipPath(parentLiveClipPath) {
                     val cascadeP = cascadeProgressProvider()
                     val cw = childCutoutInParentRef[2]
@@ -1294,4 +1307,117 @@ internal fun VitroPopoverAnchorContentOverlay(
     ) {
         content()
     }
+}
+
+/**
+ * Pixel-exact trigger foreground morph overlay (ported from Glasmio's `drawSourceForeground` in
+ * `LiquidMenuMorphSurface.kt`, Apache-2.0): draws the live `GraphicsLayer` recorded directly from
+ * the trigger capsule, cropped to its exact visible bounds and transformed along `sourceLobe` with
+ * `sourceZoom`, `sourceOpacity`, and smooth sub-pixel blur for a 0.00px-seam landing handoff.
+ */
+@Composable
+internal fun VitroPopoverAnchorPortalOverlay(
+    portal: PopoverAnchorPortal,
+    snapshotProvider: () -> LiquidPopupFrameSnapshot?,
+    surfaceAlphaProvider: () -> Float,
+    hasBorderlessAnchor: Boolean = false,
+) {
+    val powerSave = LocalPowerSaveMode.current
+    val sourceContents = rememberGraphicsLayer()
+    val blurCache = remember { PopoverBlurEffectCache() }
+    val unionClipPath = remember { Path() }
+    val cacheState = remember(portal) {
+        object {
+            var recordedVersion = Long.MIN_VALUE
+            var recordedCrop: Rect = Rect.Zero
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val snap = snapshotProvider() ?: return@drawBehind
+                val surfaceA = surfaceAlphaProvider().coerceIn(0f, 1f)
+                val gate = if (hasBorderlessAnchor) 1f else surfaceA
+                val outAlpha = (snap.anchorLabelAlpha * gate).coerceIn(0f, 1f)
+                if (outAlpha <= 0.002f) return@drawBehind
+
+                val crop = portal.cropRectProvider()
+                if (crop.width < 1f || crop.height < 1f) return@drawBehind
+                val target = snap.anchorBodyRect
+                if (target.width < 1f || target.height < 1f) return@drawBehind
+
+                val cropW = ceil(crop.width).toInt().coerceAtLeast(1)
+                val cropH = ceil(crop.height).toInt().coerceAtLeast(1)
+                val liveVer = portal.version
+                if (cacheState.recordedVersion != liveVer || cacheState.recordedCrop != crop) {
+                    sourceContents.clip = false
+                    sourceContents.record(size = IntSize(cropW, cropH)) {
+                        clipRect(0f, 0f, crop.width, crop.height) {
+                            withTransform({
+                                translate(left = -crop.left, top = -crop.top)
+                            }) {
+                                drawLayer(portal.layer)
+                            }
+                        }
+                    }
+                    cacheState.recordedVersion = liveVer
+                    cacheState.recordedCrop = crop
+                }
+
+                sourceContents.alpha = outAlpha
+                sourceContents.renderEffect = blurCache.resolveBlurEffect(
+                    blurDp = snap.anchorLabelBlurDp,
+                    densityVal = this.density,
+                    enabled = !powerSave,
+                )
+
+                val sx = if (snap.opening == LiquidGlassPopupOpening.Stretch) {
+                    snap.anchorSwaySx
+                } else {
+                    (target.width / crop.width) * snap.anchorLabelZoom
+                }
+                val sy = if (snap.opening == LiquidGlassPopupOpening.Stretch) {
+                    snap.anchorSwaySy
+                } else {
+                    (target.height / crop.height) * snap.anchorLabelZoom
+                }
+
+                fun drawTransformedPortal() {
+                    withTransform({
+                        translate(left = target.center.x, top = target.center.y)
+                        scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero)
+                        translate(left = -crop.width * 0.5f, top = -crop.height * 0.5f)
+                    }) {
+                        drawLayer(sourceContents)
+                    }
+                }
+
+                if (!hasBorderlessAnchor && snap.contentUsesLiveBoundsScale) {
+                    unionClipPath.rewind()
+                    if (snap.panelRect.width > 1f && snap.panelRect.height > 1f) {
+                        unionClipPath.addRoundRect(
+                            RoundRect(
+                                rect = snap.panelRect,
+                                cornerRadius = CornerRadius(snap.panelRadiusXPx, snap.panelRadiusYPx),
+                            ),
+                        )
+                    }
+                    if (snap.hasAnchorBody) {
+                        unionClipPath.addRoundRect(
+                            RoundRect(
+                                rect = target,
+                                cornerRadius = CornerRadius(snap.anchorRadiusXPx, snap.anchorRadiusYPx),
+                            ),
+                        )
+                    }
+                    clipPath(unionClipPath) {
+                        drawTransformedPortal()
+                    }
+                } else {
+                    drawTransformedPortal()
+                }
+            },
+    )
 }

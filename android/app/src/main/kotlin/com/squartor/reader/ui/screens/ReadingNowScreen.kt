@@ -1906,6 +1906,7 @@ fun ReadingNowScreen(
                         val styleMenuTextShadow = remember(useWashPopoverInk, tab0Wash) {
                             if (useWashPopoverInk) washLegibleTextShadow(tab0Wash, subtle = true) else null
                         }
+                        val styleChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
                         VitroGlassPopoverMenu(
                             visible = showStyleSheet,
                             anchorBoundsInRoot = leftAnchorBounds,
@@ -1916,6 +1917,7 @@ fun ReadingNowScreen(
                             width = 208.dp,
                             anchorCornerDp = 22.dp,
                             anchorIcon = null,
+                            anchorPortal = styleChromeHost?.leftForegroundPortal,
                             tintOverride = styleMenuTint,
                             saturationOverride = if (useWashPopoverInk) 1.03f else Float.NaN,
                             textShadow = styleMenuTextShadow,

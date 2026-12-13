@@ -1755,6 +1755,7 @@ fun StatsScreen(
                 horizontalMarginDp = 20.dp,
                 anchorCornerDp = 22.dp,
                 panelCornerDp = 26.dp,
+                anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
                 tintOverride = scopedPanelGlassTint,
                 onPresentingChanged = { leftSheetRawPresentingState.value = it },
                 onOrbVisibilityChanged = { leftSheetRawOrbVisState.floatValue = it },
@@ -1839,6 +1840,7 @@ fun StatsScreen(
             backdrop = effectiveBackdrop,
             width = 166.dp,
             anchorCornerDp = 22.dp,
+            anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
             onPresentingChanged = { leftSheetRawPresentingState.value = it },
             onOrbVisibilityChanged = { leftSheetRawOrbVisState.floatValue = it },
         )
@@ -1951,6 +1953,7 @@ fun StatsScreen(
             width = 196.dp,
             anchorCornerDp = 22.dp,
             anchorIcon = null,
+            anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
             onPresentingChanged = { exportRawPresentingState.value = it },
             onOrbVisibilityChanged = { exportRawOrbVisState.floatValue = it },
         )

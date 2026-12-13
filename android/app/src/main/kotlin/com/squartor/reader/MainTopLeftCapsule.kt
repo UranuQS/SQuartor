@@ -123,6 +123,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sign
@@ -158,6 +159,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.squartor.reader.model.AppBrightnessMode
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.AppearanceOverride
@@ -170,7 +172,6 @@ import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalSharedWaterfallVitroBackdrop
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.rememberIos27Glass
-import com.squartor.reader.ui.glass.vitroInteractiveCard
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import com.squartor.reader.ui.screens.ShelfActionPillItem
 import com.squartor.reader.ui.screens.SettingsHeroTheme
@@ -1156,18 +1157,7 @@ internal fun SharedTopLeftTitlePill(
             val isSel = curTab == 1 && host.tab1IsSelectionMode
             val isSer = curTab == 2 && host.tab2ActiveSeriesTitle != null
             val isSearchFaceNow = homeSearchFlipHost?.isSearchFaceState?.value == true
-            val isHiddenNow = when (curTab) {
-                0 -> if (isSearchFaceNow) {
-                    homeSearchFlipHost.sourceMenuPresentingState.value &&
-                        homeSearchFlipHost.sourceMenuOrbVisState.floatValue < 0.5f
-                } else {
-                    host.tab0LeftPillHidden && (host.tab0LeftPillVisibilityProvider?.invoke() ?: 0f) < 0.5f
-                }
-                1 -> !isSel && host.tab1LeftPillHidden && (host.tab1LeftPillVisibilityProvider?.invoke() ?: 0f) < 0.5f
-                2 -> !isSer && host.tab2LeftPillHidden && (host.tab2LeftPillVisibilityProvider?.invoke() ?: 0f) < 0.5f
-                else -> false
-            }
-            if (visibleState.value && !isHiddenNow) {
+            if (visibleState.value) {
                 when (curTab) {
                     0 -> if (isSearchFaceNow && homeSearchFlipHost.drillDownTitleState.value != null) {
                         if (!latestPowerSave.value) {
@@ -1211,6 +1201,74 @@ internal fun SharedTopLeftTitlePill(
         }
     }
 
+    fun resolveLeftPillVis(): Float {
+        val curTab = activeChromeTabState.value
+        val isSel = curTab == 1 && host.tab1IsSelectionMode
+        val isSer = curTab == 2 && host.tab2ActiveSeriesTitle != null
+        val isSearchFaceNow = homeSearchFlipHost?.isSearchFaceState?.value == true
+        val currentVis = when {
+            curTab == 0 && isSearchFaceNow ->
+                homeSearchFlipHost.sourceMenuOrbVisState.floatValue.coerceIn(0f, 1f)
+            curTab == 0 ->
+                (host.tab0LeftPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+            curTab == 1 && !isSel ->
+                (host.tab1LeftPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+            curTab == 2 && !isSer ->
+                (host.tab2LeftPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+            else -> 1f
+        }
+        val isHiddenFlag = (curTab == 0 && if (isSearchFaceNow) (homeSearchFlipHost.showSourceMenuState.value || homeSearchFlipHost.sourceMenuPresentingState.value) else host.tab0LeftPillHidden) ||
+            (curTab == 1 && !isSel && host.tab1LeftPillHidden) ||
+            (curTab == 2 && !isSer && host.tab2LeftPillHidden)
+        return if (isHiddenFlag && currentVis <= 0.01f) 0f else currentVis
+    }
+
+    val leftSpotIsDarkState = remember(activeChromeTabState, host, statsAdaptiveChrome, isLight) {
+        derivedStateOf {
+            if (activeChromeTabState.value == 2) {
+                val annWall = statsAdaptiveChrome?.wallFaceState?.value ==
+                    com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+                if (annWall) !isLight else !host.tab2TopIsLightState.value
+            } else {
+                !isLight
+            }
+        }
+    }
+    val topPillHeightPx = with(density) { topPillHeight.toPx().coerceAtLeast(1f) }
+    val leftFgLayer = rememberGraphicsLayer()
+    val leftFgPortal = remember(leftFgLayer) {
+        com.squartor.reader.ui.glass.PopoverAnchorPortal(
+            layer = leftFgLayer,
+            cropRectProvider = {
+                val maxW = lockedCapsuleWidthPx.coerceAtLeast(minPillPx)
+                val rawW = if (!isTabPagerTransitioningState.value) {
+                    leftTargetWidthPxState.value
+                } else {
+                    resolveLeftWidthPx()
+                }
+                val visW = rawW.coerceIn(minPillPx, maxW)
+                Rect(0f, 0f, visW, topPillHeightPx)
+            },
+        )
+    }
+    SideEffect {
+        if (host.leftForegroundPortal !== leftFgPortal) {
+            host.leftForegroundPortal = leftFgPortal
+        }
+    }
+    DisposableEffect(host, leftFgPortal) {
+        onDispose {
+            if (host.leftForegroundPortal === leftFgPortal) {
+                host.leftForegroundPortal = null
+            }
+        }
+    }
+
+    val leftGlassClipPath = remember { Path() }
+    val preserveLeftOuterAgslShadow = !powerSave &&
+        LocalSurfaceMaterialMode.current.usesOpticalRefraction &&
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+
     Box(
         modifier = Modifier
             .width(fixedCapsuleWidthDp)
@@ -1219,33 +1277,22 @@ internal fun SharedTopLeftTitlePill(
                 leftPillCoordsRef[0] = coords
                 publishLeftAnchorsIfReady()
             }
-            .drawBehind {
-                com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
-                    from = chromeBackdrop,
-                    to = leftCapsuleBackdrop,
-                )
-            }
+            .sharedTopRightCapsuleInteractive(
+                maxPullDp = 24.dp,
+                pressScaleTarget = 1.06f,
+                palette = palette,
+                powerSave = powerSave,
+                visibleWidthPxProvider = {
+                    val maxW = lockedCapsuleWidthPx.coerceAtLeast(minPillPx)
+                    resolveLeftWidthPx().coerceIn(minPillPx, maxW)
+                },
+                isDarkSurfaceProvider = { leftSpotIsDarkState.value },
+                alignRight = false,
+                enabled = activeChromeTabState.value != 3,
+                suppressVisualsProvider = { resolveLeftPillVis() <= 0.01f },
+                onClick = stableLeftPillClick,
+            )
             .graphicsLayer {
-                val curTab = activeChromeTabState.value
-                val isSel = curTab == 1 && host.tab1IsSelectionMode
-                val isSer = curTab == 2 && host.tab2ActiveSeriesTitle != null
-                val isSearchFaceNow = homeSearchFlipHost?.isSearchFaceState?.value == true
-                val currentVis = when {
-                    curTab == 0 && isSearchFaceNow ->
-                        homeSearchFlipHost.sourceMenuOrbVisState.floatValue.coerceIn(0f, 1f)
-                    curTab == 0 ->
-                        (host.tab0LeftPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
-                    curTab == 1 && !isSel ->
-                        (host.tab1LeftPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
-                    curTab == 2 && !isSer ->
-                        (host.tab2LeftPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
-                    else -> 1f
-                }
-                val isHiddenFlag = (curTab == 0 && if (isSearchFaceNow) (homeSearchFlipHost.showSourceMenuState.value || homeSearchFlipHost.sourceMenuPresentingState.value) else host.tab0LeftPillHidden) ||
-                    (curTab == 1 && !isSel && host.tab1LeftPillHidden) ||
-                    (curTab == 2 && !isSer && host.tab2LeftPillHidden)
-                alpha = if (isHiddenFlag && currentVis <= 0.01f) 0f else currentVis
-
                 val morphSx = springDriver.leftScaleX.value
                 val bounce = leftLandBounceScale.value
                 val sx = morphSx * bounce
@@ -1267,37 +1314,83 @@ internal fun SharedTopLeftTitlePill(
                 scaleX = sx
                 scaleY = sy
                 translationX = springDriver.impulsePx.value
-            }
-            .vitroInteractiveCard(
-                shape = CircleShape,
-                variant = Ios27GlassVariant.Chrome,
-                palette = palette,
-                style = readingStyle,
-                backdrop = leftCapsuleBackdrop,
-                disableVitroBackdrop = leftCapsuleBackdrop == null,
-                suspendVitroBlur = suspended,
-                showFloatingCapsuleShadow = true,
-                verticalOnly = false,
-                maxPullDp = 24.dp,
-                useLayoutOffset = true,
-                pressScaleTarget = 1.06f,
-                showFingerHighlight = true,
-                clipVisibleWidthPxProvider = {
-                    val maxW = lockedCapsuleWidthPx.coerceAtLeast(minPillPx)
-                    resolveLeftWidthPx().coerceIn(minPillPx, maxW)
-                },
-                onClick = if (activeChromeTabState.value == 3) null else stableLeftPillClick,
-            ),
+            },
         contentAlignment = Alignment.CenterStart,
     ) {
+        // Sibling Glass Shell: hides cleanly via alpha = 0f while active popover owns the glass,
+        // keeping outer Box live for rapid reopen & allowing the foreground portal layer to update live.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    com.squartor.reader.ui.glass.syncVitroBackdropCoordinates(
+                        from = chromeBackdrop,
+                        to = leftCapsuleBackdrop,
+                    )
+                }
+                .graphicsLayer {
+                    alpha = resolveLeftPillVis()
+                }
+                .drawWithContent {
+                    if (resolveLeftPillVis() <= 0.005f) return@drawWithContent
+                    val maxW = size.width.coerceAtLeast(minPillPx)
+                    val clampedVisibleW = resolveLeftWidthPx().coerceIn(minPillPx, maxW)
+                    if (maxW - clampedVisibleW > 0.75f && size.height > 2f) {
+                        val r = (minOf(clampedVisibleW, size.height) * 0.5f).coerceAtLeast(0.5f)
+                        val pad = if (preserveLeftOuterAgslShadow) 10.dp.toPx() else 0f
+                        leftGlassClipPath.rewind()
+                        leftGlassClipPath.addRoundRect(
+                            RoundRect(
+                                left = -pad,
+                                top = -pad,
+                                right = clampedVisibleW + pad,
+                                bottom = size.height + pad,
+                                cornerRadius = CornerRadius(r + pad, r + pad),
+                            ),
+                        )
+                        clipPath(leftGlassClipPath) {
+                            this@drawWithContent.drawContent()
+                        }
+                    } else {
+                        this@drawWithContent.drawContent()
+                    }
+                }
+                .ios27GlassSurface(
+                    shape = CircleShape,
+                    palette = palette,
+                    style = readingStyle,
+                    variant = Ios27GlassVariant.Chrome,
+                    backdrop = leftCapsuleBackdrop,
+                    isInteractive = false,
+                    showContrastBorder = false,
+                    shadowScale = 1f,
+                    suspendVitroBlur = suspended || leftCapsuleBackdrop == null,
+                    showFingerHighlight = false,
+                    visibleWidthPxProvider = {
+                        val maxW = lockedCapsuleWidthPx.coerceAtLeast(minPillPx)
+                        resolveLeftWidthPx().coerceIn(minPillPx, maxW)
+                    },
+                ),
+        )
         val leftInnerContentClipPath = remember { Path() }
         Box(
             contentAlignment = Alignment.CenterStart,
             modifier = Modifier
                 .fillMaxSize()
+                .zIndex(1f)
                 // Isolate inner draw invalidations from outer Vitro GlassNode RenderNode
                 .graphicsLayer()
                 .drawWithContent {
+                    // Always record pure foreground (dot + title + divider + badge + chevron) into leftFgLayer
+                    // so active popovers render pixel-identical text even if selection updates mid-close.
+                    val recW = ceil(size.width).toInt().coerceAtLeast(1)
+                    val recH = ceil(size.height).toInt().coerceAtLeast(1)
+                    leftFgLayer.record(size = IntSize(recW, recH)) {
+                        this@drawWithContent.drawContent()
+                    }
+                    leftFgPortal.markUpdated()
+                    val pillVis = resolveLeftPillVis()
+                    if (pillVis <= 0.01f) return@drawWithContent
                     // GPU-only Tab 2 continuous iOS 26 adaptive frost veil (0 Vitro GlassNode rebuilds, >= 5:1 contrast even at blur = 0%!)
                     val maxW = size.width.coerceAtLeast(minPillPx)
                     val clampedVisibleW = resolveLeftWidthPx().coerceIn(minPillPx, maxW)
@@ -1379,10 +1472,10 @@ internal fun SharedTopLeftTitlePill(
                             ),
                         )
                         clipPath(leftInnerContentClipPath) {
-                            this@drawWithContent.drawContent()
+                            drawLayer(leftFgLayer)
                         }
                     } else {
-                        this@drawWithContent.drawContent()
+                        drawLayer(leftFgLayer)
                     }
                     // Continuous Tab 2 PosterWall optical rim (strictly skipped on AnnotationsWall to match Shelf's pure Vitro sheen 1:1!)
                     if (photoWallOverlayWeight > 0.005f && size.height > 2f) {

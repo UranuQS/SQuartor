@@ -971,9 +971,9 @@ internal fun LiquidDockActionOrb(
                 (batchMode || activeAction != null)
         }
     }
-    val actionEnabledState = remember(orbSlotActiveState, batchMode, staticHideOrb) {
+    val actionEnabledState = remember(orbSlotActiveState) {
         derivedStateOf {
-            orbSlotActiveState.value && (batchMode || !orbHiddenFlagState.value)
+            orbSlotActiveState.value
         }
     }
 
@@ -1103,10 +1103,13 @@ internal fun LiquidDockActionOrb(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (!actionEnabledState.value) return@awaitEachGesture
                         val pointerId = down.id
+                        val isHiddenClosingTap = !currentBatchMode && orbGlassHiddenState.value
                         val startScreenX = down.position.x + orbDragX.value
                         val startScreenY = down.position.y + orbDragY.value
                         val press = PressInteraction.Press(down.position)
-                        actionInteractionSource.tryEmit(press)
+                        if (!isHiddenClosingTap) {
+                            actionInteractionSource.tryEmit(press)
+                        }
                         var totalDx = 0f
                         var totalDy = 0f
 
@@ -1117,14 +1120,16 @@ internal fun LiquidDockActionOrb(
                             if (active == null || !active.pressed) {
                                 active?.consume()
                                 val lifted = active != null
-                                actionInteractionSource.tryEmit(
-                                    if (lifted) PressInteraction.Release(press) else PressInteraction.Cancel(press),
-                                )
-                                orbCoroutineScope.launch {
-                                    orbDragX.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
-                                }
-                                orbCoroutineScope.launch {
-                                    orbDragY.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
+                                if (!isHiddenClosingTap) {
+                                    actionInteractionSource.tryEmit(
+                                        if (lifted) PressInteraction.Release(press) else PressInteraction.Cancel(press),
+                                    )
+                                    orbCoroutineScope.launch {
+                                        orbDragX.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
+                                    }
+                                    orbCoroutineScope.launch {
+                                        orbDragY.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
+                                    }
                                 }
                                 if (lifted && hypot(totalDx, totalDy) <= commitRadiusPx) {
                                     performConfirmHaptic()
@@ -1145,11 +1150,13 @@ internal fun LiquidDockActionOrb(
                             val curScreenY = active.position.y + orbDragY.value
                             totalDx = curScreenX - startScreenX
                             totalDy = curScreenY - startScreenY
-                            val pullX = maxPullPx * tanh(totalDx * 0.34f / maxPullPx.coerceAtLeast(1f))
-                            val pullY = maxPullPx * tanh(totalDy * 0.34f / maxPullPx.coerceAtLeast(1f))
-                            orbCoroutineScope.launch {
-                                orbDragX.snapTo(pullX)
-                                orbDragY.snapTo(pullY)
+                            if (!isHiddenClosingTap) {
+                                val pullX = maxPullPx * tanh(totalDx * 0.34f / maxPullPx.coerceAtLeast(1f))
+                                val pullY = maxPullPx * tanh(totalDy * 0.34f / maxPullPx.coerceAtLeast(1f))
+                                orbCoroutineScope.launch {
+                                    orbDragX.snapTo(pullX)
+                                    orbDragY.snapTo(pullY)
+                                }
                             }
                         }
                     }

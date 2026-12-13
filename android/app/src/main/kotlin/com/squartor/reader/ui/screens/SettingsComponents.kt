@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -102,8 +101,6 @@ import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27LiftedInnerPillSurface
-import kotlin.math.abs
-import kotlinx.coroutines.launch
 
 /**
  * 统一设置子页行内单选下拉项（参考图 2/3「当前值 ⇅」样式）：
@@ -135,63 +132,6 @@ internal fun <T> SettingsPickerRow(
     var expanded by remember { mutableStateOf(false) }
     var anchorBounds by remember { mutableStateOf<Rect?>(null) }
     var anchorVisibility by remember { mutableFloatStateOf(1f) }
-    // C1-continuous kinetic momentum settle (zero snapTo teleport!):
-    // Trigger immediately on handoff (`>= 0.15f`) while the closing popover still carries real velocity;
-    // spring launches smoothly from resting `(scale = 1f, offset = 0dp)` via initial velocity impulse
-    // along the popover's collapse vector, avoiding any sudden frame-0 jump or subpixel stutter.
-    val windowSizePx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
-    val anchorLandScale = remember { Animatable(1f) }
-    val anchorLandOffsetX = remember { Animatable(0f) }
-    val anchorLandOffsetY = remember { Animatable(0f) }
-    var anchorWasHidden by remember { mutableStateOf(false) }
-    val anchorLanded = anchorVisibility >= 0.15f
-
-    LaunchedEffect(anchorLanded, powerSave) {
-        if (anchorLanded) {
-            if (anchorWasHidden && !powerSave) {
-                val rect = anchorBounds
-                val screenW = windowSizePx.width.toFloat().coerceAtLeast(1f)
-                val screenH = windowSizePx.height.toFloat().coerceAtLeast(1f)
-                // Right-side anchor collapses rightward (+X); left-side collapses leftward (-X).
-                val impulseX = if (rect != null && rect.center.x > screenW * 0.5f) 72f else -72f
-                // Lower-screen anchor collapses downward (+Y); upper-screen collapses upward (-Y).
-                val impulseY = if (rect != null && rect.center.y > screenH * 0.62f) 72f else -80f
-                kotlinx.coroutines.coroutineScope {
-                    launch {
-                        anchorLandScale.snapTo(1f)
-                        anchorLandScale.animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(dampingRatio = 0.56f, stiffness = 460f),
-                            initialVelocity = -1.35f,
-                        )
-                    }
-                    launch {
-                        anchorLandOffsetX.snapTo(0f)
-                        anchorLandOffsetX.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
-                            initialVelocity = impulseX,
-                        )
-                    }
-                    launch {
-                        anchorLandOffsetY.snapTo(0f)
-                        anchorLandOffsetY.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
-                            initialVelocity = impulseY,
-                        )
-                    }
-                }
-            } else {
-                anchorLandScale.snapTo(1f)
-                anchorLandOffsetX.snapTo(0f)
-                anchorLandOffsetY.snapTo(0f)
-            }
-            anchorWasHidden = false
-        } else {
-            anchorWasHidden = true
-        }
-    }
 
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -292,11 +232,6 @@ internal fun <T> SettingsPickerRow(
                 }
                 .graphicsLayer {
                     alpha = if (options.size <= useScrollableModalThreshold) anchorVisibility else 1f
-                    val s = anchorLandScale.value
-                    scaleX = s
-                    scaleY = s
-                    translationX = anchorLandOffsetX.value * density
-                    translationY = anchorLandOffsetY.value * density
                 },
         ) {
             anchorPillContent()

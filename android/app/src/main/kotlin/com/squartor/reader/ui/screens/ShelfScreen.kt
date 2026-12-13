@@ -371,6 +371,7 @@ fun ShelfScreen(
     val moreAnchorCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     var shelfAnchorRect by remember { mutableStateOf<Rect?>(null) }
     var shelfExactAnchorRect by remember { mutableStateOf<Rect?>(null) }
+    var actionExactAnchorRect by remember { mutableStateOf<Rect?>(null) }
     var sortAnchorRect by remember { mutableStateOf<Rect?>(null) }
     var moreAnchorRect by remember { mutableStateOf<Rect?>(null) }
     val activeSeriesBlockKeyState = remember { mutableStateOf<String?>(null) }
@@ -1755,10 +1756,16 @@ fun ShelfScreen(
                             moreAnchorCoords[0] = coords
                         }
                     }
+                    val onWholeActionAnchorBounds = remember {
+                        { rect: Rect ->
+                            actionExactAnchorRect = rect
+                        }
+                    }
                     val onSortButtonClick = remember {
                         {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            sortAnchorRect = sortAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                            sortAnchorRect = actionExactAnchorRect
+                                ?: sortAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
                             showShelfMenu = false
                             showMoreMenu = false
                             showSortMenu = true
@@ -1767,7 +1774,8 @@ fun ShelfScreen(
                     val onMoreButtonClick = remember {
                         {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            moreAnchorRect = moreAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                            moreAnchorRect = actionExactAnchorRect
+                                ?: moreAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
                             showShelfMenu = false
                             showSortMenu = false
                             showMoreMenu = true
@@ -2040,6 +2048,7 @@ fun ShelfScreen(
                             sharedTopChromeHost.tab1ActionPillHidden = actionPillHidden
                             sharedTopChromeHost.tab1ActionPillVisibilityProvider = wholeActionPillVisibilityProvider
                             sharedTopChromeHost.tab1OnActionPillPlaced = onWholeActionPillPlaced
+                            sharedTopChromeHost.tab1OnActionAnchorBounds = onWholeActionAnchorBounds
                             sharedTopChromeHost.tab1MenuOpen = showShelfMenu || showCreateShelfDialog || showSortMenu || showMoreMenu
                             if (sharedTopChromeHost.tab1FilterTrackMorphContent !== stableFilterTrackMorphSlot) {
                                 sharedTopChromeHost.tab1FilterTrackMorphContent = stableFilterTrackMorphSlot
@@ -2218,7 +2227,7 @@ fun ShelfScreen(
                 onSelectSortMode = { sortMode = it },
                 showSortMenu = showSortMenu,
                 onDismissSortMenu = { showSortMenu = false },
-                sortAnchorRect = sortAnchorRect,
+                sortAnchorRect = actionExactAnchorRect ?: sortAnchorRect,
                 onSortPresentingChanged = { sortPopoverPresenting = it },
                 onSortOrbVisibilityChanged = { sortOrbVisibility = it },
                 viewMode = viewMode,
@@ -2267,7 +2276,7 @@ fun ShelfScreen(
                 },
                 showMoreMenu = showMoreMenu,
                 onDismissMoreMenu = { showMoreMenu = false },
-                moreAnchorRect = moreAnchorRect,
+                moreAnchorRect = actionExactAnchorRect ?: moreAnchorRect,
                 onMorePresentingChanged = { morePopoverPresenting = it },
                 onMoreOrbVisibilityChanged = { moreOrbVisibility = it },
                 accentOnGlass = accentOnGlass,

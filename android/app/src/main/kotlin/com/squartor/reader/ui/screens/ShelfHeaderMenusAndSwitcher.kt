@@ -160,6 +160,7 @@ internal fun ShelfHeaderMenus(
     activeScreenBackdrop: GlassBackdrop?,
 ) {
     val haptics = LocalHapticFeedback.current
+    val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
             val headerCornerDp = 22.dp
             // 顶部左侧书架切换：严格复用全应用统一的 VitroGlassPopoverMenu（液态玻璃滑动高亮条 + 2D 弹性拖拽 + 落位回弹）；
             // 新建/重命名输入卡使用独立的 VitroGlassMorphingPanel，共享同一左上角锚点与胶囊隐身/回弹状态。
@@ -414,6 +415,7 @@ internal fun ShelfHeaderMenus(
                 width = 218.dp,
                 anchorCornerDp = headerCornerDp,
                 anchorContent = shelfLeftPillAnchorContent,
+                anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
                 onPresentingChanged = { presenting ->
                     shelfMenuPresenting = presenting
                     publishShelfAnchorState()
@@ -435,6 +437,7 @@ internal fun ShelfHeaderMenus(
                 anchorCornerDp = headerCornerDp,
                 panelCornerDp = 28.dp,
                 anchorContent = shelfLeftPillAnchorContent,
+                anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
                 tintOverride = createTintOverride,
                 scrimAlpha = if (isLight) 0.16f else 0.36f,
                 onPresentingChanged = { presenting ->
@@ -647,6 +650,7 @@ internal fun ShelfHeaderMenus(
                 width = 188.dp,
                 anchorCornerDp = headerCornerDp,
                 anchorContent = shelfRightPillAnchorContent,
+                anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
                 onPresentingChanged = { onSortPresentingChanged(it) },
                 onOrbVisibilityChanged = { onSortOrbVisibilityChanged(it) },
             )
@@ -720,6 +724,7 @@ internal fun ShelfHeaderMenus(
                 width = 204.dp,
                 anchorCornerDp = headerCornerDp,
                 anchorContent = shelfRightPillAnchorContent,
+                anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
                 onPresentingChanged = { onMorePresentingChanged(it) },
                 onOrbVisibilityChanged = { onMoreOrbVisibilityChanged(it) },
             )

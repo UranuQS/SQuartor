@@ -75,6 +75,31 @@ class VitroPopoverHostState internal constructor() {
     internal val entries = mutableStateListOf<VitroPopoverEntry>()
     internal val panelEntries = mutableStateListOf<VitroMorphingPanelEntry>()
 
+    private fun rectsOverlap(a: Rect?, b: Rect?): Boolean {
+        if (a == null || b == null || a.isEmpty || b.isEmpty) return false
+        return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+    }
+
+    private fun evictClosingAtSameAnchor(openingToken: Any, anchor: Rect?) {
+        if (anchor == null || anchor.isEmpty) return
+        val toRemoveEntries = entries.filter { other ->
+            other.token !== openingToken && !other.visible && rectsOverlap(other.anchorBoundsInRoot, anchor)
+        }
+        toRemoveEntries.forEach { other ->
+            other.onOrbVisibilityChanged?.invoke(1f)
+            other.onPresentingChanged?.invoke(false)
+            entries.remove(other)
+        }
+        val toRemovePanels = panelEntries.filter { other ->
+            other.token !== openingToken && !other.visible && rectsOverlap(other.anchorBoundsInRoot, anchor)
+        }
+        toRemovePanels.forEach { other ->
+            other.onOrbVisibilityChanged?.invoke(1f)
+            other.onPresentingChanged?.invoke(false)
+            panelEntries.remove(other)
+        }
+    }
+
     internal fun upsert(
         token: Any,
         visible: Boolean,
@@ -89,6 +114,7 @@ class VitroPopoverHostState internal constructor() {
         anchorIcon: ImageVector?,
         anchorIconSize: Dp,
         anchorContent: (@Composable () -> Unit)? = null,
+        anchorPortal: PopoverAnchorPortal? = null,
         tintOverride: Color = Color.Unspecified,
         saturationOverride: Float = Float.NaN,
         textShadow: Shadow? = null,
@@ -117,6 +143,7 @@ class VitroPopoverHostState internal constructor() {
             existing.anchorIcon = anchorIcon
             existing.anchorIconSize = anchorIconSize
             existing.anchorContent = anchorContent
+            existing.anchorPortal = anchorPortal
             existing.tintOverride = tintOverride
             existing.saturationOverride = saturationOverride
             existing.textShadow = textShadow
@@ -129,10 +156,12 @@ class VitroPopoverHostState internal constructor() {
             existing.preBlurredBackdrops = preBlurredBackdrops
             existing.preBlurredLayers = preBlurredLayers
             if (visible && items.isNotEmpty()) {
+                evictClosingAtSameAnchor(token, existing.anchorBoundsInRoot)
                 onPresentingChanged?.invoke(true)
                 onOrbVisibilityChanged?.invoke(0f)
             }
         } else if (visible && items.isNotEmpty()) {
+            evictClosingAtSameAnchor(token, anchorBoundsInRoot)
             onPresentingChanged?.invoke(true)
             onOrbVisibilityChanged?.invoke(0f)
             entries.add(
@@ -150,6 +179,7 @@ class VitroPopoverHostState internal constructor() {
                     anchorIcon = anchorIcon,
                     anchorIconSize = anchorIconSize,
                     anchorContent = anchorContent,
+                    anchorPortal = anchorPortal,
                     tintOverride = tintOverride,
                     saturationOverride = saturationOverride,
                     textShadow = textShadow,
@@ -202,6 +232,7 @@ class VitroPopoverHostState internal constructor() {
         opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
         anchorGapDp: Dp = 10.dp,
         anchorContent: (@Composable () -> Unit)? = null,
+        anchorPortal: PopoverAnchorPortal? = null,
         tintOverride: Color,
         scrimAlpha: Float = 0f,
         onPresentingChanged: ((Boolean) -> Unit)?,
@@ -228,6 +259,7 @@ class VitroPopoverHostState internal constructor() {
             existing.opening = opening
             existing.anchorGapDp = anchorGapDp
             existing.anchorContent = anchorContent
+            existing.anchorPortal = anchorPortal
             existing.tintOverride = tintOverride
             existing.scrimAlpha = scrimAlpha
             existing.onPresentingChanged = onPresentingChanged
@@ -236,10 +268,12 @@ class VitroPopoverHostState internal constructor() {
             existing.preBlurredLayers = preBlurredLayers
             existing.content = content
             if (visible) {
+                evictClosingAtSameAnchor(token, existing.anchorBoundsInRoot)
                 onPresentingChanged?.invoke(true)
                 onOrbVisibilityChanged?.invoke(0f)
             }
         } else if (visible) {
+            evictClosingAtSameAnchor(token, anchorBoundsInRoot)
             onPresentingChanged?.invoke(true)
             onOrbVisibilityChanged?.invoke(0f)
             panelEntries.add(
@@ -259,6 +293,7 @@ class VitroPopoverHostState internal constructor() {
                     opening = opening,
                     anchorGapDp = anchorGapDp,
                     anchorContent = anchorContent,
+                    anchorPortal = anchorPortal,
                     tintOverride = tintOverride,
                     scrimAlpha = scrimAlpha,
                     onPresentingChanged = onPresentingChanged,
@@ -332,6 +367,7 @@ fun VitroPopoverOverlayHost(
                         anchorIcon = entry.anchorIcon,
                         anchorIconSize = entry.anchorIconSize,
                         anchorContent = entry.anchorContent,
+                        anchorPortal = entry.anchorPortal,
                         tintOverride = entry.tintOverride,
                         saturationOverride = entry.saturationOverride,
                         textShadow = entry.textShadow,
@@ -370,6 +406,7 @@ fun VitroPopoverOverlayHost(
                         opening = panel.opening,
                         anchorGapDp = panel.anchorGapDp,
                         anchorContent = panel.anchorContent,
+                        anchorPortal = panel.anchorPortal,
                         tintOverride = panel.tintOverride,
                         scrimAlpha = panel.scrimAlpha,
                         animateOnEnter = true,
@@ -405,6 +442,7 @@ fun VitroGlassPopoverMenu(
     anchorIcon: ImageVector? = null,
     anchorIconSize: Dp = 20.dp,
     anchorContent: (@Composable () -> Unit)? = null,
+    anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
@@ -438,6 +476,7 @@ fun VitroGlassPopoverMenu(
                 anchorIcon = anchorIcon,
                 anchorIconSize = anchorIconSize,
                 anchorContent = anchorContent,
+                anchorPortal = anchorPortal,
                 tintOverride = tintOverride,
                 saturationOverride = saturationOverride,
                 textShadow = textShadow,
@@ -472,6 +511,7 @@ fun VitroGlassPopoverMenu(
         anchorIcon = anchorIcon,
         anchorIconSize = anchorIconSize,
         anchorContent = anchorContent,
+        anchorPortal = anchorPortal,
         tintOverride = tintOverride,
         saturationOverride = saturationOverride,
         textShadow = textShadow,
@@ -500,6 +540,7 @@ private fun VitroGlassPopoverMenuCore(
     anchorIcon: ImageVector?,
     anchorIconSize: Dp,
     anchorContent: (@Composable () -> Unit)? = null,
+    anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
@@ -552,7 +593,7 @@ private fun VitroGlassPopoverMenuCore(
     val isStretchMode = opening == LiquidGlassPopupOpening.Stretch
     // Only borderless text/inline anchors (corner < 20dp, e.g. Settings dropdowns) melt their glass rim early;
     // glass-pill anchors (22dp+ top capsules / Mini-Dock / Dock orb) stay solid 1f until the exact landing handoff!
-    val hasBorderlessAnchor = anchorContent != null && !isStretchMode && anchorCornerDp < 20.dp
+    val hasBorderlessAnchor = (anchorContent != null || anchorPortal != null) && !isStretchMode && anchorCornerDp < 20.dp
     val isFromLargeOrbCore = anchorCornerDp > 25.dp
     val preBlurredBackdropsRoot = LocalPreBlurredVitroBackdrops.current
     val agslHolder = remember(backdrop, preBlurredBackdropsRoot, powerSave, surfaceMaterial) {
@@ -940,6 +981,7 @@ private fun VitroGlassPopoverMenuCore(
                         isDark = isDark,
                         blurLevel = blurLevel,
                         panelTintOverride = tintOverride,
+                        anchorTintOverride = tintOverride,
                         pointerOverlayProvider = {
                             if (menuOverlayPointer != Offset.Unspecified && !submenuShowTarget) menuOverlayPointer else Offset.Unspecified
                         },
@@ -1147,8 +1189,15 @@ private fun VitroGlassPopoverMenuCore(
                     Box(modifier = Modifier.size(0.dp))
                 }
 
-                // [4] Optional anchor content / icon overlay (Glasmio sourceLobe tracking for Grow, swaying pill for Stretch)
-                if (anchorContent != null && !keepRealAnchorInStretchFallback) {
+                // [4] Optional anchor portal / content / icon overlay (Glasmio sourceLobe tracking for Grow, swaying pill for Stretch)
+                if (anchorPortal != null && !keepRealAnchorInStretchFallback) {
+                    VitroPopoverAnchorPortalOverlay(
+                        portal = anchorPortal,
+                        snapshotProvider = { evaluateSnapshot() },
+                        surfaceAlphaProvider = { resolveSurfaceAlpha() },
+                        hasBorderlessAnchor = hasBorderlessAnchor,
+                    )
+                } else if (anchorContent != null && !keepRealAnchorInStretchFallback) {
                     VitroPopoverAnchorContentOverlay(
                         snapshotProvider = { evaluateSnapshot() },
                         anchorRectProvider = { anchorRectRef[0] },
@@ -1306,7 +1355,12 @@ private fun VitroGlassPopoverMenuCore(
                 childRectRef[3] = 0f
             }
 
-            val iconPlaceable = measurables.getOrNull(4)?.measure(Constraints())
+            val useAnchorPortal = anchorPortal != null && !keepRealAnchorInStretchFallback
+            val iconPlaceable = if (useAnchorPortal) {
+                measurables.getOrNull(4)?.measure(Constraints.fixed(overlayW, overlayH))
+            } else {
+                measurables.getOrNull(4)?.measure(Constraints())
+            }
 
             layout(overlayW, overlayH) {
                 val parentPullX = if (submenuShowTarget) 0f else dragPullX.value
@@ -1340,10 +1394,14 @@ private fun VitroGlassPopoverMenuCore(
                 childGlassPlaceable?.placeRelative(childPlaceX, childPlaceY)
                 childContentPlaceable?.placeRelative(childPlaceX, childPlaceY)
                 if (iconPlaceable != null) {
-                    iconPlaceable.placeRelative(
-                        (targetGeo.anchorRect.center.x - iconPlaceable.width * 0.5f).roundToInt(),
-                        (targetGeo.anchorRect.center.y - iconPlaceable.height * 0.5f).roundToInt(),
-                    )
+                    if (useAnchorPortal) {
+                        iconPlaceable.placeRelative(0, 0)
+                    } else {
+                        iconPlaceable.placeRelative(
+                            (targetGeo.anchorRect.center.x - iconPlaceable.width * 0.5f).roundToInt(),
+                            (targetGeo.anchorRect.center.y - iconPlaceable.height * 0.5f).roundToInt(),
+                        )
+                    }
                 }
             }
         }
@@ -1370,6 +1428,7 @@ fun VitroGlassMorphingPanel(
     opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
     anchorGapDp: Dp = 10.dp,
     anchorContent: (@Composable () -> Unit)? = null,
+    anchorPortal: PopoverAnchorPortal? = null,
     tintOverride: Color = Color.Unspecified,
     scrimAlpha: Float = 0f,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
@@ -1401,6 +1460,7 @@ fun VitroGlassMorphingPanel(
                 opening = opening,
                 anchorGapDp = anchorGapDp,
                 anchorContent = anchorContent,
+                anchorPortal = anchorPortal,
                 tintOverride = tintOverride,
                 scrimAlpha = scrimAlpha,
                 onPresentingChanged = onPresentingChanged,
@@ -1433,6 +1493,7 @@ fun VitroGlassMorphingPanel(
         opening = opening,
         anchorGapDp = anchorGapDp,
         anchorContent = anchorContent,
+        anchorPortal = anchorPortal,
         tintOverride = tintOverride,
         scrimAlpha = scrimAlpha,
         animateOnEnter = false,

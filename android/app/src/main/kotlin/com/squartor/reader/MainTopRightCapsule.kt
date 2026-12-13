@@ -133,6 +133,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sign
@@ -659,12 +660,22 @@ internal fun SharedTopRightActionCapsule(
             }
         }
         if (curTab == 1) {
+            val raw = coords.boundsInRoot()
+            val exactW = targetW.coerceAtMost(raw.width)
+            host.tab1OnActionAnchorBounds?.invoke(
+                Rect(raw.right - exactW, raw.top, raw.right, raw.bottom),
+            )
             host.tab1OnActionPillPlaced?.invoke(coords)
         }
         if (curTab == 2) {
             val isAnnotNow = statsAdaptiveChrome?.wallFaceState?.value ==
                 com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
             if (isAnnotNow) {
+                val raw = coords.boundsInRoot()
+                val exactW = targetW.coerceAtMost(raw.width)
+                host.tab2OnAnnotationsActionAnchorBounds?.invoke(
+                    Rect(raw.right - exactW, raw.top, raw.right, raw.bottom),
+                )
                 host.tab2OnAnnotationsActionPillPlaced?.invoke(coords)
             } else if (!host.tab2ExportMenuHidden) {
                 val raw = coords.boundsInRoot()
@@ -752,6 +763,58 @@ internal fun SharedTopRightActionCapsule(
         }
     }
 
+    fun resolveRightPillVis(): Float {
+        val curTab = activeChromeTabState.value
+        val isTab0FrontNow = curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value != true
+        val isTab0SearchNow = curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true
+        val isTab2AnnotNow = curTab == 2 && statsAdaptiveChrome?.wallFaceState?.value ==
+            com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+        val currentVis = when {
+            isTab0FrontNow -> webDavMenuOrbVisState.floatValue.coerceIn(0f, 1f)
+            isTab0SearchNow -> homeSearchFlipHost.rightActionMenuOrbVisState.floatValue.coerceIn(0f, 1f)
+            curTab == 1 -> (host.tab1ActionPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+            isTab2AnnotNow -> (host.tab2AnnotationsActionPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+            curTab == 2 -> (host.tab2ExportVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+            else -> 1f
+        }
+        val isHiddenFlag = (curTab == 1 && host.tab1ActionPillHidden) ||
+            (isTab2AnnotNow && host.tab2AnnotationsActionPillHidden) ||
+            (curTab == 2 && !isTab2AnnotNow && host.tab2ExportMenuHidden) ||
+            (isTab0FrontNow && (showWebDavMenu || webDavMenuPresenting)) ||
+            (isTab0SearchNow && (homeSearchFlipHost.showModeMenuState.value || homeSearchFlipHost.showMoreMenuState.value || homeSearchFlipHost.rightActionMenuPresentingState.value))
+        return if (isHiddenFlag && currentVis <= 0.01f) 0f else currentVis
+    }
+
+    val maxRightWidthPx = with(rightDensity) { maxRightWidthDp.toPx().coerceAtLeast(minPillPx) }
+    val rightPillHeightPx = with(rightDensity) { topPillHeight.toPx().coerceAtLeast(1f) }
+    val rightFgLayer = rememberGraphicsLayer()
+    val rightFgPortal = remember(rightFgLayer, maxRightWidthPx, rightPillHeightPx) {
+        com.squartor.reader.ui.glass.PopoverAnchorPortal(
+            layer = rightFgLayer,
+            cropRectProvider = {
+                val rawW = if (!isTabPagerTransitioningState.value) {
+                    rightTargetWidthPxState.value
+                } else {
+                    resolveRightWidthPx()
+                }
+                val visW = rawW.coerceIn(minPillPx, maxRightWidthPx)
+                Rect((maxRightWidthPx - visW).coerceAtLeast(0f), 0f, maxRightWidthPx, rightPillHeightPx)
+            },
+        )
+    }
+    SideEffect {
+        if (host.rightForegroundPortal !== rightFgPortal) {
+            host.rightForegroundPortal = rightFgPortal
+        }
+    }
+    DisposableEffect(host, rightFgPortal) {
+        onDispose {
+            if (host.rightForegroundPortal === rightFgPortal) {
+                host.rightForegroundPortal = null
+            }
+        }
+    }
+
     Box(
         contentAlignment = Alignment.CenterEnd,
         modifier = Modifier
@@ -767,31 +830,12 @@ internal fun SharedTopRightActionCapsule(
                 powerSave = powerSave,
                 visibleWidthPxProvider = { resolveRightWidthPx().coerceAtLeast(minPillPx) },
                 isDarkSurfaceProvider = { rightSpotIsDarkState.value },
+                suppressVisualsProvider = { resolveRightPillVis() <= 0.01f },
                 onClick = stableRightPillClick,
             )
             .graphicsLayer {
-                val curTab = activeChromeTabState.value
-                val isTab0FrontNow = curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value != true
-                val isTab0SearchNow = curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true
-                val isTab2AnnotNow = curTab == 2 && statsAdaptiveChrome?.wallFaceState?.value ==
-                    com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
-                val currentVis = when {
-                    isTab0FrontNow -> webDavMenuOrbVisState.floatValue.coerceIn(0f, 1f)
-                    isTab0SearchNow -> homeSearchFlipHost.rightActionMenuOrbVisState.floatValue.coerceIn(0f, 1f)
-                    curTab == 1 -> (host.tab1ActionPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
-                    isTab2AnnotNow -> (host.tab2AnnotationsActionPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
-                    curTab == 2 -> (host.tab2ExportVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
-                    else -> 1f
-                }
-                val isHiddenFlag = (curTab == 1 && host.tab1ActionPillHidden) ||
-                    (isTab2AnnotNow && host.tab2AnnotationsActionPillHidden) ||
-                    (curTab == 2 && !isTab2AnnotNow && host.tab2ExportMenuHidden) ||
-                    (isTab0FrontNow && (showWebDavMenu || webDavMenuPresenting)) ||
-                    (isTab0SearchNow && (homeSearchFlipHost.showModeMenuState.value || homeSearchFlipHost.showMoreMenuState.value || homeSearchFlipHost.rightActionMenuPresentingState.value))
-                alpha = if (isHiddenFlag && currentVis <= 0.01f) 0f else currentVis
-
-                // Keep outer Vitro parent free of per-frame LayerPositionalProperties mutations during 0<->1<->2 slides
-                // (avoids synchronous NodeCoordinator.updateLayerParameters -> RectManager + AccessibilityDelegate walks!).
+                // Keep outer Box alpha = 1f so foreground portal stays live while popovers own the glass
+                // and inner trigger buttons remain immediately clickable for rapid mid-close reopen.
                 val rightBounceVal = rightLandBounceScale.value
                 val themeClickVal = themeClickScale.value
                 val sx = rightBounceVal * themeClickVal
@@ -811,7 +855,6 @@ internal fun SharedTopRightActionCapsule(
             },
     ) {
         val rightCapsuleShadowScale = 1f
-        val maxRightWidthPx = with(rightDensity) { maxRightWidthDp.toPx().coerceAtLeast(minPillPx) }
         val preserveRightOuterAgslShadow = !powerSave &&
             LocalSurfaceMaterialMode.current.usesOpticalRefraction &&
             android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
@@ -834,12 +877,13 @@ internal fun SharedTopRightActionCapsule(
                 .graphicsLayer {
                     val maxW = size.width.coerceAtLeast(minPillPx)
                     val clampedVisibleW = resolveRightWidthPx().coerceIn(minPillPx, maxW)
-                    alpha = computeWideShellAlpha(clampedVisibleW)
+                    alpha = computeWideShellAlpha(clampedVisibleW) * resolveRightPillVis()
                 }
                 .drawWithContent {
+                    val pillVis = resolveRightPillVis()
                     val maxW = size.width.coerceAtLeast(minPillPx)
                     val clampedVisibleW = resolveRightWidthPx().coerceIn(minPillPx, maxW)
-                    if (computeWideShellAlpha(clampedVisibleW) > 0.005f) {
+                    if (pillVis > 0.005f && computeWideShellAlpha(clampedVisibleW) > 0.005f) {
                         if (maxW - clampedVisibleW > 0.75f && size.height > 2f) {
                             val r = (minOf(clampedVisibleW, size.height) * 0.5f).coerceAtLeast(0.5f)
                             val left = (size.width - clampedVisibleW).coerceAtLeast(0f)
@@ -894,11 +938,11 @@ internal fun SharedTopRightActionCapsule(
                 }
                 .graphicsLayer {
                     val clampedVisibleW = resolveRightWidthPx().coerceAtLeast(minPillPx)
-                    alpha = computeOrbShellAlpha(clampedVisibleW)
+                    alpha = computeOrbShellAlpha(clampedVisibleW) * resolveRightPillVis()
                 }
                 .drawWithContent {
                     val clampedVisibleW = resolveRightWidthPx().coerceAtLeast(minPillPx)
-                    if (computeOrbShellAlpha(clampedVisibleW) > 0.005f) {
+                    if (resolveRightPillVis() > 0.005f && computeOrbShellAlpha(clampedVisibleW) > 0.005f) {
                         this@drawWithContent.drawContent()
                     }
                 }
@@ -925,6 +969,14 @@ internal fun SharedTopRightActionCapsule(
                 // Isolate inner draw invalidations from both outer Vitro GlassNode RenderNodes (0 outline rebuilds!)
                 .graphicsLayer()
                 .drawWithContent {
+                    // Always record pure foreground (icons/labels) into rightFgLayer for zero-seam morph handoff
+                    val recW = ceil(size.width).toInt().coerceAtLeast(1)
+                    val recH = ceil(size.height).toInt().coerceAtLeast(1)
+                    rightFgLayer.record(size = IntSize(recW, recH)) {
+                        this@drawWithContent.drawContent()
+                    }
+                    rightFgPortal.markUpdated()
+                    if (resolveRightPillVis() <= 0.01f) return@drawWithContent
                     // GPU-only Tab 0 Light Color-Wash crystal glass tint weighted strictly by w0 (so Tab 1 multi-select
                     // 44dp `⋯` orb stays 100% bright pure Liquid Glass instead of inheriting Tab 0's dark sky wash!)
                     val maxW = size.width.coerceAtLeast(minPillPx)
@@ -1007,10 +1059,10 @@ internal fun SharedTopRightActionCapsule(
                             ),
                         )
                         clipPath(rightLayer3ClipPath) {
-                            this@drawWithContent.drawContent()
+                            drawLayer(rightFgLayer)
                         }
                     } else {
-                        this@drawWithContent.drawContent()
+                        drawLayer(rightFgLayer)
                     }
                     // Continuous Tab 2 PosterWall optical rim (strictly skipped on AnnotationsWall to match Shelf's pure Vitro sheen 1:1!)
                     if (photoWallOverlayWeight > 0.005f && size.height > 2f) {
@@ -1143,7 +1195,7 @@ internal fun SharedTopRightActionCapsule(
             val tab0FrontClickable = visibleState.value &&
                 activeChromeTabState.value == 0 &&
                 !isHomeSearchFace &&
-                !((showWebDavMenu || webDavMenuPresenting) && webDavMenuOrbVisState.floatValue < 0.5f)
+                !showWebDavMenu
             val tab0FrontHaloLight = isLight && !useTab0WashInk
             Row(
                 modifier = Modifier
@@ -1327,8 +1379,7 @@ internal fun SharedTopRightActionCapsule(
             val homeAccentOnGlass = if (isLight) palette.accentText else palette.primarySoft
             val homeSearchRightClickable = visibleState.value &&
                 activeChromeTabState.value == 0 &&
-                isHomeSearchFace &&
-                !(homeRightMenuHidden && homeRightMenuOrbVis < 0.5f)
+                isHomeSearchFace
             // Keep per-button `hidden = false` / `orbVisibility = { 1f }` (1:1 identical to Shelf `ShelfScreen.kt:1817-1845`!)
             // because the outer `SharedTopRightActionCapsule` already drives whole-capsule alpha once (eliminates double-alpha fade bug!).
             val homeBrowseMode = homeSearchFlipHost?.browseModeState?.value
@@ -1523,9 +1574,7 @@ internal fun SharedTopRightActionCapsule(
                         key(item.key) {
                             val itemClick = remember(item, host, activeChromeTabState, visibleState, springDriver) {
                                 {
-                                    val isHiddenNow = host.tab1ActionPillHidden &&
-                                        (host.tab1ActionPillVisibilityProvider?.invoke() ?: 0f) < 0.5f
-                                    if (visibleState.value && activeChromeTabState.value == 1 && !isHiddenNow && resolveRightTabWeight(1) > 0.6f) {
+                                    if (visibleState.value && activeChromeTabState.value == 1 && resolveRightTabWeight(1) > 0.6f) {
                                         item.onClick()
                                     }
                                 }
@@ -1659,12 +1708,9 @@ internal fun SharedTopRightActionCapsule(
                             key(item.key) {
                                 val itemClick = remember(item, host, activeChromeTabState, visibleState, springDriver, isStatsAnnotationsWall) {
                                     {
-                                        val isHiddenNow = host.tab2AnnotationsActionPillHidden &&
-                                            (host.tab2AnnotationsActionPillVisibilityProvider?.invoke() ?: 0f) < 0.5f
                                         if (visibleState.value &&
                                             activeChromeTabState.value == 2 &&
                                             isStatsAnnotationsWall &&
-                                            !isHiddenNow &&
                                             resolveRightTabWeight(2) > 0.6f
                                         ) {
                                             item.onClick()
@@ -1743,8 +1789,7 @@ internal fun SharedTopRightActionCapsule(
                                             role = Role.Button,
                                             onClickLabel = if (host.tab2GroupBySeries) "按系列合并" else "按单本展示",
                                             onClick = {
-                                                val rightVisNow = host.tab2ExportVisibilityProvider?.invoke() ?: 1f
-                                                if (visibleState.value && activeChromeTabState.value == 2 && (!host.tab2ExportMenuHidden || rightVisNow > 0.5f) && resolveRightTabWeight(2) > 0.6f) {
+                                                if (visibleState.value && activeChromeTabState.value == 2 && resolveRightTabWeight(2) > 0.6f) {
                                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     if (!powerSave) {
                                                         capsuleScope.launch {
@@ -1828,8 +1873,7 @@ internal fun SharedTopRightActionCapsule(
                                             role = Role.Button,
                                             onClickLabel = "导出画框海报",
                                             onClick = {
-                                                val rightVisNow = host.tab2ExportVisibilityProvider?.invoke() ?: 1f
-                                                if (visibleState.value && activeChromeTabState.value == 2 && (!host.tab2ExportMenuHidden || rightVisNow > 0.5f) && resolveRightTabWeight(2) > 0.6f) {
+                                                if (visibleState.value && activeChromeTabState.value == 2 && resolveRightTabWeight(2) > 0.6f) {
                                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     host.tab2OnClickExport?.invoke()
                                                 }
@@ -1913,6 +1957,7 @@ internal fun SharedTopRightActionCapsule(
             backdrop = webDavPopoverBackdrop ?: chromeBackdrop,
             width = 188.dp,
             anchorCornerDp = 22.dp,
+            anchorPortal = host.rightForegroundPortal,
             tintOverride = webDavMenuTint,
             saturationOverride = if (useTab0WashInk) 1.03f else Float.NaN,
             textShadow = webDavMenuTextShadow,

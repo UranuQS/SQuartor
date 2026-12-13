@@ -347,6 +347,7 @@ internal fun OnlineBrowsePopoversLayer(
 
     // ── Popover 1: Top-Left `[ • 漫画/轻小说 | <当前书源> ⌄ ]` Finger-Tracking Liquid Glass Source Switcher! ──
     if (flipHost != null) {
+        val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
         val activeSourceKey = selectedSourceKey ?: activeExploreSource?.key
         val orderedSources = remember(enabledSources, explorableSources) {
             explorableSources + enabledSources.filter { s ->
@@ -418,6 +419,7 @@ internal fun OnlineBrowsePopoversLayer(
             backdrop = effectivePopoverBackdrop,
             width = 218.dp,
             anchorCornerDp = 22.dp,
+            anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
             tintOverride = Color.Unspecified,
             onPresentingChanged = { flipHost.sourceMenuPresentingState.value = it },
             onOrbVisibilityChanged = { flipHost.sourceMenuOrbVisState.floatValue = it },
@@ -535,6 +537,7 @@ internal fun OnlineBrowsePopoversLayer(
             width = 184.dp,
             anchorCornerDp = 22.dp,
             anchorContent = topRightCapsuleAnchorContent,
+            anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
             onPresentingChanged = { modePopoverPresenting = it },
             onOrbVisibilityChanged = { modeOrbVisibility = it },
         )
@@ -623,6 +626,7 @@ internal fun OnlineBrowsePopoversLayer(
             width = 204.dp,
             anchorCornerDp = 22.dp,
             anchorContent = topRightCapsuleAnchorContent,
+            anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
             onPresentingChanged = { morePopoverPresenting = it },
             onOrbVisibilityChanged = { moreOrbVisibility = it },
         )
@@ -748,6 +752,7 @@ internal fun OnlineBrowsePopoversLayer(
             width = 206.dp,
             anchorCornerDp = 22.dp,
             anchorContent = topRightCapsuleAnchorContent,
+            anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
             onPresentingChanged = { searchSortPopoverPresenting = it },
             onOrbVisibilityChanged = { searchSortOrbVisibility = it },
         )
@@ -989,6 +994,7 @@ internal fun OnlineBrowsePopoversLayer(
             width = 216.dp,
             anchorCornerDp = 22.dp,
             anchorContent = topRightCapsuleAnchorContent,
+            anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
             onPresentingChanged = { searchFilterPopoverPresenting = it },
             onOrbVisibilityChanged = { searchFilterOrbVisibility = it },
         )
