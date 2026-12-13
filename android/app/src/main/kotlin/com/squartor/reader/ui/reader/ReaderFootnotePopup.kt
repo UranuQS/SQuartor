@@ -261,7 +261,7 @@ internal fun ReaderFootnoteGlassPopup(
     val opacityMix = remember(isPaperDark, style.readerOverlayOpacity) {
         resolveReaderSheetOpacityMix(style.readerOverlayOpacity, isPaperDark)
     }
-    val sheetBaseColor = if (isPaperDark) Color(0xFF1E2028) else Color(0xFFF6F7FB)
+    val sheetBaseColor = if (isPaperDark) Color(0xFF1D1E28) else Color(0xFFFAFAFC)
     val sheetTint = remember(sheetBaseColor, opacityMix.vitroTintAlpha) {
         sheetBaseColor.copy(alpha = opacityMix.vitroTintAlpha.coerceAtLeast(0.22f))
     }

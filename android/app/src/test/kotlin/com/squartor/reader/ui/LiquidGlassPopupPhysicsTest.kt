@@ -600,6 +600,12 @@ class LiquidGlassPopupPhysicsTest {
                     "Trailing panelRect bottom (${snap.panelRect.bottom}) must tuck cleanly inside anchorBodyRect (${snap.anchorBodyRect.bottom})",
                     snap.panelRect.bottom <= snap.anchorBodyRect.bottom + 0.5f,
                 )
+                assertEquals(
+                    "Dual-lobe union smoothing must taper to 0 before single-lobe resting handoff",
+                    0f,
+                    snap.neckBlendPx,
+                    0.001f,
+                )
             }
         }
         assertTrue("Grow close must settle promptly without a long motionless tail (closeSec=$closeSec)", driver.isSettledClosed && closeSec < 0.72f)

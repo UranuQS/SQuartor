@@ -935,6 +935,10 @@ internal fun VitroGlassMorphingPanelCore(
         targetRectProvider = { targetRectRef[0] },
         densityVal = density.density,
         panelRadiusPx = driverPanelCornerPx,
+        onSettledClosedSync = {
+            currentOnOrbVisibilityChanged?.invoke(1f)
+            currentOnPresentingChanged?.invoke(false)
+        },
     )
 
     var closingSettledOut by remember { mutableStateOf(false) }
@@ -1150,6 +1154,7 @@ internal fun VitroGlassMorphingPanelCore(
                         surfaceAlphaProvider = { resolveSmoothSurfaceAlpha() },
                         isDark = isDark,
                         blurLevel = blurLevel,
+                        isDockOrbAnchor = anchorCornerDp > 25.dp,
                         panelTintOverride = tintOverride,
                         anchorTintOverride = tintOverride,
                         pointerOverlayProvider = {

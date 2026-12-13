@@ -102,6 +102,7 @@ internal class ChromeTopCapsuleMorphState(
  * Coordinates the top-right fused capsule reveal handoff, side orbs fade-out during morph,
  * and inertial arrival recoil trigger when Search / ImagesGallery / PageWheel collapses back.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun rememberChromeTopCapsuleMorphState(
     overlayState: ReaderOverlayState,
@@ -115,25 +116,12 @@ internal fun rememberChromeTopCapsuleMorphState(
     pageWheelSheetVisible: Boolean,
     pageWheelMorph: ReaderSheetMorphValues,
 ): ChromeTopCapsuleMorphState {
-    var topCapsuleReceiveTrigger by remember { mutableIntStateOf(0) }
-
     val latestSearchSheetVisible = rememberUpdatedState(searchSheetVisible)
     val latestImagesGallerySheetVisible = rememberUpdatedState(imagesGallerySheetVisible)
     val latestPageWheelSheetVisible = rememberUpdatedState(pageWheelSheetVisible)
     val latestTopCapsuleSheetTargetOpen = rememberUpdatedState(topCapsuleSheetTargetOpen)
     val latestAnyTopCapsuleSheetVisible = rememberUpdatedState(anyTopCapsuleSheetVisible)
-    val latestOverlayState = rememberUpdatedState(overlayState)
-    val latestIsPaperDark = rememberUpdatedState(isPaperDark)
 
-    val activeTopSheetCollapseMetricProvider = remember(searchMorph, imagesGalleryMorph, pageWheelMorph) {
-        {
-            maxOf(
-                if (latestSearchSheetVisible.value && !searchMorph.isSettledClosed) searchMorph.collapseMetric else 0f,
-                if (latestImagesGallerySheetVisible.value && !imagesGalleryMorph.isSettledClosed) imagesGalleryMorph.collapseMetric else 0f,
-                if (latestPageWheelSheetVisible.value && !pageWheelMorph.isSettledClosed) pageWheelMorph.collapseMetric else 0f,
-            )
-        }
-    }
     val activeTopSheetBoundsTProvider = remember(searchMorph, imagesGalleryMorph, pageWheelMorph) {
         {
             maxOf(
@@ -143,26 +131,16 @@ internal fun rememberChromeTopCapsuleMorphState(
             )
         }
     }
-    val topCapsuleRevealProvider = remember(activeTopSheetCollapseMetricProvider) {
+    val topCapsuleRevealProvider = remember(searchMorph, imagesGalleryMorph, pageWheelMorph) {
         {
             when {
                 latestTopCapsuleSheetTargetOpen.value -> 0f
                 !latestAnyTopCapsuleSheetVisible.value -> 1f
                 else -> {
-                    val metric = activeTopSheetCollapseMetricProvider()
-                    if (latestIsPaperDark.value) {
-                        // Dark Mode uses translucent glass with bright specular rim: overlapping two
-                        // nested glass capsules doubles rim brightness and shows an inner capsule ghost.
-                        // Wait until morph shell reaches exact resting 132x44dp bounds (<= 0.048f) for
-                        // a single-frame pixel-identical swap directly into inertial impact recoil.
-                        if (metric <= 0.048f) 1f else 0f
-                    } else if (metric <= 0.042f) {
-                        1f
-                    } else {
-                        // Light Mode zero-dip overlap handoff: resting capsule ramps 0->1 over 0.130->0.075
-                        val raw = ((0.130f - metric) / 0.055f).coerceIn(0f, 1f)
-                        raw * raw * (3f - 2f * raw)
-                    }
+                    val anyActive = (latestSearchSheetVisible.value && !searchMorph.isSettledClosed) ||
+                        (latestImagesGallerySheetVisible.value && !imagesGalleryMorph.isSettledClosed) ||
+                        (latestPageWheelSheetVisible.value && !pageWheelMorph.isSettledClosed)
+                    if (anyActive) 0f else 1f
                 }
             }
         }
@@ -177,34 +155,11 @@ internal fun rememberChromeTopCapsuleMorphState(
         }
     }
 
-    // Inertial arrival recoil: fires on the exact handoff frame (collapseMetric <= 0.048f) while the
-    // retracting sheet still carries inward velocity, eliminating post-stop delayed twitching.
-    LaunchedEffect(Unit) {
-        var wasHiddenForReceive = false
-        snapshotFlow {
-            val targetOpen = latestTopCapsuleSheetTargetOpen.value
-            val currentOverlay = latestOverlayState.value
-            val received = !targetOpen &&
-                topCapsuleRevealProvider() >= 0.98f &&
-                activeTopSheetCollapseMetricProvider() <= 0.048f
-            Triple(targetOpen, received, currentOverlay)
-        }.distinctUntilChanged().collect { (targetOpen, received, currentOverlay) ->
-            if (targetOpen) {
-                wasHiddenForReceive = true
-            } else if (wasHiddenForReceive && received && currentOverlay == ReaderOverlayState.Chrome) {
-                wasHiddenForReceive = false
-                topCapsuleReceiveTrigger += 1
-            } else if (currentOverlay != ReaderOverlayState.Chrome) {
-                wasHiddenForReceive = false
-            }
-        }
-    }
-
-    return remember(topCapsuleRevealProvider, sideOrbsAlphaProvider, topCapsuleReceiveTrigger) {
+    return remember(topCapsuleRevealProvider, sideOrbsAlphaProvider) {
         ChromeTopCapsuleMorphState(
             topCapsuleRevealProvider = topCapsuleRevealProvider,
             sideOrbsAlphaProvider = sideOrbsAlphaProvider,
-            receiveTrigger = topCapsuleReceiveTrigger,
+            receiveTrigger = 0,
         )
     }
 }
@@ -410,7 +365,7 @@ internal fun BoxScope.ChromeTopBarHost(
                     receiveTrigger = topCapsuleMorphState.receiveTrigger,
                     showFloatingCapsuleChrome = false,
                     showFloatingCapsuleShadow = false,
-                    showContrastBorder = true,
+                    showContrastBorder = false,
                     tintOverride = readerHudLightTint,
                     prebakedLightShadowAlphaProvider = topCapsuleMorphState.topCapsuleRevealProvider,
                     onCapsulePlaced = { coords ->

@@ -1093,9 +1093,10 @@ internal fun SharedTopRightActionCapsule(
                             )
                         }
                     }
-                    // Feather ONLY the leftmost 14dp cap using pre-allocated static Brush (0 JNI allocations/sec!)
+                    // Feather ONLY the leftmost 14dp cap on legacy clipped Vitro panes; SinglePassAgslLiquidGlass
+                    // already renders the full 360° rim natively around clampedVisibleW.
                     val wideAlpha = computeWideShellAlpha(clampedVisibleW)
-                    if (isClipped && wideAlpha > 0.01f && photoWallOverlayWeight < 0.99f) {
+                    if (isClipped && !preserveRightOuterAgslShadow && wideAlpha > 0.01f && photoWallOverlayWeight < 0.99f) {
                         val strokePx = 0.85.dp.toPx()
                         val half = strokePx * 0.5f
                         val w = (clampedVisibleW - strokePx).coerceAtLeast(1f)

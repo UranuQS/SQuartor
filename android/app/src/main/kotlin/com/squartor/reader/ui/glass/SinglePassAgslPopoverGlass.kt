@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -431,12 +432,14 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     defaultAnchorTint
                 }
                 // In Glasmio dual-lobe morph mode, both lobes share ONE continuous liquid material
-                // interpolating seamlessly from exact resting anchor tint (progress=0) to menu tint (progress=1).
+                // interpolating seamlessly from exact resting anchor tint (progress<=0.045) to menu tint (progress=1).
+                val rawT = if (snap.useOpposingGradientUnion) snap.contentAlpha.coerceIn(0f, 1f) else snap.outFactor.coerceIn(0f, 1f)
                 val tMat = if (snap.hasAnchorBody) {
-                    if (snap.useOpposingGradientUnion) snap.contentAlpha.coerceIn(0f, 1f) else snap.outFactor.coerceIn(0f, 1f)
+                    ((rawT - 0.045f) / 0.955f).coerceIn(0f, 1f)
                 } else {
                     1f
                 }
+                val settledOnAnchor = snap.useOpposingGradientUnion && snap.hasAnchorBody && snap.contentAlpha <= 0.045f
                 val effectivePanelTint: Color
                 val effectiveAnchorTint: Color
                 if (snap.useOpposingGradientUnion) {
@@ -467,7 +470,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val panelShadowSpreadPx = 15.dp.toPx()
                     val panelShadowOffYPx = 6.dp.toPx()
                     val panelShadowOp = if (latestIsDark) 0.34f else 0.15f
-                    val shadowT = snap.outFactor.coerceIn(0f, 1f)
+                    val shadowT = if (snap.hasAnchorBody) tMat else snap.outFactor.coerceIn(0f, 1f)
                     val hasRestingLightShadow = snap.hasAnchorBody && !latestIsDark
                     val shadowSpreadPx: Float
                     val shadowOffYPx: Float
@@ -533,8 +536,11 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val boxW = (boxRight - boxLeft).coerceAtLeast(2)
                     val boxH = (boxBottom - boxTop).coerceAtLeast(2)
 
-                    val backdropW = (bCoords?.size?.width ?: 0).toFloat().coerceAtLeast(boxW.toFloat())
-                    val backdropH = (bCoords?.size?.height ?: 0).toFloat().coerceAtLeast(boxH.toFloat())
+                    val directSz = h.directImageSize
+                    val backdropW = (if (directSz.width > 0) directSz.width else (bCoords?.size?.width ?: 0))
+                        .toFloat().coerceAtLeast(boxW.toFloat())
+                    val backdropH = (if (directSz.height > 0) directSz.height else (bCoords?.size?.height ?: 0))
+                        .toFloat().coerceAtLeast(boxH.toFloat())
                     val clampedSample = computeClampedBackdropSampleOrigin(
                         rawSampleX = overlayRelInBackdrop.x + boxLeft.toFloat(),
                         rawSampleY = overlayRelInBackdrop.y + boxTop.toFloat(),
@@ -561,7 +567,16 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         popoverLayer.clip = true
                         popoverLayer.record(size = IntSize(boxW, boxH)) {
                             translate(left = -clampedSample.x, top = -clampedSample.y) {
-                                drawLayer(h.outputLayer)
+                                val directBmp = h.directImageBitmap
+                                if (directBmp != null && directSz.width > 0 && directSz.height > 0) {
+                                    drawImage(
+                                        image = directBmp,
+                                        dstSize = directSz,
+                                        filterQuality = FilterQuality.Low,
+                                    )
+                                } else {
+                                    drawLayer(h.outputLayer)
+                                }
                             }
                         }
                         drawCache.lastBoxLeft = boxLeft
@@ -603,27 +618,54 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     val ptrStr = if (ptrActive) (if (latestIsDark) 0.14f else 0.18f) else 0f
 
                     shader.setFloatUniform("uViewSize", boxW.toFloat(), boxH.toFloat())
-                    shader.setFloatUniform(
-                        "uFrame0",
-                        pRect.center.x - boxLeft,
-                        pRect.center.y - boxTop,
-                        pRect.width * 0.5f,
-                        pRect.height * 0.5f,
-                    )
-                    shader.setFloatUniform("uRadius0", snap.panelRadiusXPx, snap.panelRadiusYPx)
-                    shader.setFloatUniform(
-                        "uFrame1",
-                        aRect.center.x - boxLeft,
-                        aRect.center.y - boxTop,
-                        aRect.width * 0.5f,
-                        aRect.height * 0.5f,
-                    )
-                    shader.setFloatUniform("uRadius1", snap.anchorRadiusXPx, snap.anchorRadiusYPx)
-                    shader.setFloatUniform("uHasAnchor", if (snap.hasAnchorBody) 1f else 0f)
-                    shader.setFloatUniform("uUnionMode", if (snap.useOpposingGradientUnion) 1f else 0f)
-                    shader.setFloatUniform("uBlend", snap.neckBlendPx)
-                    shader.setFloatUniform("uNeck", snap.neckCenterX - boxLeft, snap.neckWidthPx)
-                    shader.setFloatUniform("uMorphLens", snap.morphLensHeightPx, snap.morphLensAmountPx)
+                    if (settledOnAnchor) {
+                        // Once fully retracted into the anchor capsule (contentAlpha <= 0.045f), evaluate
+                        // pure single-lobe sdRoundBox matching SinglePassAgslLiquidGlass bit-for-bit so
+                        // no buried inner circle perturbs bevel normals or rim brightness right before handoff.
+                        shader.setFloatUniform(
+                            "uFrame0",
+                            aRect.center.x - boxLeft,
+                            aRect.center.y - boxTop,
+                            aRect.width * 0.5f,
+                            aRect.height * 0.5f,
+                        )
+                        shader.setFloatUniform("uRadius0", snap.anchorRadiusXPx, snap.anchorRadiusYPx)
+                        shader.setFloatUniform(
+                            "uFrame1",
+                            aRect.center.x - boxLeft,
+                            aRect.center.y - boxTop,
+                            aRect.width * 0.5f,
+                            aRect.height * 0.5f,
+                        )
+                        shader.setFloatUniform("uRadius1", snap.anchorRadiusXPx, snap.anchorRadiusYPx)
+                        shader.setFloatUniform("uHasAnchor", 0f)
+                        shader.setFloatUniform("uUnionMode", 0f)
+                        shader.setFloatUniform("uBlend", 0f)
+                        shader.setFloatUniform("uNeck", aRect.center.x - boxLeft, 0f)
+                        shader.setFloatUniform("uMorphLens", 0f, 0f)
+                    } else {
+                        shader.setFloatUniform(
+                            "uFrame0",
+                            pRect.center.x - boxLeft,
+                            pRect.center.y - boxTop,
+                            pRect.width * 0.5f,
+                            pRect.height * 0.5f,
+                        )
+                        shader.setFloatUniform("uRadius0", snap.panelRadiusXPx, snap.panelRadiusYPx)
+                        shader.setFloatUniform(
+                            "uFrame1",
+                            aRect.center.x - boxLeft,
+                            aRect.center.y - boxTop,
+                            aRect.width * 0.5f,
+                            aRect.height * 0.5f,
+                        )
+                        shader.setFloatUniform("uRadius1", snap.anchorRadiusXPx, snap.anchorRadiusYPx)
+                        shader.setFloatUniform("uHasAnchor", if (snap.hasAnchorBody) 1f else 0f)
+                        shader.setFloatUniform("uUnionMode", if (snap.useOpposingGradientUnion) 1f else 0f)
+                        shader.setFloatUniform("uBlend", snap.neckBlendPx)
+                        shader.setFloatUniform("uNeck", snap.neckCenterX - boxLeft, snap.neckWidthPx)
+                        shader.setFloatUniform("uMorphLens", snap.morphLensHeightPx, snap.morphLensAmountPx)
+                    }
                     shader.setFloatUniform("uDensity", density)
                     shader.setFloatUniform("uBevel", bevelPx)
                     shader.setFloatUniform("uDepth", depthPx)

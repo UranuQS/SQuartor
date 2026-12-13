@@ -438,19 +438,24 @@ internal fun OnlineBrowsePopoversLayer(
         val showMoreNow = flipHost.showMoreMenuState.value
         val showSearchSortNow = flipHost.showSearchSortMenuState.value
         val showSearchFilterNow = flipHost.showSearchFilterMenuState.value
-        val combinedRightPresenting = showModeNow || modePopoverPresenting ||
-            showMoreNow || morePopoverPresenting ||
-            showSearchSortNow || searchSortPopoverPresenting ||
-            showSearchFilterNow || searchFilterPopoverPresenting
-        val combinedRightOrbVis = minOf(
-            if (showModeNow) 0f else modeOrbVisibility,
-            if (showMoreNow) 0f else moreOrbVisibility,
-            if (showSearchSortNow) 0f else searchSortOrbVisibility,
-            if (showSearchFilterNow) 0f else searchFilterOrbVisibility,
-        )
+        fun publishRightAnchorState() {
+            val modeOpen = flipHost.showModeMenuState.value
+            val moreOpen = flipHost.showMoreMenuState.value
+            val sortOpen = flipHost.showSearchSortMenuState.value
+            val filterOpen = flipHost.showSearchFilterMenuState.value
+            flipHost.rightActionMenuPresentingState.value = modeOpen || modePopoverPresenting ||
+                moreOpen || morePopoverPresenting ||
+                sortOpen || searchSortPopoverPresenting ||
+                filterOpen || searchFilterPopoverPresenting
+            flipHost.rightActionMenuOrbVisState.floatValue = minOf(
+                if (modeOpen) 0f else modeOrbVisibility,
+                if (moreOpen) 0f else moreOrbVisibility,
+                if (sortOpen) 0f else searchSortOrbVisibility,
+                if (filterOpen) 0f else searchFilterOrbVisibility,
+            )
+        }
         SideEffect {
-            flipHost.rightActionMenuPresentingState.value = combinedRightPresenting
-            flipHost.rightActionMenuOrbVisState.floatValue = combinedRightOrbVis
+            publishRightAnchorState()
         }
 
         // ── Popover 2: Top-Right Slot 2 Mode Switcher (`漫画` / `轻小说`, only showing enabled extensions) ──
@@ -538,8 +543,14 @@ internal fun OnlineBrowsePopoversLayer(
             anchorCornerDp = 22.dp,
             anchorContent = topRightCapsuleAnchorContent,
             anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
-            onPresentingChanged = { modePopoverPresenting = it },
-            onOrbVisibilityChanged = { modeOrbVisibility = it },
+            onPresentingChanged = {
+                modePopoverPresenting = it
+                publishRightAnchorState()
+            },
+            onOrbVisibilityChanged = {
+                modeOrbVisibility = it
+                publishRightAnchorState()
+            },
         )
 
         // ── Popover 3: Top-Right Slot 3 Display & Browse Flow (1:1 Shelf `视图样式` + `浏览方式`, NO `书源管理`) ──
@@ -627,8 +638,14 @@ internal fun OnlineBrowsePopoversLayer(
             anchorCornerDp = 22.dp,
             anchorContent = topRightCapsuleAnchorContent,
             anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
-            onPresentingChanged = { morePopoverPresenting = it },
-            onOrbVisibilityChanged = { moreOrbVisibility = it },
+            onPresentingChanged = {
+                morePopoverPresenting = it
+                publishRightAnchorState()
+            },
+            onOrbVisibilityChanged = {
+                moreOrbVisibility = it
+                publishRightAnchorState()
+            },
         )
 
         // Detect server-side matrix search capability (e.g. ESJ Zone: 4 partitions × 8 server sorts)
@@ -753,8 +770,14 @@ internal fun OnlineBrowsePopoversLayer(
             anchorCornerDp = 22.dp,
             anchorContent = topRightCapsuleAnchorContent,
             anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
-            onPresentingChanged = { searchSortPopoverPresenting = it },
-            onOrbVisibilityChanged = { searchSortOrbVisibility = it },
+            onPresentingChanged = {
+                searchSortPopoverPresenting = it
+                publishRightAnchorState()
+            },
+            onOrbVisibilityChanged = {
+                searchSortOrbVisibility = it
+                publishRightAnchorState()
+            },
         )
 
         // ── Popover 5: Single-Source Search Drill-Down Filter & Category (`筛选分类`) ──
@@ -995,8 +1018,14 @@ internal fun OnlineBrowsePopoversLayer(
             anchorCornerDp = 22.dp,
             anchorContent = topRightCapsuleAnchorContent,
             anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
-            onPresentingChanged = { searchFilterPopoverPresenting = it },
-            onOrbVisibilityChanged = { searchFilterOrbVisibility = it },
+            onPresentingChanged = {
+                searchFilterPopoverPresenting = it
+                publishRightAnchorState()
+            },
+            onOrbVisibilityChanged = {
+                searchFilterOrbVisibility = it
+                publishRightAnchorState()
+            },
         )
     }
 

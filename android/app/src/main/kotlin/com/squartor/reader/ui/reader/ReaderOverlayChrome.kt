@@ -628,10 +628,10 @@ internal fun BoxScope.ReaderOverlayChromeHost(
             resolveReaderSheetOpacityMix(style.readerOverlayOpacity, isDark = true)
         }
         val lightSheetBaseTint = remember(lightSheetOpacityMix.vitroTintAlpha) {
-            Color(0xFFF6F7FB).copy(alpha = lightSheetOpacityMix.vitroTintAlpha)
+            Color(0xFFFAFAFC).copy(alpha = lightSheetOpacityMix.vitroTintAlpha)
         }
         val darkSheetBaseTint = remember(darkSheetOpacityMix.vitroTintAlpha) {
-            Color(0xFF1E2028).copy(alpha = darkSheetOpacityMix.vitroTintAlpha)
+            Color(0xFF1D1E28).copy(alpha = darkSheetOpacityMix.vitroTintAlpha)
         }
         val sheetBaseTint = remember(lightSheetBaseTint, darkSheetBaseTint, chromeDarkFraction) {
             val t = chromeDarkFraction.coerceIn(0f, 1f)

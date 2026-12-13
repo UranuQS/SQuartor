@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Rect
 import kotlinx.coroutines.flow.collectLatest
@@ -715,11 +716,19 @@ internal class LiquidGlassPopupDriver(
             f.bounds
         }
         val minRadius = min(f.radiusX, f.radiusY)
-        val effectiveSmoothing = when {
+        val rawEffectiveSmoothing = when {
             !sourceHasGlassBackground || rawOutgoing == null -> 0f
             !outgoingVisible && f.smoothing * f.smoothing <= minRadius -> 0f
             else -> f.smoothing
         }
+        // Taper dual-lobe union smoothing smoothly to 0 across contentProgress 0.09 -> 0.045 once tucked
+        // so entering single-lobe resting parity (<= 0.045) has zero contour or bevel step.
+        val smoothingTaper = if (outgoingVisible) {
+            ((f.contentProgress - 0.045f) / 0.045f).coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+        val effectiveSmoothing = rawEffectiveSmoothing * smoothingTaper
         val anchorRadiusX = if (rawOutgoing != null) {
             min(f.sourceRadiusX, lerpFloat(f.sourceRadiusX, min(anchorCornerPx, f.sourceRadiusX), f.sourceOpacity))
         } else {
@@ -895,6 +904,7 @@ internal fun rememberLiquidGlassPopupDriver(
     targetRectProvider: () -> Rect?,
     densityVal: Float,
     panelRadiusPx: Float = 24f * densityVal,
+    onSettledClosedSync: (() -> Unit)? = null,
 ): LiquidGlassPopupDriver {
     val driver = remember(opening) {
         LiquidGlassPopupDriver(
@@ -909,11 +919,16 @@ internal fun rememberLiquidGlassPopupDriver(
     val latestTargetProvider by rememberUpdatedState(targetRectProvider)
     val latestDensity by rememberUpdatedState(densityVal)
     val latestPanelRadiusPx by rememberUpdatedState(panelRadiusPx)
+    val latestOnSettledClosedSync by rememberUpdatedState(onSettledClosedSync)
 
     // Retarget synchronously on commit so rapid open -> close -> open flips immediately preserve
     // live spring velocities without waiting for LaunchedEffect cancellation/relaunch.
     SideEffect {
+        val wasSettledClosed = driver.isSettledClosed
         driver.requestGoal(goalOpen = visible, instant = instant)
+        if (!visible && !wasSettledClosed && driver.isSettledClosed) {
+            latestOnSettledClosedSync?.invoke()
+        }
     }
 
     LaunchedEffect(driver) {
@@ -930,16 +945,24 @@ internal fun rememberLiquidGlassPopupDriver(
                             ((frameNanos - lastNanos).toFloat() / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                         }
                         lastNanos = frameNanos
-                        driver.step(
-                            rawDtSec = dtSec,
-                            goalOpen = latestVisible,
-                            instant = latestInstant,
-                            itemCount = latestItemCount,
-                            anchorRect = latestAnchorProvider(),
-                            targetRect = latestTargetProvider(),
-                            density = latestDensity,
-                            panelRadiusPx = latestPanelRadiusPx,
-                        )
+                        // Commit settledClosed and resting-capsule reveal in ONE atomic snapshot so
+                        // sibling TopBar/Dock capsules and overlay popovers swap on the exact same frame.
+                        Snapshot.withMutableSnapshot {
+                            val wasSettledClosed = driver.isSettledClosed
+                            driver.step(
+                                rawDtSec = dtSec,
+                                goalOpen = latestVisible,
+                                instant = latestInstant,
+                                itemCount = latestItemCount,
+                                anchorRect = latestAnchorProvider(),
+                                targetRect = latestTargetProvider(),
+                                density = latestDensity,
+                                panelRadiusPx = latestPanelRadiusPx,
+                            )
+                            if (!latestVisible && !wasSettledClosed && driver.isSettledClosed) {
+                                latestOnSettledClosedSync?.invoke()
+                            }
+                        }
                     }
                 }
             }

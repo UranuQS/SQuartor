@@ -478,7 +478,7 @@ internal class GlasmioLiquidMenuMorphMotion {
         ) return false
         if (!recoilY.isSettled && (sourcePositionMerge.velocity >= 0f || abs(recoilY.velocity) > 28f)) return false
         val shell = frame.sourceLobe ?: return false
-        val shellEps = 0.65f
+        val shellEps = 0.35f
         val target = closingBounds
         if (abs(shell.left - target.left) > shellEps || abs(shell.top - target.top) > shellEps ||
             abs(shell.right - target.right) > shellEps || abs(shell.bottom - target.bottom) > shellEps

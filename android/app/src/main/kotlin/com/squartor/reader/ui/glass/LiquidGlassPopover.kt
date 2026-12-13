@@ -589,6 +589,10 @@ private fun VitroGlassPopoverMenuCore(
         targetRectProvider = { targetRectRef[0] },
         densityVal = density.density,
         panelRadiusPx = menuPanelCornerPx,
+        onSettledClosedSync = {
+            currentOnOrbVisibilityChanged?.invoke(1f)
+            currentOnPresentingChanged?.invoke(false)
+        },
     )
     var closingSettledOut by remember { mutableStateOf(false) }
     if (visible) {

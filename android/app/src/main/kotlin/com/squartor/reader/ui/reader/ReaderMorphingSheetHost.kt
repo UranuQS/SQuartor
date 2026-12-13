@@ -1,11 +1,9 @@
 package com.squartor.reader.ui.reader
 
+import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -27,7 +25,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -71,18 +68,30 @@ import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.FusedGlassCapsuleDefaults
 import com.squartor.reader.ui.glass.Ios27GlassVariant
+import com.squartor.reader.ui.glass.LiquidGlassPopupDriver
+import com.squartor.reader.ui.glass.LiquidGlassPopupOpening
+import com.squartor.reader.ui.glass.LiquidPopupFrameSnapshot
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
+import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.squartor.reader.ui.glass.PopoverBlurEffectCache
+import com.squartor.reader.ui.glass.RenderPerfLabState
+import com.squartor.reader.ui.glass.SinglePassAgslPopoverGlassLayer
+import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.ios27BaseTintAlpha
 import com.squartor.reader.ui.glass.ios27ChromeTint
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
+import com.squartor.reader.ui.glass.rememberLiquidGlassPopupDriver
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import io.github.itshedimisawi.vitro.GlassBackdrop
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -155,19 +164,27 @@ internal val LocalLiveReaderOverlayOpacityState =
     androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableFloatState?> { null }
 
 internal class ReaderSheetMorphValues(
-    val rawWidthTState: State<Float>,
-    val rawHeightTState: State<Float>,
-    val centerTState: State<Float>,
-    val boundsTState: State<Float>,
-    val collapseMetricState: State<Float>,
-    val isSettledClosedState: State<Boolean>,
+    val driver: LiquidGlassPopupDriver,
+    val anchorRectRef: Array<Rect?>,
+    val targetRectRef: Array<Rect?>,
+    val panelCornerPxRef: FloatArray,
 ) {
-    val rawWidthT: Float get() = rawWidthTState.value
-    val rawHeightT: Float get() = rawHeightTState.value
-    val centerT: Float get() = centerTState.value
-    val boundsT: Float get() = boundsTState.value
-    val collapseMetric: Float get() = collapseMetricState.value
-    val isSettledClosed: Boolean get() = isSettledClosedState.value
+    val rawWidthT: Float get() = boundsT
+    val rawHeightT: Float get() = boundsT
+    val centerT: Float get() = boundsT
+    val boundsT: Float
+        get() {
+            @Suppress("UNUSED_EXPRESSION")
+            driver.frameTickState.intValue
+            return driver.openProgress
+        }
+    val collapseMetric: Float
+        get() {
+            @Suppress("UNUSED_EXPRESSION")
+            driver.frameTickState.intValue
+            return driver.collapseMetric
+        }
+    val isSettledClosed: Boolean get() = driver.isSettledClosed
 }
 
 internal enum class ReaderMorphOrigin {
@@ -185,25 +202,43 @@ internal class MorphSheetHandle(
     val visible: Boolean,
 )
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun rememberMorphSheetHandle(
     targetOpen: Boolean,
     labelPrefix: String,
     usePageWheelSpring: Boolean = false,
 ): MorphSheetHandle {
-    val expandedState = remember { MutableTransitionState(false) }
-    expandedState.targetState = targetOpen
-    val morph = if (usePageWheelSpring) {
-        rememberPageWheelMorphValues(expandedState, labelPrefix = labelPrefix)
-    } else {
-        rememberReaderSheetMorphValues(expandedState, labelPrefix = labelPrefix)
+    val density = LocalDensity.current
+    val powerSave = LocalPowerSaveMode.current
+    val anchorRectRef = remember { arrayOfNulls<Rect>(1) }
+    val targetRectRef = remember { arrayOfNulls<Rect>(1) }
+    val panelCornerPxRef = remember(density) { floatArrayOf(with(density) { 28.dp.toPx() }) }
+    val driver = rememberLiquidGlassPopupDriver(
+        visible = targetOpen,
+        opening = LiquidGlassPopupOpening.Grow,
+        animateOnEnter = true,
+        instant = powerSave,
+        itemCount = 1,
+        anchorRectProvider = { anchorRectRef[0] },
+        targetRectProvider = { targetRectRef[0] },
+        densityVal = density.density,
+        panelRadiusPx = panelCornerPxRef[0],
+    )
+    val morph = remember(driver) {
+        ReaderSheetMorphValues(
+            driver = driver,
+            anchorRectRef = anchorRectRef,
+            targetRectRef = targetRectRef,
+            panelCornerPxRef = panelCornerPxRef,
+        )
     }
     var sheetVisible by remember { mutableStateOf(targetOpen) }
     if (targetOpen && !sheetVisible) {
         sheetVisible = true
     }
-    LaunchedEffect(targetOpen, morph.isSettledClosed) {
-        if (!targetOpen && morph.isSettledClosed) {
+    LaunchedEffect(targetOpen, driver.isSettledClosed) {
+        if (!targetOpen && driver.isSettledClosed) {
             sheetVisible = false
         }
     }
@@ -225,10 +260,7 @@ internal fun rememberMorphSheetDockRevealProvider(
             when {
                 latestTargetOpen.value -> 0f
                 !latestSheetVisible.value || morph.isSettledClosed -> 1f
-                else -> {
-                    val raw = ((0.068f - morph.collapseMetric) / 0.032f).coerceIn(0f, 1f)
-                    raw * raw * (3f - 2f * raw)
-                }
+                else -> 0f
             }
         }
     }
@@ -350,192 +382,10 @@ internal fun rememberMorphSheetPullDismissController(
     }
 }
 
-/**
- * Zero-dip Porter-Duff overlap handoff synchronized with inertial impact recoil:
- * - While resting control ramps 0 -> 1 over collapseMetric [0.130 -> 0.075], morph glass holds 1.0f.
- * - Then morph glass dissolves smoothly 1 -> 0 over [0.080 -> 0.042], hitting exact 0.0f at 0.042f
- *   while the retracting sheet still carries inward velocity so slot [3] icon handoff and velocity-driven
- *   impact recoil fire cleanly on contact with zero post-stop pause or double-ghost flash.
- */
-private fun computeCollapseFadeAlpha(
+private fun computeSheetSurfaceAlpha(
     targetOpen: Boolean,
-    collapseMetric: Float,
-    atomicDarkTopCapsuleSwap: Boolean = false,
-): Float {
-    if (targetOpen) return 1f
-    if (atomicDarkTopCapsuleSwap) {
-        return if (collapseMetric <= 0.035f) 0f else 1f
-    }
-    val dockTakeoverRaw = ((0.046f - collapseMetric) / 0.024f).coerceIn(0f, 1f)
-    val dockTakeover = dockTakeoverRaw * dockTakeoverRaw * (3f - 2f * dockTakeoverRaw)
-    return (1f - dockTakeover).coerceIn(0f, 1f)
-}
-
-/**
- * Closing slot [3] icon NEVER multiplies by [collapseFadeAlpha] while [collapseFadeAlpha] > 0.005f:
- * keeping 100% opaque icon ink stacked above dissolving slot [1] frosted glass prevents Porter-Duff
- * white-bleaching (100% black -> 82% grey -> 100% black flash), then snaps to 0f on the exact frame
- * slot [1] reaches 0% to reveal the pixel-aligned resting icon underneath.
- */
-private fun computeAnchorIconAlpha(
-    hasOriginGlyph: Boolean,
-    isBookInfoOrigin: Boolean,
-    targetOpen: Boolean,
-    boundsT: Float,
-    collapseFadeAlpha: Float,
-): Float = when {
-    !hasOriginGlyph -> 0f
-    isBookInfoOrigin && targetOpen -> (1f - ((boundsT - 0.03f).coerceAtLeast(0f) / 0.15f)).coerceIn(0f, 1f)
-    isBookInfoOrigin -> {
-        if (collapseFadeAlpha <= 0.005f) {
-            0f
-        } else {
-            val fadeInRaw = ((0.45f - boundsT) / 0.25f).coerceIn(0f, 1f)
-            fadeInRaw * fadeInRaw * (3f - 2f * fadeInRaw)
-        }
-    }
-    targetOpen -> (1f - ((boundsT - 0.05f).coerceAtLeast(0f) / 0.19f)).coerceIn(0f, 1f)
-    else -> {
-        if (collapseFadeAlpha <= 0.005f) {
-            0f
-        } else {
-            val fadeInRaw = ((0.46f - boundsT) / 0.22f).coerceIn(0f, 1f)
-            fadeInRaw * fadeInRaw * (3f - 2f * fadeInRaw)
-        }
-    }
-}
-
-@Composable
-private fun rememberMorphSheetSpringValues(
-    expandedState: MutableTransitionState<Boolean>,
-    labelPrefix: String,
-    openWidthDamping: Float,
-    openWidthStiffness: Float,
-    closeWidthDamping: Float,
-    closeWidthStiffness: Float,
-    openHeightDamping: Float,
-    openHeightStiffness: Float,
-    closeHeightDamping: Float,
-    closeHeightStiffness: Float,
-    openCenterDamping: Float,
-    openCenterStiffness: Float,
-    closeCenterDamping: Float,
-    closeCenterStiffness: Float,
-): ReaderSheetMorphValues {
-    val transition = rememberTransition(expandedState, label = labelPrefix)
-    val rawWidthTState = transition.animateFloat(
-        transitionSpec = {
-            if (targetState) {
-                spring(dampingRatio = openWidthDamping, stiffness = openWidthStiffness, visibilityThreshold = 0.001f)
-            } else {
-                spring(dampingRatio = closeWidthDamping, stiffness = closeWidthStiffness, visibilityThreshold = 0.001f)
-            }
-        },
-        label = "${labelPrefix}WidthT",
-    ) { expanded -> if (expanded) 1f else 0f }
-
-    val rawHeightTState = transition.animateFloat(
-        transitionSpec = {
-            if (targetState) {
-                spring(dampingRatio = openHeightDamping, stiffness = openHeightStiffness, visibilityThreshold = 0.001f)
-            } else {
-                spring(dampingRatio = closeHeightDamping, stiffness = closeHeightStiffness, visibilityThreshold = 0.001f)
-            }
-        },
-        label = "${labelPrefix}HeightT",
-    ) { expanded -> if (expanded) 1f else 0f }
-
-    val centerTState = transition.animateFloat(
-        transitionSpec = {
-            if (targetState) {
-                spring(dampingRatio = openCenterDamping, stiffness = openCenterStiffness, visibilityThreshold = 0.001f)
-            } else {
-                spring(dampingRatio = closeCenterDamping, stiffness = closeCenterStiffness, visibilityThreshold = 0.001f)
-            }
-        },
-        label = "${labelPrefix}CenterT",
-    ) { expanded -> if (expanded) 1f else 0f }
-
-    val boundsTState = remember(rawWidthTState, rawHeightTState) {
-        derivedStateOf {
-            ((rawWidthTState.value.coerceIn(0f, 1f) + rawHeightTState.value.coerceIn(0f, 1f)) * 0.5f)
-                .coerceIn(0f, 1f)
-        }
-    }
-    val collapseMetricState = remember(boundsTState, centerTState) {
-        derivedStateOf {
-            maxOf(boundsTState.value, centerTState.value.coerceIn(0f, 1f))
-        }
-    }
-    val isSettledClosedState = remember(expandedState, transition, collapseMetricState) {
-        derivedStateOf {
-            !expandedState.targetState &&
-                !transition.targetState &&
-                !transition.currentState &&
-                !transition.isRunning &&
-                collapseMetricState.value <= 0.004f
-        }
-    }
-    return remember(
-        rawWidthTState,
-        rawHeightTState,
-        centerTState,
-        boundsTState,
-        collapseMetricState,
-        isSettledClosedState,
-    ) {
-        ReaderSheetMorphValues(
-            rawWidthTState = rawWidthTState,
-            rawHeightTState = rawHeightTState,
-            centerTState = centerTState,
-            boundsTState = boundsTState,
-            collapseMetricState = collapseMetricState,
-            isSettledClosedState = isSettledClosedState,
-        )
-    }
-}
-
-@Composable
-internal fun rememberReaderSheetMorphValues(
-    expandedState: MutableTransitionState<Boolean>,
-    labelPrefix: String,
-): ReaderSheetMorphValues = rememberMorphSheetSpringValues(
-    expandedState = expandedState,
-    labelPrefix = labelPrefix,
-    openWidthDamping = 0.75f,
-    openWidthStiffness = 360f,
-    closeWidthDamping = 0.96f,
-    closeWidthStiffness = 500f,
-    openHeightDamping = 0.78f,
-    openHeightStiffness = 275f,
-    closeHeightDamping = 0.96f,
-    closeHeightStiffness = 480f,
-    openCenterDamping = 0.76f,
-    openCenterStiffness = 620f,
-    closeCenterDamping = 0.96f,
-    closeCenterStiffness = 520f,
-)
-
-@Composable
-internal fun rememberPageWheelMorphValues(
-    expandedState: MutableTransitionState<Boolean>,
-    labelPrefix: String,
-): ReaderSheetMorphValues = rememberMorphSheetSpringValues(
-    expandedState = expandedState,
-    labelPrefix = labelPrefix,
-    openWidthDamping = 0.74f,
-    openWidthStiffness = 430f,
-    closeWidthDamping = 0.94f,
-    closeWidthStiffness = 460f,
-    openHeightDamping = 0.78f,
-    openHeightStiffness = 340f,
-    closeHeightDamping = 0.94f,
-    closeHeightStiffness = 450f,
-    openCenterDamping = 0.76f,
-    openCenterStiffness = 520f,
-    closeCenterDamping = 0.94f,
-    closeCenterStiffness = 540f,
-)
+    isSettledClosed: Boolean,
+): Float = if (!targetOpen && isSettledClosed) 0f else 1f
 
 /**
  * Isolated ultra-thin leaf hosting Vitro glass + 1dp-quantized RoundedCornerShape for slot [1]
@@ -592,10 +442,9 @@ private fun ReaderMorphGlassShell(
     Box(
         modifier = Modifier
             .graphicsLayer {
-                val fadeAlpha = computeCollapseFadeAlpha(
+                val fadeAlpha = computeSheetSurfaceAlpha(
                     targetOpen = targetOpen,
-                    collapseMetric = morph.collapseMetric,
-                    atomicDarkTopCapsuleSwap = isPaperDark && isTopCapsuleOrigin,
+                    isSettledClosed = morph.isSettledClosed,
                 )
                 alpha = fadeAlpha * sheetGhostAlphaProvider().coerceIn(0f, 1f)
                 val cornerDpInt = lerpDp(startCornerDp, resolvedEndCornerDp, morph.boundsT).value.roundToInt().coerceIn(0, 48)
@@ -829,12 +678,29 @@ internal fun ReaderMorphingSheetHost(
 ) {
     val composeDensity = LocalDensity.current
     val powerSave = LocalPowerSaveMode.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
+    val agslHolder = remember(readerBackdrop, preBlurredBackdrops, powerSave, surfaceMaterial) {
+        if (!powerSave &&
+            surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
+            RenderPerfLabState.singlePassAgslGlass &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            findPreBlurredBackdrop(readerBackdrop, preBlurredBackdrops)
+        } else {
+            null
+        }
+    }
+    val useSinglePassAgsl = agslHolder != null
     val sheetGeom = remember { ReaderSheetPanelGeometry() }
     val contentClipPath = remember { Path() }
+    val contentBlurCache = remember { PopoverBlurEffectCache() }
+    val originBlurCache = remember { PopoverBlurEffectCache() }
+    val originUnionClipPath = remember { Path() }
     remember { PrebakedOuterShadow.getBitmap() }
     val shadowMaxSpreadPx = remember(composeDensity) { with(composeDensity) { 26.dp.toPx() } }
     // Isolated Vitro backdrop shares readerBackdrop's GraphicsLayer with zero extra FBO cost while keeping
-    // its own _panes list so mounting/unmounting morph sheets never pollutes resting top-bar/dock glass.
+    // its own _panes list so mounting/unmounting fallback morph sheets never pollutes resting top-bar/dock glass.
     val isolatedSheetBackdrop = rememberIsolatedVitroBackdrop(readerBackdrop) ?: readerBackdrop
     val readerHudLightTint = rememberReaderHudLightTint(isLight = !isPaperDark, blurLevel = style.glassBlurLevel)
     val isPageWheel = morphOrigin == ReaderMorphOrigin.PageWheel
@@ -867,10 +733,20 @@ internal fun ReaderMorphingSheetHost(
     } else {
         28.dp
     }
+    val startCornerPx = with(composeDensity) { startCornerDp.toPx() }
+    val endCornerPx = with(composeDensity) { resolvedEndCornerDp.toPx() }
+    morph.panelCornerPxRef[0] = endCornerPx
 
     val isSolidReaderSheet = style.readerOverlayOpacity >= 0.995f
+    val liveOpacityState = LocalLiveReaderOverlayOpacityState.current
     val hostOpacityMix = remember(isPaperDark, style.readerOverlayOpacity) {
         resolveReaderSheetOpacityMix(style.readerOverlayOpacity, isPaperDark)
+    }
+    val agslPanelTint = run {
+        val liveOp = liveOpacityState?.floatValue?.takeIf { !it.isNaN() }
+        val op = liveOp ?: style.readerOverlayOpacity
+        val targetAlpha = if (op >= 0.995f) 1f else computeReaderOverlayTargetOpacity(op, isPaperDark)
+        sheetBaseTint.copy(alpha = targetAlpha)
     }
     val topCapsuleExtraWashAlpha = remember(
         style.glassBlurLevel,
@@ -899,6 +775,24 @@ internal fun ReaderMorphingSheetHost(
         }
     }
 
+    fun evaluateSheetSnapshot(): LiquidPopupFrameSnapshot? {
+        val a = morph.anchorRectRef[0] ?: return null
+        val t = morph.targetRectRef[0] ?: return null
+        return morph.driver.evaluateSnapshot(
+            anchorRect = a,
+            targetRect = t,
+            anchorCornerPx = startCornerPx,
+            panelRadiusPx = endCornerPx,
+            density = composeDensity.density,
+            sourceHasGlassBackground = true,
+        )
+    }
+
+    fun resolveEffectiveDragY(): Float {
+        val rawDrag = externalDragOffsetYProvider().coerceAtLeast(0f)
+        return if (targetOpen) rawDrag else rawDrag * morph.boundsT
+    }
+
     // 1-frame deferred panelContent mount: opening Frames 0..4 have contentAlpha == 0f (invisible),
     // so deferring heavy TOC/Aa/BookInfo composition by 1 vsync (~7ms) guarantees <2ms Frame-0 liftoff.
     var contentMounted by remember { mutableStateOf(false) }
@@ -919,21 +813,20 @@ internal fun ReaderMorphingSheetHost(
 
     Layout(
         content = {
-            // [0] Pre-baked hollow 9-patch GPU outer drop shadow matched to exact live rounded corner radius
+            // [0] Pre-baked outer shadow strictly for legacy fallback path (Single-Pass AGSL renders shadow inline!)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawBehind {
-                        if (powerSave) return@drawBehind
+                        if (useSinglePassAgsl || powerSave) return@drawBehind
                         val curBoundsT = morph.boundsT
-                        val curCollapseFade = computeCollapseFadeAlpha(
+                        val curSurfaceA = computeSheetSurfaceAlpha(
                             targetOpen = targetOpen,
-                            collapseMetric = morph.collapseMetric,
-                            atomicDarkTopCapsuleSwap = isPaperDark && isTopCapsuleOrigin,
+                            isSettledClosed = morph.isSettledClosed,
                         )
                         val shadowAlpha = (if (isPaperDark) 0.28f else 0.12f) *
                             curBoundsT *
-                            curCollapseFade *
+                            curSurfaceA *
                             sheetGhostAlphaProvider().coerceIn(0f, 1f)
                         if (shadowAlpha > 0.002f && sheetGeom.curW > 2f && sheetGeom.curH > 2f) {
                             PrebakedOuterShadow.draw(
@@ -951,106 +844,137 @@ internal fun ReaderMorphingSheetHost(
                     },
             )
 
-            // [1] Isolated Vitro glass shell leaf (1dp quantized RoundedCornerShape, zero host/content recomposition)
-            ReaderMorphGlassShell(
-                morph = morph,
-                startCornerDp = startCornerDp,
-                resolvedEndCornerDp = resolvedEndCornerDp,
-                isTopCapsuleOrigin = isTopCapsuleOrigin,
-                isSolidReaderSheet = isSolidReaderSheet,
-                topCapsuleExtraWashAlpha = topCapsuleExtraWashAlpha,
-                postVitroVeilAlpha = hostOpacityMix.postVitroVeilAlpha,
-                targetOpen = targetOpen,
-                sheetGeom = sheetGeom,
-                style = style,
-                isPaperDark = isPaperDark,
-                readerBackdrop = readerBackdrop,
-                isolatedSheetBackdrop = isolatedSheetBackdrop,
-                effectiveGlassPalette = effectiveGlassPalette,
-                sheetBaseTint = sheetBaseTint,
-                dockOrbChromeTint = dockOrbChromeTint,
-                readerHudLightTint = readerHudLightTint,
-                sheetGhostAlphaProvider = sheetGhostAlphaProvider,
-                sheetConsumeInteraction = sheetConsumeInteraction,
-            )
+            // [1] Unified Single-Pass AGSL Dual-Lobe Glasmio Glass (API 33+) or legacy Vitro fallback shell
+            if (agslHolder != null) {
+                SinglePassAgslPopoverGlassLayer(
+                    holder = agslHolder,
+                    snapshotProvider = { evaluateSheetSnapshot() },
+                    dragPullProvider = { Offset(0f, resolveEffectiveDragY() * 0.85f) },
+                    surfaceAlphaProvider = {
+                        computeSheetSurfaceAlpha(
+                            targetOpen = targetOpen,
+                            isSettledClosed = morph.isSettledClosed,
+                        ) * sheetGhostAlphaProvider().coerceIn(0f, 1f)
+                    },
+                    isDark = isPaperDark,
+                    blurLevel = style.glassBlurLevel,
+                    isDockOrbAnchor = false,
+                    panelTintOverride = agslPanelTint,
+                    anchorTintOverride = Color.Unspecified,
+                    reserveRectProvider = { morph.targetRectRef[0] },
+                )
+            } else {
+                ReaderMorphGlassShell(
+                    morph = morph,
+                    startCornerDp = startCornerDp,
+                    resolvedEndCornerDp = resolvedEndCornerDp,
+                    isTopCapsuleOrigin = isTopCapsuleOrigin,
+                    isSolidReaderSheet = isSolidReaderSheet,
+                    topCapsuleExtraWashAlpha = topCapsuleExtraWashAlpha,
+                    postVitroVeilAlpha = hostOpacityMix.postVitroVeilAlpha,
+                    targetOpen = targetOpen,
+                    sheetGeom = sheetGeom,
+                    style = style,
+                    isPaperDark = isPaperDark,
+                    readerBackdrop = readerBackdrop,
+                    isolatedSheetBackdrop = isolatedSheetBackdrop,
+                    effectiveGlassPalette = effectiveGlassPalette,
+                    sheetBaseTint = sheetBaseTint,
+                    dockOrbChromeTint = dockOrbChromeTint,
+                    readerHudLightTint = readerHudLightTint,
+                    sheetGhostAlphaProvider = sheetGhostAlphaProvider,
+                    sheetConsumeInteraction = sheetConsumeInteraction,
+                )
+            }
 
-            // [2] Sheet content: PageWheel overflows cleanly horizontally along capsule edge without shrinking,
-            // while tall panels scale fit inside morphing glass bubble.
-            // 变形中（boundsT < 0.985f）将面板内容录制为单张离屏贴图一次复用，消除 40 帧分数缩放下的文本/开关重绘与双层裁切！
+            // [2] Sheet content pinned at targetRect, live-clipped & scaled to Glasmio glass bounds
+            // with 144Hz Offscreen freeze blit INSIDE graphicsLayer so the full-res panel scales & fades smoothly!
             Box(
                 modifier = Modifier
+                    .clickable(
+                        enabled = targetOpen,
+                        interactionSource = sheetConsumeInteraction,
+                        indication = null,
+                    ) {}
+                    .drawWithContent {
+                        val snap = evaluateSheetSnapshot()
+                        val target = morph.targetRectRef[0]
+                        val ghostA = sheetGhostAlphaProvider().coerceIn(0f, 1f)
+                        val curContentAlpha = (snap?.contentAlpha ?: morph.boundsT) * ghostA
+                        if (curContentAlpha <= 0.004f) return@drawWithContent
+                        val dragShiftY = resolveEffectiveDragY() * 0.85f
+                        val clipL: Float
+                        val clipT: Float
+                        val clipR: Float
+                        val clipB: Float
+                        val clipRadX: Float
+                        val clipRadY: Float
+                        if (snap != null && target != null) {
+                            clipL = snap.panelRect.left - target.left
+                            clipT = snap.panelRect.top - target.top + dragShiftY
+                            clipR = snap.panelRect.right - target.left
+                            clipB = snap.panelRect.bottom - target.top + dragShiftY
+                            clipRadX = snap.panelRadiusXPx.coerceIn(1f, snap.panelRect.width * 0.5f)
+                            clipRadY = snap.panelRadiusYPx.coerceIn(1f, snap.panelRect.height * 0.5f)
+                        } else {
+                            clipL = 0f
+                            clipT = dragShiftY
+                            clipR = size.width.coerceAtLeast(1f)
+                            clipB = size.height.coerceAtLeast(1f) + dragShiftY
+                            val fallbackR = endCornerPx.coerceAtMost(minOf(clipR, size.height.coerceAtLeast(1f)) * 0.5f)
+                            clipRadX = fallbackR
+                            clipRadY = fallbackR
+                        }
+                        if (clipR <= clipL + 1f || clipB <= clipT + 1f) return@drawWithContent
+                        contentClipPath.rewind()
+                        contentClipPath.addRoundRect(
+                            RoundRect(
+                                left = clipL,
+                                top = clipT,
+                                right = clipR,
+                                bottom = clipB,
+                                cornerRadius = CornerRadius(clipRadX, clipRadY),
+                            ),
+                        )
+                        clipPath(contentClipPath) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
                     .graphicsLayer {
-                        val curBoundsT = morph.boundsT
-                        val curContentAlpha = if (isPageWheel) {
-                            if (targetOpen) {
-                                ((curBoundsT - 0.16f) / 0.28f).coerceIn(0f, 1f)
-                            } else {
-                                ((curBoundsT - 0.44f) / 0.36f).coerceIn(0f, 1f)
-                            }
-                        } else if (targetOpen) {
-                            ((curBoundsT - 0.08f) / 0.30f).coerceIn(0f, 1f)
+                        val snap = evaluateSheetSnapshot()
+                        val target = morph.targetRectRef[0]
+                        val ghostA = sheetGhostAlphaProvider().coerceIn(0f, 1f)
+                        val dragShiftY = resolveEffectiveDragY() * 0.85f
+                        if (snap != null && target != null) {
+                            val localL = snap.panelRect.left - target.left
+                            val localT = snap.panelRect.top - target.top
+                            val curW = snap.panelRect.width.coerceAtLeast(1f)
+                            val curH = snap.panelRect.height.coerceAtLeast(1f)
+                            val fullW = size.width.coerceAtLeast(1f)
+                            val fullH = size.height.coerceAtLeast(1f)
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            val zoom = if (isPageWheel) (1f + (snap.contentZoom - 1f) * 0.45f) else snap.contentZoom
+                            scaleX = (curW / fullW) * zoom
+                            scaleY = (curH / fullH) * zoom
+                            translationX = localL + curW * 0.5f * (1f - zoom)
+                            translationY = localT + curH * 0.5f * (1f - zoom) + dragShiftY
+                            alpha = (snap.contentAlpha * ghostA).coerceIn(0f, 1f)
+                            renderEffect = contentBlurCache.resolveBlurEffect(
+                                blurDp = snap.contentBlurDp,
+                                densityVal = this.density,
+                                enabled = !powerSave,
+                            )
                         } else {
-                            ((curBoundsT - 0.50f) / 0.36f).coerceIn(0f, 1f)
+                            transformOrigin = TransformOrigin.Center
+                            translationY = dragShiftY
+                            alpha = (morph.boundsT * ghostA).coerceIn(0f, 1f)
+                            renderEffect = null
                         }
-                        val contentScale = if (isPageWheel) {
-                            0.95f + 0.05f * curBoundsT
-                        } else {
-                            val targetW = sheetGeom.endW.coerceAtLeast(1f)
-                            val targetH = sheetGeom.endH.coerceAtLeast(1f)
-                            minOf(sheetGeom.curW / targetW, sheetGeom.curH / targetH).coerceIn(0.16f, 1.0f)
-                        }
-                        val useFreezeNow = !isPageWheel && contentMounted && curBoundsT in 0.01f..0.985f && curContentAlpha > 0.004f
-                        alpha = if (useFreezeNow) 1f else curContentAlpha
-                        scaleX = contentScale
-                        scaleY = contentScale
-                        transformOrigin = TransformOrigin(0.5f, 0.5f)
-                        shape = RoundedCornerShape(resolvedEndCornerDp)
-                        clip = !isPageWheel
                     }
                     .drawWithContent {
-                        val curBoundsT = morph.boundsT
-                        val curContentAlpha = if (isPageWheel) {
-                            if (targetOpen) {
-                                ((curBoundsT - 0.16f) / 0.28f).coerceIn(0f, 1f)
-                            } else {
-                                ((curBoundsT - 0.44f) / 0.36f).coerceIn(0f, 1f)
-                            }
-                        } else if (targetOpen) {
-                            ((curBoundsT - 0.08f) / 0.30f).coerceIn(0f, 1f)
-                        } else {
-                            ((curBoundsT - 0.50f) / 0.36f).coerceIn(0f, 1f)
-                        }
-                        if (curContentAlpha <= 0.004f) {
-                            if (sheetContentFreezeState.recorded) {
-                                sheetContentFreezeState.recorded = false
-                                sheetContentFreezeLayer.alpha = 1f
-                                sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                            }
-                            return@drawWithContent
-                        }
-                        if (isPageWheel) {
-                            val insetPx = 1.dp.toPx()
-                            val effW = (sheetGeom.curW - insetPx * 2f).coerceAtLeast(1f)
-                            val effH = (sheetGeom.curH - insetPx * 2f).coerceAtLeast(1f)
-                            val effCorner = (sheetGeom.curCornerPx - insetPx).coerceAtLeast(0f)
-                            val left = (size.width - effW) * 0.5f
-                            val top = (size.height - effH) * 0.5f
-                            contentClipPath.rewind()
-                            contentClipPath.addRoundRect(
-                                RoundRect(
-                                    left = left,
-                                    top = top,
-                                    right = left + effW,
-                                    bottom = top + effH,
-                                    cornerRadius = CornerRadius(effCorner, effCorner),
-                                ),
-                            )
-                            clipPath(contentClipPath) {
-                                this@drawWithContent.drawContent()
-                            }
-                            return@drawWithContent
-                        }
-                        val useFreezeNow = contentMounted && curBoundsT in 0.01f..0.985f
+                        val snap = evaluateSheetSnapshot()
+                        val openP = snap?.openProgress ?: morph.boundsT
+                        val useFreezeNow = !isPageWheel && contentMounted && openP in 0.01f..0.985f
                         if (useFreezeNow) {
                             val wPx = size.width.roundToInt()
                             val hPx = size.height.roundToInt()
@@ -1069,7 +993,6 @@ internal fun ReaderMorphingSheetHost(
                                     sheetContentFreezeState.size = sizeInt
                                     sheetContentFreezeState.targetOpen = targetOpen
                                 }
-                                sheetContentFreezeLayer.alpha = curContentAlpha
                                 drawLayer(sheetContentFreezeLayer)
                                 return@drawWithContent
                             }
@@ -1092,34 +1015,83 @@ internal fun ReaderMorphingSheetHost(
                 }
             }
 
-            // [3] Origin glyph transitioning seamlessly out of / back into the orb, Aa pill, Book capsule, or 3-icon top fused capsule
+            // [3] Origin glyph / capsule interior tracking Glasmio sourceLobe 1:1 with zero-seam handoff
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.graphicsLayer {
-                    val curBoundsT = morph.boundsT
-                    val curCollapseFade = computeCollapseFadeAlpha(
-                        targetOpen = targetOpen,
-                        collapseMetric = morph.collapseMetric,
-                        atomicDarkTopCapsuleSwap = isPaperDark && isTopCapsuleOrigin,
-                    )
-                    val curAnchorAlpha = computeAnchorIconAlpha(
-                        hasOriginGlyph = hasOriginGlyph,
-                        isBookInfoOrigin = isBookInfoOrigin,
-                        targetOpen = targetOpen,
-                        boundsT = curBoundsT,
-                        collapseFadeAlpha = curCollapseFade,
-                    )
-                    alpha = curAnchorAlpha
-                    val glyphScale = if (isTopCapsuleOrigin || isBookInfoOrigin) {
-                        1f
-                    } else if (targetOpen) {
-                        1f + 0.12f * (1f - curAnchorAlpha)
-                    } else {
-                        0.92f + 0.08f * curAnchorAlpha
+                modifier = Modifier
+                    .drawWithContent {
+                        val snap = evaluateSheetSnapshot()
+                        val baseAnchor = morph.anchorRectRef[0]
+                        if (snap != null && baseAnchor != null && snap.anchorLabelAlpha > 0.002f) {
+                            val placeL = baseAnchor.center.x - size.width * 0.5f
+                            val placeT = baseAnchor.center.y - size.height * 0.5f
+                            val localPanel = snap.panelRect.translate(-placeL, -placeT)
+                            val localSource = snap.anchorBodyRect.translate(-placeL, -placeT)
+                            originUnionClipPath.rewind()
+                            if (localPanel.width > 1f && localPanel.height > 1f) {
+                                originUnionClipPath.addRoundRect(
+                                    RoundRect(
+                                        rect = localPanel,
+                                        cornerRadius = CornerRadius(snap.panelRadiusXPx, snap.panelRadiusYPx),
+                                    ),
+                                )
+                            }
+                            if (snap.hasAnchorBody && localSource.width > 1f && localSource.height > 1f) {
+                                originUnionClipPath.addRoundRect(
+                                    RoundRect(
+                                        rect = localSource,
+                                        cornerRadius = CornerRadius(snap.anchorRadiusXPx, snap.anchorRadiusYPx),
+                                    ),
+                                )
+                            }
+                            clipPath(originUnionClipPath) {
+                                this@drawWithContent.drawContent()
+                            }
+                        } else {
+                            drawContent()
+                        }
                     }
-                    scaleX = glyphScale
-                    scaleY = glyphScale
-                },
+                    .graphicsLayer {
+                        val snap = evaluateSheetSnapshot()
+                        val baseAnchor = morph.anchorRectRef[0]
+                        val surfaceA = computeSheetSurfaceAlpha(
+                            targetOpen = targetOpen,
+                            isSettledClosed = morph.isSettledClosed,
+                        )
+                        if (!hasOriginGlyph || snap == null || surfaceA <= 0.002f) {
+                            alpha = 0f
+                            renderEffect = null
+                        } else {
+                            val sourceLobe = snap.anchorBodyRect
+                            transformOrigin = TransformOrigin.Center
+                            if (baseAnchor != null && baseAnchor.width > 1f && baseAnchor.height > 1f) {
+                                val sx = (sourceLobe.width / baseAnchor.width) * snap.anchorLabelZoom
+                                val sy = (sourceLobe.height / baseAnchor.height) * snap.anchorLabelZoom
+                                if (abs(sx - 1f) < 0.004f && abs(sy - 1f) < 0.004f) {
+                                    translationX = (sourceLobe.center.x - baseAnchor.center.x).roundToInt().toFloat()
+                                    translationY = (sourceLobe.center.y - baseAnchor.center.y).roundToInt().toFloat()
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                } else {
+                                    translationX = sourceLobe.center.x - baseAnchor.center.x
+                                    translationY = sourceLobe.center.y - baseAnchor.center.y
+                                    scaleX = sx
+                                    scaleY = sy
+                                }
+                            } else {
+                                translationX = 0f
+                                translationY = 0f
+                                scaleX = snap.anchorLabelZoom
+                                scaleY = snap.anchorLabelZoom
+                            }
+                            alpha = (snap.anchorLabelAlpha * surfaceA).coerceIn(0f, 1f)
+                            renderEffect = originBlurCache.resolveBlurEffect(
+                                blurDp = snap.anchorLabelBlurDp,
+                                densityVal = this.density,
+                                enabled = !powerSave,
+                            )
+                        }
+                    },
             ) {
                 when (morphOrigin) {
                     ReaderMorphOrigin.Settings -> {
@@ -1282,44 +1254,33 @@ internal fun ReaderMorphingSheetHost(
             else -> layoutH - with(composeDensity) { (dockBottomDp + 86.dp).toPx() }
         }
 
-        // Converge ALL THREE closing spring tails (width, height, center) symmetrically onto exact
-        // 0.0px resting capsule dimensions BEFORE handoff dissolves at 0.046f -> 0.022f so tall
-        // sheets (e.g. BookInfo 680dp -> 44dp) never accelerate/cliff-drop in the final segment.
-        val effectiveCenterT = if (!targetOpen) {
-            ((morph.centerT - 0.032f) / 0.968f).coerceIn(0f, 1f)
-        } else {
-            morph.centerT
-        }
-        val effectiveWidthT = if (!targetOpen) {
-            ((morph.rawWidthT - 0.032f) / 0.968f).coerceIn(0f, 1f)
-        } else {
-            morph.rawWidthT
-        }
-        val effectiveHeightT = if (!targetOpen) {
-            ((morph.rawHeightT - 0.032f) / 0.968f).coerceIn(0f, 1f)
-        } else {
-            morph.rawHeightT
-        }
-        val curBoundsT = morph.boundsT
-        val dragY = externalDragOffsetYProvider().coerceAtLeast(0f)
-        val effectiveDragY = if (targetOpen) dragY else dragY * effectiveCenterT
-        val dragFrac = if (effectiveDragY > 0.5f) {
-            (effectiveDragY / with(composeDensity) { 320.dp.toPx() }).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        val dragScale = 1f - dragFrac * 0.055f
-        val curW = ((startW + (endW - startW) * effectiveWidthT) * dragScale).coerceAtLeast(16f)
-        val curH = ((startH + (endH - startH) * effectiveHeightT) * dragScale).coerceAtLeast(16f)
-        val centerX = startCenterX + (endCenterX - startCenterX) * effectiveCenterT
-        val centerY = startCenterY + (endCenterY - startCenterY) * effectiveCenterT + effectiveDragY * 0.85f
+        val anchorRect = Rect(
+            left = startCenterX - startW * 0.5f,
+            top = startCenterY - startH * 0.5f,
+            right = startCenterX + startW * 0.5f,
+            bottom = startCenterY + startH * 0.5f,
+        )
+        val targetRect = Rect(
+            left = endLeft,
+            top = endTop,
+            right = endLeft + endW,
+            bottom = endTop + endH,
+        )
+        morph.anchorRectRef[0] = anchorRect
+        morph.targetRectRef[0] = targetRect
 
-        val startCornerPx = minOf(startW, startH) * 0.5f
-        val endCornerPx = with(composeDensity) { resolvedEndCornerDp.toPx() }
-        val curCornerPx = startCornerPx + (endCornerPx - startCornerPx) * curBoundsT
-
-        val glassLeft = centerX - curW * 0.5f
-        val glassTop = centerY - curH * 0.5f
+        val liveSnap = if (!useSinglePassAgsl) evaluateSheetSnapshot() else null
+        val effectiveDragY = resolveEffectiveDragY()
+        val activeFallbackRect = if (liveSnap != null && liveSnap.hasAnchorBody && liveSnap.openProgress < 0.08f) {
+            liveSnap.anchorBodyRect
+        } else {
+            liveSnap?.panelRect ?: targetRect
+        }
+        val curW = activeFallbackRect.width.coerceAtLeast(16f)
+        val curH = activeFallbackRect.height.coerceAtLeast(16f)
+        val glassLeft = activeFallbackRect.left
+        val glassTop = activeFallbackRect.top + effectiveDragY * 0.85f
+        val curCornerPx = liveSnap?.panelRadiusPx ?: endCornerPx
 
         sheetGeom.startW = startW
         sheetGeom.startH = startH
@@ -1334,9 +1295,13 @@ internal fun ReaderMorphingSheetHost(
         val shadowPlaceable = measurables[0].measure(
             Constraints.fixed(layoutW, layoutH),
         )
-        val glassPlaceable = measurables[1].measure(
-            Constraints.fixed(curW.roundToInt().coerceAtLeast(1), curH.roundToInt().coerceAtLeast(1)),
-        )
+        val glassPlaceable = if (useSinglePassAgsl) {
+            measurables[1].measure(Constraints.fixed(layoutW, layoutH))
+        } else {
+            measurables[1].measure(
+                Constraints.fixed(curW.roundToInt().coerceAtLeast(1), curH.roundToInt().coerceAtLeast(1)),
+            )
+        }
         val contentPlaceable = measurables[2].measure(
             Constraints.fixed(endW.roundToInt().coerceAtLeast(1), endH.roundToInt().coerceAtLeast(1)),
         )
@@ -1347,17 +1312,17 @@ internal fun ReaderMorphingSheetHost(
         layout(layoutW, layoutH) {
             shadowPlaceable.placeRelative(0, 0)
 
-            val glassX = glassLeft.roundToInt()
-            val glassY = glassTop.roundToInt()
-            glassPlaceable.placeRelative(glassX, glassY)
+            if (useSinglePassAgsl) {
+                glassPlaceable.placeRelative(0, 0)
+            } else {
+                glassPlaceable.placeRelative(glassLeft.roundToInt(), glassTop.roundToInt())
+            }
 
-            val contentX = (centerX - endW * 0.5f).roundToInt()
-            val contentY = (centerY - endH * 0.5f).roundToInt()
-            contentPlaceable.placeRelative(contentX, contentY)
+            contentPlaceable.placeRelative(endLeft.roundToInt(), endTop.roundToInt())
 
             iconPlaceable?.let {
-                val iconX = (centerX - startW * 0.5f).roundToInt()
-                val iconY = (centerY - startH * 0.5f).roundToInt()
+                val iconX = (anchorRect.center.x - startW * 0.5f).roundToInt()
+                val iconY = (anchorRect.center.y - startH * 0.5f).roundToInt()
                 it.placeRelative(iconX, iconY)
             }
         }

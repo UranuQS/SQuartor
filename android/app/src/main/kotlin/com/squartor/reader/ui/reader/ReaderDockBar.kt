@@ -161,10 +161,12 @@ internal fun rememberReaderDockGlassTint(
 ): Color {
     val clampedBlur = blurLevel.coerceIn(0f, 1f)
     return remember(isLight, clampedBlur) {
-        val ease = 0.25f * clampedBlur + 0.75f * clampedBlur * clampedBlur
         if (!isLight) {
-            Color.Black.copy(alpha = (ease * 0.26f).coerceIn(0f, 0.28f))
+            // Fall through to canonical ios27ChromeTint (smoked charcoal #1E1E28) for 1:1 optical
+            // parity with Reader TopBar, Main App TopBar, and SinglePassAgslPopoverGlassLayer.
+            Color.Unspecified
         } else {
+            val ease = 0.25f * clampedBlur + 0.75f * clampedBlur * clampedBlur
             Color(0xFFFAFAFC).copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f))
         }
     }
@@ -318,121 +320,6 @@ internal fun ReaderBottomDockBar(
         remember { PrebakedOuterShadow.getBitmap() }
     }
 
-    // Close-landing elastic rebounds ("抖一下") observe collapseMetric <= 0.005f strictly via snapshotFlow
-    // (zero composition reads, fires only AFTER morph slot [3] has zeroed out to prevent double-ghost overlap).
-    val tocLandScale = remember { Animatable(1f) }
-    val aaLandScale = remember { Animatable(1f) }
-    val centerLandScale = remember { Animatable(1f) }
-    val stripLandScale = remember { Animatable(1f) }
-    val latestDockPowerSave = rememberUpdatedState(dockPowerSave)
-    val latestTocTargetOpen = rememberUpdatedState(tocTargetOpen)
-    val latestAaTargetOpen = rememberUpdatedState(settingsTargetOpen)
-    val latestCenterTargetOpen = rememberUpdatedState(pageWheelTargetOpen)
-    val latestTtsTargetOpen = rememberUpdatedState(ttsTargetOpen)
-    val latestTocDockRevealProvider = rememberUpdatedState(tocDockRevealProvider)
-    val latestTocCollapseMetricProvider = rememberUpdatedState(tocCollapseMetricProvider)
-    val latestAaDockRevealProvider = rememberUpdatedState(aaDockRevealProvider)
-    val latestAaCollapseMetricProvider = rememberUpdatedState(aaCollapseMetricProvider)
-    val latestCenterDockRevealProvider = rememberUpdatedState(pageWheelDockRevealProvider)
-    val latestCenterCollapseMetricProvider = rememberUpdatedState(bookInfoCollapseMetricProvider)
-    val latestTtsDockRevealProvider = rememberUpdatedState(ttsDockRevealProvider)
-    val latestTtsCollapseMetricProvider = rememberUpdatedState(ttsCollapseMetricProvider)
-
-    // Inertial arrival recoil: fires on the exact handoff frame (collapseMetric <= 0.048f) while the
-    // retracting sheet still carries inward velocity, using a single velocity-driven spring (zero post-stop pause).
-    LaunchedEffect(Unit) {
-        var armed = false
-        snapshotFlow {
-            !latestTocTargetOpen.value &&
-                latestTocDockRevealProvider.value() >= 0.98f &&
-                latestTocCollapseMetricProvider.value() <= 0.048f
-        }.distinctUntilChanged().collect { landed ->
-            if (landed && armed && !latestDockPowerSave.value) {
-                armed = false
-                tocLandScale.animateTo(
-                    targetValue = 1f,
-                    initialVelocity = -2.1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.46f,
-                        stiffness = 460f,
-                        visibilityThreshold = 0.001f,
-                    ),
-                )
-            } else if (!landed) {
-                armed = true
-            }
-        }
-    }
-    LaunchedEffect(Unit) {
-        var armed = false
-        snapshotFlow {
-            !latestAaTargetOpen.value &&
-                latestAaDockRevealProvider.value() >= 0.98f &&
-                latestAaCollapseMetricProvider.value() <= 0.048f
-        }.distinctUntilChanged().collect { landed ->
-            if (landed && armed && !latestDockPowerSave.value) {
-                armed = false
-                aaLandScale.animateTo(
-                    targetValue = 1f,
-                    initialVelocity = -2.1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.46f,
-                        stiffness = 460f,
-                        visibilityThreshold = 0.001f,
-                    ),
-                )
-            } else if (!landed) {
-                armed = true
-            }
-        }
-    }
-    LaunchedEffect(Unit) {
-        var armed = false
-        snapshotFlow {
-            !latestCenterTargetOpen.value &&
-                latestCenterDockRevealProvider.value() >= 0.98f &&
-                latestCenterCollapseMetricProvider.value() <= 0.048f
-        }.distinctUntilChanged().collect { landed ->
-            if (landed && armed && !latestDockPowerSave.value) {
-                armed = false
-                centerLandScale.animateTo(
-                    targetValue = 1f,
-                    initialVelocity = -1.85f,
-                    animationSpec = spring(
-                        dampingRatio = 0.46f,
-                        stiffness = 460f,
-                        visibilityThreshold = 0.001f,
-                    ),
-                )
-            } else if (!landed) {
-                armed = true
-            }
-        }
-    }
-    LaunchedEffect(Unit) {
-        var armed = false
-        snapshotFlow {
-            !latestTtsTargetOpen.value &&
-                latestTtsDockRevealProvider.value() >= 0.98f &&
-                latestTtsCollapseMetricProvider.value() <= 0.048f
-        }.distinctUntilChanged().collect { landed ->
-            if (landed && armed && !latestDockPowerSave.value) {
-                armed = false
-                stripLandScale.animateTo(
-                    targetValue = 1f,
-                    initialVelocity = -1.85f,
-                    animationSpec = spring(
-                        dampingRatio = 0.46f,
-                        stiffness = 460f,
-                        visibilityThreshold = 0.001f,
-                    ),
-                )
-            } else if (!landed) {
-                armed = true
-            }
-        }
-    }
-
     val combinedTocRevealProvider = remember(tocDockRevealProvider, bookInfoSiblingAlphaProvider, ttsSiblingAlphaProvider) {
         { (tocDockRevealProvider() * bookInfoSiblingAlphaProvider() * ttsSiblingAlphaProvider()).coerceIn(0f, 1f) }
     }
@@ -445,10 +332,11 @@ internal fun ReaderBottomDockBar(
     val combinedStripSourceAlphaProvider = remember(ttsDockRevealProvider, audiobookSourceCapsuleAlphaProvider) {
         { (ttsDockRevealProvider() * audiobookSourceCapsuleAlphaProvider()).coerceIn(0f, 1f) }
     }
-    val tocLandScaleProvider = remember(tocLandScale) { { tocLandScale.value } }
-    val aaLandScaleProvider = remember(aaLandScale) { { aaLandScale.value } }
-    val centerLandScaleProvider = remember(centerLandScale) { { centerLandScale.value } }
-    val stripLandScaleProvider = remember(stripLandScale) { { stripLandScale.value } }
+    // Glasmio dual-lobe morph settles cleanly onto exact resting capsules without post-stop recoil twitch.
+    val tocLandScaleProvider = DefaultDockOneProvider
+    val aaLandScaleProvider = DefaultDockOneProvider
+    val centerLandScaleProvider = DefaultDockOneProvider
+    val stripLandScaleProvider = DefaultDockOneProvider
 
     BoxWithConstraints(
         contentAlignment = Alignment.BottomCenter,

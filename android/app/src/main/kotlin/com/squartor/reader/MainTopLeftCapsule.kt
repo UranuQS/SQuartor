@@ -1505,9 +1505,10 @@ internal fun SharedTopLeftTitlePill(
                             )
                         }
                     }
-                    // While clipped, preserve Vitro's native top/bottom/left rim untouched and feather ONLY
-                    // the rightmost 14dp cap using pre-allocated static Brush (0 JNI allocations/sec!)
-                    if (isClipped && photoWallOverlayWeight < 0.99f) {
+                    // While clipped on legacy Vitro panes (non-AGSL), preserve Vitro's native top/bottom/left
+                    // rim and feather ONLY the rightmost 14dp cap; SinglePassAgslLiquidGlass natively draws the
+                    // full 360° rim around clampedVisibleW, so skipping avoids a doubled bright right-endcap pop.
+                    if (isClipped && !preserveLeftOuterAgslShadow && photoWallOverlayWeight < 0.99f) {
                         val strokePx = 0.85.dp.toPx()
                         val half = strokePx * 0.5f
                         val w = (clampedVisibleW - strokePx).coerceAtLeast(1f)
