@@ -140,9 +140,9 @@ internal object StretchGooeyMotionSpec {
     val ATTACH = PopupSpringParams(omega = 28f, zeta = 1f)
     val LET_GO = PopupSpringParams(omega = 16f, zeta = 1f)
 
-    const val NECK_SOFTNESS_DP = 46f
+    const val NECK_SOFTNESS_DP = 48f
     const val SMALL_NECK_SOFTNESS_DP = 14f
-    const val NECK_PULL_DP = 11f
+    const val NECK_PULL_DP = 14f
     const val TRIGGER_SAG_DP = 6f
     const val NEAR_EDGE_T = 0.30f
 
@@ -153,13 +153,13 @@ internal object StretchGooeyMotionSpec {
     const val SMALL_NECK = 0.6f
     const val SMALL_NECK_WIDE = 1.2f
 
-    const val ITEMS_AT = 0.72f
-    const val ITEMS_GAP_SEC = 0.024f
-    const val ITEMS_FADE_SEC = 0.12f
-    const val LIST_OUT_SEC = 0.055f
+    const val ITEMS_AT = 0.44f
+    const val ITEMS_GAP_SEC = 0.022f
+    const val ITEMS_FADE_SEC = 0.14f
+    const val LIST_OUT_SEC = 0.11f
 
-    // 1:1 Delivery-style liquid-neck tempo (~460-540ms open stretch->thin->snap, ~300-360ms rewind close)
-    const val MOBILE_OPEN_TIME_SCALE = 1.25f
+    // Crisp Delivery-style liquid-neck tempo (~380-460ms visual open, ~230-290ms rewind close)
+    const val MOBILE_OPEN_TIME_SCALE = 1.38f
     const val MOBILE_CLOSE_TIME_SCALE = 1.00f
     const val REWIND_PLAYBACK_RATIO = 1.65f
 }
@@ -498,10 +498,11 @@ internal class LiquidGlassPopupDriver(
             recT = 0f
         }
 
-        // Start frame-recorded rewind when closing an open/partially-open Stretch popup
+        // Start frame-recorded rewind when closing an open/partially-open Stretch popup.
+        // Trim the flat asymptotic tail (>=0.975) so close launches crisply without hovering.
         if (!goalOpen && rewindT == null && rec.size > 1 && openSpring.x > 0.004f) {
             var i = rec.lastIndex
-            while (i > 0 && rec[i].open >= 0.995f && rec[i].bridge <= 0.02f && rec[i].reveal >= shownSpan) {
+            while (i > 0 && rec[i].open >= 0.975f && rec[i].bridge <= 0.02f) {
                 i--
             }
             rewindT = rec[min(i + 1, rec.lastIndex)].t
@@ -521,12 +522,16 @@ internal class LiquidGlassPopupDriver(
             pushed = openSpring.x > 0.02f
         }
 
-        // Active rewind playback (~1.62x opening tempo: content fades first, then liquid neck rejoins & sucks cleanly back)
+        // Active rewind playback: accelerate smoothly across the exponentially flat top of the
+        // critically-damped opening curve (>0.72) so close launches briskly without hovering as an empty box,
+        // then settles to natural 1.65x tempo across the teardrop & hourglass liquid-neck rejoin.
         val currentRewind = rewindT
         if (currentRewind != null) {
+            val tailBoost = 1f + 5.5f * popupSmoothStep(0.70f, 0.96f, openSpring.x)
             val nextRewind = currentRewind - rawDt *
                 StretchGooeyMotionSpec.MOBILE_OPEN_TIME_SCALE *
-                StretchGooeyMotionSpec.REWIND_PLAYBACK_RATIO
+                StretchGooeyMotionSpec.REWIND_PLAYBACK_RATIO *
+                tailBoost
             if (nextRewind <= 0f) {
                 rewindT = null
                 rec.clear()
@@ -985,9 +990,10 @@ internal class LiquidGlassPopupDriver(
             popupSmoothStep(0f, StretchGooeyMotionSpec.NEAR_EDGE_T, t),
         )
         val far = lerpFloat(edge - dir * d, panelFar, y)
-        val blobHx = max(lerpFloat(effectiveAnchorSpan * 0.28f, c.width * 0.5f, y) * (1f - 0.012f * rc), 8f)
+        val widthT = popupSmoothStep(0.06f, 0.92f, t)
+        val blobHx = max(lerpFloat(effectiveAnchorSpan * 0.26f, c.width * 0.5f, widthT) * (1f - 0.012f * rc), 8f)
         val blobHy = max(abs(far - near) * 0.5f, 1f)
-        val blobCx = lerpFloat(pullOriginX, c.center.x, t)
+        val blobCx = lerpFloat(pullOriginX, c.center.x, widthT)
         val blobCy = (near + far) * 0.5f
         val blobR = min(lerpFloat(panelRadiusPx, panelRadiusPx * 1.8f, b), min(blobHx, blobHy)).coerceAtLeast(2f)
         val blobRect = Rect(blobCx - blobHx, blobCy - blobHy, blobCx + blobHx, blobCy + blobHy)

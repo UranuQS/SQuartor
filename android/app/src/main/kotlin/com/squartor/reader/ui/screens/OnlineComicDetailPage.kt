@@ -469,7 +469,7 @@ internal fun OnlineComicDetailFullScreenContent(
                                 animationSpec = spring(
                                     dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
                                     stiffness = HeroMotionSpec.CLOSE_X_STIFFNESS,
-                                    visibilityThreshold = 0.0012f,
+                                    visibilityThreshold = 0.0008f,
                                 ),
                             )
                         }
@@ -489,10 +489,10 @@ internal fun OnlineComicDetailFullScreenContent(
                                     springJob.cancel()
                                     break
                                 }
-                                // Early sub-pixel card-landing handoff (within ~1.5dp of resting slot):
-                                // eliminates the ~180-220ms asymptotic critical-damping tail where a Row-4
-                                // cover hangs bright-white ABOVE the floating Mini-Dock before popping behind it.
-                                if (!isOrbContainerMorph && !isCoverlessRowContainerMorph && pNow <= 0.012f) {
+                                // Sub-pixel card-landing handoff (within ~1.2dp total height / <0.6dp per edge):
+                                // eliminates both the visible ~24px snap caused by cutting off at 0.012f AND any
+                                // multi-hundred-ms asymptotic tail where a Row-4 cover lingers above Mini-Dock.
+                                if (!isOrbContainerMorph && !isCoverlessRowContainerMorph && pNow <= 0.0018f) {
                                     handoffEarly = true
                                     springJob.cancel()
                                     break

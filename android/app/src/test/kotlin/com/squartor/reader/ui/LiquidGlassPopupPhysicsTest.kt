@@ -811,19 +811,27 @@ class LiquidGlassPopupPhysicsTest {
             }
         }
         assertTrue(
-            "Delivery-tempo Stretch visual open should arrive in ~0.35-0.65s (got visualArriveSec=${visualArriveSec}s, fullSettle=${openSec}s)",
-            !driver.isMoving && visualArriveSec in 0.32f..0.68f && openSec <= 1.25f,
+            "Delivery-tempo Stretch visual open should arrive in ~0.28-0.60s (got visualArriveSec=${visualArriveSec}s, fullSettle=${openSec}s)",
+            !driver.isMoving && visualArriveSec in 0.25f..0.62f && openSec <= 1.20f,
         )
         assertTrue("Liquid neck must pull directly from clicked sub-button side rather than pill center", sawAlignedNeck)
 
         driver.requestGoal(goalOpen = false)
         var closeSec = 0f
         var closeSteps = 0
+        var openAfter75ms = 1f
         while (driver.isMoving && closeSteps < 300) {
             driver.step(dt, goalOpen = false, instant = false, itemCount = 6, anchorRect = bottomMiniDockAnchor, targetRect = bottomStretchTarget, density = density)
             closeSec += dt
             closeSteps++
+            if (closeSteps == 9) { // ~75ms into close
+                openAfter75ms = driver.openProgress
+            }
         }
-        assertTrue("Stretch rewind close must finish in ~0.22-0.55s without 4.7x rush (got ${closeSec}s)", driver.isSettledClosed && closeSec in 0.20f..0.60f)
+        assertTrue(
+            "Stretch close must start visibly contracting within 75ms instead of hovering as a frozen empty box (openAfter75ms=$openAfter75ms)",
+            openAfter75ms < 0.82f,
+        )
+        assertTrue("Stretch rewind close must finish in ~0.16-0.45s (got ${closeSec}s)", driver.isSettledClosed && closeSec in 0.14f..0.50f)
     }
 }

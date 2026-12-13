@@ -283,7 +283,8 @@ internal fun computeOnlineComicDetailAlpha(
         // Broad smooth overlap across flight (0.10 -> 0.66) eliminates 1-frame mid-air hard cuts.
         heroFlightSmoothstep01(((c - 0.10f) / 0.56f).coerceIn(0f, 1f))
     } else {
-        heroFlightSmoothstep01(((c - 0.22f) / 0.68f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
+        // Keep Detail UI alive longer across wide flight (0.72 -> 0.14) so it shrinks cleanly into cover scale.
+        heroFlightSmoothstep01(((c - 0.14f) / 0.58f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
     }
 }
 
@@ -295,7 +296,9 @@ internal fun computeOnlineComicCoverOverlayAlpha(
     return if (!closing) {
         1f - heroFlightSmoothstep01(((c - 0.06f) / 0.50f).coerceIn(0f, 1f))
     } else {
-        1f - heroFlightSmoothstep01(((c - 0.14f) / 0.54f).coerceIn(0f, 1f))
+        // Reveal resting cover only once the card has shrunk near slot proportions (0.48 -> 0.08),
+        // eliminating giant full-screen bare cover flashes on the first frames of close.
+        1f - heroFlightSmoothstep01(((c - 0.08f) / 0.40f).coerceIn(0f, 1f))
     }
 }
 

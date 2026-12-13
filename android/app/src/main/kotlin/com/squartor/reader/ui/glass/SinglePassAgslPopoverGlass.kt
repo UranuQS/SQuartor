@@ -406,16 +406,10 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 val ease = 0.25f * blur + 0.75f * blur * blur
 
                 // Crisp milky porcelain Light tint & velvety smoked Dark tint (optical parity with resting Chrome/Dock);
-                // Stretch liquid-neck popovers use lighter crystal translucency so refracted covers & rim gleam shine cleanly.
+                // Stretch panels keep crisp readability when settled while blending from crystal anchor glass across the neck.
                 val isStretchSnap = snap.opening == LiquidGlassPopupOpening.Stretch
-                val defaultPanelTint = if (isStretchSnap) {
-                    if (latestIsDark) {
-                        Color(0xFF1D1E28).copy(alpha = (0.44f + ease * 0.14f).coerceIn(0.42f, 0.58f))
-                    } else {
-                        Color(0xFFFAFAFC).copy(alpha = (0.46f + ease * 0.14f).coerceIn(0.44f, 0.60f))
-                    }
-                } else if (latestIsDark) {
-                    Color(0xFF1D1E28).copy(alpha = (0.58f + ease * 0.16f).coerceIn(0.56f, 0.74f))
+                val defaultPanelTint = if (latestIsDark) {
+                    Color(0xFF1D1E28).copy(alpha = (0.60f + ease * 0.16f).coerceIn(0.58f, 0.76f))
                 } else {
                     Color(0xFFFAFAFC).copy(alpha = (0.58f + ease * 0.16f).coerceIn(0.56f, 0.74f))
                 }
@@ -466,8 +460,8 @@ internal fun SinglePassAgslPopoverGlassLayer(
                     effectiveAnchorTint = unifiedTint
                 } else if (isStretchSnap) {
                     // Keep the stretching liquid neck crystal-clear (matching anchor glass) and ramp smoothly
-                    // to readable translucent panel glass only as content emerges after neck thinning.
-                    val stretchPanelMix = max(snap.contentAlpha, (snap.openProgress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                    // to crisp legible frosted panel glass as the droplet expands past the hourglass waist.
+                    val stretchPanelMix = popupSmoothStep(0.26f, 0.78f, snap.openProgress)
                     effectivePanelTint = lerpColor(anchorTint, panelTint, stretchPanelMix)
                     effectiveAnchorTint = anchorTint
                 } else {
