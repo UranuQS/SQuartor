@@ -64,6 +64,7 @@ import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberCompositeVitroBackdrop
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
+import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
 import kotlin.math.min
@@ -295,6 +296,9 @@ internal fun ShelfSeriesModalOverlay(
             morphState.isFromCompactList = resolvedIsFromCompactList
             morphState.density = density
             morphState.flyingEntries = flyingEntries
+            morphState.liveOriginRectProvider = {
+                shelfBlockOriginCoords[drawerBlock.key]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
+            }
 
             SeriesMorphEffects(
                 drawerBlock = drawerBlock,
@@ -586,6 +590,14 @@ internal fun ShelfSeriesModalOverlay(
                                 .graphicsLayer {
                                     val hullState = morphState.hullState
                                     val boundsT = morphState.ensureHullUpdatedForCurrentFrame()
+                                    if (!isSeriesOpen && boundsT < 0.44f) {
+                                        // Park invisible closing grid offscreen so Shelf touches pass straight through.
+                                        translationX = -100_000f
+                                        translationY = 0f
+                                        alpha = 0f
+                                        return@graphicsLayer
+                                    }
+                                    alpha = 1f
                                     transformOrigin = TransformOrigin.Center
                                     val osX = hullState.overshootScaleX
                                     val osY = hullState.overshootScaleY

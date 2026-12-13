@@ -41,6 +41,9 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -50,6 +53,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
@@ -516,9 +520,17 @@ internal fun VitroGlassMorphingPanelCore(
                     )
                 }
 
-                // [2] Interactive custom panel content anchored at targetRect & clipped to live glass rect
+                // [2] Interactive custom panel content anchored at targetRect & clipped to live glass rect.
+                // During close (`!visible`), freeze into a touchless layer and park live content offscreen
+                // so rapid taps on the underlying Mini-Dock / TopBar trigger immediately interrupt & reopen!
                 val panelContentBlurCache = remember { PopoverBlurEffectCache() }
                 val panelLiveClipPath = remember { Path() }
+                val panelCloseFreezeLayer = rememberGraphicsLayer()
+                val panelCloseFreezeReady = remember { mutableStateOf(false) }
+                if (visible && panelCloseFreezeReady.value) {
+                    panelCloseFreezeReady.value = false
+                }
+                val panelCloseFreezeSizeRef = remember { arrayOf(IntSize.Zero) }
                 Box(
                     modifier = Modifier
                         .drawWithContent {
@@ -612,62 +624,107 @@ internal fun VitroGlassMorphingPanelCore(
                                     renderEffect = null
                                 }
                             }
-                        }
-                        .pointerInput(visible) {
-                            if (!visible) return@pointerInput
-                            val maxPullXPx = with(density) { 14.dp.toPx() }
-                            val maxPullYPx = with(density) { 14.dp.toPx() }
-                            val dismissPullUpPx = with(density) { 54.dp.toPx() }
-                            awaitEachGesture {
-                                val firstEvent = awaitPointerEvent(PointerEventPass.Main)
-                                val down = firstEvent.changes.firstOrNull { it.pressed } ?: return@awaitEachGesture
-                                val startPos = down.position
-                                val pointerId = down.id
-                                isTouching = true
-                                localPointer = startPos
-                                var maxUpPull = 0f
-                                var draggingPanel = false
+                        },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .drawBehind {
+                                if (!visible && panelCloseFreezeReady.value && panelCloseFreezeSizeRef[0].width > 0) {
+                                    drawLayer(panelCloseFreezeLayer)
+                                }
+                            },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                if (!visible && panelCloseFreezeReady.value) {
+                                    translationX = -100_000f
+                                    alpha = 0f
+                                }
+                            }
+                            .then(
+                                if (visible) {
+                                    Modifier.pointerInput(visible) {
+                                        val maxPullXPx = with(density) { 14.dp.toPx() }
+                                        val maxPullYPx = with(density) { 14.dp.toPx() }
+                                        val dismissPullUpPx = with(density) { 54.dp.toPx() }
+                                        awaitEachGesture {
+                                            val firstEvent = awaitPointerEvent(PointerEventPass.Main)
+                                            val down = firstEvent.changes.firstOrNull { it.pressed } ?: return@awaitEachGesture
+                                            val startPos = down.position
+                                            val pointerId = down.id
+                                            isTouching = true
+                                            localPointer = startPos
+                                            var maxUpPull = 0f
+                                            var draggingPanel = false
 
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Main)
-                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                                    if (!change.pressed) {
-                                        isTouching = false
-                                        localPointer = Offset.Unspecified
-                                        if (draggingPanel && maxUpPull >= dismissPullUpPx) {
-                                            currentOnDismiss()
-                                        }
-                                        coroutineScope.launch {
-                                            dragPullX.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 420f))
-                                        }
-                                        coroutineScope.launch {
-                                            dragPullY.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 420f))
-                                        }
-                                        break
-                                    }
-                                    localPointer = change.position
-                                    if (!change.isConsumed) {
-                                        val dx = change.position.x - startPos.x
-                                        val dy = change.position.y - startPos.y
-                                        if (!draggingPanel && hypot(dx, dy) > viewConfiguration.touchSlop) {
-                                            draggingPanel = true
-                                        }
-                                        if (draggingPanel) {
-                                            change.consume()
-                                            if (-dy > maxUpPull) maxUpPull = -dy
-                                            val rx = maxPullXPx * tanh(dx * 0.24f / maxPullXPx.coerceAtLeast(1f))
-                                            val ry = maxPullYPx * tanh(dy * 0.24f / maxPullYPx.coerceAtLeast(1f))
-                                            coroutineScope.launch {
-                                                dragPullX.snapTo(rx)
-                                                dragPullY.snapTo(ry)
+                                            while (true) {
+                                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                                if (!change.pressed) {
+                                                    isTouching = false
+                                                    localPointer = Offset.Unspecified
+                                                    if (draggingPanel && maxUpPull >= dismissPullUpPx) {
+                                                        currentOnDismiss()
+                                                    }
+                                                    coroutineScope.launch {
+                                                        dragPullX.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 420f))
+                                                    }
+                                                    coroutineScope.launch {
+                                                        dragPullY.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 420f))
+                                                    }
+                                                    break
+                                                }
+                                                localPointer = change.position
+                                                if (!change.isConsumed) {
+                                                    val dx = change.position.x - startPos.x
+                                                    val dy = change.position.y - startPos.y
+                                                    if (!draggingPanel && hypot(dx, dy) > viewConfiguration.touchSlop) {
+                                                        draggingPanel = true
+                                                    }
+                                                    if (draggingPanel) {
+                                                        change.consume()
+                                                        if (-dy > maxUpPull) maxUpPull = -dy
+                                                        val rx = maxPullXPx * tanh(dx * 0.24f / maxPullXPx.coerceAtLeast(1f))
+                                                        val ry = maxPullYPx * tanh(dy * 0.24f / maxPullYPx.coerceAtLeast(1f))
+                                                        coroutineScope.launch {
+                                                            dragPullX.snapTo(rx)
+                                                            dragPullY.snapTo(ry)
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .drawWithContent {
+                                if (!visible) {
+                                    val wPx = size.width.roundToInt()
+                                    val hPx = size.height.roundToInt()
+                                    if (wPx > 0 && hPx > 0) {
+                                        val sz = IntSize(wPx, hPx)
+                                        if (!panelCloseFreezeReady.value || panelCloseFreezeSizeRef[0] != sz) {
+                                            panelCloseFreezeLayer.alpha = 1f
+                                            panelCloseFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                            panelCloseFreezeLayer.record(size = sz) {
+                                                this@drawWithContent.drawContent()
+                                            }
+                                            panelCloseFreezeSizeRef[0] = sz
+                                            panelCloseFreezeReady.value = true
+                                        }
+                                        drawLayer(panelCloseFreezeLayer)
+                                        return@drawWithContent
+                                    }
                                 }
-                            }
-                        },
-                ) {
-                    content()
+                                this@drawWithContent.drawContent()
+                            },
+                    ) {
+                        content()
+                    }
                 }
 
                 // [3] Reserved slot

@@ -377,6 +377,7 @@ internal class SeriesMorphState(
     var isFromCompactList: Boolean = false
     var density: Density = initialDensity
     var flyingEntries: List<SeriesFlyingEntry> = emptyList()
+    var liveOriginRectProvider: (() -> Rect?)? = null
 
     fun resolveRestingLocalRect(coords: LayoutCoordinates): Rect? {
         if (!coords.isAttached) return null
@@ -549,6 +550,28 @@ internal class SeriesMorphState(
      * Safe to invoke from drawBehind / graphicsLayer on every child layer (recomputes at most once per frame).
      */
     fun ensureHullUpdatedForCurrentFrame(): Float {
+        if (!isSeriesOpen) {
+            // Track live Shelf scroll position on every draw frame during close so scrolling
+            // the Shelf immediately after dismissing a Series never detaches the flying stack.
+            val liveRoot = liveOriginRectProvider?.invoke()?.takeIf { it.width >= 8f && it.height >= 8f }
+            if (liveRoot != null) {
+                val lx = liveRoot.left - overlayOriginInRoot.x
+                val ly = liveRoot.top - overlayOriginInRoot.y
+                val lw = liveRoot.width.coerceAtLeast(16f)
+                val lh = liveRoot.height.coerceAtLeast(16f)
+                if (kotlin.math.abs(lx - hullState.originLeft) > 0.25f ||
+                    kotlin.math.abs(ly - hullState.originTop) > 0.25f ||
+                    kotlin.math.abs(lw - hullState.originW) > 0.25f ||
+                    kotlin.math.abs(lh - hullState.originH) > 0.25f
+                ) {
+                    hullState.originLeft = lx
+                    hullState.originTop = ly
+                    hullState.originW = lw
+                    hullState.originH = lh
+                    hullState.invalidate()
+                }
+            }
+        }
         val rawW = widthT.value
         val rawH = heightT.value
         val rawC = centerT.value

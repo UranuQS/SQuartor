@@ -70,6 +70,7 @@ import com.squartor.reader.comic.VeneraSourceRepository
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -448,9 +449,11 @@ internal fun OnlineComicDetailMainBody(
                     }
                     if (targetTab != latestEffectiveLowerTab) {
                         if (lazyListState.firstVisibleItemIndex >= 1) {
+                            // Land item 1 flush at y=0 (matching `overlayTopPx = 0f` during the swipe)
+                            // so index 0's CTA/tab header never flashes down behind the status bar.
                             lazyListState.scrollToItem(
                                 index = 1,
-                                scrollOffset = -latestTopVisibleThresholdPx.roundToInt(),
+                                scrollOffset = 0,
                             )
                         }
                         latestOnSelectLowerTab(targetTab)
@@ -776,7 +779,7 @@ internal fun OnlineComicDetailMainBody(
             val overlayTopPx = if (lazyListState.firstVisibleItemIndex == 0 && dividerBottomInRootPx > 0f) {
                 (dividerBottomInRootPx - containerTopInRootPx).coerceAtLeast(0f)
             } else {
-                topVisibleThresholdPx
+                0f
             }
             val overlayTopDp = with(density) { overlayTopPx.toDp() }
             Box(
@@ -1136,17 +1139,35 @@ internal fun OnlineComicDetailFlightOverlays(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                val baseCoverWDp = 138.dp
-                val baseCoverHDp = 138.dp / 0.71f
-                val baseCoverWPx = with(density) { baseCoverWDp.toPx().coerceAtLeast(1f) }
-                val baseCoverHPx = with(density) { baseCoverHDp.toPx().coerceAtLeast(1f) }
+                // Match source slot's exact resting dp dimensions & typography 1:1 (OnlineBrowseCards /
+                // OnlineBrowseListRows) so typographic title lines NEVER reflow on exit landing handoff.
+                val startRect = resolveLiveStartRect()
+                val slotBaseWDp = with(density) { startRect.width.coerceAtLeast(48f).toDp() }
+                val slotBaseHDp = with(density) { startRect.height.coerceAtLeast(64f).toDp() }
+                val baseCoverWPx = with(density) { slotBaseWDp.toPx().coerceAtLeast(1f) }
+                val baseCoverHPx = with(density) { slotBaseHDp.toPx().coerceAtLeast(1f) }
+                val useDetailTypography = launch.sourceSlotKind == HeroLandingSlotKind.ComicDetailCover ||
+                    launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowHero
+                val isCompactRecent = launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowRecent
+                val typoFontSize = when {
+                    useDetailTypography -> 13.5.sp
+                    isCompactRecent -> 11.sp
+                    else -> 11.5.sp
+                }
+                val typoLineHeight = when {
+                    useDetailTypography -> 18.5.sp
+                    isCompactRecent -> 15.sp
+                    else -> 16.sp
+                }
+                val typoMaxLines = if (useDetailTypography) 4 else 3
+                val typoPadding = if (useDetailTypography) 12.dp else 8.dp
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = baseCoverWDp, height = baseCoverHDp)
+                            .size(width = slotBaseWDp, height = slotBaseHDp)
                             .graphicsLayer {
                                 scaleX = (fitW / baseCoverWPx).coerceAtLeast(0.1f)
                                 scaleY = (fitH / baseCoverHPx).coerceAtLeast(0.1f)
@@ -1156,10 +1177,10 @@ internal fun OnlineComicDetailFlightOverlays(
                             title = existingInShelf?.title ?: novelSummary?.title ?: summary.title,
                             author = existingInShelf?.author ?: novelSummary?.author ?: summary.subtitle,
                             palette = palette,
-                            fontSize = 13.5.sp,
-                            lineHeight = 18.5.sp,
-                            maxLines = 4,
-                            contentPadding = 12.dp,
+                            fontSize = typoFontSize,
+                            lineHeight = typoLineHeight,
+                            maxLines = typoMaxLines,
+                            contentPadding = typoPadding,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }

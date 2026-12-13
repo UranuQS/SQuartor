@@ -667,6 +667,7 @@ internal fun ReaderDockActionOrb(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (!currentInteractive) return@awaitEachGesture
+                        down.consume()
                         val press = PressInteraction.Press(down.position)
                         if (!interactionSource.tryEmit(press)) {
                             scope.launch { interactionSource.emit(press) }
@@ -921,6 +922,7 @@ internal fun ReaderAppleMusicBookCapsule(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (!currentInteractive) return@awaitEachGesture
+                        down.consume()
                         val press = PressInteraction.Press(down.position)
                         if (!interactionSource.tryEmit(press)) {
                             scope.launch { interactionSource.emit(press) }

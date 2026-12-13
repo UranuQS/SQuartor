@@ -815,6 +815,10 @@ internal fun ReaderMorphingSheetHost(
 
     val sheetConsumeInteraction = remember { MutableInteractionSource() }
     val sheetContentFreezeLayer = rememberGraphicsLayer()
+    val closeFreezeReady = remember { mutableStateOf(false) }
+    if (targetOpen && closeFreezeReady.value) {
+        closeFreezeReady.value = false
+    }
     val sheetContentFreezeState = remember {
         object {
             var recorded = false
@@ -901,15 +905,13 @@ internal fun ReaderMorphingSheetHost(
                 )
             }
 
-            // [2] Sheet content pinned at targetRect, live-clipped & scaled to Glasmio glass bounds
-            // with 144Hz Offscreen freeze blit INSIDE graphicsLayer so the full-res panel scales & fades smoothly!
+            // [2] Sheet content pinned at targetRect, live-clipped & scaled to Glasmio glass bounds.
+            // During close (`!targetOpen`), Sibling A displays the frozen `sheetContentFreezeLayer` with
+            // ZERO clickable/scrollable children while Sibling B parks live `panelContent` offscreen at
+            // `-100_000f`, so rapid taps on Aa / TOC / BookInfo / TopBar pass 100% straight through to
+            // interrupt & reopen smoothly mid-flight!
             Box(
                 modifier = Modifier
-                    .clickable(
-                        enabled = targetOpen,
-                        interactionSource = sheetConsumeInteraction,
-                        indication = null,
-                    ) {}
                     .drawWithContent {
                         val snap = evaluateSheetSnapshot()
                         val target = morph.targetRectRef[0]
@@ -984,47 +986,85 @@ internal fun ReaderMorphingSheetHost(
                             alpha = (morph.boundsT * ghostA).coerceIn(0f, 1f)
                             renderEffect = null
                         }
-                    }
-                    .drawWithContent {
-                        val snap = evaluateSheetSnapshot()
-                        val openP = snap?.openProgress ?: morph.boundsT
-                        val useFreezeNow = !isPageWheel && contentMounted && openP in 0.01f..0.985f
-                        if (useFreezeNow) {
-                            val wPx = size.width.roundToInt()
-                            val hPx = size.height.roundToInt()
-                            if (wPx > 0 && hPx > 0) {
-                                val sizeInt = IntSize(wPx, hPx)
-                                val canReuse = sheetContentFreezeState.recorded &&
-                                    sheetContentFreezeState.size == sizeInt &&
-                                    sheetContentFreezeState.targetOpen == targetOpen
-                                if (!canReuse) {
-                                    sheetContentFreezeLayer.alpha = 1f
-                                    sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                                    sheetContentFreezeLayer.record(size = sizeInt) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                    sheetContentFreezeState.recorded = true
-                                    sheetContentFreezeState.size = sizeInt
-                                    sheetContentFreezeState.targetOpen = targetOpen
-                                }
-                                drawLayer(sheetContentFreezeLayer)
-                                return@drawWithContent
-                            }
-                        }
-                        if (sheetContentFreezeState.recorded) {
-                            sheetContentFreezeState.recorded = false
-                            sheetContentFreezeLayer.alpha = 1f
-                            sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                        }
-                        this@drawWithContent.drawContent()
                     },
             ) {
-                if (contentMounted) {
-                    CompositionLocalProvider(
-                        LocalVitroBackdrop provides null,
-                        LocalKyantBackdrop provides null,
-                    ) {
-                        panelContent()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            if (!targetOpen && closeFreezeReady.value && sheetContentFreezeState.recorded) {
+                                drawLayer(sheetContentFreezeLayer)
+                            }
+                        },
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            if (!targetOpen && closeFreezeReady.value) {
+                                translationX = -100_000f
+                                alpha = 0f
+                            }
+                        }
+                        .then(
+                            if (targetOpen) {
+                                Modifier.clickable(
+                                    interactionSource = sheetConsumeInteraction,
+                                    indication = null,
+                                ) {}
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .drawWithContent {
+                            val snap = evaluateSheetSnapshot()
+                            val openP = snap?.openProgress ?: morph.boundsT
+                            val useFreezeNow = contentMounted &&
+                                ((!targetOpen && openP > 0.002f) || (!isPageWheel && openP in 0.01f..0.985f))
+                            if (useFreezeNow) {
+                                val wPx = size.width.roundToInt()
+                                val hPx = size.height.roundToInt()
+                                if (wPx > 0 && hPx > 0) {
+                                    val sizeInt = IntSize(wPx, hPx)
+                                    val canReuse = sheetContentFreezeState.recorded &&
+                                        sheetContentFreezeState.size == sizeInt &&
+                                        sheetContentFreezeState.targetOpen == targetOpen
+                                    if (!canReuse) {
+                                        sheetContentFreezeLayer.alpha = 1f
+                                        sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                        sheetContentFreezeLayer.record(size = sizeInt) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                        sheetContentFreezeState.recorded = true
+                                        sheetContentFreezeState.size = sizeInt
+                                        sheetContentFreezeState.targetOpen = targetOpen
+                                    }
+                                    if (!targetOpen) {
+                                        if (!closeFreezeReady.value) {
+                                            closeFreezeReady.value = true
+                                        }
+                                        drawLayer(sheetContentFreezeLayer)
+                                        return@drawWithContent
+                                    }
+                                    drawLayer(sheetContentFreezeLayer)
+                                    return@drawWithContent
+                                }
+                            }
+                            if (sheetContentFreezeState.recorded) {
+                                sheetContentFreezeState.recorded = false
+                                sheetContentFreezeLayer.alpha = 1f
+                                sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                            }
+                            this@drawWithContent.drawContent()
+                        },
+                ) {
+                    if (contentMounted) {
+                        CompositionLocalProvider(
+                            LocalVitroBackdrop provides null,
+                            LocalKyantBackdrop provides null,
+                        ) {
+                            panelContent()
+                        }
                     }
                 }
             }

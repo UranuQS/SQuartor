@@ -612,7 +612,7 @@ internal fun OnlineDetailIncomingCommentsPreview(
             )
         } else {
             Spacer(modifier = Modifier.height(10.dp))
-            val previewCount = displayedComments.size.coerceAtMost(10)
+            val previewCount = displayedComments.size.coerceAtMost(18)
             for (idx in 0 until previewCount) {
                 val cm = displayedComments[idx]
                 val parsed = commentAnalysis.parsedBodies.getOrNull(idx) ?: ParsedCommentBody(null, cm.content)
@@ -750,7 +750,7 @@ internal fun OnlineDetailIncomingChaptersPreview(
             }
 
             isLightNovel -> {
-                val previewSections = novelSections.take(10)
+                val previewSections = novelSections.take(20)
                 previewSections.forEachIndexed { secIndex, section ->
                     val activeInSection = effectiveCurrentChapterIndex?.let { curIdx ->
                         section.chapters.firstOrNull { it.second == curIdx }?.first
@@ -807,7 +807,7 @@ internal fun OnlineDetailIncomingChaptersPreview(
             }
 
             else -> {
-                val previewRows = visibleChapterRows.take(10)
+                val previewRows = visibleChapterRows.take(24)
                 previewRows.forEachIndexed { rowIdx, rowItems ->
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(DETAIL_DIRECTORY_COL_GAP),

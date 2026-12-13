@@ -233,68 +233,99 @@ internal fun SeriesMorphEffects(
             if (nearSettledAtClose) {
                 morphState.popArcEnvelope.snapTo(0f)
             }
+            val closeOriginTop = shelfBlockOriginCoords[drawerBlock.key]
+                ?.takeIf { it.isAttached }
+                ?.unclippedBoundsInRoot()
+                ?.top
             coroutineScope {
-                if (!nearSettledAtClose && morphState.popArcEnvelope.value > 0.002f) {
-                    launch {
-                        morphState.popArcEnvelope.animateTo(
-                            targetValue = 0f,
-                            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-                        )
-                    }
-                }
-                // Unified Glasmio V2 Liquid Glass absorb cadence (graceful synchronized hull + book gather)
-                launch {
-                    morphState.centerT.animateTo(
-                        targetValue = 0f,
-                        animationSpec = spring(
-                            dampingRatio = closeDamping,
-                            stiffness = if (fastClose) 640f else 345f,
-                            visibilityThreshold = 0.004f,
-                        ),
-                    )
-                }
-                launch {
-                    morphState.widthT.animateTo(
-                        targetValue = 0f,
-                        animationSpec = spring(
-                            dampingRatio = closeDamping,
-                            stiffness = if (fastClose) 620f else 355f,
-                            visibilityThreshold = 0.004f,
-                        ),
-                    )
-                }
-                launch {
-                    morphState.heightT.animateTo(
-                        targetValue = 0f,
-                        animationSpec = spring(
-                            dampingRatio = closeDamping,
-                            stiffness = if (fastClose) 600f else 330f,
-                            visibilityThreshold = 0.004f,
-                        ),
-                    )
-                }
-                for (slotIdx in 0 until MAX_SERIES_FLYING_ITEMS) {
-                    if (morphState.bookPopTs[slotIdx].value > 0.001f) {
+                val closeSpringsJob = launch {
+                    if (!nearSettledAtClose && morphState.popArcEnvelope.value > 0.002f) {
                         launch {
-                            val isLead = slotIdx == 0
-                            morphState.bookPopTs[slotIdx].animateTo(
+                            morphState.popArcEnvelope.animateTo(
                                 targetValue = 0f,
-                                animationSpec = spring(
-                                    dampingRatio = 0.90f,
-                                    stiffness = when {
-                                        fastClose && isLead -> 640f
-                                        fastClose -> 700f
-                                        isLead -> 355f
-                                        else -> 400f
-                                    },
-                                    visibilityThreshold = 0.004f,
-                                ),
+                                animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
                             )
                         }
-                    } else {
-                        morphState.bookPopTs[slotIdx].snapTo(0f)
+                    }
+                    // Unified Glasmio V2 Liquid Glass absorb cadence (graceful synchronized hull + book gather)
+                    launch {
+                        morphState.centerT.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(
+                                dampingRatio = closeDamping,
+                                stiffness = if (fastClose) 640f else 345f,
+                                visibilityThreshold = 0.006f,
+                            ),
+                        )
+                    }
+                    launch {
+                        morphState.widthT.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(
+                                dampingRatio = closeDamping,
+                                stiffness = if (fastClose) 620f else 355f,
+                                visibilityThreshold = 0.006f,
+                            ),
+                        )
+                    }
+                    launch {
+                        morphState.heightT.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(
+                                dampingRatio = closeDamping,
+                                stiffness = if (fastClose) 600f else 330f,
+                                visibilityThreshold = 0.006f,
+                            ),
+                        )
+                    }
+                    for (slotIdx in 0 until MAX_SERIES_FLYING_ITEMS) {
+                        if (morphState.bookPopTs[slotIdx].value > 0.001f) {
+                            launch {
+                                val isLead = slotIdx == 0
+                                morphState.bookPopTs[slotIdx].animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.90f,
+                                        stiffness = when {
+                                            fastClose && isLead -> 640f
+                                            fastClose -> 700f
+                                            isLead -> 355f
+                                            else -> 400f
+                                        },
+                                        visibilityThreshold = 0.006f,
+                                    ),
+                                )
+                            }
+                        } else {
+                            morphState.bookPopTs[slotIdx].snapTo(0f)
+                        }
                     }
                 }
+                val scrollHandoffWatcher = launch {
+                    var sawLiveOrigin = closeOriginTop != null
+                    while (closeSpringsJob.isActive) {
+                        withFrameNanos { }
+                        val liveOrigin = shelfBlockOriginCoords[drawerBlock.key]
+                            ?.takeIf { it.isAttached }
+                            ?.unclippedBoundsInRoot()
+                        if (liveOrigin != null) {
+                            sawLiveOrigin = true
+                        }
+                        val boundsT = maxOf(
+                            morphState.widthT.value.coerceIn(0f, 1f),
+                            morphState.heightT.value.coerceIn(0f, 1f),
+                            morphState.centerT.value.coerceIn(0f, 1f),
+                        )
+                        val scrolled = closeOriginTop != null && liveOrigin != null &&
+                            kotlin.math.abs(liveOrigin.top - closeOriginTop) > 4f
+                        if ((sawLiveOrigin && liveOrigin == null) || (scrolled && boundsT <= 0.14f)) {
+                            closeSpringsJob.cancel()
+                            break
+                        }
+                    }
+                }
+                closeSpringsJob.join()
+                scrollHandoffWatcher.cancel()
             }
             // Atomic settle teardown once all axes & books converge to rest:
             // restore shelf slot & unmount overlay on the exact same Snapshot frame.
