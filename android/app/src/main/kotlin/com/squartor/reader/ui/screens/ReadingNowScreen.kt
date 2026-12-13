@@ -1227,7 +1227,7 @@ fun ReadingNowScreen(
                                                 ?: (gallerySectionHeight - 62.dp)
                                         }.coerceAtLeast(148.dp)
                                         val screenW = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
-                                        val slotWidthDp = ((screenW - 40.dp - 24.dp) / 3f).coerceIn(96.dp, 134.dp)
+                                        val slotWidthDp = ((screenW - 32.dp - 21.dp) / 3f).coerceIn(96.dp, 134.dp)
                                         val cardH = (stageAvailDp - 6.dp).coerceIn(146.dp, 212.dp)
                                         val (_, recentCoverHDp) = recentVerticalBookCoverDimensions(
                                             slotWidth = slotWidthDp,
@@ -1362,7 +1362,7 @@ fun ReadingNowScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = lowerTopPad + concentricInsetDp, start = 20.dp, end = 20.dp)
+                                    .padding(top = lowerTopPad + concentricInsetDp, start = 16.dp, end = 16.dp)
                                     .then(
                                         if (useSeamlessWaterfallStage && effectiveHomeBackdrop != null && isolatedRecentPillBackdrop != null) {
                                             Modifier.drawBehind {
@@ -1393,7 +1393,7 @@ fun ReadingNowScreen(
                                         ?: (gallerySectionHeight - 62.dp)
                                 }.coerceAtLeast(148.dp)
                                 val screenWForPill = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
-                                val pillSlotWidthDp = ((screenWForPill - 40.dp - 24.dp) / 3f).coerceIn(96.dp, 134.dp)
+                                val pillSlotWidthDp = ((screenWForPill - 32.dp - 21.dp) / 3f).coerceIn(96.dp, 134.dp)
                                 val pillCardH = (pillStageAvailDp - 6.dp).coerceIn(146.dp, 212.dp)
                                 val (recentCoverWidthDp, _) = recentVerticalBookCoverDimensions(
                                     slotWidth = pillSlotWidthDp,
@@ -1683,7 +1683,7 @@ fun ReadingNowScreen(
                                     isGlassHidden = false,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 20.dp),
+                                        .padding(horizontal = 16.dp),
                                 )
                             }
 
@@ -1707,7 +1707,7 @@ fun ReadingNowScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp)
+                                    .padding(horizontal = 16.dp)
                                     .height(heroHeight)
                                     .graphicsLayer {
                                         if (homeShelfMorphState?.isActiveState?.value == true) {
@@ -1813,7 +1813,7 @@ fun ReadingNowScreen(
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .fillMaxWidth()
-                                    .padding(top = topBarTopPad, start = 20.dp, end = 20.dp),
+                                    .padding(top = topBarTopPad, start = 16.dp, end = 16.dp),
                             ) {
                                 ReadingNowSharedTopBarBridge(
                                     scrollState = scrollState,

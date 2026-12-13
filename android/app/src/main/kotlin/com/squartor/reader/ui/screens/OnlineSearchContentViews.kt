@@ -118,8 +118,8 @@ internal fun OnlineSearchTypingHistoryView(
             state = typingListState,
             contentPadding = PaddingValues(
                 top = dynamicChromeBottomDp + 6.dp,
-                start = 20.dp,
-                end = 20.dp,
+                start = 16.dp,
+                end = 16.dp,
                 bottom = dockBottom + 24.dp,
             ),
             modifier = Modifier
@@ -454,7 +454,7 @@ internal fun OnlineGroupedSearchResultsView(
                                                     },
                                                 )
                                                 .padding(
-                                                    horizontal = 20.dp,
+                                                    horizontal = 16.dp,
                                                     vertical = if (isCoverlessSection) 10.dp else 2.dp,
                                                 ),
                                         ) {
@@ -481,7 +481,7 @@ internal fun OnlineGroupedSearchResultsView(
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 20.dp)
+                                                    .padding(horizontal = 16.dp)
                                                     .height(0.65.dp)
                                                     .background(listRowDividerColor),
                                             )
@@ -489,7 +489,7 @@ internal fun OnlineGroupedSearchResultsView(
                                             Spacer(modifier = Modifier.height(10.dp))
 
                                             LazyRow(
-                                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                                contentPadding = PaddingValues(horizontal = 16.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) {
@@ -556,7 +556,7 @@ internal fun OnlineGroupedSearchResultsView(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

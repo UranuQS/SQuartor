@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.glass
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -8,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -20,7 +22,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,10 +36,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Shadow
@@ -55,10 +54,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.model.SurfaceMaterialMode
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassEffectState
 import kotlin.math.roundToInt
@@ -92,6 +93,7 @@ class VitroPopoverHostState internal constructor() {
         saturationOverride: Float = Float.NaN,
         textShadow: Shadow? = null,
         placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
+        opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
         anchorGapDp: Dp = 8.dp,
         bottomClearanceDp: Dp = 0.dp,
         onPresentingChanged: ((Boolean) -> Unit)?,
@@ -119,6 +121,7 @@ class VitroPopoverHostState internal constructor() {
             existing.saturationOverride = saturationOverride
             existing.textShadow = textShadow
             existing.placement = placement
+            existing.opening = opening
             existing.anchorGapDp = anchorGapDp
             existing.bottomClearanceDp = bottomClearanceDp
             existing.onPresentingChanged = onPresentingChanged
@@ -151,6 +154,7 @@ class VitroPopoverHostState internal constructor() {
                     saturationOverride = saturationOverride,
                     textShadow = textShadow,
                     placement = placement,
+                    opening = opening,
                     anchorGapDp = anchorGapDp,
                     bottomClearanceDp = bottomClearanceDp,
                     onPresentingChanged = onPresentingChanged,
@@ -195,11 +199,15 @@ class VitroPopoverHostState internal constructor() {
         bottomClearanceDp: Dp,
         anchorCornerDp: Dp,
         panelCornerDp: Dp,
+        opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
+        anchorGapDp: Dp = 10.dp,
         anchorContent: (@Composable () -> Unit)? = null,
         tintOverride: Color,
         scrimAlpha: Float = 0f,
         onPresentingChanged: ((Boolean) -> Unit)?,
         onOrbVisibilityChanged: ((Float) -> Unit)?,
+        preBlurredBackdrops: List<SharedPreBlurredVitroBackdrop> = emptyList(),
+        preBlurredLayers: List<androidx.compose.ui.graphics.layer.GraphicsLayer> = emptyList(),
         content: @Composable () -> Unit,
     ) {
         val existing = panelEntries.firstOrNull { it.token === token }
@@ -217,11 +225,15 @@ class VitroPopoverHostState internal constructor() {
             existing.bottomClearanceDp = bottomClearanceDp
             existing.anchorCornerDp = anchorCornerDp
             existing.panelCornerDp = panelCornerDp
+            existing.opening = opening
+            existing.anchorGapDp = anchorGapDp
             existing.anchorContent = anchorContent
             existing.tintOverride = tintOverride
             existing.scrimAlpha = scrimAlpha
             existing.onPresentingChanged = onPresentingChanged
             existing.onOrbVisibilityChanged = onOrbVisibilityChanged
+            existing.preBlurredBackdrops = preBlurredBackdrops
+            existing.preBlurredLayers = preBlurredLayers
             existing.content = content
             if (visible) {
                 onPresentingChanged?.invoke(true)
@@ -229,6 +241,7 @@ class VitroPopoverHostState internal constructor() {
             }
         } else if (visible) {
             onPresentingChanged?.invoke(true)
+            onOrbVisibilityChanged?.invoke(0f)
             panelEntries.add(
                 VitroMorphingPanelEntry(
                     token = token,
@@ -243,11 +256,15 @@ class VitroPopoverHostState internal constructor() {
                     bottomClearanceDp = bottomClearanceDp,
                     anchorCornerDp = anchorCornerDp,
                     panelCornerDp = panelCornerDp,
+                    opening = opening,
+                    anchorGapDp = anchorGapDp,
                     anchorContent = anchorContent,
                     tintOverride = tintOverride,
                     scrimAlpha = scrimAlpha,
                     onPresentingChanged = onPresentingChanged,
                     onOrbVisibilityChanged = onOrbVisibilityChanged,
+                    preBlurredBackdrops = preBlurredBackdrops,
+                    preBlurredLayers = preBlurredLayers,
                     content = content,
                 ),
             )
@@ -319,6 +336,7 @@ fun VitroPopoverOverlayHost(
                         saturationOverride = entry.saturationOverride,
                         textShadow = entry.textShadow,
                         placement = entry.placement,
+                        opening = entry.opening,
                         anchorGapDp = entry.anchorGapDp,
                         bottomClearanceDp = entry.bottomClearanceDp,
                         animateOnEnter = true,
@@ -331,27 +349,36 @@ fun VitroPopoverOverlayHost(
         }
         for (panel in panelEntries) {
             key(panel.token) {
-                VitroGlassMorphingPanelCore(
-                    visible = panel.visible,
-                    anchorBoundsInRoot = panel.anchorBoundsInRoot,
-                    palette = panel.palette,
-                    readingStyle = panel.style,
-                    onDismiss = panel.onDismiss,
-                    backdrop = panel.backdrop ?: fallbackBackdrop ?: LocalVitroBackdrop.current,
-                    width = panel.width,
-                    horizontalMarginDp = panel.horizontalMarginDp,
-                    bottomClearanceDp = panel.bottomClearanceDp,
-                    anchorCornerDp = panel.anchorCornerDp,
-                    panelCornerDp = panel.panelCornerDp,
-                    anchorContent = panel.anchorContent,
-                    tintOverride = panel.tintOverride,
-                    scrimAlpha = panel.scrimAlpha,
-                    animateOnEnter = true,
-                    onPresentingChanged = panel.onPresentingChanged,
-                    onOrbVisibilityChanged = panel.onOrbVisibilityChanged,
-                    onSettled = { hostState.settlePanelIfClosed(panel.token) },
-                    content = panel.content,
-                )
+                val rootPreBlurs = LocalPreBlurredVitroBackdrops.current
+                val rootPreLayers = LocalPreBlurredVitroLayers.current
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalPreBlurredVitroBackdrops provides (if (panel.preBlurredBackdrops.isNotEmpty()) panel.preBlurredBackdrops else rootPreBlurs),
+                    LocalPreBlurredVitroLayers provides (if (panel.preBlurredLayers.isNotEmpty()) panel.preBlurredLayers else rootPreLayers),
+                ) {
+                    VitroGlassMorphingPanelCore(
+                        visible = panel.visible,
+                        anchorBoundsInRoot = panel.anchorBoundsInRoot,
+                        palette = panel.palette,
+                        readingStyle = panel.style,
+                        onDismiss = panel.onDismiss,
+                        backdrop = panel.backdrop ?: fallbackBackdrop ?: LocalVitroBackdrop.current,
+                        width = panel.width,
+                        horizontalMarginDp = panel.horizontalMarginDp,
+                        bottomClearanceDp = panel.bottomClearanceDp,
+                        anchorCornerDp = panel.anchorCornerDp,
+                        panelCornerDp = panel.panelCornerDp,
+                        opening = panel.opening,
+                        anchorGapDp = panel.anchorGapDp,
+                        anchorContent = panel.anchorContent,
+                        tintOverride = panel.tintOverride,
+                        scrimAlpha = panel.scrimAlpha,
+                        animateOnEnter = true,
+                        onPresentingChanged = panel.onPresentingChanged,
+                        onOrbVisibilityChanged = panel.onOrbVisibilityChanged,
+                        onSettled = { hostState.settlePanelIfClosed(panel.token) },
+                        content = panel.content,
+                    )
+                }
             }
         }
     }
@@ -382,6 +409,7 @@ fun VitroGlassPopoverMenu(
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
     placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
+    opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
     anchorGapDp: Dp = 8.dp,
     bottomClearanceDp: Dp = 0.dp,
     onPresentingChanged: ((Boolean) -> Unit)? = null,
@@ -414,6 +442,7 @@ fun VitroGlassPopoverMenu(
                 saturationOverride = saturationOverride,
                 textShadow = textShadow,
                 placement = placement,
+                opening = opening,
                 anchorGapDp = anchorGapDp,
                 bottomClearanceDp = bottomClearanceDp,
                 onPresentingChanged = onPresentingChanged,
@@ -447,6 +476,7 @@ fun VitroGlassPopoverMenu(
         saturationOverride = saturationOverride,
         textShadow = textShadow,
         placement = placement,
+        opening = opening,
         anchorGapDp = anchorGapDp,
         bottomClearanceDp = bottomClearanceDp,
         animateOnEnter = false,
@@ -474,6 +504,7 @@ private fun VitroGlassPopoverMenuCore(
     saturationOverride: Float = Float.NaN,
     textShadow: Shadow? = null,
     placement: VitroPopoverPlacement = VitroPopoverPlacement.CoverAnchor,
+    opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
     anchorGapDp: Dp = 8.dp,
     bottomClearanceDp: Dp = 0.dp,
     animateOnEnter: Boolean,
@@ -483,6 +514,8 @@ private fun VitroGlassPopoverMenuCore(
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
+    val powerSave = LocalPowerSaveMode.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val currentOnPresentingChanged by rememberUpdatedState(onPresentingChanged)
     val currentOnOrbVisibilityChanged by rememberUpdatedState(onOrbVisibilityChanged)
@@ -494,23 +527,63 @@ private fun VitroGlassPopoverMenuCore(
         lastValidAnchorBounds = anchorBoundsInRoot
     }
 
-    val springs = rememberVitroPopoverMorphSprings(
+    val anchorRectRef = remember { arrayOfNulls<Rect>(1) }
+    val targetRectRef = remember { arrayOfNulls<Rect>(1) }
+    val menuPanelCornerPx = with(density) { 24.dp.toPx() }
+    val driver = rememberLiquidGlassPopupDriver(
         visible = visible,
+        opening = opening,
         animateOnEnter = animateOnEnter,
-        labelPrefix = "vitroPopover",
+        instant = powerSave,
+        itemCount = items.size,
+        anchorRectProvider = { anchorRectRef[0] },
+        targetRectProvider = { targetRectRef[0] },
+        densityVal = density.density,
+        panelRadiusPx = menuPanelCornerPx,
     )
     var closingSettledOut by remember { mutableStateOf(false) }
     if (visible) {
         closingSettledOut = false
     }
     val hasItemsState = rememberUpdatedState(items.isNotEmpty())
-    val arrivedAtStart = springs.arrivedAtStart
-    val isSettledClosed = springs.isSettledClosed
-    // Keep active until closingSettledOut flips alongside onPresentingChanged(false)
+    val arrivedAtStart = !visible && driver.isSettledClosed
     val active = items.isNotEmpty() && !closingSettledOut
 
-    val hasBorderlessAnchor = anchorContent != null
+    val isStretchMode = opening == LiquidGlassPopupOpening.Stretch
+    // Only borderless text/inline anchors (corner < 20dp, e.g. Settings dropdowns) melt their glass rim early;
+    // glass-pill anchors (22dp+ top capsules / Mini-Dock / Dock orb) stay solid 1f until the exact landing handoff!
+    val hasBorderlessAnchor = anchorContent != null && !isStretchMode && anchorCornerDp < 20.dp
     val isFromLargeOrbCore = anchorCornerDp > 25.dp
+    val preBlurredBackdropsRoot = LocalPreBlurredVitroBackdrops.current
+    val agslHolder = remember(backdrop, preBlurredBackdropsRoot, powerSave, surfaceMaterial) {
+        if (!powerSave &&
+            surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
+            RenderPerfLabState.singlePassAgslGlass &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            findPreBlurredBackdrop(backdrop, preBlurredBackdropsRoot)
+        } else {
+            null
+        }
+    }
+    val useSinglePassAgsl = agslHolder != null
+    val keepRealAnchorInStretchFallback = isStretchMode && !useSinglePassAgsl
+
+    fun resolveOrbVisibility(): Float = when {
+        !hasItemsState.value -> 1f
+        keepRealAnchorInStretchFallback -> 1f
+        visible -> 0f
+        arrivedAtStart -> 1f
+        else -> 0f
+    }
+
+    fun resolveSurfaceAlpha(): Float = when {
+        !hasItemsState.value -> 0f
+        arrivedAtStart -> 0f
+        hasBorderlessAnchor -> driver.openProgress.coerceIn(0f, 1f)
+        else -> 1f
+    }
+
     if (active) {
         SideEffect {
             if (visible && items.isNotEmpty()) {
@@ -521,14 +594,8 @@ private fun VitroGlassPopoverMenuCore(
                 currentOnPresentingChanged?.invoke(false)
             }
         }
-        LaunchedEffect(visible, items.isEmpty(), arrivedAtStart, hasBorderlessAnchor, isFromLargeOrbCore) {
-            snapshotFlow {
-                springs.resolveOrbVisibilityFraction(
-                    hasItems = hasItemsState.value,
-                    hasBorderlessAnchor = hasBorderlessAnchor,
-                    isFromLargeOrb = isFromLargeOrbCore,
-                )
-            }
+        LaunchedEffect(visible, items.isEmpty(), arrivedAtStart) {
+            snapshotFlow { resolveOrbVisibility() }
                 .distinctUntilChanged()
                 .collect { frac ->
                     currentOnOrbVisibilityChanged?.invoke(frac)
@@ -542,7 +609,7 @@ private fun VitroGlassPopoverMenuCore(
         }
     }
 
-    LaunchedEffect(visible, arrivedAtStart, isSettledClosed, items.isEmpty()) {
+    LaunchedEffect(visible, arrivedAtStart, items.isEmpty()) {
         if (visible && items.isNotEmpty()) {
             currentOnPresentingChanged?.invoke(true)
             currentOnOrbVisibilityChanged?.invoke(0f)
@@ -570,20 +637,16 @@ private fun VitroGlassPopoverMenuCore(
     ) {
         if (!active) return@Box
 
-        val panelGeometry = remember { VitroPopoverPanelGeometry() }
-        val glassState = if (backdrop != null) rememberGlassEffectState() else null
         val isLight = palette.isLight
         val isDark = !isLight
         val blurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
         val baseTintAlpha = ios27BaseTintAlpha(blurLevel, isDark)
-        val powerSave = LocalPowerSaveMode.current
-        val surfaceMaterial = LocalSurfaceMaterialMode.current
         val usingFallback = backdrop == null || powerSave || !surfaceMaterial.usesRealtimeBackdrop
-        val isFromLargeOrb = anchorCornerDp > 25.dp
+        val glassState = if (!useSinglePassAgsl && backdrop != null) rememberGlassEffectState() else null
+        val isFromLargeOrb = isFromLargeOrbCore
         val dockShadowCache = remember { Ios27DockElevationRenderCache() }
         val dockRimCache = remember { Ios27DockElevationRenderCache() }
         val dockLightRimBrush = rememberDockOpticalRimBrush(isDark = false)
-        // Constant Glass material tint during morph so Vitro never rebuilds Glass/Shader per frame!
         val stablePopoverTint = remember(usingFallback, isDark, isFromLargeOrb, blurLevel, baseTintAlpha, tintOverride) {
             resolvePopoverStableTint(
                 usingFallback = usingFallback,
@@ -738,15 +801,15 @@ private fun VitroGlassPopoverMenuCore(
         val mountChildGlassPane = submenuDisplayItem != null && (
             submenuShowTarget ||
                 (visible && cascadeProgress > 0.003f) ||
-                (isDirectExitingFromChild && cascadeProgress > 0.16f && springs.boundsT() > 0.22f)
+                (isDirectExitingFromChild && cascadeProgress > 0.16f && driver.openProgress > 0.22f)
             )
         val mountChildContent = submenuDisplayItem != null && (
-            mountChildGlassPane || (isDirectExitingFromChild && cascadeProgress > 0.16f && springs.boundsT() > 0.22f)
+            mountChildGlassPane || (isDirectExitingFromChild && cascadeProgress > 0.16f && driver.openProgress > 0.22f)
             )
         val childDirectExitFade: () -> Float = {
             if (isDirectExitingFromChild) {
                 val pNow = ((cascadeProgressState.value - 0.18f) / 0.50f).coerceIn(0f, 1f)
-                val bNow = ((springs.boundsT() - 0.30f) / 0.45f).coerceIn(0f, 1f)
+                val bNow = ((driver.openProgress - 0.30f) / 0.45f).coerceIn(0f, 1f)
                 (pNow * bNow).coerceIn(0f, 1f)
             } else {
                 1f
@@ -765,6 +828,39 @@ private fun VitroGlassPopoverMenuCore(
         val childOpticalRimBrush = remember(isDark, hasLightInk) {
             createPopoverChildOpticalRimBrush(isDark, hasLightInk)
         }
+        val anchorCornerPx = with(density) { anchorCornerDp.toPx() }
+        val panelCornerPx = with(density) { 24.dp.toPx() }
+        val parentInsetPx = with(density) { 5.dp.toPx() }
+        val parentRisePx = with(density) { 4.dp.toPx() }
+
+        fun resolveCascadedTargetRect(): Rect? {
+            val rawT = targetRectRef[0] ?: return null
+            val pCascade = cascadeProgressState.value.coerceIn(0f, 1f)
+            return if (pCascade > 0.002f) {
+                Rect(
+                    left = rawT.left + parentInsetPx * pCascade,
+                    top = rawT.top - parentRisePx * pCascade,
+                    right = rawT.right - parentInsetPx * pCascade,
+                    bottom = rawT.bottom - parentRisePx * pCascade,
+                )
+            } else {
+                rawT
+            }
+        }
+
+        fun evaluateSnapshot(): LiquidPopupFrameSnapshot? {
+            val a = anchorRectRef[0] ?: return null
+            val adjT = resolveCascadedTargetRect() ?: return null
+            return driver.evaluateSnapshot(
+                anchorRect = a,
+                targetRect = adjT,
+                anchorCornerPx = anchorCornerPx,
+                panelRadiusPx = panelCornerPx,
+                density = density.density,
+                sourceHasGlassBackground = !hasBorderlessAnchor,
+            )
+        }
+
         val parentLocalPointerProvider: () -> Offset = {
             if (menuOverlayPointer != Offset.Unspecified && !submenuShowTarget) {
                 Offset(
@@ -785,11 +881,14 @@ private fun VitroGlassPopoverMenuCore(
                 Offset.Unspecified
             }
         }
-        val dynamicGlassShape = rememberDynamicPopoverGlassShape(
-            anchorCornerDp = anchorCornerDp,
-            targetCornerDp = 24.dp,
-            boundsTProvider = { springs.boundsT() },
-        )
+        val dynamicGlassShape = remember(anchorCornerDp, driver) {
+            RoundedCornerShape(
+                corner = object : CornerSize {
+                    override fun toPx(shapeSize: Size, density: Density): Float =
+                        evaluateSnapshot()?.panelRadiusPx ?: (24f * density.density)
+                },
+            )
+        }
         val dividerColor = palette.text.copy(alpha = if (isLight && !hasLightInk) 0.08f else 0.14f)
         val backHeaderDividerColor = palette.text.copy(alpha = if (isLight && !hasLightInk) 0.12f else 0.18f)
 
@@ -829,111 +928,137 @@ private fun VitroGlassPopoverMenuCore(
                     onDismiss = { currentOnDismiss() },
                 ),
             content = {
-                // [0] Parent L1 Vitro Liquid Glass pane
-                val morphingBoundsState = remember(springs) {
-                    derivedStateOf { springs.boundsT() < 0.94f }
-                }
-                val paneHiddenState = remember(isFromLargeOrb, hasBorderlessAnchor, springs) {
-                    derivedStateOf {
-                        (isFromLargeOrb || hasBorderlessAnchor) &&
-                            springs.resolveSurfaceAlpha(
-                                hasItems = hasItemsState.value,
-                                hasBorderlessAnchor = hasBorderlessAnchor,
-                                isFromLargeOrb = isFromLargeOrb,
-                            ) <= 0.004f
-                    }
-                }
-                VitroPopoverGlassPane(
-                    modifier = Modifier
-                        .drawWithContent {
-                            // Read Compose snapshot states so L1's draw node invalidates live on every L2 animation/drag frame!
+                // [0] Parent L1 Liquid Glass pane (Single-Pass AGSL on API 33+, Vitro fallback otherwise)
+                if (agslHolder != null) {
+                    SinglePassAgslPopoverGlassLayer(
+                        holder = agslHolder,
+                        snapshotProvider = { evaluateSnapshot() },
+                        dragPullProvider = {
+                            if (submenuShowTarget) Offset.Zero else Offset(dragPullX.value, dragPullY.value)
+                        },
+                        surfaceAlphaProvider = { resolveSurfaceAlpha() },
+                        isDark = isDark,
+                        blurLevel = blurLevel,
+                        panelTintOverride = tintOverride,
+                        pointerOverlayProvider = {
+                            if (menuOverlayPointer != Offset.Unspecified && !submenuShowTarget) menuOverlayPointer else Offset.Unspecified
+                        },
+                        pointerPressedProvider = { isMenuTouching && !submenuShowTarget },
+                        reserveRectProvider = { resolveCascadedTargetRect() },
+                        modifier = Modifier.drawWithContent {
                             val cascadeP = cascadeProgressState.value.coerceIn(0f, 1f)
+                            @Suppress("UNUSED_EXPRESSION")
                             val _dragX = dragPullX.value
+                            @Suppress("UNUSED_EXPRESSION")
                             val _dragY = dragPullY.value
-                            val cw = childCutoutInParentRef[2]
-                            val ch = childCutoutInParentRef[3]
-                            // Only clip L1 while L2 glass is 100% opaque (cascadeP >= 0.35f).
-                            // Below 0.35f L1 renders 100% intact & full-blur underneath while L2 smoothly
-                            // fades 1 -> 0 on top: ZERO Porter-Duff/Offscreen blur holes and ZERO end-frame seam pop!
+                            val cw = childRectRef[2]
+                            val ch = childRectRef[3]
                             if (cascadeP >= 0.35f && cw > 12f && ch > 12f) {
-                                val cl = childCutoutInParentRef[0] - 0.75f
-                                val ct = childCutoutInParentRef[1] - 0.75f
-                                val cr = childCutoutInParentRef[0] + cw + 0.75f
-                                val cb = childCutoutInParentRef[1] + ch + 0.75f
-                                if (cr > cl + 2f && cb > ct + 2f) {
-                                    val r = minOf(childCutCornerPx, (cr - cl) * 0.5f, (cb - ct) * 0.5f)
-                                    parentCutoutPath.reset()
-                                    parentCutoutPath.fillType = PathFillType.NonZero
-                                    parentCutoutPath.addRoundRect(
-                                        RoundRect(
-                                            left = cl,
-                                            top = ct,
-                                            right = cr,
-                                            bottom = cb,
-                                            cornerRadius = CornerRadius(r, r),
-                                        ),
-                                    )
-                                    // If L2 extends to or past L1's bottom edge, sweep out the lower area below L2's shoulder
-                                    // so L1's old rounded bottom corners & outer rim NEVER peek out or fuse with L2's liquid glass!
-                                    if (cb >= size.height - 8f) {
-                                        parentCutoutPath.addRect(
-                                            androidx.compose.ui.geometry.Rect(
-                                                left = minOf(cl, -48f),
-                                                top = ct + r,
-                                                right = maxOf(cr, size.width + 48f),
-                                                bottom = maxOf(cb, size.height + 64f),
-                                            ),
-                                        )
-                                    }
-                                    clipPath(parentCutoutPath, clipOp = ClipOp.Difference) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                } else {
-                                    drawContent()
+                                val cl = childRectRef[0] + (if (submenuShowTarget) _dragX else 0f) - 0.75f
+                                val ct = childRectRef[1] + (if (submenuShowTarget) _dragY else 0f) - 0.75f
+                                val cr = cl + cw + 1.5f
+                                val cb = ct + ch + 1.5f
+                                val r = minOf(childCutCornerPx, (cr - cl) * 0.5f, (cb - ct) * 0.5f)
+                                parentCutoutPath.rewind()
+                                parentCutoutPath.fillType = PathFillType.NonZero
+                                parentCutoutPath.addRoundRect(
+                                    RoundRect(
+                                        left = cl,
+                                        top = ct,
+                                        right = cr,
+                                        bottom = cb,
+                                        cornerRadius = CornerRadius(r, r),
+                                    ),
+                                )
+                                clipPath(parentCutoutPath, clipOp = ClipOp.Difference) {
+                                    this@drawWithContent.drawContent()
                                 }
                             } else {
                                 drawContent()
                             }
                         },
-                    glassShape = dynamicGlassShape,
-                    surfaceAlphaProvider = {
-                        springs.resolveSurfaceAlpha(
-                            hasItems = hasItemsState.value,
-                            hasBorderlessAnchor = hasBorderlessAnchor,
-                            isFromLargeOrb = isFromLargeOrb,
-                        )
-                    },
-                    elevationFactorProvider = {
-                        springs.resolveElevationFactor(
-                            hasItems = hasItemsState.value,
-                            hasBorderlessAnchor = hasBorderlessAnchor,
-                            isFromLargeOrb = isFromLargeOrb,
-                        )
-                    },
-                    boundsTProvider = { springs.boundsT() },
-                    isMorphingBoundsState = morphingBoundsState,
-                    isPaneHiddenState = paneHiddenState,
-                    isDark = isDark,
-                    powerSave = powerSave,
-                    isFromLargeOrb = isFromLargeOrb,
-                    alwaysRenderGlass = true,
-                    usingFallback = usingFallback,
-                    dockShadowCache = dockShadowCache,
-                    dockRimCache = dockRimCache,
-                    dockLightRimBrush = dockLightRimBrush,
-                    palette = palette,
-                    readingStyle = readingStyle,
-                    backdrop = backdrop,
-                    stableTint = stablePopoverTint,
-                    saturationOverride = saturationOverride,
-                    disableLightCenterVeil = tintOverride.isSpecified,
-                    glassState = glassState,
-                    fingerPointerProvider = parentLocalPointerProvider,
-                    fingerPressed = isMenuTouching && !submenuShowTarget,
-                    showFingerHighlight = true,
-                )
+                    )
+                } else {
+                    val morphingBoundsState = remember { mutableStateOf(false) }
+                    val paneHiddenState = remember(driver, visible, arrivedAtStart) {
+                        derivedStateOf { resolveSurfaceAlpha() <= 0.004f }
+                    }
+                    VitroPopoverGlassPane(
+                        modifier = Modifier
+                            .drawWithContent {
+                                val cascadeP = cascadeProgressState.value.coerceIn(0f, 1f)
+                                @Suppress("UNUSED_EXPRESSION")
+                                val _dragX = dragPullX.value
+                                @Suppress("UNUSED_EXPRESSION")
+                                val _dragY = dragPullY.value
+                                val cw = childCutoutInParentRef[2]
+                                val ch = childCutoutInParentRef[3]
+                                if (cascadeP >= 0.35f && cw > 12f && ch > 12f) {
+                                    val cl = childCutoutInParentRef[0] - 0.75f
+                                    val ct = childCutoutInParentRef[1] - 0.75f
+                                    val cr = childCutoutInParentRef[0] + cw + 0.75f
+                                    val cb = childCutoutInParentRef[1] + ch + 0.75f
+                                    if (cr > cl + 2f && cb > ct + 2f) {
+                                        val r = minOf(childCutCornerPx, (cr - cl) * 0.5f, (cb - ct) * 0.5f)
+                                        parentCutoutPath.rewind()
+                                        parentCutoutPath.fillType = PathFillType.NonZero
+                                        parentCutoutPath.addRoundRect(
+                                            RoundRect(
+                                                left = cl,
+                                                top = ct,
+                                                right = cr,
+                                                bottom = cb,
+                                                cornerRadius = CornerRadius(r, r),
+                                            ),
+                                        )
+                                        if (cb >= size.height - 8f) {
+                                            parentCutoutPath.addRect(
+                                                androidx.compose.ui.geometry.Rect(
+                                                    left = minOf(cl, -48f),
+                                                    top = ct + r,
+                                                    right = maxOf(cr, size.width + 48f),
+                                                    bottom = maxOf(cb, size.height + 64f),
+                                                ),
+                                            )
+                                        }
+                                        clipPath(parentCutoutPath, clipOp = ClipOp.Difference) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                    } else {
+                                        drawContent()
+                                    }
+                                } else {
+                                    drawContent()
+                                }
+                            },
+                        glassShape = dynamicGlassShape,
+                        surfaceAlphaProvider = { resolveSurfaceAlpha() },
+                        elevationFactorProvider = { resolveSurfaceAlpha() },
+                        boundsTProvider = { driver.openProgress },
+                        isMorphingBoundsState = morphingBoundsState,
+                        isPaneHiddenState = paneHiddenState,
+                        isDark = isDark,
+                        powerSave = powerSave,
+                        isFromLargeOrb = isFromLargeOrb,
+                        alwaysRenderGlass = true,
+                        usingFallback = usingFallback,
+                        dockShadowCache = dockShadowCache,
+                        dockRimCache = dockRimCache,
+                        dockLightRimBrush = dockLightRimBrush,
+                        palette = palette,
+                        readingStyle = readingStyle,
+                        backdrop = backdrop,
+                        stableTint = stablePopoverTint,
+                        saturationOverride = saturationOverride,
+                        disableLightCenterVeil = tintOverride.isSpecified,
+                        glassState = glassState,
+                        fingerPointerProvider = parentLocalPointerProvider,
+                        fingerPressed = isMenuTouching && !submenuShowTarget,
+                        showFingerHighlight = true,
+                    )
+                }
 
-                // [1] Parent L1 Content Box
+                // [1] Parent L1 Content Box (pinned to targetRect, clipped to live glass bounds)
                 VitroPopoverParentMenuContent(
                     items = items,
                     visibleRows = visibleRows,
@@ -942,8 +1067,8 @@ private fun VitroGlassPopoverMenuCore(
                     isLight = isLight,
                     isDark = isDark,
                     hasLightInk = hasLightInk,
-                    dynamicGlassShape = dynamicGlassShape,
-                    panelGeometry = panelGeometry,
+                    snapshotProvider = { evaluateSnapshot() },
+                    targetRectProvider = { resolveCascadedTargetRect() },
                     submenuShowTarget = submenuShowTarget,
                     mountChildContent = mountChildContent,
                     lastExpandedParentIndex = lastExpandedParentIndex,
@@ -952,12 +1077,7 @@ private fun VitroGlassPopoverMenuCore(
                     hoveredIndex = hoveredIndex,
                     dividerColor = dividerColor,
                     cascadeProgressProvider = { cascadeProgressState.value },
-                    contentFadeProvider = {
-                        springs.contentFade(
-                            openStart = 0.30f,
-                            closeStart = if (hasBorderlessAnchor) 0.48f else 0.36f,
-                        )
-                    },
+                    contentFadeProvider = { evaluateSnapshot()?.contentAlpha ?: 0f },
                     highlightAlphaProvider = { highlightAlphaAnim.value },
                     highlightTopProvider = { highlightTopAnim.value },
                     highlightHeightProvider = { highlightHeightAnim.value },
@@ -990,21 +1110,9 @@ private fun VitroGlassPopoverMenuCore(
                         childLocalPointerProvider = childLocalPointerProvider,
                         fingerPressed = isMenuTouching && submenuShowTarget,
                         cascadeProgressState = cascadeProgressState,
-                        boundsTProvider = { springs.boundsT() },
-                        surfaceAlphaProvider = {
-                            springs.resolveSurfaceAlpha(
-                                hasItems = hasItemsState.value,
-                                hasBorderlessAnchor = hasBorderlessAnchor,
-                                isFromLargeOrb = isFromLargeOrb,
-                            )
-                        },
-                        elevationFactorProvider = {
-                            springs.resolveElevationFactor(
-                                hasItems = hasItemsState.value,
-                                hasBorderlessAnchor = hasBorderlessAnchor,
-                                isFromLargeOrb = isFromLargeOrb,
-                            )
-                        },
+                        boundsTProvider = { driver.openProgress },
+                        surfaceAlphaProvider = { resolveSurfaceAlpha() },
+                        elevationFactorProvider = { resolveSurfaceAlpha() },
                     )
                 } else {
                     Box(modifier = Modifier.size(0.dp))
@@ -1027,7 +1135,7 @@ private fun VitroGlassPopoverMenuCore(
                         childRectRef = childRectRef,
                         childCardCurHRef = childCardCurHRef,
                         cascadeProgressProvider = { cascadeProgressState.value },
-                        contentFadeProvider = { springs.contentFade(openStart = 0.30f, closeStart = 0.36f) },
+                        contentFadeProvider = { evaluateSnapshot()?.contentAlpha ?: 0f },
                         childDirectExitFadeProvider = childDirectExitFade,
                         highlightAlphaProvider = { highlightAlphaAnim.value },
                         highlightTopProvider = { highlightTopAnim.value },
@@ -1039,34 +1147,24 @@ private fun VitroGlassPopoverMenuCore(
                     Box(modifier = Modifier.size(0.dp))
                 }
 
-                // [4] 可选退场锚点内容/图标拷贝（支持文字 + 展开图标一镜到底缩回）
-                if (anchorContent != null) {
+                // [4] Optional anchor content / icon overlay (Glasmio sourceLobe tracking for Grow, swaying pill for Stretch)
+                if (anchorContent != null && !keepRealAnchorInStretchFallback) {
                     VitroPopoverAnchorContentOverlay(
-                        panelGeometry = panelGeometry,
-                        boundsTProvider = { springs.boundsT() },
-                        iconAlignTProvider = { springs.iconAlignT() },
-                        popoverIconAlphaProvider = {
-                            springs.popoverIconAlpha(
-                                hasBorderlessAnchor = true,
-                                isFromLargeOrb = false,
-                            )
-                        },
+                        snapshotProvider = { evaluateSnapshot() },
+                        anchorRectProvider = { anchorRectRef[0] },
+                        surfaceAlphaProvider = { resolveSurfaceAlpha() },
+                        hasBorderlessAnchor = hasBorderlessAnchor,
                         content = anchorContent,
                     )
-                } else if (anchorIcon != null) {
+                } else if (anchorIcon != null && !keepRealAnchorInStretchFallback) {
                     VitroPopoverAnchorIconOverlay(
                         anchorIcon = anchorIcon,
                         anchorIconSize = anchorIconSize,
                         tint = palette.text,
-                        panelGeometry = panelGeometry,
-                        boundsTProvider = { springs.boundsT() },
-                        iconAlignTProvider = { springs.iconAlignT() },
-                        popoverIconAlphaProvider = {
-                            springs.popoverIconAlpha(
-                                hasBorderlessAnchor = false,
-                                isFromLargeOrb = isFromLargeOrb,
-                            )
-                        },
+                        snapshotProvider = { evaluateSnapshot() },
+                        anchorRectProvider = { anchorRectRef[0] },
+                        surfaceAlphaProvider = { resolveSurfaceAlpha() },
+                        hasBorderlessAnchor = hasBorderlessAnchor,
                     )
                 }
             },
@@ -1079,10 +1177,7 @@ private fun VitroGlassPopoverMenuCore(
             val effectiveWidthPx = targetWidthPx.coerceAtMost((overlayW - (marginPx * 2f).roundToInt()).coerceAtLeast(120))
             val maxMenuHeightPx = (overlayH - (marginPx * 2f).roundToInt()).coerceAtLeast(120)
             val p = cascadeProgressState.value.coerceIn(0f, 1f)
-            val pParentLayout = p
-            val parentInsetPx = with(density) { 5.dp.toPx() }
-            val parentRisePx = with(density) { 4.dp.toPx() }
-            val parentTargetW = (effectiveWidthPx - (parentInsetPx * 2f * pParentLayout).roundToInt()).coerceAtLeast(100)
+            val parentTargetW = (effectiveWidthPx - (parentInsetPx * 2f * p).roundToInt()).coerceAtLeast(100)
 
             val contentPlaceable = measurables[1].measure(
                 Constraints(
@@ -1092,47 +1187,52 @@ private fun VitroGlassPopoverMenuCore(
                     maxHeight = maxMenuHeightPx,
                 ),
             )
-            val parentFrame = computePopoverParentFrameLayout(
+            val targetGeo = resolvePopoverTargetGeometry(
                 overlayWf = overlayWf,
                 overlayHf = overlayHf,
                 marginPx = marginPx,
                 fallbackAnchorPx = fallbackAnchorPx,
                 effectiveWidthPx = effectiveWidthPx,
                 contentHeightPx = contentPlaceable.height,
-                directStartRect = null,
                 rawAnchor = anchorBoundsInRoot ?: lastValidAnchorBounds,
                 overlayOriginInRoot = overlayOriginInRoot,
-                widthMorphT = springs.widthMorphT(),
-                heightMorphT = springs.heightMorphT(),
-                centerT = springs.centerTState.value,
-                parentInsetPx = parentInsetPx,
-                parentRisePx = parentRisePx,
-                pParentLayout = pParentLayout,
                 placement = placement,
+                opening = opening,
                 anchorGapPx = with(density) { anchorGapDp.toPx() },
                 bottomClearancePx = with(density) { bottomClearanceDp.toPx() },
             )
+            anchorRectRef[0] = targetGeo.anchorRect
+            targetRectRef[0] = targetGeo.targetRect
 
-            panelGeometry.startW = parentFrame.startW
-            panelGeometry.startH = parentFrame.startH
-            panelGeometry.endW = parentFrame.endW
-            panelGeometry.endH = parentFrame.endH
-            panelGeometry.curW = parentFrame.curW
-            panelGeometry.curH = parentFrame.curH
-            panelGeometry.anchoredBottom = parentFrame.anchoredBottom
-            panelLeftRef[0] = parentFrame.curLeft
-            panelTopRef[0] = parentFrame.curTop
-            parentRectRef[0] = parentFrame.curLeft
-            parentRectRef[1] = parentFrame.curTop
-            parentRectRef[2] = parentFrame.curW
-            parentRectRef[3] = parentFrame.curH
-
-            val glassPlaceable = measurables[0].measure(
-                Constraints.fixed(
-                    parentFrame.curW.roundToInt().coerceAtLeast(1),
-                    parentFrame.curH.roundToInt().coerceAtLeast(1),
-                ),
+            val liveSnap = if (!useSinglePassAgsl || mountChildContent) evaluateSnapshot() else null
+            val activePanelRect = if (liveSnap != null && liveSnap.hasAnchorBody && liveSnap.openProgress < 0.08f) {
+                liveSnap.anchorBodyRect
+            } else {
+                liveSnap?.panelRect ?: targetGeo.targetRect
+            }
+            val targetWithCascade = Rect(
+                left = targetGeo.targetRect.left + parentInsetPx * p,
+                top = targetGeo.targetRect.top - parentRisePx * p,
+                right = targetGeo.targetRect.right - parentInsetPx * p,
+                bottom = targetGeo.targetRect.bottom - parentRisePx * p,
             )
+            panelLeftRef[0] = targetWithCascade.left
+            panelTopRef[0] = targetWithCascade.top
+            parentRectRef[0] = targetWithCascade.left
+            parentRectRef[1] = targetWithCascade.top
+            parentRectRef[2] = targetWithCascade.width
+            parentRectRef[3] = targetWithCascade.height
+
+            val glassPlaceable = if (useSinglePassAgsl) {
+                measurables[0].measure(Constraints.fixed(overlayW, overlayH))
+            } else {
+                measurables[0].measure(
+                    Constraints.fixed(
+                        activePanelRect.width.roundToInt().coerceAtLeast(1),
+                        activePanelRect.height.roundToInt().coerceAtLeast(1),
+                    ),
+                )
+            }
 
             var childGlassPlaceable: Placeable? = null
             var childContentPlaceable: Placeable? = null
@@ -1148,6 +1248,22 @@ private fun VitroGlassPopoverMenuCore(
                         maxHeight = maxMenuHeightPx,
                     ),
                 )
+                val compatParentFrame = PopoverParentFrameLayout(
+                    startRect = targetGeo.anchorRect,
+                    startW = targetGeo.anchorRect.width.coerceAtLeast(16f),
+                    startH = targetGeo.anchorRect.height.coerceAtLeast(16f),
+                    endW = targetGeo.targetRect.width,
+                    endH = targetGeo.targetRect.height,
+                    anchoredBottom = targetGeo.anchoredBottom,
+                    baseLeft = targetGeo.targetRect.left,
+                    baseTop = targetGeo.targetRect.top,
+                    curW = activePanelRect.width,
+                    curH = activePanelRect.height,
+                    curLeft = activePanelRect.left,
+                    curTop = activePanelRect.top,
+                    curCx = activePanelRect.center.x,
+                    curCy = activePanelRect.center.y,
+                )
                 val childFrame = computePopoverChildCascadeLayout(
                     overlayWf = overlayWf,
                     overlayHf = overlayHf,
@@ -1157,7 +1273,7 @@ private fun VitroGlassPopoverMenuCore(
                     childContentHeightPx = cContent.height,
                     lastExpandedParentIndex = lastExpandedParentIndex,
                     tappedLocalBounds = rowLocalBounds("p_$lastExpandedParentIndex"),
-                    parentFrame = parentFrame,
+                    parentFrame = compatParentFrame,
                     cascadeProgress = p,
                     isDirectExitingFromChild = isDirectExitingFromChild,
                     visible = visible,
@@ -1195,8 +1311,8 @@ private fun VitroGlassPopoverMenuCore(
             layout(overlayW, overlayH) {
                 val parentPullX = if (submenuShowTarget) 0f else dragPullX.value
                 val parentPullY = if (submenuShowTarget) 0f else dragPullY.value
-                val x = (parentFrame.curLeft + parentPullX).roundToInt()
-                val y = (parentFrame.curTop + parentPullY).roundToInt()
+                val contentX = (targetWithCascade.left + parentPullX).roundToInt()
+                val contentY = (targetWithCascade.top + parentPullY).roundToInt()
                 if (mountChildGlassPane &&
                     visible &&
                     !isDirectExitingFromChild &&
@@ -1204,25 +1320,29 @@ private fun VitroGlassPopoverMenuCore(
                     childRectRef[2] > 12f &&
                     childRectRef[3] > 12f
                 ) {
-                    childCutoutInParentRef[0] = (childPlaceX - x).toFloat()
-                    childCutoutInParentRef[1] = (childPlaceY - y).toFloat()
+                    childCutoutInParentRef[0] = (childPlaceX - contentX).toFloat()
+                    childCutoutInParentRef[1] = (childPlaceY - contentY).toFloat()
                     childCutoutInParentRef[2] = childRectRef[2]
                     childCutoutInParentRef[3] = childRectRef[3]
                 } else {
                     childCutoutInParentRef[2] = 0f
                     childCutoutInParentRef[3] = 0f
                 }
-                glassPlaceable.placeRelative(x, y)
-                contentPlaceable.placeRelative(x, y)
+                if (useSinglePassAgsl) {
+                    glassPlaceable.placeRelative(0, 0)
+                } else {
+                    glassPlaceable.placeRelative(
+                        (activePanelRect.left + parentPullX).roundToInt(),
+                        (activePanelRect.top + parentPullY).roundToInt(),
+                    )
+                }
+                contentPlaceable.placeRelative(contentX, contentY)
                 childGlassPlaceable?.placeRelative(childPlaceX, childPlaceY)
                 childContentPlaceable?.placeRelative(childPlaceX, childPlaceY)
                 if (iconPlaceable != null) {
-                    val alignT = springs.iconAlignT()
-                    val iconCx = lerpFloat(parentFrame.curCx, parentFrame.startRect.center.x, alignT)
-                    val iconCy = lerpFloat(parentFrame.curCy, parentFrame.startRect.center.y, alignT)
                     iconPlaceable.placeRelative(
-                        (iconCx + parentPullX - iconPlaceable.width * 0.5f).roundToInt(),
-                        (iconCy + parentPullY - iconPlaceable.height * 0.5f).roundToInt(),
+                        (targetGeo.anchorRect.center.x - iconPlaceable.width * 0.5f).roundToInt(),
+                        (targetGeo.anchorRect.center.y - iconPlaceable.height * 0.5f).roundToInt(),
                     )
                 }
             }
@@ -1231,10 +1351,9 @@ private fun VitroGlassPopoverMenuCore(
 }
 
 /**
- * Custom-content iOS 27 Liquid Glass Morphing Panel sharing `VitroPopoverOverlayHost`
- * (renders outside `rootBackdrop` for true live refraction, zero self-occlusion, dual-spring
- * `Layout`-driven width/height/position/corner morph straight from `anchorBoundsInRoot`,
- * elastic drag pull, and exact anchor hide + landing recoil bounce handshake).
+ * Custom-content Liquid Glass Morphing Panel sharing `VitroPopoverOverlayHost`
+ * (renders outside `rootBackdrop` via Single-Pass True-Refraction AGSL Liquid Glass with
+ * `Grow` 4-spring directional throw or `Stretch` peaked liquid-neck physics).
  */
 @Composable
 fun VitroGlassMorphingPanel(
@@ -1248,6 +1367,8 @@ fun VitroGlassMorphingPanel(
     bottomClearanceDp: Dp = Dp.Unspecified,
     anchorCornerDp: Dp = 22.dp,
     panelCornerDp: Dp = 28.dp,
+    opening: LiquidGlassPopupOpening = LiquidGlassPopupOpening.Grow,
+    anchorGapDp: Dp = 10.dp,
     anchorContent: (@Composable () -> Unit)? = null,
     tintOverride: Color = Color.Unspecified,
     scrimAlpha: Float = 0f,
@@ -1258,6 +1379,8 @@ fun VitroGlassMorphingPanel(
     val readingStyle = LocalReadingStyle.current
     val surfaceMaterial = LocalSurfaceMaterialMode.current
     val effectiveBackdrop = if (surfaceMaterial.usesRealtimeBackdrop) backdrop else null
+    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
+    val preBlurredLayers = LocalPreBlurredVitroLayers.current
     val host = LocalVitroPopoverHost.current
     if (host != null) {
         val token = remember { Any() }
@@ -1275,11 +1398,15 @@ fun VitroGlassMorphingPanel(
                 bottomClearanceDp = bottomClearanceDp,
                 anchorCornerDp = anchorCornerDp,
                 panelCornerDp = panelCornerDp,
+                opening = opening,
+                anchorGapDp = anchorGapDp,
                 anchorContent = anchorContent,
                 tintOverride = tintOverride,
                 scrimAlpha = scrimAlpha,
                 onPresentingChanged = onPresentingChanged,
                 onOrbVisibilityChanged = onOrbVisibilityChanged,
+                preBlurredBackdrops = preBlurredBackdrops,
+                preBlurredLayers = preBlurredLayers,
                 content = content,
             )
         }
@@ -1303,6 +1430,8 @@ fun VitroGlassMorphingPanel(
         bottomClearanceDp = bottomClearanceDp,
         anchorCornerDp = anchorCornerDp,
         panelCornerDp = panelCornerDp,
+        opening = opening,
+        anchorGapDp = anchorGapDp,
         anchorContent = anchorContent,
         tintOverride = tintOverride,
         scrimAlpha = scrimAlpha,

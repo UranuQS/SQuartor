@@ -155,7 +155,7 @@ class BugfixAndPerformanceRegressionTest {
             assertTrue(actual.alpha >= 0.99f)
         }
         for (palette in darkAppPalettes.values) {
-            val expected = lerpColor(palette.accentText, Color.White, 0.10f)
+            val expected = lerpColor(palette.primary, palette.primarySoft, 0.32f)
             val actual = ios27TopBarIndicatorDotColor(palette)
             assertEquals("Dark mode indicator dot must match theme accent formula", expected, actual)
             assertTrue(actual.alpha >= 0.99f)

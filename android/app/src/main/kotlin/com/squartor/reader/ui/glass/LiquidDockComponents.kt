@@ -1029,13 +1029,8 @@ internal fun LiquidDockActionOrb(
             popoverOrbArmed = false
             orbLandScale.snapTo(1f)
         } else if (popoverOrbLanded) {
-            if (popoverOrbArmed) {
-                orbLandScale.snapTo(0.86f)
-                orbLandScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
-                    initialVelocity = 1.6f,
-                )
+            if (popoverOrbArmed && orbLandScale.value != 1f) {
+                orbLandScale.snapTo(1f)
             }
             popoverOrbArmed = false
         } else {
@@ -1503,7 +1498,7 @@ internal fun LiquidDockActionOrb(
                                                         if (appIsLight) {
                                                             lerpColor(palette.text, Color(0xFFF5F7FC), df)
                                                         } else {
-                                                            lerpColor(Color(0xFF1A1C24), palette.text, df)
+                                                            lerpColor(Color(0xFF1A1C24), Color(0xFF9EA2B0), df)
                                                         }
                                                     }
                                                 },
@@ -1535,7 +1530,7 @@ internal fun LiquidDockActionOrb(
                                                         if (appIsLight) {
                                                             lerpColor(palette.text, Color(0xFFF5F7FC), df)
                                                         } else {
-                                                            lerpColor(Color(0xFF1A1C24), palette.text, df)
+                                                            lerpColor(Color(0xFF1A1C24), Color(0xFF9EA2B0), df)
                                                         }
                                                     }
                                                 },

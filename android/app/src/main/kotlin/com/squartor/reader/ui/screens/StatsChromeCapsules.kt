@@ -354,13 +354,8 @@ internal fun StatsIos27TopHeader(
             leftRecoilArmed = false
             leftLandBounceScale.snapTo(1f)
         } else if (!leftPopoverHidden) {
-            if (leftRecoilArmed) {
-                leftLandBounceScale.snapTo(0.92f)
-                leftLandBounceScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
-                    initialVelocity = 1.1f,
-                )
+            if (leftRecoilArmed && leftLandBounceScale.value != 1f) {
+                leftLandBounceScale.snapTo(1f)
             }
             leftRecoilArmed = false
         } else {
@@ -381,13 +376,8 @@ internal fun StatsIos27TopHeader(
             rightRecoilArmed = false
             rightLandBounceScale.snapTo(1f)
         } else if (!rightPopoverHidden) {
-            if (rightRecoilArmed) {
-                rightLandBounceScale.snapTo(0.90f)
-                rightLandBounceScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.42f, stiffness = 460f),
-                    initialVelocity = 1.2f,
-                )
+            if (rightRecoilArmed && rightLandBounceScale.value != 1f) {
+                rightLandBounceScale.snapTo(1f)
             }
             rightRecoilArmed = false
         } else {

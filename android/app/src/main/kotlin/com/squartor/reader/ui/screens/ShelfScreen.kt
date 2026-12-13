@@ -1043,16 +1043,16 @@ fun ShelfScreen(
     val cutoutTopInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
     val topInset = maxOf(statusTopInset, cutoutTopInset)
     val bottomInset = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
-    val topEdgeClearance = topInset + 10.dp + 44.dp + 12.dp + 44.dp + 12.dp
+    val topEdgeClearance = topInset + 10.dp + 44.dp + 12.dp
     val dockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(bottomInset)
-    val dockPillTopFromBottom = dockBottom + 62.dp
+    val dockPillTopFromBottom = dockBottom + 62.dp + 12.dp + 44.dp
     val bottomClearanceDp = dockPillTopFromBottom + 12.dp
     val gridContentPadding = remember(topEdgeClearance, bottomClearanceDp) {
         object : PaddingValues {
-            override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 20.dp
+            override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 16.dp
             override fun calculateTopPadding() =
                 topEdgeClearance + 4.dp + searchSlotHeightDp * searchExpandAnim.value.coerceIn(0f, 1f)
-            override fun calculateRightPadding(layoutDirection: LayoutDirection) = 20.dp
+            override fun calculateRightPadding(layoutDirection: LayoutDirection) = 16.dp
             override fun calculateBottomPadding() =
                 bottomClearanceDp + searchSlotHeightDp * searchExpandAnim.value.coerceIn(0f, 1f)
         }
@@ -1773,6 +1773,7 @@ fun ShelfScreen(
                             showMoreMenu = true
                         }
                     }
+                    val restingTopIconTint = if (palette.isLight) palette.text else palette.text.copy(alpha = 0.72f)
                     val actionPillItems = buildList {
                         if (!isSelectionMode) {
                             add(
@@ -1780,7 +1781,7 @@ fun ShelfScreen(
                                     key = "search",
                                     icon = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
                                     contentDescription = if (searchExpanded) "收起搜索" else "搜索书架",
-                                    tint = if (searchExpanded || searchQuery.isNotBlank()) accentOnGlass else palette.text,
+                                    tint = if (searchExpanded || searchQuery.isNotBlank()) accentOnGlass else restingTopIconTint,
                                     animateIconChange = true,
                                     onClick = onSearchButtonClick,
                                 ),
@@ -1790,7 +1791,7 @@ fun ShelfScreen(
                                     key = "sort",
                                     icon = Icons.AutoMirrored.Rounded.Sort,
                                     contentDescription = "排序方式",
-                                    tint = palette.text,
+                                    tint = restingTopIconTint,
                                     onClick = onSortButtonClick,
                                 ),
                             )
@@ -1800,7 +1801,7 @@ fun ShelfScreen(
                                 key = "more",
                                 icon = Icons.Rounded.MoreHoriz,
                                 contentDescription = "更多操作",
-                                tint = palette.text,
+                                tint = restingTopIconTint,
                                 onClick = onMoreButtonClick,
                             ),
                         )
@@ -2010,6 +2011,19 @@ fun ShelfScreen(
                             shelfPendingDelete != null ||
                             showMoveShelfSheet ||
                             showGroupSeriesDialog
+                        val shelfMiniDockSelectedIdx = tabs.indexOf(selectedTab).coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
+                        val latestShelfTabsForMini = rememberUpdatedState(tabs)
+                        val stableShelfMiniDockSelectIndex = remember {
+                            { idx: Int ->
+                                val targetTab = latestShelfTabsForMini.value.getOrNull(idx)
+                                if (targetTab != null) {
+                                    selectedTab = targetTab
+                                    forceSelectionMode = false
+                                    selectedBookIds = emptySet()
+                                }
+                            }
+                        }
+                        val shelfMiniDockVisibleNow = !isSelectionMode && !searchExpanded
                         SideEffect {
                             sharedTopChromeHost.tab1AccentColor = accentOnGlass
                             sharedTopChromeHost.tab1CountText = "${filteredBooks.size} 本"
@@ -2035,6 +2049,11 @@ fun ShelfScreen(
                             }
                             sharedTopChromeHost.tab1ShelfSecondaryBarVisible = true
                             sharedTopChromeHost.tab1ShelfSecondaryBarOffsetYDpProvider = stableShelfSecondaryOffsetProvider
+                            sharedTopChromeHost.tab1MiniDockVisible = shelfMiniDockVisibleNow
+                            sharedTopChromeHost.tab1MiniDockSelectedIndex = shelfMiniDockSelectedIdx
+                            if (sharedTopChromeHost.tab1MiniDockOnSelectIndex !== stableShelfMiniDockSelectIndex) {
+                                sharedTopChromeHost.tab1MiniDockOnSelectIndex = stableShelfMiniDockSelectIndex
+                            }
                             sharedTopChromeHost.tab1FilterContentSignature =
                                 (((((selectedShelf.hashCode() * 31 + selectedTab.hashCode()) * 31 + shelfScopedBooks.size) * 31 + tabs.size) * 31) +
                                     if (palette.isLight) 1 else 0) * 31 + palette.primary.toArgb()
@@ -2052,6 +2071,8 @@ fun ShelfScreen(
                                 sharedTopChromeHost.tab1ShelfSecondaryBarContent = null
                                 sharedTopChromeHost.tab1ShelfSecondaryBarVisible = false
                                 sharedTopChromeHost.tab1ShelfSecondaryBarOffsetYDpProvider = null
+                                sharedTopChromeHost.tab1MiniDockVisible = false
+                                sharedTopChromeHost.tab1MiniDockOnSelectIndex = null
                                 sharedTopChromeHost.tab1SeriesModalContent = null
                                 sharedTopChromeHost.tab1DialogsContent = null
                                 sharedTopChromeHost.tab1HasActiveDialog = false
@@ -2076,7 +2097,7 @@ fun ShelfScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp)
+                                .padding(horizontal = 16.dp)
                                 .height(topPillHeight)
                                 .zIndex(2f),
                             verticalAlignment = Alignment.CenterVertically,

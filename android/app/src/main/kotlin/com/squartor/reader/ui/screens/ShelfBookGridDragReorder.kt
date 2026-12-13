@@ -534,7 +534,7 @@ internal fun ShelfBookGridListPageContent(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = pageTopDp, start = 20.dp, end = 20.dp)
+            .padding(top = pageTopDp, start = 16.dp, end = 16.dp)
             .height(pageContentHeightDp)
             .graphicsLayer {
                 val belowProgress = (pageIdx.toFloat() - pagePosAnim.value).coerceIn(0f, 1f)
@@ -888,8 +888,8 @@ internal fun ShelfBookGridPage(
             .fillMaxSize()
             .graphicsLayer { clip = activeGridReorderCounter.intValue > 0 || gridGhosts.isNotEmpty() },
     ) {
-        val colGap = 13.dp
-        val rowGap = 12.dp
+        val colGap = 10.5.dp
+        val rowGap = 10.dp
         val cellW = ((maxWidth - colGap * 2f) / 3f).coerceAtLeast(1.dp)
         val cellH = ((maxHeight - rowGap * 2f) / 3f).coerceAtLeast(1.dp)
         val stepXPx = with(density) { (cellW + colGap).toPx() }

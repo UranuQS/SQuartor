@@ -255,27 +255,27 @@ internal fun ShelfBookGridPager(
     val pagePosAnim = flipController.pagePosAnim
 
     // 三列纯画廊（3×3 = 9 本/页）垂直几何：
-    // - 拆除笨重外层黑框，直接铺满与上下胶囊严格对齐的左右 20.dp 全宽画廊舞台；
-    // - 每行预留顶部多卷物理叠册空间（5.dp）与底部极简两行信息区（书名 + 细进度线/作者），封面保持标准 1:1.38 精装比例；
+    // - 直接铺满与上下胶囊严格对齐的左右 16.dp 全宽画廊舞台，列距 10.5.dp、行距 10.dp；
+    // - 每行预留顶部多卷物理叠册空间（5.dp）与底部极简两行信息区（31.5.dp），封面保持 1:1.40 精装比例；
     // - 下一页露在 Dock 后方时同步单列 70% 透明收口。
-    val topStartDp = topEdgeClearance + 4.dp
+    val topStartDp = topEdgeClearance
     val dockTopDp = containerHeightDp - dockPillTopFromBottom
-    val availStageHeightDp = (dockTopDp - topStartDp - 8.dp).coerceAtLeast(380.dp)
-    val gridWidthDp = (containerWidthDp - 40.dp).coerceAtLeast(240.dp)
-    val colGapDp = 13.dp
-    val rowGapDp = 12.dp
+    val availStageHeightDp = (dockTopDp - topStartDp - 6.dp).coerceAtLeast(380.dp)
+    val gridWidthDp = (containerWidthDp - 32.dp).coerceAtLeast(240.dp)
+    val colGapDp = 10.5.dp
+    val rowGapDp = 10.dp
     val stackHeadroomDp = 5.dp
-    val captionHeightDp = 34.dp
+    val captionHeightDp = 31.5.dp
     val naturalCellWDp = ((gridWidthDp - colGapDp * 2f) / 3f).coerceAtLeast(70.dp)
     val maxRowSlotHDp = ((availStageHeightDp - rowGapDp * 2f) / 3f).coerceAtLeast(120.dp)
-    val coverHeightDp = minOf(naturalCellWDp * 1.38f, (maxRowSlotHDp - stackHeadroomDp - captionHeightDp).coerceAtLeast(88.dp))
+    val coverHeightDp = minOf(naturalCellWDp * 1.40f, (maxRowSlotHDp - stackHeadroomDp - captionHeightDp).coerceAtLeast(88.dp))
     val rowCellHeightDp = stackHeadroomDp + coverHeightDp + captionHeightDp
     val pageContentHeightDp = (rowCellHeightDp * 3f + rowGapDp * 2f).coerceAtMost(availStageHeightDp)
     val extraStageSlackDp = (availStageHeightDp - pageContentHeightDp).coerceAtLeast(0.dp)
-    val basePageTopDp = topStartDp + extraStageSlackDp * 0.28f
+    val basePageTopDp = topStartDp + extraStageSlackDp * 0.30f
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
     val pageTopDp = basePageTopDp + searchShiftDp
-    val pagePitchDp = (dockTopDp - basePageTopDp + 10.dp).coerceAtLeast(pageContentHeightDp + 16.dp)
+    val pagePitchDp = (dockTopDp - basePageTopDp + 4.dp).coerceAtLeast(pageContentHeightDp + 14.dp)
     val pagePitchPx = with(density) { pagePitchDp.toPx().coerceAtLeast(1f) }
     val latestPagePitchPx by rememberUpdatedState(pagePitchPx)
 
@@ -329,7 +329,7 @@ internal fun ShelfBookGridPager(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = pageTopDp, start = 20.dp, end = 20.dp)
+                        .padding(top = pageTopDp, start = 16.dp, end = 16.dp)
                         .height(pageContentHeightDp)
                         .graphicsLayer {
                             val belowProgress = (pageIdx.toFloat() - pagePosAnim.value).coerceIn(0f, 1f)
@@ -575,8 +575,8 @@ internal fun ShelfListContinuousScroll(
         contentPadding = PaddingValues(
             top = topDividerDp + searchShiftDp,
             bottom = dockPillTopFromBottom + 16.dp,
-            start = 20.dp,
-            end = 20.dp,
+            start = 16.dp,
+            end = 16.dp,
         ),
         modifier = Modifier
             .fillMaxSize()
@@ -716,21 +716,24 @@ internal fun ShelfGridContinuousScroll(
         )
     }
     val topVeilSpec = remember(topInset) { shelfTopScrollEdgeSpec(topInset) }
-    val colGapDp = 13.dp
-    val rowGapDp = 12.dp
+    val colGapDp = 10.5.dp
+    val rowGapDp = 10.dp
     val stackHeadroomDp = 5.dp
-    val captionHeightDp = 34.dp
-    val topStartDp = topEdgeClearance + 4.dp
+    val captionHeightDp = 31.5.dp
+    val topStartDp = topEdgeClearance
     val dockTopDp = containerHeightDp - dockPillTopFromBottom
-    val availStageHeightDp = (dockTopDp - topStartDp - 8.dp).coerceAtLeast(380.dp)
-    val gridWidthDp = (containerWidthDp - 40.dp).coerceAtLeast(240.dp)
+    val availStageHeightDp = (dockTopDp - topStartDp - 6.dp).coerceAtLeast(380.dp)
+    val gridWidthDp = (containerWidthDp - 32.dp).coerceAtLeast(240.dp)
     val naturalCellWDp = ((gridWidthDp - colGapDp * 2f) / 3f).coerceAtLeast(70.dp)
     val maxRowSlotHDp = ((availStageHeightDp - rowGapDp * 2f) / 3f).coerceAtLeast(120.dp)
     val coverHeightDp = minOf(
-        naturalCellWDp * 1.38f,
+        naturalCellWDp * 1.40f,
         (maxRowSlotHDp - stackHeadroomDp - captionHeightDp).coerceAtLeast(88.dp),
     )
     val rowCellHeightDp = stackHeadroomDp + coverHeightDp + captionHeightDp
+    val pageContentHeightDp = (rowCellHeightDp * 3f + rowGapDp * 2f).coerceAtMost(availStageHeightDp)
+    val extraStageSlackDp = (availStageHeightDp - pageContentHeightDp).coerceAtLeast(0.dp)
+    val basePageTopDp = topStartDp + extraStageSlackDp * 0.30f
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
     val shelfMorphState = LocalHomeShelfMorphState.current
     val shelfPagerTransState = LocalPagerTransitioningState.current
@@ -790,10 +793,10 @@ internal fun ShelfGridContinuousScroll(
         horizontalArrangement = Arrangement.spacedBy(colGapDp),
         verticalArrangement = Arrangement.spacedBy(rowGapDp),
         contentPadding = PaddingValues(
-            top = topStartDp + searchShiftDp,
+            top = basePageTopDp + searchShiftDp,
             bottom = dockPillTopFromBottom + 16.dp,
-            start = 20.dp,
-            end = 20.dp,
+            start = 16.dp,
+            end = 16.dp,
         ),
         modifier = Modifier
             .fillMaxSize()

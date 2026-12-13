@@ -393,12 +393,12 @@ internal fun ShelfUnifiedTrayBookCell(
             }
         }
 
-        // 底部极简两行信息区（固定 34.dp，保障三列底边齐平）
+        // 底部极简两行信息区（固定 31.5.dp，保障三列底边齐平且紧贴封面）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
-                .padding(top = 6.dp),
+                .height(31.5.dp)
+                .padding(top = 4.5.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(

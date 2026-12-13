@@ -149,12 +149,12 @@ half4 main(float2 coord) {
     float3 deepSeen = min(deep, 1.0);
     float deepLit = clamp(dot(deepSeen, weights), 0.02, 1.0);
     float3 deepVivid = max(mix(float3(deepLit), deepSeen, 1.0 + 0.58 * edge), 0.0);
-    deep += max(deepVivid * (1.0 + edge * (0.35 + 0.12 / deepLit)) - deepSeen, 0.0);
+    deep += max(deepVivid * (1.0 + edge * (0.14 + 0.045 / deepLit)) - deepSeen, 0.0);
 
     color = mix(pale, deep, uDark);
     color = mix(color, uTint.rgb, uTint.a);
-    // Preserve crisp grazing optical glass specular rim even on tinted modal/reader sheets.
-    float rimRestore = edge * (uDark > 0.5 ? 0.24 : 0.30) * uTint.a;
+    // Preserve crisp grazing optical glass specular rim (restrained velvety glint in Dark Mode).
+    float rimRestore = edge * (uDark > 0.5 ? 0.09 : 0.30) * uTint.a;
     color += float3(rimRestore);
     color *= 1.0 - uDimming;
     color = clamp(color, 0.0, 1.0);
@@ -275,12 +275,12 @@ half4 main(float2 coord) {
     float3 deepSeen = min(deep, 1.0);
     float deepLit = clamp(dot(deepSeen, weights), 0.02, 1.0);
     float3 deepVivid = max(mix(float3(deepLit), deepSeen, 1.0 + 0.58 * edge), 0.0);
-    deep += max(deepVivid * (1.0 + edge * (0.35 + 0.12 / deepLit)) - deepSeen, 0.0);
+    deep += max(deepVivid * (1.0 + edge * (0.14 + 0.045 / deepLit)) - deepSeen, 0.0);
 
     color = mix(pale, deep, uDark);
     color = mix(color, uTint.rgb, uTint.a);
     // Match TRUE_REFRACTION_SINGLE_AGSL grazing optical specular rim 1:1 (before uDimming).
-    float rimGain = mix(0.30, 0.24, uDark);
+    float rimGain = mix(0.30, 0.06, uDark);
     color += float3(edge * rimGain * uTint.a);
     color *= 1.0 - uDimming;
     // Adaptive contrast guard veil (deepens seamlessly over bright Manga B&W panels in both Light & Dark!)
@@ -1032,6 +1032,7 @@ internal class DockBatchedGlassGeometry {
     var orbVisibleProvider: (() -> Boolean)? = null
     var zeroLayoutPillWidthPxProvider: (() -> Float)? = null
     var zeroLayoutStretchPxProvider: (() -> Float)? = null
+    var centerZeroLayoutPill: Boolean = false
     var zeroLayoutOrbRevealProvider: (() -> Float)? = null
     var zeroLayoutOrbGapPxProvider: (() -> Float)? = null
     var zeroLayoutOrbDragProvider: (() -> Offset)? = null
@@ -1161,7 +1162,11 @@ internal fun Modifier.trueRefractionFusedDockGlass(
             }
             val pillHalfW = livePillWidthPx * 0.5f * zScale
             val pillHalfH = pillSize.height * 0.5f * zScale
-            val pillCx = pillPos.x + livePillWidthPx * 0.5f
+            val pillCx = if (geometry.centerZeroLayoutPill) {
+                pillPos.x + pillSize.width * 0.5f + (geometry.zeroLayoutStretchPxProvider?.invoke() ?: 0f)
+            } else {
+                pillPos.x + livePillWidthPx * 0.5f
+            }
             val pillCy = pillPos.y + pillSize.height * 0.5f
             val pillR = pillHalfH
 
@@ -1233,7 +1238,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 val blendPx = fusionSpacing.toPx().coerceAtLeast(0f) * orbSizeFrac
                 // Match `rememberIos27Glass(Chrome)` + `withCleanDockFrostedLook` 1:1 across continuous darkFrac!
                 val lightBright = 0.06f + blur * 0.52f
-                val darkBright = maxOf(0.36f + blur * 0.28f, 0.04f + blur * 0.14f)
+                val darkBright = 0.22f + blur * 0.16f
                 val effBright = lightBright * lightFrac + darkBright * darkFrac
                 val lightSat = (1.24f + blur * 0.14f).coerceAtLeast(1.22f)
                 val darkSat = 1.04f
@@ -1245,7 +1250,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
 
                 val ease = 0.25f * blur + 0.75f * blur * blur
                 val lightTint = Color(0xFFFAFAFC).copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f))
-                val darkTint = Color.Black.copy(alpha = (ease * 0.26f).coerceIn(0f, 0.28f))
+                val darkTint = Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f))
                 val baseTint = lerpColor(lightTint, darkTint, darkFrac)
                 val adaptiveVeil = latestAdaptiveVeil()
 

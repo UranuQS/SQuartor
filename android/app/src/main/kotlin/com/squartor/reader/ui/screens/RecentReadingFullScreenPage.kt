@@ -1103,13 +1103,8 @@ private fun RecentMorphingGlassCapsule(
     var popoverOrbArmed by remember { mutableStateOf(false) }
     LaunchedEffect(popoverOrbHidden) {
         if (!popoverOrbHidden) {
-            if (popoverOrbArmed) {
-                landBounceScale.snapTo(0.90f)
-                landBounceScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.42f, stiffness = 460f),
-                    initialVelocity = 1.2f,
-                )
+            if (popoverOrbArmed && landBounceScale.value != 1f) {
+                landBounceScale.snapTo(1f)
             }
             popoverOrbArmed = false
         } else {

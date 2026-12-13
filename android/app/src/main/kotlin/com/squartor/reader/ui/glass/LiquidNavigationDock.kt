@@ -828,17 +828,16 @@ fun LiquidNavigationDock(
     }
     val darkBaseOpticalRimBrush = remember {
         Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.34f),
-            0.38f to Color.White.copy(alpha = 0.10f),
-            1f to Color.White.copy(alpha = 0.20f),
+            0f to Color.White.copy(alpha = 0.08f),
+            0.38f to Color.White.copy(alpha = 0.025f),
+            1f to Color.White.copy(alpha = 0.045f),
         )
     }
     val darkPhotoOpticalRimBrush = remember {
-        // iOS 27 Beta 1: softer subtle edge highlight so glass feels luminous without harsh glare
         Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.26f),
-            0.38f to Color.White.copy(alpha = 0.08f),
-            1f to Color.White.copy(alpha = 0.14f),
+            0f to Color.White.copy(alpha = 0.14f),
+            0.38f to Color.White.copy(alpha = 0.045f),
+            1f to Color.White.copy(alpha = 0.08f),
         )
     }
     val cachedUnitGlowBrush = remember {
@@ -1617,7 +1616,7 @@ fun LiquidNavigationDock(
                     lerpColor(resolvedSettingsPalette.primary, resolvedSettingsPalette.primarySoft, 0.30f)
                 }
                 val lightInactiveColor = Color(0xFF4A4D57)
-                val darkInactiveColor = Color(0xFFC2C6D0)
+                val darkInactiveColor = Color(0xFF8C909E)
                 val batchActiveTint = if (appIsLight) lightActiveTint else darkActiveTint
                 val batchInactiveColor = if (appIsLight) lightInactiveColor else darkInactiveColor
                 val batchDangerTint = if (appIsLight) Color(0xFFDC3545) else Color(0xFFFF6B76)

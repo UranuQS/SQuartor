@@ -341,7 +341,7 @@ data class AppPalette(
      * ambient whisper near the bottom Dock rather than tinting the entire body.
      */
     val unifiedDarkCanvas: Color
-        get() = Color(0xFF0A0B0F)
+        get() = Color(0xFF0C0C11)
 
     val unifiedCanvasBackground: Color
         get() = if (isLight) Color(0xFFF5F5F7) else unifiedDarkCanvas

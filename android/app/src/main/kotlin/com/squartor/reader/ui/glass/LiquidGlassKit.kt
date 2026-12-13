@@ -520,7 +520,7 @@ fun ios27ContrastBorderColor(
     return when {
         isSelected && isDark -> palette.primarySoft.copy(alpha = 0.38f)
         isSelected && !isDark -> palette.primary.copy(alpha = 0.28f)
-        isDark -> Color.White.copy(alpha = 0.08f)
+        isDark -> Color.White.copy(alpha = 0.055f)
         else -> Color(0xFF0E1117).copy(alpha = 0.055f)
     }
 }
@@ -542,11 +542,17 @@ internal fun ios27BaseTintAlpha(
 }
 
 internal fun ios27ChromeTint(baseTintAlpha: Float, isDark: Boolean): Color {
-    // Pure black / pure luminous white auxiliary translucency — zero muddy grey haze.
-    val baseColor = if (isDark) Color.Black else Color(0xFFFAFAFC)
-    return baseColor.copy(
-        alpha = baseTintAlpha.coerceIn(0f, if (isDark) 0.30f else 0.26f),
-    )
+    // Dark mode uses a softly elevated smoked-charcoal tint so floating capsules feel solid & calm
+    // over the #0C0C11 dark canvas rather than hollow black wireframes; Light mode stays crisp luminous white.
+    return if (isDark) {
+        Color(0xFF1E1E28).copy(
+            alpha = (0.26f + baseTintAlpha * 0.65f).coerceIn(0.24f, 0.44f),
+        )
+    } else {
+        Color(0xFFFAFAFC).copy(
+            alpha = baseTintAlpha.coerceIn(0f, 0.26f),
+        )
+    }
 }
 
 internal fun ios27ReaderSheetTint(baseTintAlpha: Float, isDark: Boolean): Color {
@@ -566,7 +572,7 @@ internal fun ios27ReaderSheetTint(baseTintAlpha: Float, isDark: Boolean): Color 
 fun ios27TopBarIndicatorDotColor(palette: AppPalette): Color = if (palette.isLight) {
     lerpColor(palette.accentText, Color.Black, 0.18f)
 } else {
-    lerpColor(palette.accentText, Color.White, 0.10f)
+    lerpColor(palette.primary, palette.primarySoft, 0.32f)
 }
 
 private fun ios27AccentPillTint(

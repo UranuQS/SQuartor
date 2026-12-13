@@ -293,13 +293,8 @@ internal fun SeriesVolumeGridTile(
                                 armed = true
                             } else if (armed) {
                                 armed = false
-                                if (!orbPowerSave) {
-                                    orbLandScale.snapTo(0.84f)
-                                    orbLandScale.animateTo(
-                                        targetValue = 1f,
-                                        animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
-                                        initialVelocity = 1.6f,
-                                    )
+                                if (orbLandScale.value != 1f) {
+                                    orbLandScale.snapTo(1f)
                                 }
                             }
                         }

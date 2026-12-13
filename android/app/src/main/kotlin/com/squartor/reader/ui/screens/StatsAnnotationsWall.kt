@@ -442,6 +442,22 @@ internal fun StatsAnnotationsWallContent(
                 )
             }
         }
+        val annotMiniDockSelectedIdx = when (filterKind) {
+            StatsAnnotationFilterKind.Bookmark -> 0
+            StatsAnnotationFilterKind.Note -> 2
+            else -> 1
+        }
+        val stableAnnotMiniDockSelectIndex = remember {
+            { idx: Int ->
+                val nextKind = when (idx) {
+                    0 -> StatsAnnotationFilterKind.Bookmark
+                    2 -> StatsAnnotationFilterKind.Note
+                    else -> StatsAnnotationFilterKind.Highlight
+                }
+                latestOnSelectFilterKind.value(nextKind)
+            }
+        }
+        val annotMiniDockVisibleNow = !searchExpanded
         SideEffect {
             if (sharedTopChromeHost.tab2AnnotationsActionItems != actionPillItems) {
                 sharedTopChromeHost.tab2AnnotationsActionItems = actionPillItems
@@ -461,6 +477,11 @@ internal fun StatsAnnotationsWallContent(
             if (!sharedTopChromeHost.tab2AnnotSecondaryBarVisible) {
                 sharedTopChromeHost.tab2AnnotSecondaryBarVisible = true
             }
+            sharedTopChromeHost.tab2AnnotMiniDockVisible = annotMiniDockVisibleNow
+            sharedTopChromeHost.tab2AnnotSelectedIndex = annotMiniDockSelectedIdx
+            if (sharedTopChromeHost.tab2AnnotOnSelectIndex !== stableAnnotMiniDockSelectIndex) {
+                sharedTopChromeHost.tab2AnnotOnSelectIndex = stableAnnotMiniDockSelectIndex
+            }
         }
         DisposableEffect(sharedTopChromeHost) {
             onDispose {
@@ -470,6 +491,8 @@ internal fun StatsAnnotationsWallContent(
                 sharedTopChromeHost.tab2OnAnnotationsActionPillPlaced = null
                 sharedTopChromeHost.tab2AnnotSecondaryBarContent = null
                 sharedTopChromeHost.tab2AnnotSecondaryBarVisible = false
+                sharedTopChromeHost.tab2AnnotMiniDockVisible = false
+                sharedTopChromeHost.tab2AnnotOnSelectIndex = null
             }
         }
     }
@@ -543,7 +566,7 @@ internal fun StatsAnnotationsWallContent(
                     readingStyle = readingStyle,
                     accentColor = accentInk,
                     powerSave = powerSave,
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 2.dp),
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
                 )
             }
 
@@ -562,7 +585,7 @@ internal fun StatsAnnotationsWallContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 2.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
                 ) {
                     StatsHighlightColorDotRow(
                         selectedColorIndex = selectedColorIndex,
@@ -710,8 +733,8 @@ internal fun StatsAnnotationsWallContent(
                             columns = StaggeredGridCells.Fixed(2),
                             state = tabGridState,
                             contentPadding = PaddingValues(
-                                start = 20.dp,
-                                end = 20.dp,
+                                start = 16.dp,
+                                end = 16.dp,
                                 top = if (showColorDotsNow || searchExpanded) 8.dp else 12.dp,
                                 bottom = bottomDockPadding + 24.dp,
                             ),

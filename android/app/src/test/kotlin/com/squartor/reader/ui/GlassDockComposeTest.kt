@@ -255,11 +255,11 @@ class GlassDockComposeTest {
                 g.highlightIntensity >= 0.90f && g.highlightIntensity <= 1.12f,
             )
         }
-        // Dark Chrome/ReaderSheet use pure black translucent tint (no muddy grey RGB haze)
+        // Dark Chrome uses softly elevated smoked-charcoal translucent tint (#1E1E28) over #0C0C11 canvas
         val darkChrome = captured.first()
-        assertEquals(0f, darkChrome.tint.red, 0.001f)
-        assertEquals(0f, darkChrome.tint.green, 0.001f)
-        assertEquals(0f, darkChrome.tint.blue, 0.001f)
+        assertEquals(0x1E / 255f, darkChrome.tint.red, 0.005f)
+        assertEquals(0x1E / 255f, darkChrome.tint.green, 0.005f)
+        assertEquals(0x28 / 255f, darkChrome.tint.blue, 0.005f)
         assertEquals("Dark floating Chrome should have zero drop shadow", 0f, darkChrome.shadowOpacity, 0.0001f)
     }
 
@@ -1022,12 +1022,12 @@ class GlassDockComposeTest {
         composeRule.onNodeWithText("批量选择").assertIsDisplayed()
         composeRule.onNodeWithText("扫描导入文件夹").assertIsDisplayed()
 
-        // Close menu and let spring settle back to orb
+        // Close menu and let Glasmio V2 absorb + vertical recoil spring settle back to orb
         composeRule.runOnIdle {
             Snapshot.withMutableSnapshot { visible = false }
         }
         composeRule.mainClock.advanceTimeByFrame()
-        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.mainClock.advanceTimeBy(950L)
         composeRule.waitForIdle()
         assertFalse("Expected presenting=false after closing settle", presenting)
         assertEquals(1f, latestOrbVis, 0.02f)
@@ -1136,11 +1136,11 @@ class GlassDockComposeTest {
         assertEquals(0f, orbVisibility, 0.02f)
         composeRule.onNodeWithText("批量选择").assertIsDisplayed()
 
-        // Close menu and step frame-by-frame across close spring
+        // Close menu and step frame-by-frame across Glasmio V2 absorb + recoil spring
         composeRule.runOnIdle {
             Snapshot.withMutableSnapshot { showMenu = false }
         }
-        repeat(25) {
+        repeat(60) {
             composeRule.mainClock.advanceTimeBy(16L)
         }
         composeRule.waitForIdle()
@@ -2151,17 +2151,17 @@ class GlassDockComposeTest {
             annotationsBadge = "12 条标注",
         )
         assertEquals("标注", annotLabels.title)
-        assertEquals("12 条标注", annotLabels.primaryBadge)
+        assertEquals("本周", annotLabels.primaryBadge)
         assertEquals("", annotLabels.secondaryBadge)
 
         val annotFallbackLabels = com.squartor.reader.resolveTab2TopLeftLabelState(
             isAnnotationsWall = true,
-            periodLabel = "本周",
+            periodLabel = "",
             durationShort = "48分钟",
             annotationsBadge = "",
         )
         assertEquals("标注", annotFallbackLabels.title)
-        assertEquals("", annotFallbackLabels.primaryBadge)
+        assertEquals("本周", annotFallbackLabels.primaryBadge)
         assertEquals("", annotFallbackLabels.secondaryBadge)
 
         // 3. Compose UI verification across both PosterWall <-> AnnotationsWall flip directions
@@ -2246,16 +2246,17 @@ class GlassDockComposeTest {
             composeRule.mainClock.advanceTimeBy(120L)
             composeRule.waitForIdle()
             composeRule.onNodeWithText("标注").assertIsDisplayed()
-            composeRule.onNodeWithText("12 条 · 2 本书").assertIsDisplayed()
-            composeRule.onAllNodesWithText("本周").assertCountEquals(0)
+            composeRule.onNodeWithText("本周").assertIsDisplayed()
+            composeRule.onAllNodesWithText("12 条 · 2 本书").assertCountEquals(0)
         } finally {
             composeRule.mainClock.autoAdvance = true
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("标注").assertIsDisplayed()
-        composeRule.onNodeWithText("12 条 · 2 本书").assertIsDisplayed()
-        // AnnotationsWall top-left capsule must NOT show the PosterWall dropdown chevron
+        composeRule.onNodeWithText("本周").assertIsDisplayed()
+        // AnnotationsWall top-left capsule shows its own period selector chevron instead of PosterWall dashboard chevron
         composeRule.onAllNodesWithContentDescription("展开阅读活跃与时间段").assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("切换标注时间范围").assertIsDisplayed()
         // Top-right capsule is unified 3-icon Shelf-style pill (no legacy '导出 MD' text pill)
         composeRule.onAllNodesWithText("导出 MD").assertCountEquals(0)
         composeRule.onNodeWithContentDescription("排序方式").assertIsDisplayed()

@@ -149,7 +149,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
         modifier = Modifier
             .align(Alignment.TopCenter)
             .fillMaxWidth()
-            .height(headerBaseTop + if (showPaginationBar || searchExpanded) 56.dp else 8.dp)
+            .height(headerBaseTop + if (searchExpanded) 56.dp else 8.dp)
             .zIndex(1.5f)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -201,7 +201,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 12.dp, bottom = 0.dp, start = 20.dp, end = 20.dp)
+                        .padding(top = 12.dp, bottom = 0.dp, start = 16.dp, end = 16.dp)
                         .graphicsLayer {
                             alpha = (searchExpandAnim.value / 0.85f).coerceIn(0f, 1f)
                         },
@@ -330,7 +330,7 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                             alpha = (recentStripExpandAnim.value / 0.85f).coerceIn(0f, 1f)
                         }
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp),
+                        .padding(horizontal = 16.dp),
                 ) {
                     searchHistory.forEach { kw ->
                         Box(
@@ -489,7 +489,45 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
             val stableComicAlphaProvider = remember(paginationBarExpandAnim) {
                 { paginationBarExpandAnim.value.coerceIn(0f, 1f) }
             }
-            val comicSecondaryVisible = renderPaginationSlot && hasSecondaryBarTarget
+            val comicSecondaryVisible = renderPaginationSlot && hasSecondaryBarTarget && !searchExpanded
+            val stableMiniLeftVis = remember { { latestCategoryVisProvider.value() } }
+            val stableMiniCenterVis = remember { { latestPageJumpVisProvider.value() } }
+            val stableMiniOnLeftPlaced = remember { { rect: Rect -> latestOnCategoryAnchorRectPlaced.value(rect) } }
+            val stableMiniOnCenterPlaced = remember { { rect: Rect -> latestOnPageJumpAnchorRectPlaced.value(rect) } }
+            val stableMiniOnCategoryClick = remember {
+                {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    latestOnCategoryClick.value()
+                }
+            }
+            val stableMiniOnPrevPage = remember {
+                {
+                    val curP = latestBarPage.value
+                    if (curP > 1 && !latestBarLoading.value) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        latestGoToBarPage.value(curP - 1)
+                    }
+                }
+            }
+            val stableMiniOnNextPage = remember {
+                {
+                    val curP = latestBarPage.value
+                    if (latestBarHasMore.value && !latestBarLoading.value) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        latestGoToBarPage.value(curP + 1)
+                    }
+                }
+            }
+            val stableMiniOnPageJumpClick = remember {
+                {
+                    val curP = latestBarPage.value
+                    val curMax = latestBarMaxPage.value
+                    if (curP > 1 || latestBarHasMore.value || (curMax != null && curMax > 1)) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        latestOnPageJumpClick.value()
+                    }
+                }
+            }
             SideEffect {
                 if (sharedTopChromeHost.tab0ComicSecondaryBarContent !== stableComicSecondarySlot) {
                     sharedTopChromeHost.tab0ComicSecondaryBarContent = stableComicSecondarySlot
@@ -497,6 +535,38 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                 sharedTopChromeHost.tab0ComicSecondaryBarVisible = comicSecondaryVisible
                 sharedTopChromeHost.tab0ComicSecondaryBarOffsetYDpProvider = stableComicOffsetProvider
                 sharedTopChromeHost.tab0ComicSecondaryBarAlphaProvider = stableComicAlphaProvider
+                sharedTopChromeHost.tab0MiniDockVisible = comicSecondaryVisible
+                sharedTopChromeHost.tab0MiniDockPage = barPage
+                sharedTopChromeHost.tab0MiniDockMaxPage = barMaxPage
+                sharedTopChromeHost.tab0MiniDockHasNext = barHasMore
+                sharedTopChromeHost.tab0MiniDockLoading = barLoading
+                sharedTopChromeHost.tab0MiniDockCategoryLabel = barCategoryLabel
+                sharedTopChromeHost.tab0MiniDockCategoryActive = barCategoryActive
+                sharedTopChromeHost.tab0MiniDockCategoryIsRanking = barCategoryIsRanking
+                if (sharedTopChromeHost.tab0MiniDockLeftVisProvider !== stableMiniLeftVis) {
+                    sharedTopChromeHost.tab0MiniDockLeftVisProvider = stableMiniLeftVis
+                }
+                if (sharedTopChromeHost.tab0MiniDockCenterVisProvider !== stableMiniCenterVis) {
+                    sharedTopChromeHost.tab0MiniDockCenterVisProvider = stableMiniCenterVis
+                }
+                if (sharedTopChromeHost.tab0MiniDockOnLeftPlaced !== stableMiniOnLeftPlaced) {
+                    sharedTopChromeHost.tab0MiniDockOnLeftPlaced = stableMiniOnLeftPlaced
+                }
+                if (sharedTopChromeHost.tab0MiniDockOnCenterPlaced !== stableMiniOnCenterPlaced) {
+                    sharedTopChromeHost.tab0MiniDockOnCenterPlaced = stableMiniOnCenterPlaced
+                }
+                if (sharedTopChromeHost.tab0MiniDockOnCategoryClick !== stableMiniOnCategoryClick) {
+                    sharedTopChromeHost.tab0MiniDockOnCategoryClick = stableMiniOnCategoryClick
+                }
+                if (sharedTopChromeHost.tab0MiniDockOnPrevPage !== stableMiniOnPrevPage) {
+                    sharedTopChromeHost.tab0MiniDockOnPrevPage = stableMiniOnPrevPage
+                }
+                if (sharedTopChromeHost.tab0MiniDockOnNextPage !== stableMiniOnNextPage) {
+                    sharedTopChromeHost.tab0MiniDockOnNextPage = stableMiniOnNextPage
+                }
+                if (sharedTopChromeHost.tab0MiniDockOnPageJumpClick !== stableMiniOnPageJumpClick) {
+                    sharedTopChromeHost.tab0MiniDockOnPageJumpClick = stableMiniOnPageJumpClick
+                }
             }
             DisposableEffect(sharedTopChromeHost) {
                 onDispose {
@@ -504,6 +574,15 @@ internal fun BoxScope.OnlineBrowseSecondaryChromeOverlay(
                     sharedTopChromeHost.tab0ComicSecondaryBarVisible = false
                     sharedTopChromeHost.tab0ComicSecondaryBarOffsetYDpProvider = null
                     sharedTopChromeHost.tab0ComicSecondaryBarAlphaProvider = null
+                    sharedTopChromeHost.tab0MiniDockVisible = false
+                    sharedTopChromeHost.tab0MiniDockLeftVisProvider = null
+                    sharedTopChromeHost.tab0MiniDockCenterVisProvider = null
+                    sharedTopChromeHost.tab0MiniDockOnLeftPlaced = null
+                    sharedTopChromeHost.tab0MiniDockOnCenterPlaced = null
+                    sharedTopChromeHost.tab0MiniDockOnCategoryClick = null
+                    sharedTopChromeHost.tab0MiniDockOnPrevPage = null
+                    sharedTopChromeHost.tab0MiniDockOnNextPage = null
+                    sharedTopChromeHost.tab0MiniDockOnPageJumpClick = null
                 }
             }
         } else if (renderPaginationSlot && hasSecondaryBarTarget) {

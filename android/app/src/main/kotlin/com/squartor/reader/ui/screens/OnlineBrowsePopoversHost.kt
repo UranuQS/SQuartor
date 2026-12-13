@@ -3,26 +3,20 @@ package com.squartor.reader.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -37,20 +31,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.squartor.reader.comic.VeneraCategoryItem
 import com.squartor.reader.comic.VeneraCategorySchema
 import com.squartor.reader.comic.VeneraSourceRecord
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.novel.LegadoBookSource
+import com.squartor.reader.ui.glass.LiquidGlassPopupOpening
 import com.squartor.reader.ui.glass.VitroGlassMorphingPanel
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
+import com.squartor.reader.ui.glass.VitroPopoverPlacement
 import com.squartor.reader.ui.glass.displayAppZh
-import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 import io.github.itshedimisawi.vitro.GlassBackdrop
 
 /**
@@ -195,49 +187,10 @@ internal fun OnlineBrowsePopoversLayer(
         }
     }
     val pageJumpAnchorLabel = if (activeJumpMaxPage != null && activeJumpMaxPage > 1) {
-        "第 $activeJumpPage / $activeJumpMaxPage 页"
+        "$activeJumpPage/$activeJumpMaxPage"
     } else {
-        "第 $activeJumpPage 页"
+        "$activeJumpPage"
     }
-    val pageJumpAnchorContent: @Composable () -> Unit = {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .height(36.dp)
-                .padding(horizontal = 12.dp),
-        ) {
-            Text(
-                text = pageJumpAnchorLabel,
-                color = accentOnGlass,
-                style = opticalCenteredButtonTextStyle(13.sp, FontWeight.Bold),
-                maxLines = 1,
-            )
-            Spacer(modifier = Modifier.width(2.dp))
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = accentOnGlass.copy(alpha = 0.78f),
-                modifier = Modifier.size(15.dp),
-            )
-        }
-    }
-    VitroGlassPopoverMenu(
-        visible = showPageJumpMenu,
-        anchorBoundsInRoot = pageJumpAnchorRect,
-        items = pageJumpItems,
-        palette = palette,
-        onDismiss = onDismissPageJumpMenu,
-        backdrop = effectivePopoverBackdrop,
-        width = 176.dp,
-        anchorCornerDp = 18.dp,
-        anchorContent = pageJumpAnchorContent,
-        tintOverride = Color.Unspecified,
-        onPresentingChanged = onPageJumpPresentingChanged,
-        onOrbVisibilityChanged = onPageJumpAnchorVisibilityChanged,
-    )
-
-    // ── Popover 0B: Left Category & Ranking High-Frost Liquid Glass Morphing Panel (Scheme A: 0 extra grid rows!) ──
     val activeCategoryForAnchor = if (!isNovelBrowseNow && !searchExpanded) activeTagCategory else null
     val categoryAnchorLabel = if (isNovelBrowseNow) {
         buildCompactNovelCategoryAnchorLabel(novelController.activeKind, t2sEnabled)
@@ -258,45 +211,56 @@ internal fun OnlineBrowsePopoversLayer(
                 isRankingLabel(activeCategoryForAnchor.displayLabel)
             )
     }
-    val categoryAnchorTint = if (categoryAnchorIsActive) {
-        if (palette.isLight) palette.accentText else lerpColor(palette.primarySoft, Color.White, 0.22f)
-    } else {
-        if (palette.isLight) Color(0xFF1F232C) else Color(0xFFF2F4FA)
+    // 1:1 Discovery Mini-Dock visual clone rendered atop the Stretch anchor body so the pill stays
+    // intact, sags gently toward the stretching liquid neck, and hands back with zero seam!
+    val discoveryAnchorHasMaxPage = activeJumpMaxPage != null && activeJumpMaxPage > 1
+    val (discAnchorLeftW, discAnchorRightW) = resolveDiscoveryMiniDockSegmentWidths(
+        categoryLabel = categoryAnchorLabel,
+        pageText = pageJumpAnchorLabel,
+        hasMaxPage = discoveryAnchorHasMaxPage,
+    )
+    val discoveryAnchorCanPrev = activeJumpPage > 1
+    val discoveryAnchorCanNext = activeJumpMaxPage == null || activeJumpPage < activeJumpMaxPage
+    val discoveryAnchorCanJump = discoveryAnchorCanPrev || discoveryAnchorCanNext || discoveryAnchorHasMaxPage
+    val discoveryMiniDockAnchorContent: @Composable () -> Unit = {
+        DiscoveryMiniDockInnerRow(
+            leftWidth = discAnchorLeftW,
+            rightWidth = discAnchorRightW,
+            categoryLabel = categoryAnchorLabel.trim().ifEmpty { "分类" },
+            categoryActive = categoryAnchorIsActive,
+            categoryIsRanking = categoryAnchorIsRanking,
+            pageText = pageJumpAnchorLabel,
+            canGoPrev = discoveryAnchorCanPrev,
+            canGoNext = discoveryAnchorCanNext,
+            canJumpPage = discoveryAnchorCanJump,
+            isLoading = false,
+            appPalette = palette,
+            interactive = false,
+            onCategoryClick = {},
+            onPrevPage = {},
+            onNextPage = {},
+            onPageJumpClick = {},
+        )
     }
-    val categoryAnchorContent: @Composable () -> Unit = {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .height(38.dp)
-                .padding(horizontal = 6.dp),
-        ) {
-            Icon(
-                imageVector = if (categoryAnchorIsRanking) Icons.Rounded.LocalFireDepartment else Icons.Rounded.GridView,
-                contentDescription = null,
-                tint = categoryAnchorTint,
-                modifier = Modifier.size(15.dp),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = categoryAnchorLabel,
-                color = categoryAnchorTint,
-                style = opticalCenteredButtonTextStyle(
-                    13.sp,
-                    if (categoryAnchorIsActive) FontWeight.Bold else FontWeight.SemiBold,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.width(1.dp))
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = categoryAnchorTint.copy(alpha = 0.72f),
-                modifier = Modifier.size(15.dp),
-            )
-        }
-    }
+    VitroGlassPopoverMenu(
+        visible = showPageJumpMenu,
+        anchorBoundsInRoot = pageJumpAnchorRect,
+        items = pageJumpItems,
+        palette = palette,
+        onDismiss = onDismissPageJumpMenu,
+        backdrop = effectivePopoverBackdrop,
+        width = 176.dp,
+        anchorCornerDp = 22.dp,
+        anchorContent = discoveryMiniDockAnchorContent,
+        tintOverride = Color.Unspecified,
+        placement = VitroPopoverPlacement.AdjacentVertical,
+        opening = LiquidGlassPopupOpening.Stretch,
+        anchorGapDp = 10.dp,
+        onPresentingChanged = onPageJumpPresentingChanged,
+        onOrbVisibilityChanged = onPageJumpAnchorVisibilityChanged,
+    )
+
+    // ── Popover 0B: Left Category & Ranking High-Frost Liquid Glass Panel (Video 2 Stretch liquid neck!) ──
     val categoryTargetSource = activeExploreSource ?: selectedSource ?: enabledSources.firstOrNull()
     val hasCategoryTarget = if (isNovelBrowseNow) activeNovelSource != null else categoryTargetSource != null
     val categoryPanelFrostTint = if (isDark) {
@@ -310,10 +274,12 @@ internal fun OnlineBrowsePopoversLayer(
         palette = palette,
         onDismiss = onDismissCategoryPanel,
         backdrop = effectivePopoverBackdrop,
-        horizontalMarginDp = 20.dp,
-        anchorCornerDp = 18.dp,
+        horizontalMarginDp = 16.dp,
+        anchorCornerDp = 22.dp,
         panelCornerDp = 24.dp,
-        anchorContent = categoryAnchorContent,
+        opening = LiquidGlassPopupOpening.Stretch,
+        anchorGapDp = 10.dp,
+        anchorContent = discoveryMiniDockAnchorContent,
         tintOverride = categoryPanelFrostTint,
         scrimAlpha = if (isDark) 0.34f else 0.16f,
         onPresentingChanged = onCategoryPanelPresentingChanged,

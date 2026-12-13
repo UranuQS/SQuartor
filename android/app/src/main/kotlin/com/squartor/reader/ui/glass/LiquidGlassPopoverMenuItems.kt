@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
@@ -111,7 +112,7 @@ internal fun buildPopoverVisibleRows(
                 PopoverRenderRow(
                     key = "back",
                     item = exp,
-                    parentIndex = expandedSubmenuIndex ?: 0,
+                    parentIndex = expandedSubmenuIndex,
                     isSubItem = false,
                 ),
             )
@@ -369,8 +370,8 @@ internal fun VitroPopoverParentMenuContent(
     isLight: Boolean,
     isDark: Boolean,
     hasLightInk: Boolean,
-    dynamicGlassShape: CornerBasedShape,
-    panelGeometry: VitroPopoverPanelGeometry,
+    snapshotProvider: () -> LiquidPopupFrameSnapshot?,
+    targetRectProvider: () -> Rect?,
     submenuShowTarget: Boolean,
     mountChildContent: Boolean,
     lastExpandedParentIndex: Int,
@@ -390,25 +391,50 @@ internal fun VitroPopoverParentMenuContent(
     val parentHighlightPath = remember { Path() }
     val parentHighlightBrushCache = remember(isLight, hasLightInk) { PopoverHighlightBrushCache() }
 
-    // [1] Parent L1 Content Box (stays visible & recedes softly in Z-depth when child L2 card blooms!)
+    // [1] Parent L1 Content Box: stays rock-solid at targetRect and clips cleanly to live glass bounds
+    // (`Grow` near-edge zoom + Gaussian defocus, or `Stretch` per-row staggered emergence).
     val parentClipDensity = LocalDensity.current
     val parentMaxCornerPx = with(parentClipDensity) { 24.dp.toPx() }
     val parentLiveClipPath = remember { Path() }
     val parentChildCutoutPath = remember { Path() }
+    val powerSave = LocalPowerSaveMode.current
+    val contentBlurCache = remember { PopoverBlurEffectCache() }
     Box(
         modifier = Modifier
             .drawWithContent {
-                val clipW = panelGeometry.curW.coerceIn(1f, size.width.coerceAtLeast(1f))
-                val clipH = panelGeometry.curH.coerceIn(1f, size.height.coerceAtLeast(1f))
-                val clipR = minOf(parentMaxCornerPx, clipW * 0.5f, clipH * 0.5f)
-                parentLiveClipPath.reset()
+                val snap = snapshotProvider()
+                val target = targetRectProvider()
+                val clipL: Float
+                val clipT: Float
+                val clipR: Float
+                val clipB: Float
+                val clipRadX: Float
+                val clipRadY: Float
+                if (snap != null && target != null) {
+                    clipL = snap.panelRect.left - target.left
+                    clipT = snap.panelRect.top - target.top
+                    clipR = snap.panelRect.right - target.left
+                    clipB = snap.panelRect.bottom - target.top
+                    clipRadX = snap.panelRadiusXPx.coerceIn(1f, snap.panelRect.width * 0.5f)
+                    clipRadY = snap.panelRadiusYPx.coerceIn(1f, snap.panelRect.height * 0.5f)
+                } else {
+                    clipL = 0f
+                    clipT = 0f
+                    clipR = size.width.coerceAtLeast(1f)
+                    clipB = size.height.coerceAtLeast(1f)
+                    val fallbackR = parentMaxCornerPx.coerceAtMost(minOf(clipR, clipB) * 0.5f)
+                    clipRadX = fallbackR
+                    clipRadY = fallbackR
+                }
+                if (clipR <= clipL + 1f || clipB <= clipT + 1f) return@drawWithContent
+                parentLiveClipPath.rewind()
                 parentLiveClipPath.addRoundRect(
                     RoundRect(
-                        left = 0f,
-                        top = 0f,
-                        right = clipW,
-                        bottom = clipH,
-                        cornerRadius = CornerRadius(clipR, clipR),
+                        left = clipL,
+                        top = clipT,
+                        right = clipR,
+                        bottom = clipB,
+                        cornerRadius = CornerRadius(clipRadX, clipRadY),
                     ),
                 )
                 clipPath(parentLiveClipPath) {
@@ -422,7 +448,7 @@ internal fun VitroPopoverParentMenuContent(
                         val cb = childCutoutInParentRef[1] + ch + 0.75f
                         if (cr > cl + 2f && cb > ct + 2f) {
                             val r = minOf(parentMaxCornerPx, (cr - cl) * 0.5f, (cb - ct) * 0.5f)
-                            parentChildCutoutPath.reset()
+                            parentChildCutoutPath.rewind()
                             parentChildCutoutPath.addRoundRect(
                                 RoundRect(
                                     left = cl,
@@ -432,13 +458,13 @@ internal fun VitroPopoverParentMenuContent(
                                     cornerRadius = CornerRadius(r, r),
                                 ),
                             )
-                            if (cb >= clipH - 8f) {
+                            if (cb >= size.height - 8f) {
                                 parentChildCutoutPath.addRect(
                                     androidx.compose.ui.geometry.Rect(
                                         left = minOf(cl, -32f),
                                         top = ct + r,
-                                        right = maxOf(cr, clipW + 32f),
-                                        bottom = maxOf(cb, clipH + 32f),
+                                        right = maxOf(cr, size.width + 32f),
+                                        bottom = maxOf(cb, size.height + 32f),
                                     ),
                                 )
                             }
@@ -453,28 +479,55 @@ internal fun VitroPopoverParentMenuContent(
                     }
                 }
             }
-            .clip(dynamicGlassShape)
             .onGloballyPositioned { coords ->
                 onColumnTopPositioned(coords.positionInRoot().y)
             }
             .graphicsLayer {
-                val curH = panelGeometry.curH
-                val endH = panelGeometry.endH
-                val fade = contentFadeProvider()
-                transformOrigin = TransformOrigin(
-                    pivotFractionX = 0.5f,
-                    pivotFractionY = if (panelGeometry.anchoredBottom) 1f else 0f,
-                )
-                translationX = 0f
-                translationY = if (panelGeometry.anchoredBottom) {
-                    curH - endH
+                val snap = snapshotProvider()
+                val target = targetRectProvider()
+                if (snap != null && snap.contentUsesLiveBoundsScale && target != null) {
+                    val localL = snap.panelRect.left - target.left
+                    val localT = snap.panelRect.top - target.top
+                    val curW = snap.panelRect.width.coerceAtLeast(1f)
+                    val curH = snap.panelRect.height.coerceAtLeast(1f)
+                    val fullW = size.width.coerceAtLeast(1f)
+                    val fullH = size.height.coerceAtLeast(1f)
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = (curW / fullW) * snap.contentZoom
+                    scaleY = (curH / fullH) * snap.contentZoom
+                    translationX = localL + curW * 0.5f * (1f - snap.contentZoom)
+                    translationY = localT + curH * 0.5f * (1f - snap.contentZoom)
+                    alpha = snap.contentAlpha
+                    renderEffect = contentBlurCache.resolveBlurEffect(
+                        blurDp = snap.contentBlurDp,
+                        densityVal = this.density,
+                        enabled = !powerSave,
+                    )
+                } else if (snap != null && snap.opening == LiquidGlassPopupOpening.Grow) {
+                    transformOrigin = TransformOrigin(snap.contentOriginX, snap.contentOriginY)
+                    scaleX = snap.contentZoom
+                    scaleY = snap.contentZoom
+                    translationX = snap.contentShiftX
+                    translationY = snap.contentShiftY
+                    alpha = snap.contentAlpha
+                    renderEffect = contentBlurCache.resolveBlurEffect(
+                        blurDp = snap.contentBlurDp,
+                        densityVal = this.density,
+                        enabled = !powerSave,
+                    )
+                } else if (snap != null) {
+                    transformOrigin = TransformOrigin.Center
+                    scaleX = 1f
+                    scaleY = 1f
+                    translationX = 0f
+                    translationY = 0f
+                    alpha = snap.stretchListOut
+                    renderEffect = null
                 } else {
-                    0f
+                    transformOrigin = TransformOrigin.Center
+                    alpha = contentFadeProvider().coerceIn(0f, 1f)
+                    renderEffect = null
                 }
-                val scale = lerpFloat(0.86f, 1.0f, fade)
-                scaleX = scale
-                scaleY = scale
-                alpha = fade
             }
             .drawWithContent {
                 val p = cascadeProgressProvider().coerceIn(0f, 1f)
@@ -489,8 +542,6 @@ internal fun VitroPopoverParentMenuContent(
                     hlHeight = highlightHeightProvider(),
                 )
                 drawContent()
-                // Subtle Apple Z-depth recession scrim over parent card while child card floats in front;
-                // smoothly fades alongside parent content on direct dismiss so there is zero abrupt pop.
                 if (p > 0.005f) {
                     val fade = contentFadeProvider().coerceIn(0f, 1f)
                     val dimAlpha = (if (isDark || hasLightInk) 0.36f else 0.13f) * p * fade
@@ -532,12 +583,21 @@ internal fun VitroPopoverParentMenuContent(
                         }
                         .graphicsLayer {
                             val p = cascadeProgressProvider().coerceIn(0f, 1f)
-                            alpha = if (isExpandedRow) {
+                            val baseAlpha = if (isExpandedRow) {
                                 // Exact atomic single-frame handoff at p >= 0.003f matching parent cutout,
                                 // L2 glass pane, and L2 header so the title NEVER dips to blank or flickers!
                                 if (p >= 0.003f) 0f else 1f
                             } else {
                                 lerpFloat(1f, 0.48f, p)
+                            }
+                            val snap = snapshotProvider()
+                            if (snap != null && snap.opening == LiquidGlassPopupOpening.Stretch) {
+                                val (staggerA, staggerDyDp) = snap.stretchItemReveal(index, items.size)
+                                alpha = (baseAlpha * staggerA).coerceIn(0f, 1f)
+                                translationY = staggerDyDp.dp.toPx()
+                            } else {
+                                alpha = baseAlpha
+                                translationY = 0f
                             }
                         }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -1027,22 +1087,101 @@ internal fun VitroPopoverAnchorIconOverlay(
     anchorIcon: ImageVector,
     anchorIconSize: Dp,
     tint: Color,
-    panelGeometry: VitroPopoverPanelGeometry,
-    boundsTProvider: () -> Float,
-    iconAlignTProvider: () -> Float,
-    popoverIconAlphaProvider: () -> Float,
+    snapshotProvider: () -> LiquidPopupFrameSnapshot?,
+    anchorRectProvider: () -> Rect?,
+    surfaceAlphaProvider: () -> Float,
+    hasBorderlessAnchor: Boolean = false,
 ) {
+    val powerSave = LocalPowerSaveMode.current
+    val blurCache = remember { PopoverBlurEffectCache() }
+    val unionClipPath = remember { Path() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(anchorIconSize + 6.dp)
+            .drawWithContent {
+                val snap = snapshotProvider()
+                val baseAnchor = anchorRectProvider()
+                if (!hasBorderlessAnchor &&
+                    snap != null &&
+                    snap.contentUsesLiveBoundsScale &&
+                    baseAnchor != null &&
+                    snap.anchorLabelAlpha > 0.002f
+                ) {
+                    val placeL = baseAnchor.center.x - size.width * 0.5f
+                    val placeT = baseAnchor.center.y - size.height * 0.5f
+                    val localPanel = snap.panelRect.translate(-placeL, -placeT)
+                    val localSource = snap.anchorBodyRect.translate(-placeL, -placeT)
+                    unionClipPath.rewind()
+                    if (localPanel.width > 1f && localPanel.height > 1f) {
+                        unionClipPath.addRoundRect(
+                            RoundRect(
+                                rect = localPanel,
+                                cornerRadius = CornerRadius(snap.panelRadiusXPx, snap.panelRadiusYPx),
+                            ),
+                        )
+                    }
+                    if (snap.hasAnchorBody && localSource.width > 1f && localSource.height > 1f) {
+                        unionClipPath.addRoundRect(
+                            RoundRect(
+                                rect = localSource,
+                                cornerRadius = CornerRadius(snap.anchorRadiusXPx, snap.anchorRadiusYPx),
+                            ),
+                        )
+                    }
+                    clipPath(unionClipPath) {
+                        this@drawWithContent.drawContent()
+                    }
+                } else {
+                    drawContent()
+                }
+            }
             .graphicsLayer {
-                val curW = panelGeometry.curW
-                val expandRatio = (curW / panelGeometry.startW.coerceAtLeast(1f)).coerceIn(0.88f, 1.24f)
-                val iconScale = lerpFloat(1f, expandRatio, boundsTProvider() * (1f - iconAlignTProvider()))
-                scaleX = iconScale
-                scaleY = iconScale
-                alpha = popoverIconAlphaProvider()
+                val snap = snapshotProvider()
+                val surfaceA = surfaceAlphaProvider().coerceIn(0f, 1f)
+                if (snap != null && snap.opening == LiquidGlassPopupOpening.Stretch) {
+                    translationX = 0f
+                    translationY = snap.anchorSwayY
+                    scaleX = snap.anchorSwaySx
+                    scaleY = snap.anchorSwaySy
+                    alpha = surfaceA
+                    renderEffect = null
+                } else if (snap != null && snap.contentUsesLiveBoundsScale) {
+                    val baseAnchor = anchorRectProvider()
+                    val sourceLobe = snap.anchorBodyRect
+                    transformOrigin = TransformOrigin.Center
+                    if (baseAnchor != null && baseAnchor.width > 1f && baseAnchor.height > 1f) {
+                        translationX = sourceLobe.center.x - baseAnchor.center.x
+                        translationY = sourceLobe.center.y - baseAnchor.center.y
+                        scaleX = (sourceLobe.width / baseAnchor.width) * snap.anchorLabelZoom
+                        scaleY = (sourceLobe.height / baseAnchor.height) * snap.anchorLabelZoom
+                    } else {
+                        translationX = 0f
+                        translationY = 0f
+                        scaleX = snap.anchorLabelZoom
+                        scaleY = snap.anchorLabelZoom
+                    }
+                    val gate = if (hasBorderlessAnchor) 1f else surfaceA
+                    alpha = (snap.anchorLabelAlpha * gate).coerceIn(0f, 1f)
+                    renderEffect = blurCache.resolveBlurEffect(
+                        blurDp = snap.anchorLabelBlurDp,
+                        densityVal = this.density,
+                        enabled = !powerSave,
+                    )
+                } else if (snap != null) {
+                    translationX = 0f
+                    translationY = 0f
+                    scaleX = 1f
+                    scaleY = 1f
+                    alpha = (snap.anchorLabelAlpha * surfaceA).coerceIn(0f, 1f)
+                    renderEffect = blurCache.resolveBlurEffect(
+                        blurDp = snap.anchorLabelBlurDp,
+                        densityVal = this.density,
+                        enabled = !powerSave,
+                    )
+                } else {
+                    alpha = 0f
+                }
             },
     ) {
         Icon(
@@ -1056,22 +1195,101 @@ internal fun VitroPopoverAnchorIconOverlay(
 
 @Composable
 internal fun VitroPopoverAnchorContentOverlay(
-    panelGeometry: VitroPopoverPanelGeometry,
-    boundsTProvider: () -> Float,
-    iconAlignTProvider: () -> Float,
-    popoverIconAlphaProvider: () -> Float,
+    snapshotProvider: () -> LiquidPopupFrameSnapshot?,
+    anchorRectProvider: () -> Rect?,
+    surfaceAlphaProvider: () -> Float,
+    hasBorderlessAnchor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val powerSave = LocalPowerSaveMode.current
+    val anchorBlurCache = remember { PopoverBlurEffectCache() }
+    val unionClipPath = remember { Path() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
+            .drawWithContent {
+                val snap = snapshotProvider()
+                val baseAnchor = anchorRectProvider()
+                if (!hasBorderlessAnchor &&
+                    snap != null &&
+                    snap.contentUsesLiveBoundsScale &&
+                    baseAnchor != null &&
+                    snap.anchorLabelAlpha > 0.002f
+                ) {
+                    val placeL = baseAnchor.center.x - size.width * 0.5f
+                    val placeT = baseAnchor.center.y - size.height * 0.5f
+                    val localPanel = snap.panelRect.translate(-placeL, -placeT)
+                    val localSource = snap.anchorBodyRect.translate(-placeL, -placeT)
+                    unionClipPath.rewind()
+                    if (localPanel.width > 1f && localPanel.height > 1f) {
+                        unionClipPath.addRoundRect(
+                            RoundRect(
+                                rect = localPanel,
+                                cornerRadius = CornerRadius(snap.panelRadiusXPx, snap.panelRadiusYPx),
+                            ),
+                        )
+                    }
+                    if (snap.hasAnchorBody && localSource.width > 1f && localSource.height > 1f) {
+                        unionClipPath.addRoundRect(
+                            RoundRect(
+                                rect = localSource,
+                                cornerRadius = CornerRadius(snap.anchorRadiusXPx, snap.anchorRadiusYPx),
+                            ),
+                        )
+                    }
+                    clipPath(unionClipPath) {
+                        this@drawWithContent.drawContent()
+                    }
+                } else {
+                    drawContent()
+                }
+            }
             .graphicsLayer {
-                val curW = panelGeometry.curW
-                val expandRatio = (curW / panelGeometry.startW.coerceAtLeast(1f)).coerceIn(0.92f, 1.18f)
-                val contentScale = lerpFloat(1f, expandRatio, boundsTProvider() * (1f - iconAlignTProvider()))
-                scaleX = contentScale
-                scaleY = contentScale
-                alpha = popoverIconAlphaProvider()
+                val snap = snapshotProvider()
+                val surfaceA = surfaceAlphaProvider().coerceIn(0f, 1f)
+                if (snap != null && snap.opening == LiquidGlassPopupOpening.Stretch) {
+                    translationX = 0f
+                    translationY = snap.anchorSwayY
+                    scaleX = snap.anchorSwaySx
+                    scaleY = snap.anchorSwaySy
+                    alpha = surfaceA
+                    renderEffect = null
+                } else if (snap != null && snap.contentUsesLiveBoundsScale) {
+                    val baseAnchor = anchorRectProvider()
+                    val sourceLobe = snap.anchorBodyRect
+                    transformOrigin = TransformOrigin.Center
+                    if (baseAnchor != null && baseAnchor.width > 1f && baseAnchor.height > 1f) {
+                        translationX = sourceLobe.center.x - baseAnchor.center.x
+                        translationY = sourceLobe.center.y - baseAnchor.center.y
+                        scaleX = (sourceLobe.width / baseAnchor.width) * snap.anchorLabelZoom
+                        scaleY = (sourceLobe.height / baseAnchor.height) * snap.anchorLabelZoom
+                    } else {
+                        translationX = 0f
+                        translationY = 0f
+                        scaleX = snap.anchorLabelZoom
+                        scaleY = snap.anchorLabelZoom
+                    }
+                    val gate = if (hasBorderlessAnchor) 1f else surfaceA
+                    alpha = (snap.anchorLabelAlpha * gate).coerceIn(0f, 1f)
+                    renderEffect = anchorBlurCache.resolveBlurEffect(
+                        blurDp = snap.anchorLabelBlurDp,
+                        densityVal = this.density,
+                        enabled = !powerSave,
+                    )
+                } else if (snap != null) {
+                    translationX = 0f
+                    translationY = 0f
+                    scaleX = 1f
+                    scaleY = 1f
+                    alpha = (snap.anchorLabelAlpha * surfaceA).coerceIn(0f, 1f)
+                    renderEffect = anchorBlurCache.resolveBlurEffect(
+                        blurDp = snap.anchorLabelBlurDp,
+                        densityVal = this.density,
+                        enabled = !powerSave,
+                    )
+                } else {
+                    alpha = 0f
+                }
             },
     ) {
         content()

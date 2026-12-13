@@ -224,7 +224,7 @@ internal fun StatsAnnotationsFilterCapsuleTrack(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (suppressOuterGlass) Modifier else Modifier.padding(horizontal = 20.dp))
+            .then(if (suppressOuterGlass) Modifier else Modifier.padding(horizontal = 16.dp))
             .height(44.dp),
     ) {
         val isolatedTrackBackdrop = rememberIsolatedVitroBackdrop(tabPillBackdrop)

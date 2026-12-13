@@ -35,6 +35,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -56,7 +57,9 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -325,6 +328,79 @@ internal fun ShelfHeaderMenus(
                     )
                 }
             }
+            val restingTopIconTint = if (isLight) palette.text else palette.text.copy(alpha = 0.72f)
+            val shelfLeftPillAnchorContent: @Composable () -> Unit = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 15.5.dp, end = 11.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(accentOnGlass),
+                    )
+                    Spacer(modifier = Modifier.width(7.5.dp))
+                    Text(
+                        text = "书架",
+                        color = palette.text,
+                        fontSize = 17.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(14.dp)
+                            .background(palette.text.copy(alpha = if (isLight) 0.16f else 0.18f)),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (selectedShelf == DEFAULT_SHELF_NAME) "默认书架" else selectedShelf,
+                        color = palette.text.copy(alpha = if (isLight) 0.78f else 0.76f),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 112.dp),
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = palette.text.copy(alpha = if (isLight) 0.62f else 0.60f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            val shelfRightPillAnchorContent: @Composable () -> Unit = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                ) {
+                    listOf(
+                        Icons.Rounded.Search,
+                        Icons.AutoMirrored.Rounded.Sort,
+                        Icons.Rounded.MoreHoriz,
+                    ).forEach { ic ->
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                imageVector = ic,
+                                contentDescription = null,
+                                tint = restingTopIconTint,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
+            }
             VitroGlassPopoverMenu(
                 visible = showShelfMenu && !editorActive,
                 anchorBoundsInRoot = shelfAnchorRect,
@@ -337,6 +413,7 @@ internal fun ShelfHeaderMenus(
                 backdrop = activeScreenBackdrop,
                 width = 218.dp,
                 anchorCornerDp = headerCornerDp,
+                anchorContent = shelfLeftPillAnchorContent,
                 onPresentingChanged = { presenting ->
                     shelfMenuPresenting = presenting
                     publishShelfAnchorState()
@@ -357,6 +434,7 @@ internal fun ShelfHeaderMenus(
                 horizontalMarginDp = 20.dp,
                 anchorCornerDp = headerCornerDp,
                 panelCornerDp = 28.dp,
+                anchorContent = shelfLeftPillAnchorContent,
                 tintOverride = createTintOverride,
                 scrimAlpha = if (isLight) 0.16f else 0.36f,
                 onPresentingChanged = { presenting ->
@@ -568,8 +646,7 @@ internal fun ShelfHeaderMenus(
                 backdrop = activeScreenBackdrop,
                 width = 188.dp,
                 anchorCornerDp = headerCornerDp,
-                anchorIcon = Icons.AutoMirrored.Rounded.Sort,
-                anchorIconSize = 19.dp,
+                anchorContent = shelfRightPillAnchorContent,
                 onPresentingChanged = { onSortPresentingChanged(it) },
                 onOrbVisibilityChanged = { onSortOrbVisibilityChanged(it) },
             )
@@ -642,8 +719,7 @@ internal fun ShelfHeaderMenus(
                 backdrop = activeScreenBackdrop,
                 width = 204.dp,
                 anchorCornerDp = headerCornerDp,
-                anchorIcon = Icons.Rounded.MoreHoriz,
-                anchorIconSize = 19.dp,
+                anchorContent = shelfRightPillAnchorContent,
                 onPresentingChanged = { onMorePresentingChanged(it) },
                 onOrbVisibilityChanged = { onMoreOrbVisibilityChanged(it) },
             )

@@ -487,17 +487,8 @@ internal fun SharedTopRightActionCapsule(
                 rightPopoverArmed = false
                 rightLandBounceScale.snapTo(1f)
             } else if (landed) {
-                if (rightPopoverArmed) {
-                    val isTab0FrontNow = tab == 0 && homeSearchFlipHost?.isSearchFaceState?.value != true
-                    rightLandBounceScale.snapTo(if (isTab0FrontNow) 0.85f else 0.90f)
-                    rightLandBounceScale.animateTo(
-                        targetValue = 1f,
-                        animationSpec = spring(
-                            dampingRatio = if (isTab0FrontNow) 0.36f else 0.42f,
-                            stiffness = 460f,
-                        ),
-                        initialVelocity = if (isTab0FrontNow) 1.6f else 1.2f,
-                    )
+                if (rightPopoverArmed && rightLandBounceScale.value != 1f) {
+                    rightLandBounceScale.snapTo(1f)
                 }
                 rightPopoverArmed = false
             } else {

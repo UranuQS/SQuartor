@@ -1087,13 +1087,8 @@ internal fun ComicSourcesSubPage(
                                                                     armed = true
                                                                 } else if (armed) {
                                                                     armed = false
-                                                                    if (!powerSave) {
-                                                                        rowOrbLandScale.snapTo(0.84f)
-                                                                        rowOrbLandScale.animateTo(
-                                                                            targetValue = 1f,
-                                                                            animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
-                                                                            initialVelocity = 1.6f,
-                                                                        )
+                                                                    if (rowOrbLandScale.value != 1f) {
+                                                                        rowOrbLandScale.snapTo(1f)
                                                                     }
                                                                 }
                                                             }

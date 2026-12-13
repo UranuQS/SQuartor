@@ -348,7 +348,7 @@ internal fun HomeShelfMorphTopCapsule(
         contentAlignment = Alignment.TopCenter,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 16.dp, start = 20.dp, end = 20.dp)
+            .padding(top = 16.dp, start = 16.dp, end = 16.dp)
             .height(startHeightDp)
             .drawWithContent {
                 if (!morphState.isActiveState.value) {

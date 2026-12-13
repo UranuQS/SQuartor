@@ -128,14 +128,18 @@ internal fun ShelfFilterMorphPreview(
     val readingStyle = LocalReadingStyle.current
     val isDarkGlass = !palette.isLight
     val dockBlurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
-    val activeInnerCapsuleColor = remember(isDarkGlass, dockBlurLevel) {
+    val activeInnerCapsuleColor = remember(isDarkGlass, dockBlurLevel, palette.primary, palette.primarySoft) {
         if (!isDarkGlass) {
             val lightEase = 0.12f * dockBlurLevel + 0.28f * dockBlurLevel * dockBlurLevel + 0.60f * dockBlurLevel * dockBlurLevel * dockBlurLevel
             val a = (0.34f + lightEase * 0.48f).coerceIn(0.32f, 0.84f)
             Color.White.copy(alpha = a)
         } else {
-            val a = (0.09f + dockBlurLevel * 0.26f).coerceIn(0.09f, 0.36f)
-            Color(0xFFF0F2FA).copy(alpha = a)
+            com.squartor.reader.ui.glass.ios27DockRestingPillColorFor(
+                palette = palette,
+                blurLevel = dockBlurLevel,
+                isDark = true,
+                isPhotoWall = false,
+            )
         }
     }
     val selectedPillTextColor = if (palette.isLight) {
@@ -143,7 +147,7 @@ internal fun ShelfFilterMorphPreview(
     } else {
         lerpColor(palette.primarySoft, Color.White, 0.20f)
     }
-    val unselectedPillTextColor = if (palette.isLight) Color(0xFF44424A) else Color(0xFFE6E8F2)
+    val unselectedPillTextColor = if (palette.isLight) Color(0xFF44424A) else Color(0xFF8C909E)
     val capsuleDensity = LocalDensity.current
     val insetPx = with(capsuleDensity) { 3.dp.toPx() }
     val visibleTabs = remember(tabs) { tabs.ifEmpty { listOf(DEFAULT_SHELF_NAME) } }
@@ -240,18 +244,22 @@ internal fun ShelfFilterCapsuleTrack(
         kyantBackdrop != null &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
-    // Unified iOS 27 Kyant0 Liquid Glass Segmented Capsule aligned with header left/right edges (20.dp)
+    // Unified iOS 27 Kyant0 Liquid Glass Segmented Capsule aligned with header left/right edges (16.dp)
     val isDarkGlass = !palette.isLight
     // 选中滑块与底部 Dock 栏静止选区（LiquidNavigationDock.atRestCapsuleFill）使用同一套无边框磨砂熏色配方
     val dockBlurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
-    val activeInnerCapsuleColor = remember(isDarkGlass, dockBlurLevel) {
+    val activeInnerCapsuleColor = remember(isDarkGlass, dockBlurLevel, palette.primary, palette.primarySoft) {
         if (!isDarkGlass) {
             val lightEase = 0.12f * dockBlurLevel + 0.28f * dockBlurLevel * dockBlurLevel + 0.60f * dockBlurLevel * dockBlurLevel * dockBlurLevel
             val a = (0.34f + lightEase * 0.48f).coerceIn(0.32f, 0.84f)
             Color.White.copy(alpha = a)
         } else {
-            val a = (0.09f + dockBlurLevel * 0.26f).coerceIn(0.09f, 0.36f)
-            Color(0xFFF0F2FA).copy(alpha = a)
+            com.squartor.reader.ui.glass.ios27DockRestingPillColorFor(
+                palette = palette,
+                blurLevel = dockBlurLevel,
+                isDark = true,
+                isPhotoWall = false,
+            )
         }
     }
     // 选中/未选中文字色与 Dock 栏 activeTint / inactiveColor 完全一致
@@ -260,7 +268,7 @@ internal fun ShelfFilterCapsuleTrack(
     } else {
         lerpColor(palette.primarySoft, Color.White, 0.20f)
     }
-    val unselectedPillTextColor = if (palette.isLight) Color(0xFF44424A) else Color(0xFFE6E8F2)
+    val unselectedPillTextColor = if (palette.isLight) Color(0xFF44424A) else Color(0xFF8C909E)
     val filterScrollState = rememberScrollState()
     val tabBounds = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
     val pillLeftAnim = remember { Animatable(0f) }
@@ -321,7 +329,7 @@ internal fun ShelfFilterCapsuleTrack(
     val capsuleDensity = LocalDensity.current
     val capsuleWindowWidthPx = LocalWindowInfo.current.containerSize.width
     val defaultTrackWidthPx = remember(capsuleWindowWidthPx, capsuleDensity) {
-        (capsuleWindowWidthPx - with(capsuleDensity) { 46.dp.roundToPx() }).coerceAtLeast(1)
+        (capsuleWindowWidthPx - with(capsuleDensity) { 38.dp.roundToPx() }).coerceAtLeast(1)
     }
     var trackInnerWidthPx by remember { mutableIntStateOf(defaultTrackWidthPx) }
 
@@ -345,7 +353,7 @@ internal fun ShelfFilterCapsuleTrack(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (suppressOuterGlass) Modifier else Modifier.padding(horizontal = 20.dp))
+            .then(if (suppressOuterGlass) Modifier else Modifier.padding(horizontal = 16.dp))
             .height(44.dp),
     ) {
         val isolatedTrackPillBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(tabPillBackdrop)
@@ -684,7 +692,7 @@ internal fun ShelfSearchFilterSlot(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 12.dp, bottom = 0.dp, start = 20.dp, end = 20.dp)
+                                .padding(top = 12.dp, bottom = 0.dp, start = 16.dp, end = 16.dp)
                                 .graphicsLayer {
                                     alpha = (searchExpandAnim.value / 0.85f).coerceIn(0f, 1f)
                                 },

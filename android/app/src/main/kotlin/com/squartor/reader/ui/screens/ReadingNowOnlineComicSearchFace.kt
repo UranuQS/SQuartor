@@ -287,7 +287,7 @@ internal fun ReadingNowOnlineComicSearchFace(
     val topInset = maxOf(statusTop, cutoutTop)
     val navBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
     val dockBottom = computeMainDockBottomDp(navBottom)
-    val dockPillTopFromBottom = dockBottom + 62.dp
+    val dockPillTopFromBottom = dockBottom + 62.dp + 12.dp + 44.dp
 
     val canvasBg = palette.unifiedCanvasBackground
     val accent = if (palette.isLight) palette.primary else palette.primarySoft
@@ -1612,12 +1612,11 @@ internal fun ReadingNowOnlineComicSearchFace(
     val searchSlotFullHeightDp = 56.dp   // 12.dp top gap + 44.dp search pill
     val recentStripFullHeightDp = 42.dp  // 12.dp top gap + 30.dp chip row
     val paginationBarFullHeightDp = 56.dp // 12.dp top gap + 44.dp pagination pill (1:1 Shelf segmented bar!)
-    // Baseline clearance when Pagination Bar is visible (Explore mode) — 1:1 identical to Shelf `topEdgeClearance`!
-    val exploreTopEdgeClearance = headerBaseTop + 12.dp + 44.dp + 12.dp
+    // Baseline clearance matches Shelf `topEdgeClearance` 1:1 (pagination bar lives in Bottom Floating Mini-Dock!)
+    val exploreTopEdgeClearance = headerBaseTop + 12.dp
     val dynamicChromeBottomDp = headerBaseTop +
         searchSlotFullHeightDp * searchExpandAnim.value.coerceIn(0f, 1f) +
         recentStripFullHeightDp * recentStripExpandAnim.value.coerceIn(0f, 1f) +
-        paginationBarFullHeightDp * paginationBarExpandAnim.value.coerceIn(0f, 1f) +
         12.dp
     val searchShiftDp = searchSlotFullHeightDp * searchExpandAnim.value.coerceIn(0f, 1f) +
         recentStripFullHeightDp * recentStripExpandAnim.value.coerceIn(0f, 1f)
@@ -1866,27 +1865,27 @@ internal fun ReadingNowOnlineComicSearchFace(
         val containerWidthDp = maxWidth
         val containerHeightDp = maxHeight
 
-        // 1:1 PIXEL-IDENTICAL copy of Shelf Paged 3-column grid (`ShelfBookGridPager.kt:252-275`) —
-        // Row 1, Row 2, Row 3 Y-coordinates, cover heights & 12dp rowGap match Shelf PIXEL-FOR-PIXEL!
-        val colGapDp = 13.dp
-        val rowGapDp = 12.dp
+        // 1:1 PIXEL-IDENTICAL copy of Shelf Paged 3-column grid (`ShelfBookGridPager.kt`) —
+        // Row 1, Row 2, Row 3 Y-coordinates, cover heights & 10dp rowGap match Shelf PIXEL-FOR-PIXEL!
+        val colGapDp = 10.5.dp
+        val rowGapDp = 10.dp
         val stackHeadroomDp = 5.dp
-        val captionHeightDp = 34.dp
-        val topStartDp = exploreTopEdgeClearance + 4.dp
+        val captionHeightDp = 31.5.dp
+        val topStartDp = exploreTopEdgeClearance
         val dockTopDp = containerHeightDp - dockPillTopFromBottom
-        val availStageHeightDp = (dockTopDp - topStartDp - 8.dp).coerceAtLeast(380.dp)
-        val gridWidthDp = (containerWidthDp - 40.dp).coerceAtLeast(240.dp)
+        val availStageHeightDp = (dockTopDp - topStartDp - 6.dp).coerceAtLeast(380.dp)
+        val gridWidthDp = (containerWidthDp - 32.dp).coerceAtLeast(240.dp)
         val naturalCellWDp = ((gridWidthDp - colGapDp * 2f) / 3f).coerceAtLeast(70.dp)
         val maxRowSlotHDp = ((availStageHeightDp - rowGapDp * 2f) / 3f).coerceAtLeast(120.dp)
         val coverHeightDp = minOf(
-            naturalCellWDp * 1.38f,
+            naturalCellWDp * 1.40f,
             (maxRowSlotHDp - stackHeadroomDp - captionHeightDp).coerceAtLeast(88.dp),
         )
         val rowCellHeightDp = stackHeadroomDp + coverHeightDp + captionHeightDp
         val pageContentHeightDp = (rowCellHeightDp * 3f + rowGapDp * 2f).coerceAtMost(availStageHeightDp)
         val extraStageSlackDp = (availStageHeightDp - pageContentHeightDp).coerceAtLeast(0.dp)
-        val gridBasePageTopDp = topStartDp + extraStageSlackDp * 0.28f
-        val pagePitchDp = (dockTopDp - gridBasePageTopDp + 10.dp).coerceAtLeast(pageContentHeightDp + 16.dp)
+        val gridBasePageTopDp = topStartDp + extraStageSlackDp * 0.30f
+        val pagePitchDp = (dockTopDp - gridBasePageTopDp + 4.dp).coerceAtLeast(pageContentHeightDp + 14.dp)
         val row4DockAlignSpacerDp = (pagePitchDp - pageContentHeightDp - rowGapDp * 2f).coerceAtLeast(0.dp)
         val listTopPadding = (if (viewMode == OnlineComicViewMode.Grid3) gridBasePageTopDp else topStartDp) + searchShiftDp
 
@@ -2473,6 +2472,15 @@ internal fun ReadingNowOnlineComicSearchFace(
     }
 
     // ── Popovers (Page-Jump, Category/Ranking Morphing Panel, Source, Mode, More) + Legado Login Sheet ──
+    // Prefer the root pre-blurred backdrop (same holder driving Top Capsules & Mini-Dock) so Discovery
+    // Stretch popovers (`分类` / `页码`) run the true single-pass AGSL liquid-neck shader with zero
+    // redundant full-screen Vitro FBO pass; fall back to local `popoverBackdrop` when standalone.
+    val rootPreBlurredHoldersForPopovers = com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops.current
+    val resolvedPopoverBackdrop = if (useRealtimeBackdrop) {
+        rootPreBlurredHoldersForPopovers.firstOrNull()?.backdrop ?: effectivePopoverBackdrop
+    } else {
+        null
+    }
     OnlineBrowsePopoversLayer(
         palette = palette,
         accentOnGlass = accentOnGlass,
@@ -2483,7 +2491,7 @@ internal fun ReadingNowOnlineComicSearchFace(
         isShowingSearch = isShowingSearch,
         submittedQuery = submittedQuery,
         flipHost = flipHost,
-        effectivePopoverBackdrop = effectivePopoverBackdrop,
+        effectivePopoverBackdrop = resolvedPopoverBackdrop,
         enabledSources = enabledSources,
         explorableSources = explorableSources,
         selectedSourceKey = selectedSourceKey,

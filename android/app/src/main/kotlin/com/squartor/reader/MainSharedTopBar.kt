@@ -208,6 +208,24 @@ internal class SharedTopChromeHost {
     var tab0ComicSecondaryBarOffsetYDpProvider by mutableStateOf<(() -> Float)?>(null)
     var tab0ComicSecondaryBarAlphaProvider by mutableStateOf<(() -> Float)?>(null)
 
+    // Tab 0 背面（发现页）底部悬浮小 Dock（[ ⊞ 分类 | ‹ 1 › ]）
+    var tab0MiniDockVisible by mutableStateOf(false)
+    var tab0MiniDockPage by mutableIntStateOf(1)
+    var tab0MiniDockMaxPage by mutableStateOf<Int?>(null)
+    var tab0MiniDockHasNext by mutableStateOf(false)
+    var tab0MiniDockLoading by mutableStateOf(false)
+    var tab0MiniDockCategoryLabel by mutableStateOf("分类")
+    var tab0MiniDockCategoryActive by mutableStateOf(false)
+    var tab0MiniDockCategoryIsRanking by mutableStateOf(false)
+    var tab0MiniDockLeftVisProvider by mutableStateOf<(() -> Float)?>(null)
+    var tab0MiniDockCenterVisProvider by mutableStateOf<(() -> Float)?>(null)
+    var tab0MiniDockOnLeftPlaced by mutableStateOf<((Rect) -> Unit)?>(null)
+    var tab0MiniDockOnCenterPlaced by mutableStateOf<((Rect) -> Unit)?>(null)
+    var tab0MiniDockOnCategoryClick by mutableStateOf<(() -> Unit)?>(null)
+    var tab0MiniDockOnPrevPage by mutableStateOf<(() -> Unit)?>(null)
+    var tab0MiniDockOnNextPage by mutableStateOf<(() -> Unit)?>(null)
+    var tab0MiniDockOnPageJumpClick by mutableStateOf<(() -> Unit)?>(null)
+
     // Tab 1 (书架)
     var tab1AccentColor by mutableStateOf(Color.Unspecified)
     var tab1CountText by mutableStateOf("")
@@ -230,6 +248,10 @@ internal class SharedTopChromeHost {
     var tab1ShelfSecondaryBarContent by mutableStateOf<(@Composable (AppPalette, GlassBackdrop?, Boolean) -> Unit)?>(null)
     var tab1ShelfSecondaryBarVisible by mutableStateOf(false)
     var tab1ShelfSecondaryBarOffsetYDpProvider by mutableStateOf<(() -> Float)?>(null)
+    // Tab 1（书架页）底部悬浮小 Dock（[ 在读 | 未读 | 全部 ]）
+    var tab1MiniDockVisible by mutableStateOf(false)
+    var tab1MiniDockSelectedIndex by mutableIntStateOf(0)
+    var tab1MiniDockOnSelectIndex by mutableStateOf<((Int) -> Unit)?>(null)
     var tab1SeriesModalContent by mutableStateOf<(@Composable () -> Unit)?>(null)
     var tab1DialogsContent by mutableStateOf<(@Composable () -> Unit)?>(null)
     var tab1HasActiveDialog by mutableStateOf(false)
@@ -265,6 +287,10 @@ internal class SharedTopChromeHost {
     var tab2OnAnnotationsActionPillPlaced by mutableStateOf<((LayoutCoordinates) -> Unit)?>(null)
     var tab2AnnotSecondaryBarContent by mutableStateOf<(@Composable (AppPalette, GlassBackdrop?, Boolean) -> Unit)?>(null)
     var tab2AnnotSecondaryBarVisible by mutableStateOf(false)
+    // Tab 2 背面（标注墙）底部悬浮小 Dock（[ 书签 | 划线 | 想法 ]）
+    var tab2AnnotMiniDockVisible by mutableStateOf(false)
+    var tab2AnnotSelectedIndex by mutableIntStateOf(1)
+    var tab2AnnotOnSelectIndex by mutableStateOf<((Int) -> Unit)?>(null)
 
     // Tab 2 底部周月年小 Dock 状态（由 MainSubpagesAndDockLayer 托管于主 Dock 正后方 Z 轴，零闪现平滑升起）
     var tab2Granularity by mutableStateOf(StatsGranularity.Week)
@@ -952,7 +978,7 @@ internal fun BoxScope.SharedTopChromeBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 16.dp)
             .height(topPillHeight)
             .onGloballyPositioned { coords ->
                 topBarFlipCoordCtx.flatTargetCoords = coords
@@ -1091,26 +1117,11 @@ internal fun BoxScope.SharedTopChromeBar(
         }
     }
 
-    // 漫画翻页栏 ↔ 书架筛选栏 原地常驻形变 44dp 液态玻璃胶囊（与顶部左右胶囊同架构，跨页永不随页面滑移）
-    SharedSecondaryMorphCapsule(
-        host = host,
-        activeChromeTabState = activeChromeTabState,
-        visibleState = visibleState,
-        suspended = suspended,
-        isHomeShelfMorph = isHomeShelfMorph,
-        isTabPagerTransitioningState = isTabPagerTransitioningState,
-        transitionFromTabState = transitionFromTabState,
-        transitionToTabState = transitionToTabState,
-        transitionProgressState = transitionProgressState,
-        isLight = isLight,
-        powerSave = powerSave,
-        palette = palette,
-        readingStyle = readingStyle,
-        chromeBackdrop = chromeBackdrop,
-    )
+    // 分类栏与发现页翻页栏统一沉降至底部悬浮小 Dock（MainStatsMiniDockSlot），全站顶部保持极简单排双胶囊。
     }
 }
 
+@Suppress("unused")
 private data class SecondaryMorphWeights(
     val tab0ComicW: Float,
     val tab1ShelfW: Float,
@@ -1118,6 +1129,7 @@ private data class SecondaryMorphWeights(
     val dir: Float,
 )
 
+@Suppress("unused")
 @Composable
 private fun SharedSecondaryMorphCapsule(
     host: SharedTopChromeHost,
@@ -1288,7 +1300,7 @@ private fun SharedSecondaryMorphCapsule(
                     layout(0, 0) {}
                 }
             }
-            .padding(top = 12.dp, start = 20.dp, end = 20.dp)
+            .padding(top = 12.dp, start = 16.dp, end = 16.dp)
             .height(44.dp)
             .onGloballyPositioned { coords ->
                 secondaryBarFlipCoordCtx.flatTargetCoords = coords

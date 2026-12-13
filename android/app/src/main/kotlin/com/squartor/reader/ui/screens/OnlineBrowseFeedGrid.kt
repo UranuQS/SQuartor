@@ -728,7 +728,7 @@ internal fun OnlineBrowseFeedGridView(
         columnsCount == 3 && isSingleSearch -> metrics.gridBasePageTopDp
         else -> if (isSingleSearch) metrics.listTopDividerDp else (metrics.listTopDividerDp + metrics.searchShiftDp)
     }
-    val horizontalFeedPadding = 20.dp
+    val horizontalFeedPadding = 16.dp
     val topFadeHeightDp = metrics.topInset + 10.dp + 44.dp + 24.dp
     val topFadeOverlayBrush = remember(canvasBg) {
         Brush.verticalGradient(
@@ -1547,7 +1547,7 @@ private fun OnlineBrowseVerticalSnapPager(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = pageTopDp, start = 20.dp, end = 20.dp)
+                        .padding(top = pageTopDp, start = 16.dp, end = 16.dp)
                         .height(pageContentHeightDp)
                         .graphicsLayer {
                             val belowProgress = (pageIdx.toFloat() - pagePosAnim.value).coerceIn(0f, 1f)

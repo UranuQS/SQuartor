@@ -136,9 +136,12 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import com.squartor.reader.ui.glass.displayAppZh
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -913,13 +916,8 @@ internal fun ShelfUnifiedActionPillBar(
     var popoverOrbArmed by remember { mutableStateOf(false) }
     LaunchedEffect(popoverOrbHidden) {
         if (!popoverOrbHidden) {
-            if (popoverOrbArmed) {
-                landBounceScale.snapTo(0.90f)
-                landBounceScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.42f, stiffness = 460f),
-                    initialVelocity = 1.2f,
-                )
+            if (popoverOrbArmed && landBounceScale.value != 1f) {
+                landBounceScale.snapTo(1f)
             }
             popoverOrbArmed = false
         } else {
@@ -1202,13 +1200,8 @@ internal fun FrostedCircleIconButton(
                 orbLandArmed = false
                 orbLandScale.snapTo(1f)
             } else if (landedNow) {
-                if (orbLandArmed) {
-                    orbLandScale.snapTo(0.86f)
-                    orbLandScale.animateTo(
-                        targetValue = 1f,
-                        animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
-                        initialVelocity = 1.6f,
-                    )
+                if (orbLandArmed && orbLandScale.value != 1f) {
+                    orbLandScale.snapTo(1f)
                 }
                 orbLandArmed = false
             } else {
@@ -1770,8 +1763,8 @@ internal fun resolveCoverShelfAccent(
         val targetC = (origC * 1.15).coerceIn(0.11, 0.19)
         OklabSpace.oklchToColor(l = targetL, c = targetC, hueDeg = hueDeg)
     } else {
-        val targetL = 0.74
-        val targetC = (origC * 1.05).coerceIn(0.10, 0.17)
+        val targetL = 0.64
+        val targetC = (origC * 0.72).coerceIn(0.055, 0.105)
         OklabSpace.oklchToColor(l = targetL, c = targetC, hueDeg = hueDeg)
     }
 }
@@ -2492,12 +2485,46 @@ internal fun ShelfTabPillText(
         animationSpec = tween(durationMillis = 200),
         label = "shelfTabTextColor",
     )
-    Text(
-        text = label,
-        color = animatedColor,
-        fontSize = 13.5.sp,
-        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-        maxLines = 1,
-        softWrap = false,
-    )
+    val spaceIdx = label.lastIndexOf(' ')
+    val hasNumericSuffix = spaceIdx in 1 until label.lastIndex &&
+        label.substring(spaceIdx + 1).all { it.isDigit() }
+    if (hasNumericSuffix) {
+        val titlePart = label.substring(0, spaceIdx)
+        val countPart = label.substring(spaceIdx + 1)
+        val countColor = animatedColor.copy(alpha = animatedColor.alpha * if (isSelected) 0.84f else 0.80f)
+        Text(
+            text = buildAnnotatedString {
+                withStyle(
+                    SpanStyle(
+                        color = animatedColor,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                ) {
+                    append(titlePart)
+                }
+                append(" ")
+                withStyle(
+                    SpanStyle(
+                        color = countColor,
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                    ),
+                ) {
+                    append(countPart)
+                }
+            },
+            fontSize = 13.5.sp,
+            maxLines = 1,
+            softWrap = false,
+        )
+    } else {
+        Text(
+            text = label,
+            color = animatedColor,
+            fontSize = 13.5.sp,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
 }

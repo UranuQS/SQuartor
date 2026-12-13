@@ -849,7 +849,7 @@ class ReadingNowComposeTest {
                         },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(horizontal = 20.dp, vertical = 24.dp),
+                            .padding(horizontal = 16.dp, vertical = 24.dp),
                     )
                 }
             }
@@ -858,8 +858,8 @@ class ReadingNowComposeTest {
         val firstRecentBook = books.drop(1).first()
         val coverBounds = composeRule.onNode(hasClickAction() and hasText(firstRecentBook.title)).getUnclippedBoundsInRoot()
         assertTrue(
-            "Expected bare recent book cover left edge at 20.dp (was ${coverBounds.left.value})",
-            kotlin.math.abs(coverBounds.left.value - 20f) <= 1.5f,
+            "Expected bare recent book cover left edge at 16.dp (was ${coverBounds.left.value})",
+            kotlin.math.abs(coverBounds.left.value - 16f) <= 1.5f,
         )
         val statsIconBounds = composeRule.onAllNodesWithContentDescription("统计").onFirst().getUnclippedBoundsInRoot()
         val densityPx = composeRule.density.density

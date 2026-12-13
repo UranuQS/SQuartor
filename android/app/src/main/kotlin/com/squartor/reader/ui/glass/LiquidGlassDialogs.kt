@@ -469,7 +469,7 @@ fun ios27DockMilkyTintColor(
     return if (!isDark) {
         Color(0xFFF9FAFC).copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f))
     } else {
-        Color.Black.copy(alpha = (ease * 0.28f).coerceIn(0f, 0.30f))
+        Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f))
     }
 }
 
@@ -477,7 +477,7 @@ fun ios27DockMilkyTintColor(
  * Single source of truth for the resting selected pill fill shared by Main Dock,
  * Stats Mini-Dock (`周/月/年/全部`), and Settings Dock preview.
  * Light Mode uses a clean flat theme-tinted pastel capsule (zero 3D white drop shadow);
- * Dark Mode (including Stats photo-wall smoked glass) uses a unified luminous theme-whisper frost.
+ * Dark Mode uses a restrained smoked-charcoal tint with a soft theme accent whisper.
  */
 fun ios27DockRestingPillColorFor(
     palette: AppPalette,
@@ -491,11 +491,11 @@ fun ios27DockRestingPillColorFor(
         val pastel = androidx.compose.ui.graphics.lerp(palette.primarySoft, palette.primary, 0.14f)
         pastel.copy(alpha = (0.30f + lightEase * 0.12f).coerceIn(0.28f, 0.44f))
     } else if (isPhotoWall) {
-        val frost = androidx.compose.ui.graphics.lerp(Color(0xFFF0F2FA), palette.primarySoft, 0.40f)
-        frost.copy(alpha = (0.24f + blur * 0.10f).coerceIn(0.24f, 0.36f))
+        val frost = androidx.compose.ui.graphics.lerp(Color(0xFF3E3A4A), palette.primarySoft, 0.30f)
+        frost.copy(alpha = (0.48f + blur * 0.12f).coerceIn(0.46f, 0.60f))
     } else {
-        val frost = androidx.compose.ui.graphics.lerp(Color(0xFFF0F2FA), palette.primarySoft, 0.36f)
-        frost.copy(alpha = (0.17f + blur * 0.13f).coerceIn(0.17f, 0.32f))
+        val smoked = androidx.compose.ui.graphics.lerp(Color(0xFF3A3546), palette.primarySoft, 0.22f)
+        smoked.copy(alpha = (0.44f + blur * 0.12f).coerceIn(0.42f, 0.56f))
     }
 }
 

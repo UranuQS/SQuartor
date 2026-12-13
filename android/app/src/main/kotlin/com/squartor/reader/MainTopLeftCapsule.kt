@@ -214,7 +214,7 @@ internal fun resolveTab2TopLeftLabelState(
     Tab2TopLeftLabelState(
         isAnnotationsWall = true,
         title = "标注",
-        primaryBadge = annotationsBadge.trim(),
+        primaryBadge = periodLabel.ifBlank { "本周" },
         secondaryBadge = "",
     )
 } else {
@@ -683,8 +683,8 @@ internal fun SharedTopLeftTitlePill(
             0f
         }
         val tab2AnnotW = (startPadPx + dotClusterPx + titleSlotW +
-            (if (hasAnnotBadge) dividerClusterPx + annotBadgeW else 0f) +
-            endPadPlainPx + 2f)
+            (if (hasAnnotBadge) dividerClusterPx + annotBadgeW + statsChevronClusterPx else 0f) +
+            endPadChevronPx + 2f)
             .coerceIn(minPillPx, maxTab2LeftWidthPx)
         val tab2NormalW = if (isStatsAnnotationsWall) tab2AnnotW else tab2PosterW
 
@@ -1065,13 +1065,8 @@ internal fun SharedTopLeftTitlePill(
                 leftPopoverArmed = false
                 leftLandBounceScale.snapTo(1f)
             } else if (landed) {
-                if (leftPopoverArmed) {
-                    leftLandBounceScale.snapTo(0.92f)
-                    leftLandBounceScale.animateTo(
-                        targetValue = 1f,
-                        animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
-                        initialVelocity = 1.1f,
-                    )
+                if (leftPopoverArmed && leftLandBounceScale.value != 1f) {
+                    leftLandBounceScale.snapTo(1f)
                 }
                 leftPopoverArmed = false
             } else {
@@ -1207,7 +1202,7 @@ internal fun SharedTopLeftTitlePill(
                             }
                         }
                         host.tab2OnExitSeriesDrillDown?.invoke()
-                    } else if (statsAdaptiveChrome?.wallFaceState?.value != com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall) {
+                    } else {
                         host.tab2OnToggleActivitySheet?.invoke()
                     }
                     3 -> Unit
@@ -2309,7 +2304,15 @@ private fun SharedTopLeftTab23BadgeSlots(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(modifier = Modifier.width(4.5.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "切换标注时间范围",
+                        tint = tab2ChevronInk,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer { rotationZ = statsChevronRotationState.value },
+                    )
                 }
             }
         }

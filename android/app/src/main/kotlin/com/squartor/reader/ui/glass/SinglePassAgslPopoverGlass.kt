@@ -1,0 +1,640 @@
+package com.squartor.reader.ui.glass
+
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.RuntimeShader
+import android.os.Build
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * Single-Pass True-Refraction Popover Liquid Glass AGSL Shader (API 33+):
+ *
+ * Unifies:
+ * 1. SQuartor's single-pass curved-bevel pixel refraction + iOS 26/27 pale/deep tone curve +
+ *    grazing specular rim (100% optical parity with Main Dock & Mini-Dock);
+ * 2. `NEORUAA/Glasmio` (Apache 2.0) continuous supercircle SDF (`nativeGlassRoundedField`),
+ *    QuartzCore opposing-gradient dual-lobe union (`0.5 - 0.5 * dot(n0, n1)`), and quarter-circle
+ *    dynamic morph lens displacement (`uMorphLens`) for `Grow` menus;
+ * 3. `bilalgursen/liquid-glass` (MIT) peaked liquid-neck smooth-min union (`peakedNeckK`)
+ *    melting panel & anchor seamlessly across the bridge for `Stretch` popups;
+ * 4. `mochi-compose` (Apache 2.0) monotonic sweep-rect recording with Frame-0 target pre-reservation
+ *    so the offscreen backdrop layer records ONCE per popup lifecycle with zero FBO churn at 144Hz.
+ */
+private const val TRUE_REFRACTION_POPOVER_AGSL = """
+uniform shader backdrop;
+uniform float2 uViewSize;
+uniform float4 uFrame0;      // panel: (cx, cy, hx, hy) in layer px
+uniform float2 uRadius0;     // panel elliptical corner radii (rx, ry) in px
+uniform float4 uFrame1;      // optional source/anchor lobe: (cx, cy, hx, hy)
+uniform float2 uRadius1;     // source/anchor corner radii (rx, ry) in px
+uniform float uHasAnchor;    // > 0.5 enables dual-body liquid union
+uniform float uUnionMode;    // > 0.5 = Glasmio iOS 27 supercircle + opposing-gradient union; <= 0.5 = Stretch peaked neck
+uniform float uBlend;        // base smooth-min softness (px)
+uniform float2 uNeck;        // (neckCenterX in layer px, neckWidth px)
+uniform float2 uMorphLens;   // (morphLensHeightPx, morphLensAmountPx) dynamic quarter-circle morph refraction
+uniform float uDensity;
+uniform float uBevel;
+uniform float uDepth;
+uniform float uSaturation;
+uniform float uBrightness;
+uniform float uDark;
+uniform float uDimming;
+uniform float uHighlight;
+uniform float2 uLight;
+uniform float4 uPanelTint;   // panel frost/color tint (rgb + alpha)
+uniform float4 uAnchorTint;  // anchor frost/color tint (rgb + alpha)
+uniform float3 uShadow;      // (spreadPx, offsetYPx, opacity)
+uniform float4 uPointer;     // (px, py, radiusPx, strength)
+uniform float uAlpha;        // overall opacity (0..1)
+
+float2 safeNorm(float2 v) {
+    return v / max(length(v), 0.000001);
+}
+
+float sdRoundBox(float2 p, float2 halfSize, float r) {
+    float rr = min(r, min(halfSize.x, halfSize.y));
+    float2 q = abs(p) - halfSize + rr;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rr;
+}
+
+float2 outwardRoundBox(float2 p, float2 halfSize, float r) {
+    float rr = min(r, min(halfSize.x, halfSize.y));
+    float2 q = abs(p) - halfSize + rr;
+    float2 s = float2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+    if (q.x > 0.0 && q.y > 0.0) {
+        return normalize(q) * s;
+    }
+    return q.x > q.y ? float2(s.x, 0.0) : float2(0.0, s.y);
+}
+
+// iOS 27 continuous supercircle boundary SDF with elliptical radii (ported from Glasmio GlassSdf.kt, Apache 2.0).
+// Returns (isotropicPixelSignedDist, unitOutwardNormal.x, unitOutwardNormal.y).
+float3 supercircleIsoField(float2 point, float2 halfExtent, float2 radii) {
+    float2 r = clamp(abs(radii), float2(0.001), max(halfExtent, float2(0.001)));
+    float radius = min(r.x, r.y);
+    float2 inverseAxis = radius / r;
+    float2 local = point * inverseAxis;
+    float2 extent = halfExtent * inverseAxis;
+    float expandedRadius = radius * 1.5286649465560913;
+    float2 curvature = clamp(2.8915570351735034 -
+        1.4457785175867517 * (extent * 2.0) / expandedRadius, 0.0, 1.0);
+    float baseRadius = mix(expandedRadius, radius, max(curvature.x, curvature.y));
+    float2 edge = abs(local) - extent;
+    float2 circle = edge + baseRadius;
+    float interior = min(max(circle.x, circle.y), 0.0);
+    float2 z = max((edge + expandedRadius) / expandedRadius, 0.0);
+    float largest = max(z.x, z.y);
+    float t = largest > 0.0 ? clamp(min(z.x, z.y) / largest, 0.0, 1.0) : 0.0;
+    float d = length(z);
+    float polynomial = ((((-0.926054 * t + 3.15601) * t - 3.64122) * t +
+        1.26803) * t + 0.268531) * t * t;
+    float raw = d + 1.0 - 1.0 / max(1.0 - polynomial * clamp(d, 0.0, 1.0), 0.0001);
+    float alternate = 0.3458344340324402 +
+        0.6541655659675598 * length(max(1.5286649465560913 * z - 0.528665, 0.0));
+    float weight = clamp((z.y > z.x ? 1.0 : -1.0) * (t - 1.0) + 0.5, 0.0, 1.0);
+    float corrected = mix(mix(raw, alternate, curvature.x), mix(raw, alternate, curvature.y), weight);
+    float distance = interior + expandedRadius * (corrected - 1.0);
+    float2 positiveNormal = safeNorm(max(circle, 0.0));
+    if (positiveNormal.x + positiveNormal.y <= 0.0) {
+        positiveNormal = circle.x > circle.y ? float2(1.0, 0.0) : float2(0.0, 1.0);
+    }
+    float2 normal = positiveNormal * float2(local.x < 0.0 ? -1.0 : 1.0, local.y < 0.0 ? -1.0 : 1.0);
+    float2 rawGrad = normal * inverseAxis;
+    float gradLen = max(length(rawGrad), 0.0001);
+    return float3(distance / gradLen, rawGrad / gradLen);
+}
+
+float peakedNeckK(float2 coord) {
+    float k = uBlend;
+    if (uNeck.y > 0.5) {
+        float n = (coord.x - uNeck.x) / uNeck.y;
+        k *= exp(0.2 - sqrt(n * n + 0.04));
+    }
+    return max(k, 0.0001);
+}
+
+// Returns (sdPx, normalX, normalY, anchorMix)
+float4 evalPopoverField(float2 coord) {
+    if (uUnionMode > 0.5) {
+        float3 f0 = supercircleIsoField(coord - uFrame0.xy, uFrame0.zw, uRadius0);
+        if (uHasAnchor <= 0.5) {
+            return float4(f0, 0.0);
+        }
+        float3 f1 = supercircleIsoField(coord - uFrame1.xy, uFrame1.zw, uRadius1);
+        float k = uBlend * clamp(0.5 - 0.5 * dot(f0.yz, f1.yz), 0.0, 1.0);
+        if (k <= 0.0001) {
+            return f0.x <= f1.x ? float4(f0, 0.0) : float4(f1, 1.0);
+        }
+        float h = clamp(0.5 + 0.5 * (f0.x - f1.x) / k, 0.0, 1.0);
+        float sd = mix(f0.x, f1.x, h) - k * h * (1.0 - h);
+        float2 n = safeNorm(mix(f0.yz, f1.yz, h));
+        return float4(sd, n, h);
+    }
+    float r0 = min(uRadius0.x, uRadius0.y);
+    float2 p0 = coord - uFrame0.xy;
+    float d0 = sdRoundBox(p0, uFrame0.zw, r0);
+    float2 n0 = outwardRoundBox(p0, uFrame0.zw, r0);
+    if (uHasAnchor <= 0.5) {
+        return float4(d0, n0, 0.0);
+    }
+    float r1 = min(uRadius1.x, uRadius1.y);
+    float2 p1 = coord - uFrame1.xy;
+    float d1 = sdRoundBox(p1, uFrame1.zw, r1);
+    float2 n1 = outwardRoundBox(p1, uFrame1.zw, r1);
+    if (uBlend > 0.05) {
+        float k = peakedNeckK(coord);
+        float h = clamp(0.5 + 0.5 * (d0 - d1) / k, 0.0, 1.0);
+        float sd = mix(d0, d1, h) - k * h * (1.0 - h);
+        return float4(sd, safeNorm(mix(n0, n1, h)), h);
+    }
+    return d1 < d0 ? float4(d1, n1, 1.0) : float4(d0, n0, 0.0);
+}
+
+half4 main(float2 coord) {
+    if (uAlpha <= 0.002) return half4(0.0);
+
+    float4 field = evalPopoverField(coord);
+    float sd = field.x;
+    float2 dir = field.yz;
+    float anchorMix = field.w;
+
+    float cover = clamp(0.5 - sd, 0.0, 1.0);
+    float shadowA = 0.0;
+    if (uShadow.z > 0.001 && cover < 0.999) {
+        float spread = max(uShadow.x, 1.0);
+        float below = evalPopoverField(coord - float2(0.0, uShadow.y)).x;
+        shadowA = uShadow.z * (1.0 - smoothstep(-spread, spread, below)) * (1.0 - cover);
+    }
+    if (cover <= 0.001) {
+        float sa = shadowA * uAlpha;
+        return sa > 0.001 ? half4(0.0, 0.0, 0.0, half(sa)) : half4(0.0);
+    }
+
+    float inset = max(-sd, 0.0);
+    dir = safeNorm(dir);
+    float slope = 1.0 - clamp(inset / max(uBevel, 1.0), 0.0, 1.0);
+    float2 shift = -dir * uDepth * slope * slope * slope;
+    if (uMorphLens.x > 0.5 && uMorphLens.y > 0.05) {
+        float mu = clamp(inset / uMorphLens.x, 0.0, 1.0);
+        float mProf = 1.0 - sqrt(max(mu * (2.0 - mu), 0.0));
+        shift += -dir * (uMorphLens.y * mProf);
+    }
+    float2 samplePos = clamp(coord + shift, float2(0.5), uViewSize - 0.5);
+    float3 color = backdrop.eval(samplePos).rgb;
+
+    float3 weights = float3(0.2126, 0.7152, 0.0722);
+    color = max(mix(float3(dot(color, weights)), color, uSaturation), 0.0);
+
+    float facing = dot(dir, uLight);
+    float rim = 1.0 - smoothstep(0.75 * uDensity, 1.25 * uDensity, inset);
+    float edge = rim * (0.11 + 0.89 * abs(facing)) * uHighlight;
+
+    float veil = uBrightness;
+    float luma = min(dot(color, weights), 1.0);
+    float3 pale = color * (1.0 + veil);
+    float3 deep = pale;
+    if (veil >= 0.0) {
+        pale = mix(color, float3(luma), 0.58 * veil) + veil * (1.32 - 1.34 * luma);
+        float lift = 0.19 * pow(1.0 - luma, 16.0);
+        float shade = pow(max(luma - 0.33, 0.0), 1.5);
+        float3 vivid = max(mix(float3(luma), color, 1.0 + 0.18 * veil), 0.0);
+        deep = max(vivid * (1.0 + 0.08 * veil) + veil * (lift - shade), 0.0);
+    }
+
+    float3 paleSeen = min(pale, 1.0);
+    float paleLit = clamp(dot(paleSeen, weights), 0.02, 1.0);
+    float3 paleVivid = max(mix(float3(paleLit), paleSeen, 1.0 + 0.2 * edge), 0.0);
+    pale += paleVivid * (1.0 + 0.91 * edge * (1.0 - paleLit) / paleLit) - paleSeen;
+
+    float3 deepSeen = min(deep, 1.0);
+    float deepLit = clamp(dot(deepSeen, weights), 0.02, 1.0);
+    float3 deepVivid = max(mix(float3(deepLit), deepSeen, 1.0 + 0.58 * edge), 0.0);
+    deep += max(deepVivid * (1.0 + edge * (0.14 + 0.045 / deepLit)) - deepSeen, 0.0);
+
+    color = mix(pale, deep, uDark);
+
+    float4 activeTint = mix(uPanelTint, uAnchorTint, anchorMix);
+    color = mix(color, activeTint.rgb, activeTint.a);
+
+    float rimGain = mix(0.30, 0.10, uDark);
+    color += float3(edge * rimGain * max(activeTint.a, 0.35));
+    color *= 1.0 - uDimming;
+
+    // Subtle tactile inner finger spotlight inside glass
+    if (uPointer.w > 0.002) {
+        float pDist = length(coord - uPointer.xy) / max(uPointer.z, 1.0);
+        float pGlow = uPointer.w * max(1.0 - pDist, 0.0);
+        pGlow = pGlow * pGlow;
+        color = mix(color, float3(1.0), clamp(pGlow, 0.0, 0.45));
+    }
+
+    color = clamp(color, 0.0, 1.0);
+    float outCover = cover * uAlpha;
+    float outShadow = shadowA * uAlpha;
+    return half4(half3(color * outCover), half(outCover + outShadow));
+}
+"""
+
+private object SharedPopoverAgslShaderPool {
+    private var shader: RuntimeShader? = null
+
+    fun get(): RuntimeShader? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        return shader ?: runCatching { RuntimeShader(TRUE_REFRACTION_POPOVER_AGSL) }
+            .getOrNull()
+            ?.also { shader = it }
+    }
+}
+
+private class PopoverAgslDrawCache {
+    var heldLeft = Int.MAX_VALUE
+    var heldTop = Int.MAX_VALUE
+    var heldRight = Int.MIN_VALUE
+    var heldBottom = Int.MIN_VALUE
+
+    var lastBoxLeft = Int.MIN_VALUE
+    var lastBoxTop = Int.MIN_VALUE
+    var lastBoxW = -1
+    var lastBoxH = -1
+    var lastRelX = Float.NaN
+    var lastRelY = Float.NaN
+    var lastBakeVersion = -1L
+    var lastOutputLayer: GraphicsLayer? = null
+
+    var cachedEffect: ComposeRenderEffect? = null
+
+    fun reset() {
+        heldLeft = Int.MAX_VALUE
+        heldTop = Int.MAX_VALUE
+        heldRight = Int.MIN_VALUE
+        heldBottom = Int.MIN_VALUE
+        lastBoxLeft = Int.MIN_VALUE
+        lastBoxTop = Int.MIN_VALUE
+        lastBoxW = -1
+        lastBoxH = -1
+        lastRelX = Float.NaN
+        lastRelY = Float.NaN
+        lastBakeVersion = -1L
+        lastOutputLayer = null
+        cachedEffect = null
+    }
+}
+
+private const val POPOVER_SWEEP_STEP_PX = 32f
+
+/**
+ * Full-overlay Single-Pass True-Refraction Liquid Glass layer for both `Grow` (Video 1) and
+ * `Stretch` (Video 2 liquid neck) popovers & morphing panels.
+ *
+ * Uses [SharedPreBlurredVitroBackdrop.outputLayer] with monotonic `32px`-snapped sweep-rect
+ * recording so 144Hz springs NEVER re-record the backdrop or reallocate FBOs mid-flight!
+ */
+@Composable
+internal fun SinglePassAgslPopoverGlassLayer(
+    holder: SharedPreBlurredVitroBackdrop,
+    snapshotProvider: () -> LiquidPopupFrameSnapshot?,
+    dragPullProvider: () -> Offset,
+    surfaceAlphaProvider: () -> Float,
+    isDark: Boolean,
+    blurLevel: Float,
+    panelTintOverride: Color = Color.Unspecified,
+    anchorTintOverride: Color = Color.Unspecified,
+    pointerOverlayProvider: () -> Offset = { Offset.Unspecified },
+    pointerPressedProvider: () -> Boolean = { false },
+    reserveRectProvider: () -> Rect? = { null },
+    modifier: Modifier = Modifier,
+) {
+    val latestHolder by rememberUpdatedState(holder)
+    val latestSnapshot by rememberUpdatedState(snapshotProvider)
+    val latestDrag by rememberUpdatedState(dragPullProvider)
+    val latestSurfaceAlpha by rememberUpdatedState(surfaceAlphaProvider)
+    val latestIsDark by rememberUpdatedState(isDark)
+    val latestBlur by rememberUpdatedState(blurLevel.coerceIn(0f, 1f))
+    val latestPanelTintOverride by rememberUpdatedState(panelTintOverride)
+    val latestAnchorTintOverride by rememberUpdatedState(anchorTintOverride)
+    val latestPointer by rememberUpdatedState(pointerOverlayProvider)
+    val latestPressed by rememberUpdatedState(pointerPressedProvider)
+    val latestReserveRect by rememberUpdatedState(reserveRectProvider)
+
+    val popoverLayer = rememberGraphicsLayer()
+    val drawCache = remember { PopoverAgslDrawCache() }
+    val overlayCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val shader = remember { SharedPopoverAgslShaderPool.get() }
+    val lightDir = remember {
+        val rad = (-45f * PI / 180.0).toFloat()
+        Offset(cos(rad), sin(rad))
+    }
+
+    DisposableEffect(popoverLayer) {
+        onDispose {
+            drawCache.reset()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                overlayCoordsRef[0] = coords
+            }
+            .drawBehind {
+                val h = latestHolder
+                @Suppress("UNUSED_EXPRESSION")
+                h.readyTickState.intValue
+
+                val snap = latestSnapshot() ?: return@drawBehind
+                val alphaNow = latestSurfaceAlpha().coerceIn(0f, 1f)
+                if (alphaNow <= 0.002f) return@drawBehind
+
+                val drag = latestDrag()
+                val pRect = snap.panelRect.translate(drag.x, drag.y)
+                if (pRect.width < 1f || pRect.height < 1f) return@drawBehind
+                val aRect = if (snap.useOpposingGradientUnion) {
+                    snap.anchorBodyRect.translate(drag.x, drag.y)
+                } else {
+                    snap.anchorBodyRect
+                }
+
+                val overlayW = ceil(size.width).toInt().coerceAtLeast(2)
+                val overlayH = ceil(size.height).toInt().coerceAtLeast(2)
+                val darkF = if (latestIsDark) 1f else 0f
+                val lightF = 1f - darkF
+                val blur = latestBlur
+                val ease = 0.25f * blur + 0.75f * blur * blur
+
+                // Crisp milky porcelain Light tint & velvety smoked Dark tint (optical parity with Dock)
+                val defaultPanelTint = if (latestIsDark) {
+                    Color(0xFF1D1E28).copy(alpha = (0.58f + ease * 0.16f).coerceIn(0.56f, 0.74f))
+                } else {
+                    Color(0xFFFAFAFC).copy(alpha = (0.58f + ease * 0.16f).coerceIn(0.56f, 0.74f))
+                }
+                val panelTint = if (latestPanelTintOverride.isSpecified) {
+                    latestPanelTintOverride
+                } else {
+                    defaultPanelTint
+                }
+                val defaultAnchorTint = if (latestIsDark) {
+                    Color(0xFF1F1E2A).copy(alpha = ((0.34f + ease * 0.24f) * 0.85f).coerceIn(0.28f, 0.50f))
+                } else {
+                    Color(0xFFFAFAFC).copy(alpha = (0.28f + ease * 0.15f).coerceIn(0.28f, 0.45f))
+                }
+                val anchorTint = if (latestAnchorTintOverride.isSpecified) {
+                    latestAnchorTintOverride
+                } else {
+                    defaultAnchorTint
+                }
+                // In Glasmio dual-lobe morph mode, both lobes share ONE continuous liquid material
+                // interpolating seamlessly from source capsule tint (progress=0) to menu tint (progress=1).
+                val effectivePanelTint: Color
+                val effectiveAnchorTint: Color
+                if (snap.useOpposingGradientUnion) {
+                    val unifiedTint = lerpColor(anchorTint, panelTint, snap.contentAlpha.coerceIn(0f, 1f))
+                    effectivePanelTint = unifiedTint
+                    effectiveAnchorTint = unifiedTint
+                } else {
+                    effectivePanelTint = panelTint
+                    effectiveAnchorTint = anchorTint
+                }
+
+                val oCoords = overlayCoordsRef[0]?.takeIf { it.isAttached }
+                val bCoords = h.sourceCoords?.takeIf { it.isAttached }
+                val overlayRelInBackdrop = if (shader != null &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    h.hasBaked &&
+                    oCoords != null &&
+                    bCoords != null &&
+                    drawContext.canvas.nativeCanvas.isHardwareAccelerated
+                ) {
+                    runCatching { bCoords.localPositionOf(oCoords, Offset.Zero) }.getOrNull()
+                        ?.takeIf { it.x.isFinite() && it.y.isFinite() }
+                } else {
+                    null
+                }
+
+                if (overlayRelInBackdrop != null && shader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val shadowSpreadPx = 15.dp.toPx()
+                    val shadowOffYPx = 6.dp.toPx()
+                    val shadowOp = (if (latestIsDark) 0.34f else 0.15f) * snap.outFactor.coerceIn(0f, 1f)
+                    val neckPadPx = if (snap.hasAnchorBody) ceil(snap.neckBlendPx * 0.5f) else 0f
+                    val padPx = max(shadowSpreadPx + shadowOffYPx + 12.dp.toPx(), neckPadPx + 14.dp.toPx())
+
+                    var minX = pRect.left
+                    var minY = pRect.top
+                    var maxX = pRect.right
+                    var maxY = pRect.bottom
+                    if (snap.hasAnchorBody) {
+                        minX = min(minX, aRect.left)
+                        minY = min(minY, aRect.top)
+                        maxX = max(maxX, aRect.right)
+                        maxY = max(maxY, aRect.bottom)
+                    }
+                    latestReserveRect()?.takeIf { !it.isEmpty }?.let { reserve ->
+                        minX = min(minX, reserve.left)
+                        minY = min(minY, reserve.top)
+                        maxX = max(maxX, reserve.right)
+                        maxY = max(maxY, reserve.bottom)
+                    }
+
+                    val reqLeft = (floor((minX - padPx) / POPOVER_SWEEP_STEP_PX) * POPOVER_SWEEP_STEP_PX)
+                        .toInt().coerceIn(0, (overlayW - 2).coerceAtLeast(0))
+                    val reqTop = (floor((minY - padPx) / POPOVER_SWEEP_STEP_PX) * POPOVER_SWEEP_STEP_PX)
+                        .toInt().coerceIn(0, (overlayH - 2).coerceAtLeast(0))
+                    val reqRight = (ceil((maxX + padPx) / POPOVER_SWEEP_STEP_PX) * POPOVER_SWEEP_STEP_PX)
+                        .toInt().coerceIn(reqLeft + 2, overlayW)
+                    val reqBottom = (ceil((maxY + padPx) / POPOVER_SWEEP_STEP_PX) * POPOVER_SWEEP_STEP_PX)
+                        .toInt().coerceIn(reqTop + 2, overlayH)
+
+                    // Monotonic sweep-rect expansion (mochi-compose pattern): never shrinks mid-flight!
+                    if (drawCache.heldLeft == Int.MAX_VALUE) {
+                        drawCache.heldLeft = reqLeft
+                        drawCache.heldTop = reqTop
+                        drawCache.heldRight = reqRight
+                        drawCache.heldBottom = reqBottom
+                    } else {
+                        if (reqLeft < drawCache.heldLeft) drawCache.heldLeft = reqLeft
+                        if (reqTop < drawCache.heldTop) drawCache.heldTop = reqTop
+                        if (reqRight > drawCache.heldRight) drawCache.heldRight = reqRight
+                        if (reqBottom > drawCache.heldBottom) drawCache.heldBottom = reqBottom
+                    }
+
+                    val boxLeft = drawCache.heldLeft.coerceIn(0, (overlayW - 2).coerceAtLeast(0))
+                    val boxTop = drawCache.heldTop.coerceIn(0, (overlayH - 2).coerceAtLeast(0))
+                    val boxRight = drawCache.heldRight.coerceIn(boxLeft + 2, overlayW)
+                    val boxBottom = drawCache.heldBottom.coerceIn(boxTop + 2, overlayH)
+                    val boxW = (boxRight - boxLeft).coerceAtLeast(2)
+                    val boxH = (boxBottom - boxTop).coerceAtLeast(2)
+
+                    val backdropW = (bCoords?.size?.width ?: 0).toFloat().coerceAtLeast(boxW.toFloat())
+                    val backdropH = (bCoords?.size?.height ?: 0).toFloat().coerceAtLeast(boxH.toFloat())
+                    val clampedSample = computeClampedBackdropSampleOrigin(
+                        rawSampleX = overlayRelInBackdrop.x + boxLeft.toFloat(),
+                        rawSampleY = overlayRelInBackdrop.y + boxTop.toFloat(),
+                        boxW = boxW,
+                        boxH = boxH,
+                        backdropW = backdropW,
+                        backdropH = backdropH,
+                    )
+
+                    val geoChanged = boxLeft != drawCache.lastBoxLeft ||
+                        boxTop != drawCache.lastBoxTop ||
+                        boxW != drawCache.lastBoxW ||
+                        boxH != drawCache.lastBoxH ||
+                        drawCache.lastOutputLayer !== h.outputLayer ||
+                        drawCache.lastRelX.isNaN() ||
+                        abs(clampedSample.x - drawCache.lastRelX) > 0.25f ||
+                        abs(clampedSample.y - drawCache.lastRelY) > 0.25f
+                    val bakeChanged = h.bakeVersion != drawCache.lastBakeVersion
+
+                    if (popoverLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
+                        popoverLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                    }
+                    if (geoChanged || bakeChanged) {
+                        popoverLayer.clip = true
+                        popoverLayer.record(size = IntSize(boxW, boxH)) {
+                            translate(left = -clampedSample.x, top = -clampedSample.y) {
+                                drawLayer(h.outputLayer)
+                            }
+                        }
+                        drawCache.lastBoxLeft = boxLeft
+                        drawCache.lastBoxTop = boxTop
+                        drawCache.lastBoxW = boxW
+                        drawCache.lastBoxH = boxH
+                        drawCache.lastRelX = clampedSample.x
+                        drawCache.lastRelY = clampedSample.y
+                        drawCache.lastOutputLayer = h.outputLayer
+                        drawCache.lastBakeVersion = h.bakeVersion
+                    }
+
+                    val effBright = (0.06f + blur * 0.52f) * lightF + (0.22f + blur * 0.16f) * darkF
+                    val effSat = ((1.24f + blur * 0.14f).coerceAtLeast(1.22f)) * lightF + 1.04f * darkF
+                    val effDimming = (0.014f + blur * 0.010f) * lightF
+                    val effHighlight = (0.98f + blur * 0.14f) * lightF + (0.94f + blur * 0.14f) * darkF
+                    val bevelPx = 12.dp.toPx()
+                    val depthPx = 26.dp.toPx()
+
+                    val ptr = latestPointer()
+                    val ptrActive = latestPressed() && ptr != Offset.Unspecified
+                    val ptrX = if (ptrActive) ptr.x - boxLeft else 0f
+                    val ptrY = if (ptrActive) ptr.y - boxTop else 0f
+                    val ptrRad = max(pRect.width, pRect.height) * 0.45f
+                    val ptrStr = if (ptrActive) (if (latestIsDark) 0.14f else 0.18f) else 0f
+
+                    shader.setFloatUniform("uViewSize", boxW.toFloat(), boxH.toFloat())
+                    shader.setFloatUniform(
+                        "uFrame0",
+                        pRect.center.x - boxLeft,
+                        pRect.center.y - boxTop,
+                        pRect.width * 0.5f,
+                        pRect.height * 0.5f,
+                    )
+                    shader.setFloatUniform("uRadius0", snap.panelRadiusXPx, snap.panelRadiusYPx)
+                    shader.setFloatUniform(
+                        "uFrame1",
+                        aRect.center.x - boxLeft,
+                        aRect.center.y - boxTop,
+                        aRect.width * 0.5f,
+                        aRect.height * 0.5f,
+                    )
+                    shader.setFloatUniform("uRadius1", snap.anchorRadiusXPx, snap.anchorRadiusYPx)
+                    shader.setFloatUniform("uHasAnchor", if (snap.hasAnchorBody) 1f else 0f)
+                    shader.setFloatUniform("uUnionMode", if (snap.useOpposingGradientUnion) 1f else 0f)
+                    shader.setFloatUniform("uBlend", snap.neckBlendPx)
+                    shader.setFloatUniform("uNeck", snap.neckCenterX - boxLeft, snap.neckWidthPx)
+                    shader.setFloatUniform("uMorphLens", snap.morphLensHeightPx, snap.morphLensAmountPx)
+                    shader.setFloatUniform("uDensity", density)
+                    shader.setFloatUniform("uBevel", bevelPx)
+                    shader.setFloatUniform("uDepth", depthPx)
+                    shader.setFloatUniform("uSaturation", effSat)
+                    shader.setFloatUniform("uBrightness", effBright)
+                    shader.setFloatUniform("uDark", darkF)
+                    shader.setFloatUniform("uDimming", effDimming)
+                    shader.setFloatUniform("uHighlight", effHighlight)
+                    shader.setFloatUniform("uLight", lightDir.x, lightDir.y)
+                    shader.setFloatUniform("uPanelTint", effectivePanelTint.red, effectivePanelTint.green, effectivePanelTint.blue, effectivePanelTint.alpha)
+                    shader.setFloatUniform("uAnchorTint", effectiveAnchorTint.red, effectiveAnchorTint.green, effectiveAnchorTint.blue, effectiveAnchorTint.alpha)
+                    shader.setFloatUniform("uShadow", shadowSpreadPx, shadowOffYPx, shadowOp)
+                    shader.setFloatUniform("uPointer", ptrX, ptrY, ptrRad.coerceAtLeast(24f), ptrStr)
+                    shader.setFloatUniform("uAlpha", alphaNow)
+
+                    val eff = AndroidRenderEffect
+                        .createRuntimeShaderEffect(shader, "backdrop")
+                        .asComposeRenderEffect()
+                    drawCache.cachedEffect = eff
+                    popoverLayer.renderEffect = eff
+
+                    translate(left = boxLeft.toFloat(), top = boxTop.toFloat()) {
+                        drawLayer(popoverLayer)
+                    }
+                } else {
+                    // Clean translucent vector fallback when hardware AGSL / pre-blur is unavailable
+                    val fbPanel = panelTint.copy(alpha = (panelTint.alpha.coerceAtLeast(0.88f) * alphaNow).coerceIn(0f, 1f))
+                    val borderCol = (if (latestIsDark) Color.White else Color.Black).copy(alpha = (if (latestIsDark) 0.14f else 0.08f) * alphaNow)
+                    val stroke = Stroke(width = 0.75.dp.toPx())
+                    if (snap.hasAnchorBody) {
+                        val fbAnchor = effectiveAnchorTint.copy(alpha = (effectiveAnchorTint.alpha.coerceAtLeast(0.86f) * alphaNow).coerceIn(0f, 1f))
+                        drawRoundRect(
+                            color = fbAnchor,
+                            topLeft = aRect.topLeft,
+                            size = Size(aRect.width, aRect.height),
+                            cornerRadius = CornerRadius(snap.anchorRadiusXPx, snap.anchorRadiusYPx),
+                        )
+                        drawRoundRect(
+                            color = borderCol,
+                            topLeft = aRect.topLeft,
+                            size = Size(aRect.width, aRect.height),
+                            cornerRadius = CornerRadius(snap.anchorRadiusXPx, snap.anchorRadiusYPx),
+                            style = stroke,
+                        )
+                    }
+                    drawRoundRect(
+                        color = fbPanel,
+                        topLeft = pRect.topLeft,
+                        size = Size(pRect.width, pRect.height),
+                        cornerRadius = CornerRadius(snap.panelRadiusXPx, snap.panelRadiusYPx),
+                    )
+                    drawRoundRect(
+                        color = borderCol,
+                        topLeft = pRect.topLeft,
+                        size = Size(pRect.width, pRect.height),
+                        cornerRadius = CornerRadius(snap.panelRadiusXPx, snap.panelRadiusYPx),
+                        style = stroke,
+                    )
+                }
+            },
+    )
+}

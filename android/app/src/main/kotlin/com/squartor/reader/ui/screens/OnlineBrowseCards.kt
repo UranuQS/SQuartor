@@ -499,13 +499,13 @@ internal fun OnlineComicGridCard(
                 }
             }
         }
-        // 1:1 ShelfBookGridTiles.kt:396-479 exact 34dp caption typography & alignment
+        // 1:1 ShelfBookGridTiles.kt exact 31.5dp caption typography & alignment
         Column(
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(captionHeightDp)
-                .padding(top = 6.dp),
+                .padding(top = 4.5.dp),
         ) {
             Text(
                 text = titleDisplay,

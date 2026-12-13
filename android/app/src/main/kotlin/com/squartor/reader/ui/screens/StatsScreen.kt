@@ -333,6 +333,10 @@ fun StatsScreen(
 
     // Left morphing Liquid Glass Stats Dashboard with 1-frame atomic handoff (zero blink!)
     var showActivitySheet by remember { mutableStateOf(false) }
+    var showAnnotPeriodMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(isAnnotationsWall) {
+        showAnnotPeriodMenu = false
+    }
     var leftAnchorBounds by remember { mutableStateOf<Rect?>(null) }
     val leftSheetRawPresentingState = remember { mutableStateOf(false) }
     val leftSheetRawOrbVisState = remember { mutableFloatStateOf(1f) }
@@ -765,6 +769,7 @@ fun StatsScreen(
     }
     val statsOverlayBackdropActive = (
         showActivitySheet ||
+            showAnnotPeriodMenu ||
             leftSheetRawPresentingState.value ||
             showExportMenu ||
             exportRawPresentingState.value
@@ -820,6 +825,7 @@ fun StatsScreen(
             isScrubbing = false
             dismissCameraFocusNonce++
             showActivitySheet = false
+            showAnnotPeriodMenu = false
             showExportMenu = false
             if (!isAnnotationsWall) {
                 transitionRequestNonce++
@@ -977,13 +983,17 @@ fun StatsScreen(
     }
 
     val toggleActivitySheetAction = {
-        dismissCameraFocusNonce++
-        val nextOpen = !showActivitySheet
-        if (!nextOpen) {
-            selectedSpineIndex = null
-            isScrubbing = false
+        if (isAnnotationsWall) {
+            showAnnotPeriodMenu = !showAnnotPeriodMenu
+        } else {
+            dismissCameraFocusNonce++
+            val nextOpen = !showActivitySheet
+            if (!nextOpen) {
+                selectedSpineIndex = null
+                isScrubbing = false
+            }
+            showActivitySheet = nextOpen
         }
-        showActivitySheet = nextOpen
     }
     val exitSeriesDrillDownAction = {
         val origin = leftAnchorBounds?.center ?: Offset(view.width * 0.25f, view.height * 0.10f)
@@ -1045,7 +1055,7 @@ fun StatsScreen(
         }
         val leftPillHiddenNow = leftSheetCommittedPresenting
         val exportMenuHiddenNow = exportCommittedPresenting
-        val activityExpandedNow = showActivitySheet
+        val activityExpandedNow = if (isAnnotationsWall) showAnnotPeriodMenu else showActivitySheet
         val cameraFocusedNow = isCameraFocused
         SideEffect {
             if (sharedTopChromeHost.tab2PeriodLabel != snapshot.periodLabel) {
@@ -1613,7 +1623,7 @@ fun StatsScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     periodOffset = backFaceCache.periodOffset,
                                     nowMillis = backFaceCache.nowMillis,
-                                    topBarPadding = if (sharedTopChromeHost != null) topInset + 110.dp else topInset + 58.dp,
+                                    topBarPadding = topInset + 58.dp,
                                     bottomDockPadding = miniDockVisibleTopFromBottom + dockGapDp,
                                     backdrop = annotationsPopoverBackdrop,
                                     colorSemantics = loadedColorSemantics,
@@ -1798,6 +1808,40 @@ fun StatsScreen(
             )
             }
         }
+
+        // Layer 2c: Annotations Wall top-left `标注 | 本周 ⌄` period selector popover
+        val annotPeriodItems = remember(granularity, palette) {
+            val accent = if (palette.isLight) palette.accentText else palette.primarySoft
+            StatsGranularity.entries.map { g ->
+                val lbl = when (g) {
+                    StatsGranularity.Week -> "本周"
+                    StatsGranularity.Month -> "本月"
+                    StatsGranularity.Year -> "今年"
+                    StatsGranularity.All -> "全部时间"
+                }
+                VitroGlassPopoverItem(
+                    label = lbl,
+                    selected = g == granularity,
+                    tint = if (g == granularity) accent else Color.Unspecified,
+                    onClick = {
+                        showAnnotPeriodMenu = false
+                        selectGranularity(g)
+                    },
+                )
+            }
+        }
+        VitroGlassPopoverMenu(
+            visible = isAnnotationsWall && showAnnotPeriodMenu,
+            anchorBoundsInRoot = leftAnchorBounds,
+            items = annotPeriodItems,
+            palette = palette,
+            onDismiss = { showAnnotPeriodMenu = false },
+            backdrop = effectiveBackdrop,
+            width = 166.dp,
+            anchorCornerDp = 22.dp,
+            onPresentingChanged = { leftSheetRawPresentingState.value = it },
+            onOrbVisibilityChanged = { leftSheetRawOrbVisState.floatValue = it },
+        )
 
         // Layer 3: Standalone fallback Mini-Dock (when hosted in MainAppShell, MainStatsMiniDockSlot hosts it strictly BEHIND Main Navigation Dock!)
         if (sharedTopChromeHost == null) {

@@ -1,6 +1,7 @@
 package com.squartor.reader
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -9,8 +10,13 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -197,6 +203,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     addDockOrbBoundsState: MutableState<Rect?>,
     dockCenterIconCenterXPxState: MutableFloatState,
     isTabPagerTransitioningState: State<Boolean>,
+    activeTransitionPreparingState: State<Boolean> = remember { mutableStateOf(false) },
     activeTransitionFromTabState: State<Int>,
     activeTransitionToTabState: State<Int>,
     activeTransitionProgress: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
@@ -701,11 +708,17 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         )
     }
 
-    // 统计页底部「周 | 月 | 年 | 全部」小 Dock：严格置于 LiquidNavigationDock 正后方 Z 轴，
-    // 切入统计页时从主 Dock 背后垂直弹性升起，离页或点击单书聚焦时垂直收拢回主 Dock 背后（零水平滑移 / 零闪现）。
+    // 全站统一底部悬浮小 Dock（发现页 / 书架 / 统计海报墙 / 标注墙）：严格置于 LiquidNavigationDock 正后方 Z 轴，
+    // 单一常驻 AGSL 液态玻璃壳（与主 Dock 材质/冷灰字色 1:1 统一），跨 Tab 与 3D 翻转连续形变，无小 Dock 页平滑沉入主 Dock 背后。
     MainStatsMiniDockSlot(
         sharedTopChromeHost = sharedTopChromeHost,
         selectedTabState = selectedTabState,
+        isTabPagerTransitioningState = isTabPagerTransitioningState,
+        activeTransitionPreparingState = activeTransitionPreparingState,
+        activeTransitionFromTabState = activeTransitionFromTabState,
+        activeTransitionToTabState = activeTransitionToTabState,
+        activeTransitionProgress = activeTransitionProgress,
+        isShelfBatchDockActive = isShelfBatchDockActive,
         hideDockState = hideDockState,
         showStatsDetailState = showStatsDetailState,
         showImportPageState = showImportPageState,
@@ -1285,6 +1298,12 @@ private fun BoxScope.MainSharedTopChromeSlot(
 private fun BoxScope.MainStatsMiniDockSlot(
     sharedTopChromeHost: SharedTopChromeHost,
     selectedTabState: State<Int>,
+    isTabPagerTransitioningState: State<Boolean>,
+    activeTransitionPreparingState: State<Boolean>,
+    activeTransitionFromTabState: State<Int>,
+    activeTransitionToTabState: State<Int>,
+    activeTransitionProgress: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    isShelfBatchDockActive: Boolean,
     hideDockState: State<Boolean>,
     showStatsDetailState: State<Boolean>,
     showImportPageState: State<Boolean>,
@@ -1294,137 +1313,57 @@ private fun BoxScope.MainStatsMiniDockSlot(
     backdrop: GlassBackdrop?,
     dockBottom: androidx.compose.ui.unit.Dp,
 ) {
-    val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
-    val targetVisibleState = remember(
-        sharedTopChromeHost,
-        selectedTabState,
-        hideDockState,
-        showStatsDetailState,
-        showImportPageState,
-        readerFullyOpaque,
-    ) {
+    // Guard against the 1-2 frame `preparingState == true` window where `activeTransitionProgress`
+    // still holds `1.0f` from the prior slide, completely eliminating destination-text flash on tab switch!
+    val transitionProgressState = remember(activeTransitionProgress, activeTransitionPreparingState) {
         derivedStateOf {
-            selectedTabState.value == 2 &&
-                !sharedTopChromeHost.tab2CameraFocused &&
-                !hideDockState.value &&
-                !showStatsDetailState.value &&
-                !showImportPageState.value &&
-                !readerFullyOpaque
+            if (activeTransitionPreparingState.value) 0f else activeTransitionProgress.value.coerceIn(0f, 1f)
         }
     }
-    val riseAnim = remember {
-        androidx.compose.animation.core.Animatable(
-            if (Snapshot.withoutReadObservation { targetVisibleState.value }) 1f else 0f,
-        )
-    }
-    val riseState = remember(riseAnim) { riseAnim.asState() }
-    var wasOnStatsTab by remember { mutableStateOf(Snapshot.withoutReadObservation { selectedTabState.value == 2 }) }
-
-    val statsAdaptiveChrome = com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost.current
-    LaunchedEffect(powerSave, statsAdaptiveChrome) {
-        snapshotFlow {
-            Triple(
-                targetVisibleState.value,
-                selectedTabState.value == 2,
-                sharedTopChromeHost.tab2CameraFocused,
-            )
-        }.collectLatest { (show, onStats, _) ->
-            val enteringStatsFromOtherTab = show && !wasOnStatsTab
-            wasOnStatsTab = onStats
-            if (powerSave) {
-                riseAnim.snapTo(if (show) 1f else 0f)
-            } else if (show) {
-                if (enteringStatsFromOtherTab && riseAnim.value < 0.05f) {
-                    // Let Stats poster wall glide under the Main Dock for 65ms while Mini-Dock warms invisibly
-                    // behind Main Dock at alpha = 0, then emerge cleanly upward from behind the Main Dock!
-                    delay(65L)
-                }
-                riseAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = 480f,
-                        visibilityThreshold = 0.002f,
-                    ),
-                )
-            } else if (!onStats) {
-                // Leaving Stats tab: immediately hide if lowered in Pure-All mode, otherwise dissolve rapidly
-                // in 70ms before the next tab slides under the translucent Main Dock (zero ghost overlap!).
-                if (statsAdaptiveChrome?.pureAllShowcaseModeState?.value == true) {
-                    riseAnim.snapTo(0f)
-                } else {
-                    riseAnim.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(durationMillis = 70, easing = FastOutSlowInEasing),
-                    )
-                }
-            } else {
-                // Intra-tab hide (e.g. poster camera focus): tuck cleanly behind the Main Navigation Dock
-                riseAnim.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = 540f,
-                        visibilityThreshold = 0.005f,
-                    ),
-                )
-            }
-        }
-    }
-
-    val isActiveNowState = remember {
-        derivedStateOf { targetVisibleState.value || riseAnim.value > 0.005f }
-    }
-    // Keep StatsBottomPeriodCapsule warmly mounted after first visit to Tab 2 (parked offscreen & draw-skipped
-    // when hidden -> 0.00ms GPU cost at rest, AND zero Vitro/Kyant0 FBO allocation/shader compile spikes mid-slide!)
-    var hasEverActivated by remember { mutableStateOf(Snapshot.withoutReadObservation { targetVisibleState.value }) }
-    if (!hasEverActivated && targetVisibleState.value) {
-        hasEverActivated = true
-    }
-    if (!hasEverActivated) return
-
-    // Exact 12.dp vertical gap above Main Navigation Dock (62.dp height), minus 18.dp droplet/shadow overflow padding
-    // matching StatsBottomPeriodCapsule.overflowPadDp = 18.dp 1:1!
-    val miniDockOuterBottomPad = (dockBottom + 62.dp + 12.dp - 18.dp).coerceAtLeast(0.dp)
-    Box(
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .padding(bottom = miniDockOuterBottomPad)
-            .layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints)
-                if (isActiveNowState.value) {
-                    layout(placeable.width, placeable.height) {
-                        placeable.placeRelative(0, 0)
-                    }
-                } else {
-                    layout(0, 0) {
-                        placeable.placeRelative(-10000, -10000)
-                    }
-                }
-            }
-            .drawWithContent {
-                if (com.squartor.reader.ui.screens.computeStatsMiniDockRevealAlpha(riseAnim.value, isBehindMainDockSlot = true) > 0.004f) {
-                    drawContent()
-                }
-            },
-    ) {
-        com.squartor.reader.ui.screens.StatsBottomPeriodCapsule(
-            granularity = sharedTopChromeHost.tab2Granularity,
-            visibleState = targetVisibleState,
-            botIsLight = false,
-            glassPalette = fallbackPalette,
-            style = style,
-            backdrop = backdrop,
-            onSelectGranularity = { next ->
-                sharedTopChromeHost.tab2OnSelectGranularity?.invoke(next)
-            },
-            riseProgressState = riseState,
-            riseOffsetDp = 66.dp,
-            botLuminanceState = sharedTopChromeHost.tab2BotLumState,
-            appPalette = fallbackPalette,
-            botIsLightState = sharedTopChromeHost.tab2BotIsLightState,
-        )
-    }
+    com.squartor.reader.ui.screens.UnifiedFloatingBottomMiniDock(
+        selectedTabState = selectedTabState,
+        isTabPagerTransitioningState = isTabPagerTransitioningState,
+        transitionFromTabState = activeTransitionFromTabState,
+        transitionToTabState = activeTransitionToTabState,
+        transitionProgressState = transitionProgressState,
+        isShelfBatchDockActive = isShelfBatchDockActive,
+        hideDockState = hideDockState,
+        showStatsDetailState = showStatsDetailState,
+        showImportPageState = showImportPageState,
+        readerFullyOpaque = readerFullyOpaque,
+        appPalette = fallbackPalette,
+        style = style,
+        backdrop = backdrop,
+        dockBottom = dockBottom,
+        discoveryVisible = sharedTopChromeHost.tab0MiniDockVisible,
+        discoveryPage = sharedTopChromeHost.tab0MiniDockPage,
+        discoveryMaxPage = sharedTopChromeHost.tab0MiniDockMaxPage,
+        discoveryHasNext = sharedTopChromeHost.tab0MiniDockHasNext,
+        discoveryLoading = sharedTopChromeHost.tab0MiniDockLoading,
+        discoveryCategoryLabel = sharedTopChromeHost.tab0MiniDockCategoryLabel,
+        discoveryCategoryActive = sharedTopChromeHost.tab0MiniDockCategoryActive,
+        discoveryCategoryIsRanking = sharedTopChromeHost.tab0MiniDockCategoryIsRanking,
+        discoveryLeftVisProvider = { sharedTopChromeHost.tab0MiniDockLeftVisProvider?.invoke() ?: 1f },
+        discoveryCenterVisProvider = { sharedTopChromeHost.tab0MiniDockCenterVisProvider?.invoke() ?: 1f },
+        onDiscoveryLeftPlaced = { rect -> sharedTopChromeHost.tab0MiniDockOnLeftPlaced?.invoke(rect) },
+        onDiscoveryCenterPlaced = { rect -> sharedTopChromeHost.tab0MiniDockOnCenterPlaced?.invoke(rect) },
+        onDiscoveryCategoryClick = { sharedTopChromeHost.tab0MiniDockOnCategoryClick?.invoke() },
+        onDiscoveryPrevPage = { sharedTopChromeHost.tab0MiniDockOnPrevPage?.invoke() },
+        onDiscoveryNextPage = { sharedTopChromeHost.tab0MiniDockOnNextPage?.invoke() },
+        onDiscoveryPageJumpClick = { sharedTopChromeHost.tab0MiniDockOnPageJumpClick?.invoke() },
+        shelfVisible = sharedTopChromeHost.tab1MiniDockVisible,
+        shelfSelectedIndex = sharedTopChromeHost.tab1MiniDockSelectedIndex,
+        onShelfSelectIndex = { idx -> sharedTopChromeHost.tab1MiniDockOnSelectIndex?.invoke(idx) },
+        posterCameraFocused = sharedTopChromeHost.tab2CameraFocused,
+        posterGranularity = sharedTopChromeHost.tab2Granularity,
+        onPosterSelectGranularity = { next -> sharedTopChromeHost.tab2OnSelectGranularity?.invoke(next) },
+        posterBotIsLightState = sharedTopChromeHost.tab2BotIsLightState,
+        posterBotLuminanceState = sharedTopChromeHost.tab2BotLumState,
+        annotVisible = sharedTopChromeHost.tab2AnnotMiniDockVisible,
+        annotSelectedIndex = sharedTopChromeHost.tab2AnnotSelectedIndex,
+        onAnnotSelectIndex = { idx -> sharedTopChromeHost.tab2AnnotOnSelectIndex?.invoke(idx) },
+        modifier = Modifier.align(Alignment.BottomCenter),
+    )
 }
 
 private val DOCK_CAPTURE_SHADOW_PAD_DP = 24.dp
@@ -1563,7 +1502,7 @@ private fun BoxScope.MainBottomNavigationDockSlot(
         },
         modifier = Modifier
             .align(Alignment.BottomCenter)
-            .padding(start = 20.dp, end = 20.dp, bottom = dockBottom)
+            .padding(start = 16.dp, end = 16.dp, bottom = dockBottom)
             .onGloballyPositioned { coords ->
                 dockOriginInRootRef?.set(0, coords.positionInRoot())
             }
