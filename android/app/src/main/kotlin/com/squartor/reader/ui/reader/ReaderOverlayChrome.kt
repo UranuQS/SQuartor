@@ -370,7 +370,14 @@ internal fun BoxScope.ReaderOverlayChromeHost(
     }
 
     // 4. Apple Books 27.2 Top Bar: Close Orb | [Search Quick-Jump Pill] + [Whole-Morphing Fused 3-Action Capsule] + [Liquid-Fill Bookmark Orb]
-    val topBarVisible = overlayState == ReaderOverlayState.Chrome || topCapsuleSheetTargetOpen
+    // Wait until retreating full-height bottom sheets (TOC / BookInfo) clear the top chrome zone before sliding TopBar back in.
+    val tallBottomSheetBlockingTop by remember(tocSheetVisible, bookInfoSheetVisible, tocMorph, bookInfoMorph) {
+        derivedStateOf {
+            (tocSheetVisible && !tocMorph.isSettledClosed && tocMorph.boundsT > 0.55f) ||
+                (bookInfoSheetVisible && !bookInfoMorph.isSettledClosed && bookInfoMorph.boundsT > 0.55f)
+        }
+    }
+    val topBarVisible = (overlayState == ReaderOverlayState.Chrome && !tallBottomSheetBlockingTop) || topCapsuleSheetTargetOpen
     val hasActiveSearchSession = searchQuery.isNotBlank() && searchHits.isNotEmpty()
     ChromeTopBarHost(
         visible = topBarVisible,

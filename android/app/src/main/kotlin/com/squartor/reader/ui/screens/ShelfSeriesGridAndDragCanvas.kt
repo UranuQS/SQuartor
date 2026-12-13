@@ -55,6 +55,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
@@ -445,6 +446,7 @@ internal fun ShelfSeriesGridAndDragCanvas(
     subModalUiState: SeriesSubModalUiState,
     activeSeriesBlockKeyState: MutableState<String?>,
     seriesActionTargetBookState: MutableState<BookEntry?>,
+    seriesModalViewportCoords: Array<LayoutCoordinates?>,
     seriesLiveState: SeriesModalLiveHolder,
     palette: AppPalette,
     accentOnGlass: Color,
@@ -490,14 +492,14 @@ internal fun ShelfSeriesGridAndDragCanvas(
             enableTop = isModalContentScrolled,
             enableBottom = canModalScrollForward,
             topFadeEndOverride = floatingTopClearanceDp,
-            bottomFadeSpanOverride = 28.dp,
+            bottomFadeSpanOverride = 16.dp,
             enabled = isModalContentScrolled || canModalScrollForward,
         )
         seriesLiveState.topEdgeBlurEnabled = isModalContentScrolled
         seriesLiveState.topEdgeFadeStartPx = with(modalDensity) { ScrollEdgeTokens.SheetTop.topFadeStart.toPx() }
         seriesLiveState.topEdgeFadeEndPx = with(modalDensity) { floatingTopClearanceDp.toPx() }
         seriesLiveState.bottomEdgeBlurEnabled = canModalScrollForward
-        seriesLiveState.bottomEdgeFadeSpanPx = with(modalDensity) { 28.dp.toPx() }
+        seriesLiveState.bottomEdgeFadeSpanPx = with(modalDensity) { 16.dp.toPx() }
         seriesLiveState.bottomEdgeFadeInsetPx = with(modalDensity) { ScrollEdgeTokens.SheetTop.bottomFadeInset.toPx() }
         seriesLiveState.edgeMaxBlurPx = with(modalDensity) { ScrollEdgeTokens.SheetTop.maxBlur.toPx() }
 
@@ -541,6 +543,7 @@ internal fun ShelfSeriesGridAndDragCanvas(
                 subModalUiState = subModalUiState,
                 activeSeriesBlockKeyState = activeSeriesBlockKeyState,
                 seriesActionTargetBookState = seriesActionTargetBookState,
+                seriesModalViewportCoords = seriesModalViewportCoords,
                 palette = palette,
                 accentOnGlass = accentOnGlass,
                 onLaunchBook = onLaunchBook,
@@ -556,6 +559,7 @@ internal fun ShelfSeriesGridAndDragCanvas(
                 dragContainerModifier = dragContainerModifier,
                 topHeaderFadeModifier = topHeaderFadeModifier,
                 activeSeriesBlockKeyState = activeSeriesBlockKeyState,
+                seriesModalViewportCoords = seriesModalViewportCoords,
                 palette = palette,
                 accentOnGlass = accentOnGlass,
                 onRemoveFromSeries = onRemoveFromSeries,
@@ -818,10 +822,14 @@ private fun SeriesModalGridBranch(
     subModalUiState: SeriesSubModalUiState,
     activeSeriesBlockKeyState: MutableState<String?>,
     seriesActionTargetBookState: MutableState<BookEntry?>,
+    seriesModalViewportCoords: Array<LayoutCoordinates?>,
     palette: AppPalette,
     accentOnGlass: Color,
     onLaunchBook: (BookEntry, Rect?, HeroLandingSlotKind) -> Unit,
 ) {
+    val gridDensity = LocalDensity.current
+    val minVisibleCoverPx = with(gridDensity) { 28.dp.toPx() }
+    val badgeEdgeGuardPx = with(gridDensity) { 4.dp.toPx() }
     val latestOnLaunchBook by rememberUpdatedState(onLaunchBook)
     val workingBooks = reorderState.workingBooks
     val draggedBookId = reorderState.draggedBookId
@@ -866,22 +874,38 @@ private fun SeriesModalGridBranch(
                         reorderState.recordHandleBounds(volume.id, coords)
                     }
                 }
-                val onOpenVolume = remember(volume, isSeriesOpen, isReorderMode) {
+                val onOpenVolume = remember(volume, isSeriesOpen, isReorderMode, minVisibleCoverPx) {
                     { bounds: Rect? ->
                         if (isSeriesOpen && !isReorderMode) {
-                            // Keep series card open so closing volume zooms back accurately into this slot
-                            latestOnLaunchBook(volume, bounds, HeroLandingSlotKind.SeriesGrid)
+                            // Ignore accidental taps on barely-peeking clipped bottom/top rows faded out by scrollEdgeVeil
+                            val vp = seriesModalViewportCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                            val visibleH = if (vp != null && bounds != null) {
+                                min(bounds.bottom, vp.bottom) - maxOf(bounds.top, vp.top)
+                            } else {
+                                Float.MAX_VALUE
+                            }
+                            if (visibleH >= minVisibleCoverPx) {
+                                // Keep series card open so closing volume zooms back accurately into this slot
+                                latestOnLaunchBook(volume, bounds, HeroLandingSlotKind.SeriesGrid)
+                            }
                         }
                     }
                 }
-                val onOpenVolumeActions = remember(volume, isSeriesOpen, isReorderMode, subModalUiState) {
+                val onOpenVolumeActions = remember(volume, isSeriesOpen, isReorderMode, subModalUiState, badgeEdgeGuardPx) {
                     { anchorRect: Rect? ->
                         if (isSeriesOpen && !isReorderMode) {
-                            subModalUiState.openBookActions(
-                                book = volume,
-                                anchorRect = anchorRect,
-                                seriesActionTargetBookState = seriesActionTargetBookState,
-                            )
+                            val vp = seriesModalViewportCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                            val badgeInsideViewport = vp == null || anchorRect == null || (
+                                anchorRect.top >= vp.top + badgeEdgeGuardPx &&
+                                    anchorRect.bottom <= vp.bottom - badgeEdgeGuardPx
+                                )
+                            if (badgeInsideViewport) {
+                                subModalUiState.openBookActions(
+                                    book = volume,
+                                    anchorRect = anchorRect,
+                                    seriesActionTargetBookState = seriesActionTargetBookState,
+                                )
+                            }
                         }
                     }
                 }
@@ -1010,12 +1034,15 @@ private fun SeriesModalListBranch(
     dragContainerModifier: Modifier,
     topHeaderFadeModifier: Modifier,
     activeSeriesBlockKeyState: MutableState<String?>,
+    seriesModalViewportCoords: Array<LayoutCoordinates?>,
     palette: AppPalette,
     accentOnGlass: Color,
     onRemoveFromSeries: (String) -> Unit,
     onLaunchBook: (BookEntry, Rect?, HeroLandingSlotKind) -> Unit,
     onEditBook: (BookEntry) -> Unit,
 ) {
+    val listDensity = LocalDensity.current
+    val minVisibleRowPx = with(listDensity) { 24.dp.toPx() }
     val latestOnLaunchBook by rememberUpdatedState(onLaunchBook)
     val latestOnEditBook by rememberUpdatedState(onEditBook)
     val latestOnRemoveFromSeries by rememberUpdatedState(onRemoveFromSeries)
@@ -1061,11 +1088,19 @@ private fun SeriesModalListBranch(
                         reorderState.recordHandleBounds(volume.id, coords)
                     }
                 }
-                val onOpenVolume = remember(volume, isSeriesOpen, isReorderMode) {
+                val onOpenVolume = remember(volume, isSeriesOpen, isReorderMode, minVisibleRowPx) {
                     { bounds: Rect? ->
                         if (isSeriesOpen && !isReorderMode) {
-                            // Keep series card open so closing volume zooms back accurately into this row
-                            latestOnLaunchBook(volume, bounds, HeroLandingSlotKind.SeriesList)
+                            val vp = seriesModalViewportCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                            val visibleH = if (vp != null && bounds != null) {
+                                min(bounds.bottom, vp.bottom) - maxOf(bounds.top, vp.top)
+                            } else {
+                                Float.MAX_VALUE
+                            }
+                            if (visibleH >= minVisibleRowPx) {
+                                // Keep series card open so closing volume zooms back accurately into this row
+                                latestOnLaunchBook(volume, bounds, HeroLandingSlotKind.SeriesList)
+                            }
                         }
                     }
                 }

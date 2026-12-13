@@ -224,6 +224,7 @@ internal data class LiquidPopupFrameSnapshot(
 internal class LiquidGlassPopupDriver(
     val opening: LiquidGlassPopupOpening,
     initiallyOpen: Boolean = false,
+    private val largeSheetMode: Boolean = false,
 ) {
     private val openSpring = PopupSpring(if (initiallyOpen) 1f else 0f, 0f)
     // Grow mode: faithful Glasmio V2 21-channel dual-lobe liquid morph engine
@@ -281,11 +282,14 @@ internal class LiquidGlassPopupDriver(
             snapState(goalOpen)
             return
         }
-        if (goalOpen != lastGoal || (goalOpen && landedClosed) || (!goalOpen && !landedClosed)) {
+        val goalChanged = goalOpen != lastGoal
+        val needsStart = (goalOpen && landedClosed) || (!goalOpen && !landedClosed && !isMoving)
+        if (goalChanged || needsStart) {
             lastGoal = goalOpen
             if (opening == LiquidGlassPopupOpening.Grow) {
-                glasmioRetargetedForGoal = false
-                if (glasmioMotion.initialized) {
+                if (!glasmioMotion.initialized) {
+                    glasmioRetargetedForGoal = false
+                } else if (goalChanged || !glasmioRetargetedForGoal || glasmioMotion.isExpandedGoal != goalOpen) {
                     glasmioMotion.retarget(goalOpen)
                     glasmioRetargetedForGoal = true
                 }
@@ -389,6 +393,7 @@ internal class LiquidGlassPopupDriver(
                 targetRadius = panelRadiusPx,
                 density = d,
                 through = anchorRect,
+                largeSheetMode = largeSheetMode,
             )
             glasmioMotion.setOpeningDirection(opensAbove)
             if (glasmioInitialOpen) {
@@ -674,6 +679,7 @@ internal class LiquidGlassPopupDriver(
                 targetRadius = panelRadiusPx,
                 density = d,
                 through = a,
+                largeSheetMode = largeSheetMode,
             )
             glasmioMotion.setOpeningDirection(c.center.y < a.center.y)
             if (glasmioInitialOpen || (lastGoal && !isMoving)) {
@@ -747,6 +753,13 @@ internal class LiquidGlassPopupDriver(
         val rawSourceBlurDp = (maxOf(f.sourceBlur, portalBlurPx * 0.55f) / d).coerceIn(0f, 2.6f)
         val sourceBlurSettleGate = (1f - ((f.sourceOpacity - 0.78f) / 0.12f).coerceIn(0f, 1f))
         val sourceBlurDp = rawSourceBlurDp * sourceBlurSettleGate
+        // Restrain source portal zoom on wide multi-label pills (e.g. `[• 在读 | 背景滤镜 v]`) so leading/trailing
+        // glyphs are never clipped past the pill rim, and taper zoom cleanly to 1.000x before landing handoff.
+        val anchorAspect = (a.width / a.height.coerceAtLeast(1f)).coerceAtLeast(1f)
+        val widePillZoomDamp = ((2.4f - anchorAspect) / 1.2f).coerceIn(0.16f, 1f)
+        val sourceZoomSettleGate = (1f - ((f.sourceOpacity - 0.70f) / 0.18f).coerceIn(0f, 1f))
+        val effectiveAnchorLabelZoom = (1f + (f.sourceZoom - 1f) * widePillZoomDamp * sourceZoomSettleGate)
+            .coerceIn(0.85f, 1.35f)
 
         return LiquidPopupFrameSnapshot(
             opening = LiquidGlassPopupOpening.Grow,
@@ -781,7 +794,7 @@ internal class LiquidGlassPopupDriver(
             panelRadiusYPx = f.radiusY.coerceAtLeast(1f),
             anchorRadiusXPx = anchorRadiusX.coerceAtLeast(1f),
             anchorRadiusYPx = anchorRadiusY.coerceAtLeast(1f),
-            anchorLabelZoom = f.sourceZoom.coerceAtLeast(0.5f),
+            anchorLabelZoom = effectiveAnchorLabelZoom,
             morphLensHeightPx = lensHeightPx,
             morphLensAmountPx = lensAmountPx,
             useOpposingGradientUnion = true,
@@ -904,12 +917,14 @@ internal fun rememberLiquidGlassPopupDriver(
     targetRectProvider: () -> Rect?,
     densityVal: Float,
     panelRadiusPx: Float = 24f * densityVal,
+    largeSheetMode: Boolean = false,
     onSettledClosedSync: (() -> Unit)? = null,
 ): LiquidGlassPopupDriver {
-    val driver = remember(opening) {
+    val driver = remember(opening, largeSheetMode) {
         LiquidGlassPopupDriver(
             opening = opening,
             initiallyOpen = (!animateOnEnter || instant) && visible,
+            largeSheetMode = largeSheetMode,
         )
     }
     val latestVisible by rememberUpdatedState(visible)

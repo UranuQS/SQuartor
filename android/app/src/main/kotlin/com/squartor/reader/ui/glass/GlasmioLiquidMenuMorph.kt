@@ -146,6 +146,7 @@ internal class GlasmioLiquidMenuMorphMotion {
     private var portalZoomReferenceHeight = 0f
     private var density = 1f
     private var opensAbove = false
+    private var largeSheetMode = false
     private var expanded = false
     private var elapsed = 0f
     private var correctionApplied = false
@@ -182,7 +183,14 @@ internal class GlasmioLiquidMenuMorphMotion {
         kick, sourceKick, content, sourceContent, lens, portalBlur, smoothing,
     )
 
-    fun initialize(source: Rect, target: Rect, targetRadius: Float, density: Float = 1f, through: Rect = source) {
+    fun initialize(
+        source: Rect,
+        target: Rect,
+        targetRadius: Float,
+        density: Float = 1f,
+        through: Rect = source,
+        largeSheetMode: Boolean = false,
+    ) {
         if (!source.isFiniteAndPositive() || !target.isFiniteAndPositive() || !through.isFiniteAndPositive()) return
         if (!targetRadius.isFinite() || targetRadius < 0f || !density.isFinite() || density <= 0f) return
         this.source = source
@@ -193,6 +201,8 @@ internal class GlasmioLiquidMenuMorphMotion {
         portalZoomReferenceHeight = target.height
         this.density = density
         opensAbove = target.center.y < source.center.y
+        val travelDp = hypot(target.center.x - source.center.x, target.center.y - source.center.y) / density
+        this.largeSheetMode = largeSheetMode || (target.height / density > 360f && travelDp > 180f)
         val diameter = initialIncomingDiameter()
         val incomingCenter = initialIncomingCenter()
         x.reset(incomingCenter.x)
@@ -315,7 +325,7 @@ internal class GlasmioLiquidMenuMorphMotion {
     /** Retarget every live channel. Values and velocities are never reset on interruption. */
     fun retarget(expanded: Boolean) {
         if (!initialized) return
-        if (this.expanded != expanded) {
+        if (this.expanded != expanded && !largeSheetMode) {
             val pace = if (expanded) RecoilPlaybackRate else 1f / RecoilPlaybackRate
             recoilY.scaleVelocity(pace)
             sourcePositionMerge.scaleVelocity(pace)
@@ -330,7 +340,7 @@ internal class GlasmioLiquidMenuMorphMotion {
         closingKickReleased = false
         sourceKickReleased = expanded
         portalBlurReleased = false
-        portalBlur.target(1f, BlurInSpring)
+        portalBlur.target(if (!expanded && largeSheetMode) 0.55f else 1f, BlurInSpring)
         lens.target(1f, LensOnSpring)
         if (expanded) {
             closingPoint = null
@@ -342,7 +352,10 @@ internal class GlasmioLiquidMenuMorphMotion {
             content.target(1f, EjectSpring)
             smoothing.target(20f * density, CollapseSpring)
         } else {
-            sourcePositionMerge.target(1f, GlasmioGlassExpansionSpring)
+            sourcePositionMerge.target(
+                1f,
+                if (largeSheetMode) SheetCloseMergeSpring else GlasmioGlassExpansionSpring,
+            )
             configureCollapse()
         }
         frame = calculateFrame()
@@ -387,7 +400,7 @@ internal class GlasmioLiquidMenuMorphMotion {
                 continue
             }
             val nextElapsed = elapsed + step
-            val recoilStep = if (expanded) step else step * RecoilPlaybackRate
+            val recoilStep = if (expanded || largeSheetMode) step else step * RecoilPlaybackRate
             channels.forEach { spring ->
                 val stepSec = if (spring === recoilY || spring === sourcePositionMerge) recoilStep else step
                 spring.advance(stepSec, snapWhenSettled = expanded)
@@ -447,6 +460,36 @@ internal class GlasmioLiquidMenuMorphMotion {
 
     private fun configureCollapse() {
         val target = closingBounds
+        if (largeSheetMode) {
+            val diameter = if (closingPoint != null) {
+                target.width
+            } else {
+                (min(target.width, target.height) * 0.72f).coerceAtLeast(1f)
+            }
+            x.target(target.center.x, SheetClosePosSpring)
+            y.target(target.center.y, SheetClosePosSpring)
+            recoilY.target(target.center.y, SheetClosePosSpring)
+            width.target(destination.width, SheetCloseScaleSpring)
+            height.target(destination.width, SheetCloseScaleSpring)
+            incomingScale.target(diameter / destination.width, SheetCloseScaleSpring)
+            radiusX.target(destination.width / 2f, SheetCloseScaleSpring)
+            radiusY.target(destination.width / 2f, SheetCloseScaleSpring)
+            sourceX.target(target.center.x, SheetCloseSrcSpring)
+            sourceY.target(target.center.y, SheetCloseSrcSpring)
+            sourceWidth.target(target.width, SheetCloseSrcSpring)
+            sourceHeight.target(target.height, SheetCloseSrcSpring)
+            sourceScale.target(1f, SheetCloseSrcSpring)
+            val gentleLift = if (opensAbove) -10f * density else 10f * density
+            kick.target(if (closingKickReleased) 0f else gentleLift, KickSpring)
+            sourceKick.target(0f, KickSpring)
+            content.target(0f, SheetCloseScaleSpring)
+            sourceContent.target(if (closingPoint != null) 0f else 1f, SheetCloseSrcSpring)
+            smoothing.target(
+                if (smoothingReleased) 0f else 18f * density,
+                if (smoothingReleased) SmoothingReleaseSpring else AbsorbSmoothingSpring,
+            )
+            return
+        }
         val diameter = if (closingPoint != null) target.width else initialIncomingDiameter()
         x.target(target.center.x, CollapseSpring)
         y.target(target.center.y, GlasmioGlassExpansionSpring)
@@ -462,7 +505,7 @@ internal class GlasmioLiquidMenuMorphMotion {
         sourceHeight.target(target.height, AbsorbSpring)
         sourceScale.target(1f, AbsorbSpring)
         kick.target(if (closingKickReleased) 0f else kickAmount(-80f), KickSpring)
-        sourceKick.target(if (sourceKickReleased) 0f else kickAmount(40f), KickSpring)
+        sourceKick.target(if (sourceKickReleased) 0f else kickAmount(24f), KickSpring)
         content.target(0f, AbsorbSpring)
         sourceContent.target(if (closingPoint != null) 0f else 1f, AbsorbSpring)
         smoothing.target(
@@ -623,6 +666,10 @@ internal class GlasmioLiquidMenuMorphMotion {
         val AbsorbSpring = GlasmioLiquidMenuSpringSpec(0.8f, 0.7f * GeometrySpeed)
         val AbsorbSmoothingSpring = GlasmioLiquidMenuSpringSpec(1f, 0.1f * GeometrySpeed)
         val SmoothingReleaseSpring = GlasmioLiquidMenuSpringSpec(1f, 0.6f * GeometrySpeed)
+        val SheetClosePosSpring = GlasmioLiquidMenuSpringSpec(0.96f, 0.38f * GeometrySpeed)
+        val SheetCloseScaleSpring = GlasmioLiquidMenuSpringSpec(0.94f, 0.36f * GeometrySpeed)
+        val SheetCloseSrcSpring = GlasmioLiquidMenuSpringSpec(0.96f, 0.36f * GeometrySpeed)
+        val SheetCloseMergeSpring = GlasmioLiquidMenuSpringSpec(1f, 0.28f * GeometrySpeed)
         val RecoilPlaybackRate = PI.toFloat() / (GlasmioGlassExpansionSpring.frequency * 0.250f)
     }
 }

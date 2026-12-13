@@ -203,6 +203,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     addDockOrbBoundsState: MutableState<Rect?>,
     dockCenterIconCenterXPxState: MutableFloatState,
     isTabPagerTransitioningState: State<Boolean>,
+    settledTabState: State<Int> = selectedTabState,
     activeTransitionPreparingState: State<Boolean> = remember { mutableStateOf(false) },
     activeTransitionFromTabState: State<Int>,
     activeTransitionToTabState: State<Int>,
@@ -712,7 +713,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     // 单一常驻 AGSL 液态玻璃壳（与主 Dock 材质/冷灰字色 1:1 统一），跨 Tab 与 3D 翻转连续形变，无小 Dock 页平滑沉入主 Dock 背后。
     MainStatsMiniDockSlot(
         sharedTopChromeHost = sharedTopChromeHost,
-        selectedTabState = selectedTabState,
+        selectedTabState = settledTabState,
         isTabPagerTransitioningState = isTabPagerTransitioningState,
         activeTransitionPreparingState = activeTransitionPreparingState,
         activeTransitionFromTabState = activeTransitionFromTabState,

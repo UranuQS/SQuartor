@@ -865,6 +865,7 @@ private fun ShelfSeriesModalPanelContent(
                 subModalUiState = subModalUiState,
                 activeSeriesBlockKeyState = activeSeriesBlockKeyState,
                 seriesActionTargetBookState = seriesActionTargetBookState,
+                seriesModalViewportCoords = seriesModalViewportCoords,
                 seriesLiveState = seriesLiveState,
                 palette = palette,
                 accentOnGlass = accentOnGlass,

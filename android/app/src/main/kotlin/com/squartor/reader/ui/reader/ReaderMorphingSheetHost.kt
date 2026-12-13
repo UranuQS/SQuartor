@@ -224,6 +224,7 @@ internal fun rememberMorphSheetHandle(
         targetRectProvider = { targetRectRef[0] },
         densityVal = density.density,
         panelRadiusPx = panelCornerPxRef[0],
+        largeSheetMode = !usePageWheelSpring,
     )
     val morph = remember(driver) {
         ReaderSheetMorphValues(

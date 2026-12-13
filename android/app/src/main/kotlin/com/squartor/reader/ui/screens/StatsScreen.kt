@@ -380,6 +380,51 @@ fun StatsScreen(
             }
     }
 
+    val publishLeftSheetPresenting: (Boolean) -> Unit = { presenting ->
+        leftSheetRawPresentingState.value = presenting
+        if (!presenting) {
+            leftSheetCommittedPresenting = false
+            leftSheetCommittedOrbVisState.floatValue = 1f
+            if (sharedTopChromeHost != null && sharedTopChromeHost.tab2LeftPillHidden) {
+                sharedTopChromeHost.tab2LeftPillHidden = false
+            }
+        }
+    }
+    val publishLeftSheetOrbVis: (Float) -> Unit = { vis ->
+        leftSheetRawOrbVisState.floatValue = vis
+        if (vis >= 0.99f) {
+            leftSheetCommittedOrbVisState.floatValue = 1f
+            leftSheetCommittedPresenting = false
+            if (sharedTopChromeHost != null && sharedTopChromeHost.tab2LeftPillHidden) {
+                sharedTopChromeHost.tab2LeftPillHidden = false
+            }
+        } else if (leftSheetCommittedPresenting) {
+            leftSheetCommittedOrbVisState.floatValue = vis
+        }
+    }
+    val publishExportPresenting: (Boolean) -> Unit = { presenting ->
+        exportRawPresentingState.value = presenting
+        if (!presenting) {
+            exportCommittedPresenting = false
+            exportCommittedOrbVisState.floatValue = 1f
+            if (sharedTopChromeHost != null && sharedTopChromeHost.tab2ExportMenuHidden) {
+                sharedTopChromeHost.tab2ExportMenuHidden = false
+            }
+        }
+    }
+    val publishExportOrbVis: (Float) -> Unit = { vis ->
+        exportRawOrbVisState.floatValue = vis
+        if (vis >= 0.99f) {
+            exportCommittedOrbVisState.floatValue = 1f
+            exportCommittedPresenting = false
+            if (sharedTopChromeHost != null && sharedTopChromeHost.tab2ExportMenuHidden) {
+                sharedTopChromeHost.tab2ExportMenuHidden = false
+            }
+        } else if (exportCommittedPresenting) {
+            exportCommittedOrbVisState.floatValue = vis
+        }
+    }
+
     var posterFeedbackToast by remember { mutableStateOf<String?>(null) }
 
     // Single unified light/dark chrome polarity across ALL 3 Stats chrome bars
@@ -1757,8 +1802,8 @@ fun StatsScreen(
                 panelCornerDp = 26.dp,
                 anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
                 tintOverride = scopedPanelGlassTint,
-                onPresentingChanged = { leftSheetRawPresentingState.value = it },
-                onOrbVisibilityChanged = { leftSheetRawOrbVisState.floatValue = it },
+                onPresentingChanged = publishLeftSheetPresenting,
+                onOrbVisibilityChanged = publishLeftSheetOrbVis,
             ) {
             DailyActivityTrendOverlay(
                 granularity = granularity,
@@ -1841,8 +1886,8 @@ fun StatsScreen(
             width = 166.dp,
             anchorCornerDp = 22.dp,
             anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
-            onPresentingChanged = { leftSheetRawPresentingState.value = it },
-            onOrbVisibilityChanged = { leftSheetRawOrbVisState.floatValue = it },
+            onPresentingChanged = publishLeftSheetPresenting,
+            onOrbVisibilityChanged = publishLeftSheetOrbVis,
         )
 
         // Layer 3: Standalone fallback Mini-Dock (when hosted in MainAppShell, MainStatsMiniDockSlot hosts it strictly BEHIND Main Navigation Dock!)
@@ -1954,8 +1999,8 @@ fun StatsScreen(
             anchorCornerDp = 22.dp,
             anchorIcon = null,
             anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
-            onPresentingChanged = { exportRawPresentingState.value = it },
-            onOrbVisibilityChanged = { exportRawOrbVisState.floatValue = it },
+            onPresentingChanged = publishExportPresenting,
+            onOrbVisibilityChanged = publishExportOrbVis,
         )
     }
 }

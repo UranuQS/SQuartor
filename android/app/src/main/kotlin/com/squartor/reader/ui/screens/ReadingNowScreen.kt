@@ -1921,8 +1921,22 @@ fun ReadingNowScreen(
                             tintOverride = styleMenuTint,
                             saturationOverride = if (useWashPopoverInk) 1.03f else Float.NaN,
                             textShadow = styleMenuTextShadow,
-                            onPresentingChanged = { leftSheetRawPresentingState.value = it },
-                            onOrbVisibilityChanged = { leftSheetRawOrbVisState.floatValue = it },
+                            onPresentingChanged = { presenting ->
+                                leftSheetRawPresentingState.value = presenting
+                                if (!presenting) {
+                                    leftSheetCommittedPresenting = false
+                                    leftSheetCommittedOrbVisState.floatValue = 1f
+                                }
+                            },
+                            onOrbVisibilityChanged = { vis ->
+                                leftSheetRawOrbVisState.floatValue = vis
+                                if (vis >= 0.99f) {
+                                    leftSheetCommittedOrbVisState.floatValue = 1f
+                                    leftSheetCommittedPresenting = false
+                                } else if (leftSheetCommittedPresenting) {
+                                    leftSheetCommittedOrbVisState.floatValue = vis
+                                }
+                            },
                         )
                     }
                 }

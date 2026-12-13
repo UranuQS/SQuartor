@@ -612,4 +612,67 @@ class LiquidGlassPopupPhysicsTest {
         assertTrue("Close must pass through >= 0.90 sourceOpacity with 0dp blur while still gliding", sawEarlyZeroBlur)
         assertTrue("Close morph lens displacement must stay <= 9dp (got $maxLensAmountDp)", maxLensAmountDp <= 9.05f)
     }
+
+    @Test
+    fun growCloseRepeatedRequestGoal_doesNotRestartPortalZoomOrSpikeWidePillScale() {
+        val driver = LiquidGlassPopupDriver(opening = LiquidGlassPopupOpening.Grow, initiallyOpen = true)
+        val widePillAnchor = Rect(48f, 144f, 528f, 276f) // ~160x44dp top-left pill
+        val compactMenuTarget = Rect(48f, 294f, 672f, 639f) // ~208x115dp 2-row filter menu
+        val anchorCornerPx = 22f * density
+        val panelCornerPx = 24f * density
+        val dt = 1f / 120f
+
+        driver.evaluateSnapshot(widePillAnchor, compactMenuTarget, anchorCornerPx, panelCornerPx, density)
+        driver.requestGoal(goalOpen = false)
+
+        var maxZoom = 1f
+        var closeSteps = 0
+        while (driver.isMoving && closeSteps < 400) {
+            // Simulate L2 cascadeProgress recomposing the popover on every single closing frame (SideEffect calls requestGoal(false))!
+            driver.requestGoal(goalOpen = false)
+            driver.step(dt, goalOpen = false, instant = false, itemCount = 2, anchorRect = widePillAnchor, targetRect = compactMenuTarget, density = density, panelRadiusPx = panelCornerPx)
+            val snap = driver.evaluateSnapshot(widePillAnchor, compactMenuTarget, anchorCornerPx, panelCornerPx, density)
+            if (snap.anchorLabelZoom > maxZoom) maxZoom = snap.anchorLabelZoom
+            if (snap.anchorLabelAlpha >= 0.88f && driver.isMoving) {
+                assertEquals("Wide pill zoom must settle to 1.000x before landing handoff", 1f, snap.anchorLabelZoom, 0.005f)
+            }
+            closeSteps++
+        }
+        assertTrue("Repeated requestGoal(false) mid-close must still settle cleanly (steps=$closeSteps)", driver.isSettledClosed && closeSteps < 180)
+        assertTrue("Wide pill anchorLabelZoom must stay restrained <= 1.15x (got $maxZoom)", maxZoom <= 1.15f)
+    }
+
+    @Test
+    fun largeSheetClose_hasZeroLeftSlam_zeroDockOvershoot_andZeroLateSplit() {
+        val driver = LiquidGlassPopupDriver(
+            opening = LiquidGlassPopupOpening.Grow,
+            initiallyOpen = true,
+            largeSheetMode = true,
+        )
+        val tocOrbAnchor = Rect(39f, 2019f, 201f, 2181f) // 54x54dp bottom-left TOC orb
+        val tocSheetTarget = Rect(38f, 156f, 1042f, 2004f) // 335x616dp tall Reader TOC sheet
+        val anchorCornerPx = 27f * density
+        val panelCornerPx = 28f * density
+        val dt = 1f / 120f
+
+        driver.evaluateSnapshot(tocOrbAnchor, tocSheetTarget, anchorCornerPx, panelCornerPx, density)
+        driver.requestGoal(goalOpen = false)
+
+        var minPanelLeft = Float.POSITIVE_INFINITY
+        var maxAnchorCenterY = Float.NEGATIVE_INFINITY
+        var steps = 0
+        while (driver.isMoving && steps < 400) {
+            driver.step(dt, goalOpen = false, instant = false, itemCount = 1, anchorRect = tocOrbAnchor, targetRect = tocSheetTarget, density = density, panelRadiusPx = panelCornerPx)
+            val snap = driver.evaluateSnapshot(tocOrbAnchor, tocSheetTarget, anchorCornerPx, panelCornerPx, density)
+            if (snap.panelRect.left < minPanelLeft) minPanelLeft = snap.panelRect.left
+            if (snap.anchorBodyRect.center.y > maxAnchorCenterY) maxAnchorCenterY = snap.anchorBodyRect.center.y
+            steps++
+        }
+        assertTrue("Large Reader sheet close must settle cleanly (steps=$steps)", driver.isSettledClosed && steps < 180)
+        assertTrue("Large sheet close must not slam left edge off-screen (minLeft=$minPanelLeft)", minPanelLeft >= 24f)
+        assertTrue(
+            "Large sheet close must not overshoot below the bottom dock orb (maxCenterY=$maxAnchorCenterY vs anchorCenterY=${tocOrbAnchor.center.y})",
+            maxAnchorCenterY <= tocOrbAnchor.center.y + 6f,
+        )
+    }
 }

@@ -711,6 +711,7 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
         addDockOrbBoundsState = chromeState.addDockOrbBoundsState,
         dockCenterIconCenterXPxState = chromeState.dockCenterIconCenterXPxState,
         isTabPagerTransitioningState = tabCoord.isTransitioningState,
+        settledTabState = tabCoord.settledTabState,
         activeTransitionPreparingState = tabCoord.preparingState,
         activeTransitionFromTabState = tabCoord.fromTabState,
         activeTransitionToTabState = tabCoord.toTabState,

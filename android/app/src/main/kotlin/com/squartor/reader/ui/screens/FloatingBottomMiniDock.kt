@@ -16,6 +16,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -49,6 +50,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -66,24 +68,24 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
-import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -95,6 +97,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
@@ -102,12 +105,15 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.runtimeShaderEffect
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
+import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.SurfaceMaterialMode
+import com.squartor.reader.ui.glass.AGSL_KYANT_DOCK_PRISM_DISPERSION_SHADER
+import com.squartor.reader.ui.glass.DockActiveIconsBackdrop
 import com.squartor.reader.ui.glass.DockBatchedGlassGeometry
 import com.squartor.reader.ui.glass.DockSpring
 import com.squartor.reader.ui.glass.DockSpringLoopState
@@ -144,7 +150,6 @@ import com.squartor.reader.ui.glass.saturate
 import com.squartor.reader.ui.glass.trackSpring
 import com.squartor.reader.ui.glass.travelSpring
 import com.squartor.reader.ui.glass.trueRefractionFusedDockGlass
-import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.abs
 import kotlin.math.max
@@ -350,9 +355,6 @@ internal fun UnifiedFloatingBottomMiniDock(
     val internalRevealAnim = remember {
         Animatable(if (Snapshot.withoutReadObservation { settledModeState.value != UnifiedMiniDockMode.None }) 1f else 0f)
     }
-    val settledWidthAnim = remember {
-        Animatable(widthDpForMode(lastNonNoneMode))
-    }
 
     LaunchedEffect(powerSave, statsAdaptiveChrome, homeSearchFlipHost) {
         snapshotFlow {
@@ -403,18 +405,6 @@ internal fun UnifiedFloatingBottomMiniDock(
                     )
                 }
             }
-        }
-    }
-
-    LaunchedEffect(lastNonNoneMode, discoveryWidthDp, powerSave) {
-        val targetW = widthDpForMode(lastNonNoneMode)
-        if (powerSave || isTabPagerTransitioningState.value) {
-            settledWidthAnim.snapTo(targetW)
-        } else if (abs(settledWidthAnim.value - targetW) > 0.5f) {
-            settledWidthAnim.animateTo(
-                targetValue = targetW,
-                animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
-            )
         }
     }
 
@@ -503,7 +493,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                         lerp(widthDpForMode(fromMode), widthDpForMode(toMode), s)
                     toMode != UnifiedMiniDockMode.None -> widthDpForMode(toMode)
                     fromMode != UnifiedMiniDockMode.None -> widthDpForMode(fromMode)
-                    else -> settledWidthAnim.value
+                    else -> widthDpForMode(lastNonNoneMode)
                 }
             }
             if (selectedTabState.value == 2 && statsAdaptiveChrome != null) {
@@ -525,7 +515,8 @@ internal fun UnifiedFloatingBottomMiniDock(
                 }
             }
         }
-        return settledWidthAnim.value.coerceIn(180f, MINI_DOCK_MAX_WIDTH.value)
+        val activeRestMode = settledModeState.value.takeIf { it != UnifiedMiniDockMode.None } ?: lastNonNoneMode
+        return widthDpForMode(activeRestMode).coerceIn(180f, MINI_DOCK_MAX_WIDTH.value)
     }
 
     fun evalPhotoWallWeight(): Float {
@@ -563,8 +554,8 @@ internal fun UnifiedFloatingBottomMiniDock(
                 return when {
                     fromMode == mode && toMode == mode -> 1f to 0f
                     fromMode != UnifiedMiniDockMode.None && toMode != UnifiedMiniDockMode.None -> when (mode) {
-                        fromMode -> (1f - t / 0.50f).coerceIn(0f, 1f) to (-dir * 16f * t)
-                        toMode -> ((t - 0.32f) / 0.68f).coerceIn(0f, 1f) to (dir * 16f * (1f - t))
+                        fromMode -> (1f - t / 0.62f).coerceIn(0f, 1f) to (-dir * 10f * t)
+                        toMode -> ((t - 0.14f) / 0.64f).coerceIn(0f, 1f) to (dir * 10f * (1f - t))
                         else -> 0f to 0f
                     }
                     toMode == mode -> 1f to 0f
@@ -690,8 +681,6 @@ internal fun UnifiedFloatingBottomMiniDock(
             var activeMode: UnifiedMiniDockMode? = null
         }
     }
-    val spotlightActiveState = remember { mutableStateOf(false) }
-    var spotlightPos by remember { mutableStateOf(Offset.Unspecified) }
 
     val choreographer = remember { Choreographer.getInstance() }
     val loopState = remember { DockSpringLoopState() }
@@ -892,36 +881,37 @@ internal fun UnifiedFloatingBottomMiniDock(
     val useKyantDroplet = !powerSave &&
         surfaceMaterial.usesDynamicDropletShaders &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val kyantRecordTracker = remember {
-        object {
-            var recordedAtLeastOnce = false
-        }
-    }
+    // Match LiquidNavigationDock 1:1: always record miniDockKyantBackdrop with Auto compositing so HWUI never
+    // wipes the RenderNode across width transitions, and composite active labels into the SAME 7-band prism pass!
     val miniDockKyantBackdrop = rememberLayerBackdrop {
-        if (!kyantRecordTracker.recordedAtLeastOnce || liftSpringVal.value > 0.008f) {
-            kyantRecordTracker.recordedAtLeastOnce = true
-            drawContent()
+        drawContent()
+    }
+    val miniDockActiveLabelsLayer = rememberGraphicsLayer()
+    val miniDockActiveLabelsCoordsState = remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val miniDockActiveLabelsBackdrop = remember(miniDockActiveLabelsLayer, miniDockActiveLabelsCoordsState) {
+        DockActiveIconsBackdrop(
+            layer = miniDockActiveLabelsLayer,
+            layerCoordsState = miniDockActiveLabelsCoordsState,
+        )
+    }
+    val activeLabelsCache = remember {
+        object {
+            var recorded = false
+            var size = IntSize.Zero
+            var mode: UnifiedMiniDockMode? = null
+            var lightBucket = -1
+            var isLightApp = false
         }
     }
-    LaunchedEffect(miniDockKyantBackdrop, useKyantDroplet) {
-        miniDockKyantBackdrop.graphicsLayer.compositingStrategy = if (useKyantDroplet) {
-            androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-        } else {
-            androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
-        }
+    val cachedBridgeLayerPaint = remember { Paint() }
+    val staticDropletHighlight = remember(appPalette.isLight) {
+        Highlight.Default.copy(alpha = if (appPalette.isLight) 0.56f else 0.72f)
     }
-    DisposableEffect(miniDockKyantBackdrop) {
-        onDispose {
-            miniDockKyantBackdrop.graphicsLayer.compositingStrategy =
-                androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
-        }
-    }
-    val staticDropletHighlight = remember { Highlight.Default.copy(alpha = 0.95f) }
 
     val padPx = with(density) { MINI_DOCK_PAD.toPx() }
     val barHeightPx = with(density) { MINI_DOCK_HEIGHT.toPx() }
     val overflowPadPx = with(density) { MINI_DOCK_OVERFLOW_PAD.toPx() }
-    val growthPx = with(density) { 6.dp.toPx() }
+    val growthPx = with(density) { 8.dp.toPx() }
     val riseOffsetPx = with(density) { 66.dp.toPx() }
     val dockTopRimOffsetFromBoxBottomPx = with(density) { 3.dp.toPx() }
     val clipHorizontalMarginPx = with(density) { 64.dp.toPx() }
@@ -1220,18 +1210,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                 clipPath(capsuleClipPath) {
                                     this@drawWithContent.drawContent()
                                 }
-                            }
-                            .vitroFingerSpotlight(
-                                shape = CircleShape,
-                                accentColor = appPalette.primary,
-                                isDarkSurface = !appPalette.isLight,
-                                enabled = !powerSave && activeSegmentedMode != null,
-                                externalPointer = true,
-                                pressedState = spotlightActiveState,
-                                pointerProvider = { spotlightPos },
-                                maxRadiusDp = 64.dp,
-                                intensity = 1.2f,
-                            ),
+                            },
                     ) {
                         CompositionLocalProvider(
                             LocalVitroBackdrop provides null,
@@ -1387,79 +1366,196 @@ internal fun UnifiedFloatingBottomMiniDock(
                 }
             }
 
-            // Layer B: Lifted Refractive Kyant0 Liquid Glass Droplet (strictly when scrubbing/tapping segmented modes)
+            // Layer B: 1:1 Main-Dock-Parity Lifted 7-Band Prism Chromatic Droplet + Live Active Labels Pass
             if (useKyantDroplet && activeSegmentedMode != null && activeSegLabels.isNotEmpty()) {
+                key(activeSegmentedMode) {
                 val segPillWidthDp = activeSegSlotWidthDp * activeSegLabels.size + MINI_DOCK_PAD * 2
                 val segBoxLeftOffsetPx = with(density) {
                     ((MINI_DOCK_MAX_WIDTH + MINI_DOCK_OVERFLOW_PAD * 2 - segPillWidthDp) * 0.5f).toPx()
                 }
-                val rootKyantBackdrop = LocalKyantBackdrop.current
-                val effectiveMiniDockKyantBackdrop = remember(dockPreBlurredHolder, rootKyantBackdrop, miniDockKyantBackdrop) {
-                    val inverseScope = GraphicsLayerScope()
+                val baseInnerH = (barHeightPx - padPx * 2f).coerceAtLeast(1f)
+                val staticBaseW = (activeSegSlotWidthPx + growthPx * 2f).roundToInt().coerceAtLeast(1)
+                val staticBaseH = (baseInnerH + growthPx * 2f).roundToInt().coerceAtLeast(1)
+                val dropletClipPath = remember { Path() }
+                val latestAppIsLight = appPalette.isLight
+
+                // Record active-colored segment labels into `miniDockActiveLabelsLayer` (Auto compositing)
+                // so the prism shader optically refracts, curves, and disperses live characters identically to Main Dock!
+                Row(
+                    modifier = Modifier
+                        .clearAndSetSemantics {}
+                        .width(segPillWidthDp)
+                        .height(MINI_DOCK_HEIGHT)
+                        .graphicsLayer {
+                            val s = swellSpringVal.value
+                            val b = buoyancySpringVal.value
+                            val zScale = 1f - b * 0.028f + s * 0.018f
+                            translationX = stretchSpringVal.value
+                            scaleX = zScale
+                            scaleY = zScale
+                        }
+                        .onGloballyPositioned { coords ->
+                            miniDockActiveLabelsCoordsState.value = coords
+                        }
+                        .drawWithContent {
+                            val t = liftSpringVal.value.coerceIn(0f, 1f)
+                            if (t <= 0.008f) {
+                                activeLabelsCache.recorded = false
+                                return@drawWithContent
+                            }
+                            val wPx = size.width.roundToInt()
+                            val hPx = size.height.roundToInt()
+                            if (wPx > 0 && hPx > 0) {
+                                val sz = IntSize(wPx, hPx)
+                                val lightBucket = (evalEffectiveLightFrac() * 20f).roundToInt()
+                                val needRecord = !activeLabelsCache.recorded ||
+                                    activeLabelsCache.size != sz ||
+                                    activeLabelsCache.mode != activeSegmentedMode ||
+                                    activeLabelsCache.lightBucket != lightBucket ||
+                                    activeLabelsCache.isLightApp != latestAppIsLight
+                                if (needRecord) {
+                                    miniDockActiveLabelsLayer.record(size = sz) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    activeLabelsCache.recorded = true
+                                    activeLabelsCache.size = sz
+                                    activeLabelsCache.mode = activeSegmentedMode
+                                    activeLabelsCache.lightBucket = lightBucket
+                                    activeLabelsCache.isLightApp = latestAppIsLight
+                                }
+                                // Seamless in-place unrefracted bridge while droplet alpha ramps 0->1 / 1->0 (0 blink!)
+                                if (t < 0.985f) {
+                                    val bridgeAlpha = ((1f - t) / 0.28f).coerceIn(0f, 1f)
+                                    if (bridgeAlpha > 0.005f) {
+                                        val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
+                                        val curW = (activeSegSlotWidthPx + growthPx * 2f * t) * (1f + j)
+                                        val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
+                                        val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
+                                        val cx = padPx + (activeSegLens.value + 0.5f) * activeSegSlotWidthPx
+                                        val cy = barHeightPx * 0.5f
+                                        val bridgeRect = Rect(
+                                            left = cx - curW * 0.5f,
+                                            top = cy - curH * 0.5f,
+                                            right = cx + curW * 0.5f,
+                                            bottom = cy + curH * 0.5f,
+                                        )
+                                        dropletClipPath.rewind()
+                                        dropletClipPath.addRoundRect(
+                                            RoundRect(bridgeRect, CornerRadius(curH * 0.5f, curH * 0.5f)),
+                                        )
+                                        clipPath(dropletClipPath, clipOp = ClipOp.Intersect) {
+                                            if (bridgeAlpha >= 0.99f) {
+                                                drawLayer(miniDockActiveLabelsLayer)
+                                            } else {
+                                                cachedBridgeLayerPaint.alpha = bridgeAlpha
+                                                drawContext.canvas.saveLayer(bridgeRect, cachedBridgeLayerPaint)
+                                                drawLayer(miniDockActiveLabelsLayer)
+                                                drawContext.canvas.restore()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(MINI_DOCK_PAD),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    activeSegLabels.forEach { label ->
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .width(activeSegSlotWidthDp)
+                                .fillMaxHeight(),
+                        ) {
+                            BasicText(
+                                text = label,
+                                style = selectedLabelStyle,
+                                color = ColorProducer {
+                                    val lf = evalEffectiveLightFrac()
+                                    lerpColor(darkSelectedInk, lightSelectedInk, lf)
+                                },
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+
+                // Soft lifted outer drop shadow beneath the hovering prism droplet (1:1 Main Dock depth!)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val t = liftSpringVal.value.coerceIn(0f, 1f)
+                    if (t <= 0.01f || !drawContext.canvas.nativeCanvas.isHardwareAccelerated) return@Canvas
+                    val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
+                    val curW = (activeSegSlotWidthPx + growthPx * 2f * t) * (1f + j)
+                    val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
+                    val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
+                    val centerX = segBoxLeftOffsetPx + padPx + (activeSegLens.value + 0.5f) * activeSegSlotWidthPx + stretchSpringVal.value
+                    val centerY = overflowPadPx + barHeightPx * 0.5f
+                    val darkFrac = evalEffectiveDarkFrac()
+                    PrebakedOuterShadow.draw(
+                        scope = this,
+                        left = centerX - curW * 0.5f,
+                        top = centerY - curH * 0.5f,
+                        width = curW,
+                        height = curH,
+                        spreadPx = 11.dp.toPx() * t.coerceAtLeast(0.30f),
+                        tint = Color.Black,
+                        alpha = (0.09f + 0.13f * darkFrac) * t,
+                        cornerRadiusPx = curH * 0.5f,
+                    )
+                }
+
+                // Single-pass Kyant0 7-band chromatic prism dispersion droplet (exact Main Dock shader + optics!)
+                val effectiveMiniDockKyantBackdrop = remember(miniDockKyantBackdrop, miniDockActiveLabelsBackdrop, liftSpringVal) {
                     object : Backdrop {
                         override val isCoordinatesDependent: Boolean = true
                         override fun DrawScope.drawBackdrop(
                             density: Density,
                             coordinates: LayoutCoordinates?,
-                            layerBlock: (GraphicsLayerScope.() -> Unit)?,
+                            layerBlock: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)?,
                         ) {
-                            val preHolder = dockPreBlurredHolder
-                            val srcCoords = preHolder?.sourceCoords?.takeIf { it.isAttached }
-                            if (preHolder != null &&
-                                preHolder.hasBaked &&
-                                srcCoords != null &&
-                                coordinates != null &&
-                                coordinates.isAttached
-                            ) {
-                                val offset = try {
-                                    srcCoords.localPositionOf(coordinates, Offset.Zero)
-                                } catch (_: Exception) {
-                                    coordinates.positionInWindow() - srcCoords.positionInWindow()
-                                }
-                                if (offset.x.isFinite() && offset.y.isFinite()) {
-                                    withTransform({
-                                        if (layerBlock != null) {
-                                            inverseScope.scaleX = 1f
-                                            inverseScope.scaleY = 1f
-                                            inverseScope.translationX = 0f
-                                            inverseScope.translationY = 0f
-                                            inverseScope.transformOrigin = TransformOrigin(0f, 0f)
-                                            inverseScope.layerBlock()
-                                            val sx = inverseScope.scaleX
-                                            val sy = inverseScope.scaleY
-                                            if (sx != 1f || sy != 1f) {
-                                                scale(
-                                                    scaleX = if (sx != 0f) 1f / sx else 1f,
-                                                    scaleY = if (sy != 0f) 1f / sy else 1f,
-                                                    pivot = Offset.Zero,
-                                                )
-                                            }
-                                        }
-                                        translate(left = -offset.x, top = -offset.y)
-                                    }) {
-                                        drawLayer(preHolder.outputLayer)
-                                    }
-                                }
-                            } else if (rootKyantBackdrop != null) {
-                                with(rootKyantBackdrop) {
+                            val t = liftSpringVal.value.coerceIn(0f, 1f)
+                            if (t <= 0.008f) return
+                            scale(scaleX = 1f - 0.04f * t, scaleY = 1f - 0.13f * t) {
+                                with(miniDockKyantBackdrop) {
                                     drawBackdrop(density, coordinates, layerBlock)
                                 }
                             }
-                            with(miniDockKyantBackdrop) {
+                            with(miniDockActiveLabelsBackdrop) {
                                 drawBackdrop(density, coordinates, layerBlock)
                             }
                         }
                     }
                 }
-                val baseInnerH = (barHeightPx - padPx * 2f).coerceAtLeast(1f)
-                val fixedW = ((activeSegSlotWidthPx + growthPx * 2f) * (1f + JELLY_STRETCH)).roundToInt().coerceAtLeast(1)
-                val fixedH = ((baseInnerH + growthPx * 2f) * (1f + JELLY_SQUASH * 0.85f)).roundToInt().coerceAtLeast(1)
+                val miniDropletEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(latestAppIsLight) {
+                    {
+                        if (size.width.isFinite() && size.height.isFinite() && size.width > 1f && size.height > 1f) {
+                            vibrancy()
+                            val refractionHeightPx = 10.dp.toPx().coerceAtMost(size.minDimension * 0.42f)
+                            val refractionAmountPx = (if (latestAppIsLight) 15.dp else 14.5.dp).toPx()
+                            if (padding > 0f) {
+                                padding = (padding - refractionHeightPx).coerceAtLeast(0f)
+                            }
+                            runtimeShaderEffect(
+                                key = "SQuartorDockPrismLensV5",
+                                shaderString = AGSL_KYANT_DOCK_PRISM_DISPERSION_SHADER,
+                                uniformShaderName = "content",
+                            ) {
+                                setFloatUniform("size", size.width, size.height)
+                                setFloatUniform("offset", -padding, -padding)
+                                setFloatUniform("refractionHeight", refractionHeightPx)
+                                setFloatUniform("refractionAmount", -refractionAmountPx)
+                                setFloatUniform("depthEffect", if (latestAppIsLight) 0.96f else 0.94f)
+                                setFloatUniform("chromaticAberration", if (latestAppIsLight) 1.38f else 1.48f)
+                            }
+                        }
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .layout { measurable, _ ->
-                            val placeable = measurable.measure(Constraints.fixed(fixedW, fixedH))
-                            layout(fixedW, fixedH) { placeable.placeRelative(0, 0) }
+                            val placeable = measurable.measure(Constraints.fixed(staticBaseW, staticBaseH))
+                            layout(staticBaseW, staticBaseH) { placeable.placeRelative(0, 0) }
                         }
                         .drawWithContent {
                             if (liftSpringVal.value > 0.008f) {
@@ -1469,15 +1565,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                         .drawBackdrop(
                             backdrop = effectiveMiniDockKyantBackdrop,
                             shape = { CircleShape },
-                            effects = {
-                                vibrancy()
-                                lens(
-                                    refractionHeight = 12.dp.toPx(),
-                                    refractionAmount = 24.dp.toPx(),
-                                    depthEffect = true,
-                                    chromaticAberration = true,
-                                )
-                            },
+                            effects = miniDropletEffects,
                             highlight = { staticDropletHighlight },
                             shadow = null,
                             innerShadow = null,
@@ -1497,100 +1585,26 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     transformOrigin = TransformOrigin(0f, 0f)
                                     translationX = centerX - curW * 0.5f
                                     translationY = centerY - curH * 0.5f
-                                    scaleX = (curW / fixedW.toFloat().coerceAtLeast(1f)).coerceAtLeast(0.01f)
-                                    scaleY = (curH / fixedH.toFloat().coerceAtLeast(1f)).coerceAtLeast(0.01f)
+                                    scaleX = (curW / staticBaseW.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.24f)
+                                    scaleY = (curH / staticBaseH.toFloat().coerceAtLeast(1f)).coerceIn(0.60f, 1.18f)
                                     alpha = t
                                 }
                             },
-                            onDrawBackdrop = { drawBg ->
-                                val t = liftSpringVal.value.coerceIn(0f, 1f)
-                                scale(scaleX = 1f - 0.08f * t, scaleY = 1f - 0.12f * t) {
-                                    drawBg()
-                                }
-                            },
+                            onDrawBackdrop = { drawBg -> drawBg() },
                             onDrawSurface = {
                                 val t = liftSpringVal.value.coerceIn(0f, 1f)
-                                val lf = evalEffectiveLightFrac()
-                                val r = size.minDimension * 0.5f
-                                drawRoundRect(
-                                    color = Color.White.copy(alpha = lerp(0.04f, 0.07f, lf) * t),
-                                    cornerRadius = CornerRadius(r, r),
-                                )
+                                if (t > 0.008f) {
+                                    val darkFrac = evalEffectiveDarkFrac()
+                                    val surfAlpha = (0.028f + (0.018f - 0.028f) * darkFrac) * t
+                                    val r = size.minDimension * 0.5f
+                                    drawRoundRect(
+                                        color = Color.White.copy(alpha = surfAlpha),
+                                        cornerRadius = CornerRadius(r, r),
+                                    )
+                                }
                             },
                         ),
                 )
-
-                // Layer B2: Magnified Label Overlay inside lifted droplet
-                val dropletClipPath = remember { Path() }
-                Row(
-                    modifier = Modifier
-                        .clearAndSetSemantics {}
-                        .width(segPillWidthDp)
-                        .height(MINI_DOCK_HEIGHT)
-                        .drawWithContent {
-                            val t = liftSpringVal.value.coerceIn(0f, 1f)
-                            if (t <= 0.008f) return@drawWithContent
-                            val j = jellySpringVal.value.coerceIn(-0.18f, 0.22f)
-                            val curW = (activeSegSlotWidthPx + growthPx * 2f * t) * (1f + j)
-                            val jellyVert = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
-                            val curH = (baseInnerH + growthPx * 2f * t) * jellyVert
-                            val cx = padPx + (activeSegLens.value + 0.5f) * activeSegSlotWidthPx + stretchSpringVal.value
-                            val cy = barHeightPx * 0.5f
-                            dropletClipPath.rewind()
-                            dropletClipPath.addRoundRect(
-                                RoundRect(
-                                    left = cx - curW * 0.5f,
-                                    top = cy - curH * 0.5f,
-                                    right = cx + curW * 0.5f,
-                                    bottom = cy + curH * 0.5f,
-                                    cornerRadius = CornerRadius(curH * 0.5f, curH * 0.5f),
-                                ),
-                            )
-                            clipPath(dropletClipPath) {
-                                this@drawWithContent.drawContent()
-                            }
-                        }
-                        .padding(MINI_DOCK_PAD),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    activeSegLabels.forEachIndexed { idx, label ->
-                        val isTargetSelected = idx == activeSegSelectedIdx
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .width(activeSegSlotWidthDp)
-                                .fillMaxHeight()
-                                .graphicsLayer {
-                                    val t = liftSpringVal.value.coerceIn(0f, 1f)
-                                    val mag = 1f + 0.16f * t
-                                    scaleX = mag
-                                    scaleY = mag
-                                    // Keep full 1f opacity throughout the droplet punchout window (t > 0.008f)
-                                    // because Layer A punches out base text via ClipOp.Difference; fading alpha
-                                    // by t caused a 5-frame text blackout before snapping back at t <= 0.008f.
-                                    alpha = 1f
-                                },
-                        ) {
-                            BasicText(
-                                text = label,
-                                style = selectedLabelStyle,
-                                color = ColorProducer {
-                                    val lf = evalEffectiveLightFrac()
-                                    val activeCol = lerpColor(darkSelectedInk, lightSelectedInk, lf)
-                                    if (isTargetSelected) {
-                                        activeCol
-                                    } else {
-                                        val photoW = if (activeSegmentedMode == UnifiedMiniDockMode.StatsPoster) evalPhotoWallWeight() else 0f
-                                        val darkInactive = lerpColor(MINI_DOCK_DARK_INACTIVE_INK, darkPhotoInactiveInk, photoW)
-                                        val restInactive = lerpColor(darkInactive, MINI_DOCK_LIGHT_INACTIVE_INK, lf)
-                                        val boost = (liftSpringVal.value.coerceIn(0f, 1f) / 0.25f).coerceIn(0f, 1f)
-                                        lerpColor(restInactive, activeCol, boost)
-                                    }
-                                },
-                                maxLines = 1,
-                            )
-                        }
-                    }
                 }
             }
 
@@ -1632,8 +1646,6 @@ internal fun UnifiedFloatingBottomMiniDock(
                                 bubbleTouchState.pointerActive = true
                                 bubbleTouchState.dropping = false
                                 bubbleTouchState.activeMode = modeAtDown
-                                spotlightPos = down.position
-                                spotlightActiveState.value = true
 
                                 val startX = down.position.x
                                 val startY = down.position.y
@@ -1658,8 +1670,6 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     if (!change.pressed) {
                                         break
                                     }
-
-                                    spotlightPos = change.position
 
                                     if (!dragged) {
                                         val totalDx = abs(curX - startX)
@@ -1692,7 +1702,6 @@ internal fun UnifiedFloatingBottomMiniDock(
                                 }
 
                                 bubbleTouchState.pointerActive = false
-                                spotlightActiveState.value = false
                                 stretchSpringVal.springTo(0f, pressSpring)
                                 swellSpringVal.springTo(0f, pressSpring)
                                 buoyancySpringVal.springTo(0f, pressSpring)
@@ -1796,7 +1805,7 @@ private fun MiniDockSegmentedInnerTrack(
                     translationX = lensSpring.value * slotWidthPx
                     scaleX = 1f + j
                     scaleY = 1f - max(0f, j) * 0.24f - min(0f, j) * 0.85f
-                    alpha = if (useKyantDroplet) (1f - t * 0.85f).coerceIn(0f, 1f) else 1f
+                    alpha = if (useKyantDroplet) (1f - t * 1.25f).coerceIn(0f, 1f) else 1f
                 }
                 .width(slotWidth)
                 .fillMaxHeight()
