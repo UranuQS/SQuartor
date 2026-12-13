@@ -1302,6 +1302,17 @@ fun ShelfScreen(
                 }
             }
             val shelfFilterSlidingRef = remember { booleanArrayOf(false) }
+            val shelfSearchSkylightHeightPx = with(LocalDensity.current) { (topInset + 166.dp).toPx().coerceAtLeast(1f) }
+            val shelfSearchSkylightBrush = remember(palette.primary, palette.isLight, shelfSearchSkylightHeightPx) {
+                val peakAlpha = if (palette.isLight) 0.085f else 0.095f
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    0.00f to palette.primary.copy(alpha = peakAlpha),
+                    0.52f to palette.primary.copy(alpha = peakAlpha * 0.36f),
+                    1.00f to Color.Transparent,
+                    startY = 0f,
+                    endY = shelfSearchSkylightHeightPx,
+                )
+            }
             Box(
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -1320,12 +1331,14 @@ fun ShelfScreen(
                         this@drawWithContent.drawContent()
                         if (useShelfTopPreBlur) {
                             val searchOpenFrac = searchExpandAnim.value.coerceIn(0f, 1f)
-                            val topRegionFraction = if (targetSearchVisible || searchOpenFrac > 0.01f) 0.36f else 0.24f
-                            val topSig = (((((if (palette.isLight) 1L else 0L) * 31L +
+                            val searchBackdropActive = targetSearchVisible || searchOpenFrac > 0.004f
+                            val topRegionFraction = if (searchBackdropActive) 0.36f else 0.24f
+                            val topSig = ((((((if (palette.isLight) 1L else 0L) * 31L +
                                 palette.primary.toArgb().toLong()) * 31L +
                                 surfaceMaterial.ordinal.toLong()) * 31L) +
                                 (shelfPreBlurDp * 100f).roundToInt().toLong()) * 31L +
-                                (topRegionFraction * 100f).roundToInt().toLong()
+                                (topRegionFraction * 100f).roundToInt().toLong()) * 31L +
+                                (if (searchBackdropActive) 1L else 0L)
                             val forceImmediate = shelfRootPagerTransState?.value == true ||
                                 !resolvedIsVisibleState.value ||
                                 searchOpenFrac in 0.005f..0.995f
@@ -1346,7 +1359,33 @@ fun ShelfScreen(
                         }
                     },
                 renderAmbientBackground = true,
-                ambientBackground = {},
+                ambientBackground = {
+                    // Paint matching canvas + skylight into shelfStageVitroBackdrop while Search is open so
+                    // ShelfSearchFilterSlot refracts the exact same cool Liquid Glass backing as Discovery search!
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBehind {
+                                val openFrac = searchExpandAnim.value.coerceIn(0f, 1f)
+                                if (targetSearchVisible || openFrac > 0.004f) {
+                                    val fillA = if (targetSearchVisible) 1f else openFrac
+                                    val topFillH = (shelfSearchSkylightHeightPx + 96.dp.toPx()).coerceAtMost(size.height)
+                                    drawRect(
+                                        color = shelfCanvasBackground.copy(alpha = fillA),
+                                        size = androidx.compose.ui.geometry.Size(size.width, topFillH),
+                                    )
+                                    drawRect(
+                                        brush = shelfSearchSkylightBrush,
+                                        size = androidx.compose.ui.geometry.Size(
+                                            size.width,
+                                            shelfSearchSkylightHeightPx.coerceAtMost(size.height),
+                                        ),
+                                        alpha = fillA,
+                                    )
+                                }
+                            },
+                    )
+                },
             ) {
             val shelfSwitchTransition = updateTransition(
                 targetState = shelfSwitchKey,
@@ -1670,8 +1709,8 @@ fun ShelfScreen(
                     topInset = topInset,
                     palette = palette,
                     extraFadeDp = 36.dp,
-                    surfaceColor = shelfCanvasBackground,
-                    peakAlphaOverride = if (palette.isLight) 0.42f else 0.38f,
+                    surfaceColor = if (palette.isLight) Color.Black else shelfCanvasBackground,
+                    peakAlphaOverride = if (palette.isLight) 0.22f else 0.38f,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .zIndex(1.1f),

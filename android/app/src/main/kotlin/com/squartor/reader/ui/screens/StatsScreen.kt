@@ -1622,6 +1622,15 @@ fun StatsScreen(
                                     .fillMaxSize()
                                     .onPlaced { flipCache.back.faceCoords = it }
                                     .drawWithContent {
+                                        // At rest on Annotations Wall (progress > DUAL_FACE_FLIP_REST_HIGH), fill
+                                        // opaque canvas + skylight inside statsTabBackdrop so light-mode top popovers
+                                        // never sample transparent (0,0,0,0) pixels that blur to a black upper half!
+                                        val restFlipT = wallFlipProgressState.value.coerceIn(0f, 1f)
+                                        if (restFlipT > DUAL_FACE_FLIP_REST_HIGH) {
+                                            drawRect(statsCanvasBg)
+                                            drawDualFaceFlipTopSkylight(flipVisuals)
+                                            drawDualFaceFlipBottomGlow(flipVisuals)
+                                        }
                                         drawDualFaceFlipCachedFace(
                                             progress = wallFlipProgressState.value,
                                             isFrontFace = false,

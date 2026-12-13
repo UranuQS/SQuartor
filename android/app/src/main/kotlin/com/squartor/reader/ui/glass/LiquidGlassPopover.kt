@@ -633,7 +633,13 @@ private fun VitroGlassPopoverMenuCore(
     fun resolveSurfaceAlpha(): Float = when {
         !hasItemsState.value -> 0f
         arrivedAtStart -> 0f
-        hasBorderlessAnchor -> driver.openProgress.coerceIn(0f, 1f)
+        hasBorderlessAnchor -> {
+            // Subscribe draw/derivedStateOf callers to physics frame ticks so VitroPopoverGlassPane
+            // (`isPaneHiddenState` + `graphicsLayer`) never freezes hidden at Frame-0 openProgress=0f.
+            @Suppress("UNUSED_EXPRESSION")
+            driver.frameTickState.intValue
+            driver.openProgress.coerceIn(0f, 1f)
+        }
         else -> 1f
     }
 

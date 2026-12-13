@@ -1886,7 +1886,13 @@ internal fun ReadingNowOnlineComicSearchFace(
         val extraStageSlackDp = (availStageHeightDp - pageContentHeightDp).coerceAtLeast(0.dp)
         val gridBasePageTopDp = topStartDp + extraStageSlackDp * 0.30f
         val pagePitchDp = (dockTopDp - gridBasePageTopDp + 4.dp).coerceAtLeast(pageContentHeightDp + 14.dp)
-        val row4DockAlignSpacerDp = (pagePitchDp - pageContentHeightDp - rowGapDp * 2f).coerceAtLeast(0.dp)
+        // Continuous-scroll 4th-row alignment (1:1 unified with ShelfGridContinuousScroll):
+        // distribute exact uniform row gap across rows 0..3 so Row 4's cover top sits 0.0dp flush with Mini-Dock top!
+        val continuousGridSpanDp = (dockTopDp - topStartDp - stackHeadroomDp).coerceAtLeast(rowCellHeightDp * 3f)
+        val continuousGridRowGapDp = ((continuousGridSpanDp - rowCellHeightDp * 3f) / 3f).coerceIn(8.dp, 24.dp)
+        val continuousGridTopDp = (dockTopDp - stackHeadroomDp - (rowCellHeightDp + continuousGridRowGapDp) * 3f)
+            .coerceAtLeast(topStartDp)
+        val row4DockAlignSpacerDp = 0.dp
         val listTopPadding = (if (viewMode == OnlineComicViewMode.Grid3) gridBasePageTopDp else topStartDp) + searchShiftDp
 
         // Exact 3-row-flush Shelf List sizing (`ShelfBookGridPager.kt:536-548`)!
@@ -1897,6 +1903,10 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
         val listRowSlotHeightDp = (listAvailStageHeightDp / 3f).coerceAtLeast(140.dp)
         val listRowVerticalPadDp = ((listRowSlotHeightDp - 158.dp) * 0.5f).coerceIn(14.dp, 26.dp)
+        // Continuous-scroll List 4th-row alignment (1:1 unified with ShelfListContinuousScroll):
+        // Row 4's cover top (`listTopDividerDp + 3 * slot + pad`) sits 0.0dp flush with Mini-Dock top (`dockTopDp`)!
+        val continuousListRowVerticalPadDp = ((listRowSlotHeightDp - 158.dp) * 0.5f).coerceIn(14.dp, 24.dp)
+        val continuousListRowSlotHeightDp = ((listAvailStageHeightDp - continuousListRowVerticalPadDp) / 3f).coerceAtLeast(140.dp)
         val listCoverWidthDp = ((listRowSlotHeightDp - listRowVerticalPadDp * 2).coerceAtLeast(112.dp).value * 0.67f).dp
         val listDividerStartIndentDp = listCoverWidthDp + 20.dp
         val listRowDividerColor = if (palette.isLight) {
@@ -2234,6 +2244,8 @@ internal fun ReadingNowOnlineComicSearchFace(
                         val gridMetrics = OnlineBrowseFeedGridMetrics(
                             colGapDp = colGapDp,
                             rowGapDp = rowGapDp,
+                            continuousGridRowGapDp = continuousGridRowGapDp,
+                            continuousGridTopDp = continuousGridTopDp,
                             stackHeadroomDp = stackHeadroomDp,
                             captionHeightDp = captionHeightDp,
                             coverHeightDp = coverHeightDp,
@@ -2248,6 +2260,8 @@ internal fun ReadingNowOnlineComicSearchFace(
                             searchShiftDp = searchShiftDp,
                             listRowSlotHeightDp = listRowSlotHeightDp,
                             listRowVerticalPadDp = listRowVerticalPadDp,
+                            continuousListRowSlotHeightDp = continuousListRowSlotHeightDp,
+                            continuousListRowVerticalPadDp = continuousListRowVerticalPadDp,
                             listDividerStartIndentDp = listDividerStartIndentDp,
                             listRowDividerColor = listRowDividerColor,
                             topInset = topInset,

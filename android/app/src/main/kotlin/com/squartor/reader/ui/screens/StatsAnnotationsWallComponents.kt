@@ -506,9 +506,14 @@ internal fun StatsAnnotationsSearchBar(
                 style = readingStyle,
                 variant = Ios27GlassVariant.Chrome,
                 backdrop = null,
+                tintOverride = if (palette.isLight) {
+                    Color(0xFFFAFAFC).copy(alpha = 0.88f)
+                } else {
+                    Color(0xFF1A1C28).copy(alpha = 0.78f)
+                },
                 isInteractive = false,
                 showContrastBorder = true,
-                shadowScale = 0.75f,
+                shadowScale = 0.90f,
                 suspendVitroBlur = powerSave,
                 showFingerHighlight = false,
             )

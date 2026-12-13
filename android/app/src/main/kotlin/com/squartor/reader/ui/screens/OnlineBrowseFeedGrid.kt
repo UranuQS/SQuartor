@@ -280,6 +280,8 @@ internal fun computeCoverlessRowsPerPagedScreen(
 internal data class OnlineBrowseFeedGridMetrics(
     val colGapDp: Dp,
     val rowGapDp: Dp,
+    val continuousGridRowGapDp: Dp,
+    val continuousGridTopDp: Dp,
     val stackHeadroomDp: Dp,
     val captionHeightDp: Dp,
     val coverHeightDp: Dp,
@@ -294,6 +296,8 @@ internal data class OnlineBrowseFeedGridMetrics(
     val searchShiftDp: Dp,
     val listRowSlotHeightDp: Dp,
     val listRowVerticalPadDp: Dp,
+    val continuousListRowSlotHeightDp: Dp,
+    val continuousListRowVerticalPadDp: Dp,
     val listDividerStartIndentDp: Dp,
     val listRowDividerColor: Color,
     val topInset: Dp,
@@ -724,20 +728,12 @@ internal fun OnlineBrowseFeedGridView(
     // Scheme 5B: Breadcrumb lives in the top-left capsule (`‹ Komiic | 8本`), so ALL 3 feeds
     // (Explore, Tag Category, Single-Source Drill-Down) share pixel-identical Shelf alignment!
     val effectiveTopPadding = when {
-        columnsCount == 3 && !isSingleSearch -> metrics.listTopPadding
-        columnsCount == 3 && isSingleSearch -> metrics.gridBasePageTopDp
+        columnsCount == 3 && !isSingleSearch -> metrics.continuousGridTopDp + metrics.searchShiftDp
+        columnsCount == 3 && isSingleSearch -> metrics.continuousGridTopDp
         else -> if (isSingleSearch) metrics.listTopDividerDp else (metrics.listTopDividerDp + metrics.searchShiftDp)
     }
     val horizontalFeedPadding = 16.dp
-    val topFadeHeightDp = metrics.topInset + 10.dp + 44.dp + 24.dp
-    val topFadeOverlayBrush = remember(canvasBg) {
-        Brush.verticalGradient(
-            0.00f to canvasBg,
-            0.42f to canvasBg.copy(alpha = 0.92f),
-            0.76f to canvasBg.copy(alpha = 0.48f),
-            1.00f to Color.Transparent,
-        )
-    }
+    val continuousTopVeilSpec = remember(metrics.topInset) { shelfTopScrollEdgeSpec(metrics.topInset) }
     val feedOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
     SideEffect {
         val slidingNow = isSlideTransitioningProvider()
@@ -874,9 +870,15 @@ internal fun OnlineBrowseFeedGridView(
                     bottom = if (searchExpanded) metrics.dockBottom + 24.dp else metrics.dockPillTopFromBottom + 16.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(if (columnsCount == 3) metrics.colGapDp else 0.dp),
-                verticalArrangement = Arrangement.spacedBy(if (columnsCount == 3) metrics.rowGapDp else 0.dp),
+                verticalArrangement = Arrangement.spacedBy(if (columnsCount == 3) metrics.continuousGridRowGapDp else 0.dp),
                 modifier = Modifier
                     .fillMaxSize()
+                    .scrollEdgeVeil(
+                        spec = continuousTopVeilSpec,
+                        enableTop = feedGridState.canScrollBackward,
+                        enableBottom = false,
+                        enabled = true,
+                    )
                     .then(feedOverscrollMod),
             ) {
                 if (isSingleSearch && !activeLoading && activeComics.isEmpty()) {
@@ -1225,8 +1227,8 @@ internal fun OnlineBrowseFeedGridView(
                                 OnlineComicListRow(
                                     comic = comic,
                                     existingBook = if (isNovelTarget) savedWebNovelsByKey[comicKey] else savedWebComicsByKey[comicKey],
-                                    cardHeight = metrics.listRowSlotHeightDp,
-                                    rowVerticalPad = metrics.listRowVerticalPadDp,
+                                    cardHeight = metrics.continuousListRowSlotHeightDp,
+                                    rowVerticalPad = metrics.continuousListRowVerticalPadDp,
                                     showDivider = idx < activeComics.lastIndex,
                                     dividerStartIndentDp = metrics.listDividerStartIndentDp,
                                     dividerColor = metrics.listRowDividerColor,
@@ -1386,26 +1388,6 @@ internal fun OnlineBrowseFeedGridView(
                         }
                     }
                 }
-            }
-            val feedScrolled by remember(feedGridState) {
-                derivedStateOf {
-                    feedGridState.firstVisibleItemIndex > 0 || feedGridState.firstVisibleItemScrollOffset > 0
-                }
-            }
-            val feedTopFadeAlpha by animateFloatAsState(
-                targetValue = if (feedScrolled) 1f else 0f,
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                label = "feedTopFadeAlpha",
-            )
-            if (feedTopFadeAlpha > 0.004f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(topFadeHeightDp)
-                        .graphicsLayer { alpha = feedTopFadeAlpha }
-                        .background(topFadeOverlayBrush),
-                )
             }
             }
         }

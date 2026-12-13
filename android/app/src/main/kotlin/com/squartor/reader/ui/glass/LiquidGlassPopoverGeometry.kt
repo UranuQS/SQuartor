@@ -973,7 +973,11 @@ internal fun VitroGlassMorphingPanelCore(
     }
     fun resolveSmoothSurfaceAlpha(): Float = when {
         arrivedAtStart -> 0f
-        hasBorderlessAnchor -> driver.openProgress.coerceIn(0f, 1f)
+        hasBorderlessAnchor -> {
+            @Suppress("UNUSED_EXPRESSION")
+            driver.frameTickState.intValue
+            driver.openProgress.coerceIn(0f, 1f)
+        }
         else -> 1f
     }
 

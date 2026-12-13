@@ -530,8 +530,11 @@ internal fun ShelfListContinuousScroll(
     val topDividerDp = topEdgeClearance + 2.dp
     val dockTopDp = containerHeightDp - dockPillTopFromBottom
     val availStageHeightDp = (dockTopDp - topDividerDp).coerceAtLeast(420.dp)
-    val rowSlotHeightDp = (availStageHeightDp / 3f).coerceAtLeast(140.dp)
-    val rowVerticalPadDp = ((rowSlotHeightDp - 158.dp) * 0.5f).coerceIn(14.dp, 26.dp)
+    val rawSlotHeightDp = (availStageHeightDp / 3f).coerceAtLeast(140.dp)
+    // Continuous-scroll 4th-row cover top (`topDividerDp + 3 * rowSlotHeightDp + rowVerticalPadDp`)
+    // aligns 0.0dp flush with Mini-Dock top (`dockTopDp`), 1:1 unified with Discovery continuous List!
+    val rowVerticalPadDp = ((rawSlotHeightDp - 158.dp) * 0.5f).coerceIn(14.dp, 24.dp)
+    val rowSlotHeightDp = ((availStageHeightDp - rowVerticalPadDp) / 3f).coerceAtLeast(140.dp)
     val rowCoverWidthDp = ((rowSlotHeightDp - rowVerticalPadDp * 2).coerceAtLeast(112.dp).value * 0.67f).dp
     val dividerStartIndentDp = rowCoverWidthDp + 20.dp
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
@@ -731,9 +734,12 @@ internal fun ShelfGridContinuousScroll(
         (maxRowSlotHDp - stackHeadroomDp - captionHeightDp).coerceAtLeast(88.dp),
     )
     val rowCellHeightDp = stackHeadroomDp + coverHeightDp + captionHeightDp
-    val pageContentHeightDp = (rowCellHeightDp * 3f + rowGapDp * 2f).coerceAtMost(availStageHeightDp)
-    val extraStageSlackDp = (availStageHeightDp - pageContentHeightDp).coerceAtLeast(0.dp)
-    val basePageTopDp = topStartDp + extraStageSlackDp * 0.30f
+    // Continuous-scroll 4th-row cover top (`basePageTopDp + 3 * (rowCellHeightDp + continuousRowGapDp) + stackHeadroomDp`)
+    // aligns 0.0dp flush with Mini-Dock top (`dockTopDp`), 1:1 unified with Discovery continuous Grid3!
+    val continuousSpanDp = (dockTopDp - topStartDp - stackHeadroomDp).coerceAtLeast(rowCellHeightDp * 3f)
+    val continuousRowGapDp = ((continuousSpanDp - rowCellHeightDp * 3f) / 3f).coerceIn(8.dp, 24.dp)
+    val basePageTopDp = (dockTopDp - stackHeadroomDp - (rowCellHeightDp + continuousRowGapDp) * 3f)
+        .coerceAtLeast(topStartDp)
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
     val shelfMorphState = LocalHomeShelfMorphState.current
     val shelfPagerTransState = LocalPagerTransitioningState.current
@@ -791,7 +797,7 @@ internal fun ShelfGridContinuousScroll(
         columns = GridCells.Fixed(3),
         state = gridState,
         horizontalArrangement = Arrangement.spacedBy(colGapDp),
-        verticalArrangement = Arrangement.spacedBy(rowGapDp),
+        verticalArrangement = Arrangement.spacedBy(continuousRowGapDp),
         contentPadding = PaddingValues(
             top = basePageTopDp + searchShiftDp,
             bottom = dockPillTopFromBottom + 16.dp,

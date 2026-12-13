@@ -1150,14 +1150,14 @@ internal fun MainUnifiedStatusBarEdgeVeilHost(
             extraFadeDp = 14f,
         )
         1 -> TabStatusScrimSpec(
-            color = shelfBg,
-            peakAlpha = if (isLight) 0.42f else 0.38f,
+            color = if (isLight) Color.Black else shelfBg,
+            peakAlpha = if (isLight) 0.22f else 0.38f,
             extraFadeDp = 36f,
         )
         2 -> {
             val flipP = statsAdaptiveChromeHost.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
-            val annAlpha = if (isLight) 0.78f else 0.72f
-            val annBg = if (isLight) palette.background else palette.unifiedDarkCanvas
+            val annAlpha = if (isLight) 0.24f else 0.72f
+            val annBg = if (isLight) Color.Black else palette.unifiedDarkCanvas
             val posterActive = statsAdaptiveChromeHost.statusBarIsLightOverrideState.value == false ||
                 statsAdaptiveChromeHost.dockZoneLuminanceState.floatValue >= 0f
             val posterColor = if (posterActive) Color.Black else annBg
@@ -1165,7 +1165,7 @@ internal fun MainUnifiedStatusBarEdgeVeilHost(
             TabStatusScrimSpec(
                 color = lerpColor(posterColor, annBg, flipP),
                 peakAlpha = lerp(posterAlpha, annAlpha, flipP),
-                extraFadeDp = lerp(24f, 16f, flipP),
+                extraFadeDp = lerp(24f, 22f, flipP),
             )
         }
         3 -> TabStatusScrimSpec(

@@ -355,31 +355,59 @@ internal fun UnifiedFloatingBottomMiniDock(
     val internalRevealAnim = remember {
         Animatable(if (Snapshot.withoutReadObservation { settledModeState.value != UnifiedMiniDockMode.None }) 1f else 0f)
     }
+    val externalHandoffState = remember {
+        object {
+            var wasExternallyDriven: Boolean = false
+        }
+    }
 
     LaunchedEffect(powerSave, statsAdaptiveChrome, homeSearchFlipHost) {
+        var prevDrivenExternally = false
         snapshotFlow {
-            val isHomeFlipping = selectedTabState.value == 0 &&
+            val isTrans = isTabPagerTransitioningState.value
+            val isHomeFlipping = !isTrans &&
+                selectedTabState.value == 0 &&
                 homeSearchFlipHost != null &&
                 homeSearchFlipHost.flipProgressState.floatValue in 0.002f..0.998f
-            val isStatsFlipping = selectedTabState.value == 2 &&
+            val isStatsFlipping = !isTrans &&
+                selectedTabState.value == 2 &&
                 statsAdaptiveChrome != null &&
                 statsAdaptiveChrome.wallFlipProgressState.floatValue in 0.002f..0.998f
-            Triple(
-                settledModeState.value != UnifiedMiniDockMode.None,
-                isTabPagerTransitioningState.value || isHomeFlipping || isStatsFlipping,
-                settledModeState.value,
-            )
+            val isDriven = isTrans || isHomeFlipping || isStatsFlipping
+            val showTarget = when {
+                globallySuppressedState.value -> false
+                isTrans -> resolveModeForTab(transitionToTabState.value) != UnifiedMiniDockMode.None
+                isHomeFlipping -> homeSearchFlipHost.flipProgressState.floatValue >= 0.50f && latestDiscoveryVisible
+                isStatsFlipping -> if (statsAdaptiveChrome.wallFlipProgressState.floatValue >= 0.50f) {
+                    latestAnnotVisible
+                } else {
+                    !latestPosterCameraFocused
+                }
+                else -> settledModeState.value != UnifiedMiniDockMode.None
+            }
+            Triple(showTarget, isDriven, settledModeState.value)
         }.collectLatest { (show, isDrivenExternally, mode) ->
             if (isDrivenExternally) {
-                // While horizontally sliding across tabs or 3D-flipping, external progress drives reveal/morph directly;
-                // snap internalRevealAnim silently so there is ZERO pop-in or double-bounce when the flip/slide settles!
-                if (show && internalRevealAnim.value < 0.99f) {
-                    internalRevealAnim.snapTo(1f)
-                } else if (!show && internalRevealAnim.value > 0.01f) {
-                    internalRevealAnim.snapTo(0f)
+                prevDrivenExternally = true
+                externalHandoffState.wasExternallyDriven = true
+                // Pre-align internalRevealAnim to the destination tab's resting visibility while
+                // external transition progress drives live rise, eliminating any 1-frame vanish or ghost drop on settle.
+                val targetVal = if (show) 1f else 0f
+                if (abs(internalRevealAnim.value - targetVal) > 0.005f) {
+                    internalRevealAnim.snapTo(targetVal)
                 }
                 return@collectLatest
             }
+            if (prevDrivenExternally) {
+                prevDrivenExternally = false
+                val settledVal = if (show) 1f else 0f
+                if (abs(internalRevealAnim.value - settledVal) > 0.005f) {
+                    internalRevealAnim.snapTo(settledVal)
+                }
+                externalHandoffState.wasExternallyDriven = false
+                return@collectLatest
+            }
+            externalHandoffState.wasExternallyDriven = false
             if (powerSave) {
                 internalRevealAnim.snapTo(if (show) 1f else 0f)
             } else if (show) {
@@ -439,6 +467,7 @@ internal fun UnifiedFloatingBottomMiniDock(
         val fromTab = transitionFromTabState.value
         val toTab = transitionToTabState.value
         if (isTrans && fromTab in 0..3 && toTab in 0..3 && fromTab != toTab) {
+            externalHandoffState.wasExternallyDriven = true
             val t = transitionProgressState.value.coerceIn(0f, 1f)
             val s = smoothStep(t)
             val fromMode = resolveModeForTab(fromTab)
@@ -454,6 +483,7 @@ internal fun UnifiedFloatingBottomMiniDock(
         if (tab == 0 && homeSearchFlipHost != null) {
             val fp = homeSearchFlipHost.flipProgressState.floatValue.coerceIn(0f, 1f)
             if (fp in 0.002f..0.998f) {
+                externalHandoffState.wasExternallyDriven = true
                 // Rise strictly over fp in [0.50, 0.96] (after Discovery back face swings past 90° and mounts)
                 // so Mini-Dock NEVER jumps from 0 -> 0.41 in 1 frame when `tab0MiniDockVisible` flips true!
                 return if (latestDiscoveryVisible && fp >= 0.50f) {
@@ -466,6 +496,7 @@ internal fun UnifiedFloatingBottomMiniDock(
         if (tab == 2 && statsAdaptiveChrome != null) {
             val fp = statsAdaptiveChrome.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
             if (fp in 0.002f..0.998f) {
+                externalHandoffState.wasExternallyDriven = true
                 val pAvail = !latestPosterCameraFocused
                 val aAvail = latestAnnotVisible
                 return when {
@@ -475,6 +506,16 @@ internal fun UnifiedFloatingBottomMiniDock(
                     else -> 0f
                 }
             }
+        }
+        if (externalHandoffState.wasExternallyDriven) {
+            // Synchronous draw-phase bridge: holds the exact settled visibility across the 1-frame window
+            // between `isTabPagerTransitioningState` flipping false and LaunchedEffect snapping `internalRevealAnim`.
+            val targetRise = if (settledModeState.value != UnifiedMiniDockMode.None) 1f else 0f
+            if (abs(internalRevealAnim.value - targetRise) <= 0.02f) {
+                externalHandoffState.wasExternallyDriven = false
+                return internalRevealAnim.value.coerceIn(0f, 1f)
+            }
+            return targetRise
         }
         return internalRevealAnim.value.coerceIn(0f, 1f)
     }
@@ -537,7 +578,8 @@ internal fun UnifiedFloatingBottomMiniDock(
                 }
             }
         }
-        return if (lastNonNoneMode == UnifiedMiniDockMode.StatsPoster) 1f else 0f
+        val restMode = settledModeState.value.takeIf { it != UnifiedMiniDockMode.None } ?: lastNonNoneMode
+        return if (restMode == UnifiedMiniDockMode.StatsPoster) 1f else 0f
     }
 
     fun evalModeVisual(mode: UnifiedMiniDockMode): Pair<Float, Float> {
@@ -580,7 +622,8 @@ internal fun UnifiedFloatingBottomMiniDock(
                 }
             }
         }
-        return if (mode == lastNonNoneMode) 1f to 0f else 0f to 0f
+        val restMode = settledModeState.value.takeIf { it != UnifiedMiniDockMode.None } ?: lastNonNoneMode
+        return if (mode == restMode) 1f to 0f else 0f to 0f
     }
 
     // Coarse mount state (only changes on mode entry/exit, NOT per-frame!)
@@ -601,21 +644,22 @@ internal fun UnifiedFloatingBottomMiniDock(
                 if (tm != UnifiedMiniDockMode.None) active.add(tm)
             } else {
                 val tab = selectedTabState.value
+                val restMode = settledModeState.value.takeIf { it != UnifiedMiniDockMode.None } ?: lastNonNoneMode
                 if (tab == 2 && statsAdaptiveChrome != null) {
                     val fp = statsAdaptiveChrome.wallFlipProgressState.floatValue
                     if (fp in 0.002f..0.998f) {
                         if (!latestPosterCameraFocused) active.add(UnifiedMiniDockMode.StatsPoster)
                         if (latestAnnotVisible) active.add(UnifiedMiniDockMode.StatsAnnotations)
-                    } else if (lastNonNoneMode != UnifiedMiniDockMode.None) {
-                        active.add(lastNonNoneMode)
+                    } else if (restMode != UnifiedMiniDockMode.None) {
+                        active.add(restMode)
                     }
                 } else if (tab == 0 && homeSearchFlipHost != null &&
                     homeSearchFlipHost.flipProgressState.floatValue > 0.002f &&
                     latestDiscoveryVisible
                 ) {
                     active.add(UnifiedMiniDockMode.Discovery)
-                } else if (lastNonNoneMode != UnifiedMiniDockMode.None) {
-                    active.add(lastNonNoneMode)
+                } else if (restMode != UnifiedMiniDockMode.None) {
+                    active.add(restMode)
                 }
             }
             active
@@ -908,10 +952,23 @@ internal fun UnifiedFloatingBottomMiniDock(
         Highlight.Default.copy(alpha = if (appPalette.isLight) 0.56f else 0.72f)
     }
 
+    LaunchedEffect(isTabPagerTransitioningState.value) {
+        if (isTabPagerTransitioningState.value) {
+            bubbleTouchState.pointerActive = false
+            bubbleTouchState.dropping = false
+            bubbleTouchState.activeMode = null
+            liftSpringVal.jumpTo(0f)
+            swellSpringVal.jumpTo(0f)
+            buoyancySpringVal.jumpTo(0f)
+            stretchSpringVal.jumpTo(0f)
+            jellySpringVal.jumpTo(0f)
+        }
+    }
+
     val padPx = with(density) { MINI_DOCK_PAD.toPx() }
     val barHeightPx = with(density) { MINI_DOCK_HEIGHT.toPx() }
     val overflowPadPx = with(density) { MINI_DOCK_OVERFLOW_PAD.toPx() }
-    val growthPx = with(density) { 8.dp.toPx() }
+    val growthPx = with(density) { 6.5.dp.toPx() }
     val riseOffsetPx = with(density) { 66.dp.toPx() }
     val dockTopRimOffsetFromBoxBottomPx = with(density) { 3.dp.toPx() }
     val clipHorizontalMarginPx = with(density) { 64.dp.toPx() }
@@ -1515,7 +1572,9 @@ internal fun UnifiedFloatingBottomMiniDock(
                         ) {
                             val t = liftSpringVal.value.coerceIn(0f, 1f)
                             if (t <= 0.008f) return
-                            scale(scaleX = 1f - 0.04f * t, scaleY = 1f - 0.13f * t) {
+                            // Proportionally calibrated for Mini-Dock's 44dp height (vs Main Dock's 62dp)
+                            // so the capsule's specular rims sit crisply along the outer bevel without bloated quadrant blobs.
+                            scale(scaleX = 1f - 0.025f * t, scaleY = 1f - 0.055f * t) {
                                 with(miniDockKyantBackdrop) {
                                     drawBackdrop(density, coordinates, layerBlock)
                                 }
@@ -1530,8 +1589,8 @@ internal fun UnifiedFloatingBottomMiniDock(
                     {
                         if (size.width.isFinite() && size.height.isFinite() && size.width > 1f && size.height > 1f) {
                             vibrancy()
-                            val refractionHeightPx = 10.dp.toPx().coerceAtMost(size.minDimension * 0.42f)
-                            val refractionAmountPx = (if (latestAppIsLight) 15.dp else 14.5.dp).toPx()
+                            val refractionHeightPx = 6.5.dp.toPx().coerceAtMost(size.minDimension * 0.28f)
+                            val refractionAmountPx = (if (latestAppIsLight) 9.5.dp else 9.dp).toPx()
                             if (padding > 0f) {
                                 padding = (padding - refractionHeightPx).coerceAtLeast(0f)
                             }
@@ -1544,8 +1603,8 @@ internal fun UnifiedFloatingBottomMiniDock(
                                 setFloatUniform("offset", -padding, -padding)
                                 setFloatUniform("refractionHeight", refractionHeightPx)
                                 setFloatUniform("refractionAmount", -refractionAmountPx)
-                                setFloatUniform("depthEffect", if (latestAppIsLight) 0.96f else 0.94f)
-                                setFloatUniform("chromaticAberration", if (latestAppIsLight) 1.38f else 1.48f)
+                                setFloatUniform("depthEffect", if (latestAppIsLight) 0.72f else 0.70f)
+                                setFloatUniform("chromaticAberration", if (latestAppIsLight) 0.86f else 0.92f)
                             }
                         }
                     }
