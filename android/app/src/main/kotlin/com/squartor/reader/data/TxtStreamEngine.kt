@@ -57,7 +57,6 @@ object TxtStreamEngine {
     private val dialogueStartChars = setOf('“', '"', '‘', '\'', '「', '『')
     private val proseSentenceEndRegex = Regex("""(?:[。，；]|。”|？”|！”|。」|？」|！」)$""")
     private val timeLikeRegex = Regex("""^[0-9０-９]{1,4}[:：][0-9０-９]{1,2}$""")
-    private val wordCountRegex = Regex("""[\u3400-\u9FFF\uF900-\uFAFF]|[A-Za-z0-9]+""")
 
     private val charsetCache = LinkedHashMap<String, Charset>(16, 0.75f, true)
     private val fallbackChaptersCache = LinkedHashMap<String, List<ReaderChapter>>(MAX_CACHED_FILES, 0.75f, true)

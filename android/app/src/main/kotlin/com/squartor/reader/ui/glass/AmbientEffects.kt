@@ -6,7 +6,6 @@ import android.graphics.Paint as AndroidPaint
 import android.graphics.RadialGradient as AndroidRadialGradient
 import android.graphics.Shader as AndroidShader
 import android.os.Build
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -42,7 +41,6 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -64,13 +62,6 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive as coroutineIsActive
-
-internal val LIGHT_FALLBACK_COVER_BRUSH = Brush.linearGradient(
-    colors = listOf(Color(0xFFF2EFE9), Color(0xFFE6E2DA))
-)
-internal val DARK_FALLBACK_COVER_BRUSH = Brush.linearGradient(
-    colors = listOf(Color(0xFF26292E), Color(0xFF1C1E22))
-)
 
 /**
  * 统一的书籍封面组件（支持异步磁盘加载、圆角裁切与无封面 TXT 精致占位）。
@@ -301,29 +292,6 @@ private fun deriveGeminiCornerTone(
         hsvScratch[2] = if (isEdgeBridge) (baseVal * 0.84f).coerceAtLeast(0.32f) else baseVal
     }
     return Color(android.graphics.Color.HSVToColor(hsvScratch))
-}
-
-internal class GeminiCornerToneState(val isLight: Boolean) {
-    private val hsvScratch = FloatArray(3)
-    private var lastPrimaryArgb: Int = 0
-    private var hasCached: Boolean = false
-    lateinit var cornerColorFilter: ColorFilter
-        private set
-    lateinit var bottomBridgeColorFilter: ColorFilter
-        private set
-
-    fun ensureFilters(primaryColor: Color): Pair<ColorFilter, ColorFilter> {
-        val argb = primaryColor.toArgb()
-        if (!hasCached || argb != lastPrimaryArgb) {
-            val corner = deriveGeminiCornerTone(primaryColor, isLight = isLight, isEdgeBridge = false, hsvScratch = hsvScratch)
-            val bridge = deriveGeminiCornerTone(primaryColor, isLight = isLight, isEdgeBridge = true, hsvScratch = hsvScratch)
-            cornerColorFilter = ColorFilter.tint(corner, BlendMode.SrcIn)
-            bottomBridgeColorFilter = ColorFilter.tint(bridge, BlendMode.SrcIn)
-            lastPrimaryArgb = argb
-            hasCached = true
-        }
-        return cornerColorFilter to bottomBridgeColorFilter
-    }
 }
 
 /**
@@ -577,35 +545,6 @@ internal fun IsolatedAmbientGlassContainer(
                     },
             )
         }
-    }
-}
-
-@Composable
-internal fun GeminiCornerAmbientCanvas(
-    palette: AppPalette,
-    primaryColor: Color = palette.primary,
-    primaryColorProvider: (() -> Color)? = null,
-    flowTimeProvider: () -> Float,
-    topLimitFraction: Float,
-    alphaProvider: (() -> Float)? = null,
-    modifier: Modifier = Modifier,
-) {
-    val isLight = palette.isLight
-    val toneState = remember(isLight) { GeminiCornerToneState(isLight = isLight) }
-    Canvas(modifier = modifier.fillMaxSize()) {
-        if (size.width <= 1f || size.height <= 1f) return@Canvas
-        val resolvedAlpha = alphaProvider?.invoke()?.coerceIn(0f, 1f) ?: 1f
-        if (resolvedAlpha <= 0.002f) return@Canvas
-        val resolvedColor = primaryColorProvider?.invoke() ?: primaryColor
-        val (cornerFilter, bridgeFilter) = toneState.ensureFilters(resolvedColor)
-        drawGeminiCornerAmbientGlowTextures(
-            isLight = isLight,
-            cornerColorFilter = cornerFilter,
-            bottomBridgeColorFilter = bridgeFilter,
-            flowSeconds = flowTimeProvider(),
-            topLimitFraction = topLimitFraction,
-            alphaMultiplier = resolvedAlpha,
-        )
     }
 }
 

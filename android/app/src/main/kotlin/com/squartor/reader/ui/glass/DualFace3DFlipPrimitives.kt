@@ -396,15 +396,6 @@ internal fun DrawScope.drawDualFaceFlipBottomGlow(visuals: DualFaceFlipVisuals) 
     }
 }
 
-@Suppress("UNUSED_PARAMETER")
-internal fun DrawScope.drawDualFaceFlipCardRim(
-    lift: Float,
-    densityVal: Float,
-    visuals: DualFaceFlipVisuals,
-) {
-    // Parallax Dissolve stays full-bleed flat with zero floating card outline.
-}
-
 /**
  * Persistent per-face coordinate bridge provided to the entire subtree inside a 3D-rotated
  * (`rotationY`) dual-face container (`ReadingNowScreen` / `StatsScreen`).

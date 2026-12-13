@@ -1,6 +1,5 @@
 package com.squartor.reader.ui.glass
 
-import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.foundation.shape.CornerBasedShape
@@ -24,7 +23,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -276,64 +274,6 @@ internal fun Modifier.nativePreBlurredFrostedSurface(
                 drawOutline(outline = outline, brush = brush, style = stroke)
             }
         }
-}
-
-private const val WATERFALL_GRADIENT_MAP_AGSL = """
-uniform shader content;
-uniform half3 cShadow;
-uniform half3 cMid;
-uniform half3 cHigh;
-uniform half midPos;
-half4 main(float2 coord) {
-    half4 src = content.eval(coord);
-    if (src.a <= 0.001) return src;
-    half3 rgb = src.rgb / max(src.a, 0.001);
-    half luma = clamp(dot(rgb, half3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
-    luma = clamp((luma - 0.5) * 1.04 + 0.5, 0.0, 1.0);
-    half3 mapped = (luma < midPos)
-        ? mix(cShadow, cMid, luma / max(midPos, 0.01))
-        : mix(cMid, cHigh, (luma - midPos) / max(1.0 - midPos, 0.01));
-    return half4(mapped * src.a, src.a);
-}
-"""
-
-/**
- * Hardware AGSL 3-anchor gradient map (`Duotone` / `Tritone`) on API 33+, avoiding muddy grey midtones
- * between cool shadows and warm cream-gold highlights. Returns null on API < 33 or non-gradient-map modes.
- */
-@Composable
-fun rememberWaterfallAgslRenderEffect(
-    filter: com.squartor.reader.model.LightWaterfallFilter,
-    wash: LightColorWashPalette,
-    enabled: Boolean,
-): RenderEffect? {
-    if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
-    if (filter != com.squartor.reader.model.LightWaterfallFilter.duotone &&
-        filter != com.squartor.reader.model.LightWaterfallFilter.tritone
-    ) {
-        return null
-    }
-    val (cS, cM, cH, midPos) = when (filter) {
-        com.squartor.reader.model.LightWaterfallFilter.duotone ->
-            arrayOf(wash.duotoneShadow, wash.duotoneMid, wash.duotoneHighlight, 0.54f)
-        else ->
-            arrayOf(wash.tritoneShadow, wash.tritoneMid, wash.tritoneHighlight, 0.46f)
-    }
-    val sCol = cS as Color
-    val mCol = cM as Color
-    val hCol = cH as Color
-    val mPos = midPos as Float
-    return remember(filter, sCol, mCol, hCol, mPos) {
-        runCatching {
-            val shader = RuntimeShader(WATERFALL_GRADIENT_MAP_AGSL).apply {
-                setFloatUniform("cShadow", sCol.red, sCol.green, sCol.blue)
-                setFloatUniform("cMid", mCol.red, mCol.green, mCol.blue)
-                setFloatUniform("cHigh", hCol.red, hCol.green, hCol.blue)
-                setFloatUniform("midPos", mPos)
-            }
-            AndroidRenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
-        }.getOrNull()
-    }
 }
 
 private const val WATERFALL_AURORA_WAVE_DISSOLVE_AGSL = """

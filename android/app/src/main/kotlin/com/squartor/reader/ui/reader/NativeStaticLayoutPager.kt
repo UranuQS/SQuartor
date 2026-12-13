@@ -76,8 +76,6 @@ data class ComposedPage(
     val endCharOffset: Int = 0,
 )
 
-typealias PaginatedPage = ComposedPage
-
 data class CharHitResult(
     val sliceIndex: Int,
     val logicalCharOffset: Int,

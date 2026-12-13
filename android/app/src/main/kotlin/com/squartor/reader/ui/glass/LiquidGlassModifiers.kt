@@ -1,11 +1,8 @@
 package com.squartor.reader.ui.glass
 
-import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,20 +14,16 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
@@ -38,415 +31,20 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
-import com.squartor.reader.model.SurfaceMaterialMode
 import io.github.itshedimisawi.vitro.GlassEffectState
 import io.github.itshedimisawi.vitro.rememberGlassEffectState
 import kotlin.math.abs
-import kotlin.math.min
-import kotlin.math.tanh
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
-
-/**
- * iOS 26 / Squircle 连续曲率平滑圆角（基于 Apple HIG Continuous Curvature 样条曲线）：
- * 彻底消除标准圆角矩形直弧连接处的曲率二阶导数跳变（C2 不连续），呈现真正的超椭圆温润微质感。
- */
-class SquircleShape(val cornerRadius: Dp) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density,
-    ): Outline {
-        val rPx = with(density) { cornerRadius.toPx() }
-        val w = size.width
-        val h = size.height
-        val maxL = min(w, h) * 0.5f
-        if (rPx <= 0f || maxL <= 0f) {
-            return Outline.Rectangle(Rect(Offset.Zero, size))
-        }
-
-        val baseL = rPx * 1.528665f
-        val scale = if (baseL > maxL) maxL / baseL else 1f
-        val r = rPx * scale
-        val l = r * 1.528665f
-
-        val path = Path().apply {
-            moveTo(w - l, 0f)
-
-            // Top-right corner
-            cubicTo(
-                w - l + 0.192170f * r, 0f,
-                w - l + 0.376825f * r, 0.052945f * r,
-                w - l + 0.528665f * r, 0.131550f * r,
-            )
-            cubicTo(
-                w - l + 0.716175f * r, 0.254925f * r,
-                w - l + 0.921260f * r, 0.441408f * r,
-                w - l + 1.087257f * r, 0.607405f * r,
-            )
-            cubicTo(
-                w - l + 1.273740f * r, 0.812490f * r,
-                w - l + 1.397115f * r, 1.000000f * r,
-                w, l,
-            )
-
-            // Right edge down
-            lineTo(w, h - l)
-
-            // Bottom-right corner
-            cubicTo(
-                w, h - l + 0.192170f * r,
-                w - 0.052945f * r, h - l + 0.376825f * r,
-                w - 0.131550f * r, h - l + 0.528665f * r,
-            )
-            cubicTo(
-                w - 0.254925f * r, h - l + 0.716175f * r,
-                w - 0.441408f * r, h - l + 0.921260f * r,
-                w - 0.607405f * r, h - l + 1.087257f * r,
-            )
-            cubicTo(
-                w - 0.812490f * r, h - l + 1.273740f * r,
-                w - 1.000000f * r, h - l + 1.397115f * r,
-                w - l, h,
-            )
-
-            // Bottom edge left
-            lineTo(l, h)
-
-            // Bottom-left corner
-            cubicTo(
-                l - 0.192170f * r, h,
-                l - 0.376825f * r, h - 0.052945f * r,
-                l - 0.528665f * r, h - 0.131550f * r,
-            )
-            cubicTo(
-                l - 0.716175f * r, h - 0.254925f * r,
-                l - 0.921260f * r, h - 0.441408f * r,
-                l - 1.087257f * r, h - 0.607405f * r,
-            )
-            cubicTo(
-                l - 1.273740f * r, h - 0.812490f * r,
-                l - 1.397115f * r, h - 1.000000f * r,
-                0f, h - l,
-            )
-
-            // Left edge up
-            lineTo(0f, l)
-
-            // Top-left corner
-            cubicTo(
-                0f, l - 0.192170f * r,
-                0.052945f * r, l - 0.376825f * r,
-                0.131550f * r, l - 0.528665f * r,
-            )
-            cubicTo(
-                0.254925f * r, l - 0.716175f * r,
-                0.441408f * r, l - 0.921260f * r,
-                0.607405f * r, l - 1.087257f * r,
-            )
-            cubicTo(
-                0.812490f * r, l - 1.273740f * r,
-                1.000000f * r, l - 1.397115f * r,
-                l, 0f,
-            )
-
-            close()
-        }
-        return Outline.Generic(path)
-    }
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is SquircleShape) return false
-        return cornerRadius == other.cornerRadius
-    }
-
-    override fun hashCode(): Int = cornerRadius.hashCode()
-
-    override fun toString(): String = "SquircleShape(cornerRadius=$cornerRadius)"
-}
-
-fun squircleShape(radius: Dp): Shape = SquircleShape(radius)
-
-/**
- * 基于 Kyant0/AndroidLiquidGlass (`io.github.kyant0:backdrop`) 的 iOS 27 Beta 1 光学液态玻璃容器修饰器：
- * - 摒弃厚重发黑的模糊外投影，改用真实 AGSL 边缘透镜折射 + 色散 + `Highlight` 镜面高光边 + 极细银灰光学轮廓线；
- * - 浅色模式下在冷白分组底色（#F2F2F7）上呈现通透清脆的高亮白玻璃质感，不发灰、不脏底；
- * - 省电模式或 Android 13 以下 / 单元测试环境自动平滑降级为高对比度干净玻璃表面。
- */
-@Composable
-fun Modifier.kyantLiquidGlassSurface(
-    backdrop: Backdrop? = LocalKyantBackdrop.current,
-    shape: Shape = androidx.compose.foundation.shape.CircleShape,
-    isLight: Boolean,
-    blurRadius: Dp = Dp.Unspecified,
-    refractionHeight: Dp = Dp.Unspecified,
-    refractionAmount: Dp = Dp.Unspecified,
-    chromaticAberration: Boolean? = null,
-    surfaceTint: Color = Color.Unspecified,
-    highlightAlpha: Float = if (isLight) 0.30f else 0.28f,
-    shadowRadius: Dp = if (isLight) 2.5.dp else 5.dp,
-    shadowAlpha: Float = if (isLight) 0.045f else 0.22f,
-    innerShadowAlpha: Float = if (isLight) 0f else 0.06f,
-    borderColor: Color = if (isLight) {
-        Color(0xFF3C3C43).copy(alpha = 0.13f)
-    } else {
-        Color.White.copy(alpha = 0.18f)
-    },
-    borderWidth: Dp = if (isLight) 0.65.dp else 0.7.dp,
-    suspended: Boolean = false,
-): Modifier {
-    val powerSave = LocalPowerSaveMode.current
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val style = LocalReadingStyle.current
-    val blurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
-    val distortionLevel = style.glassDistortionLevel.coerceIn(0f, 1f)
-
-    val resolvedBlurRadius = if (blurRadius != Dp.Unspecified) {
-        blurRadius
-    } else {
-        // 与 iOS 27 Clear <-> Tinted 柔和光学曲线严格对齐（0% 晶莹无模糊 -> 100% 克制轻中度柔雾，始终保留边缘折射）
-        val rawCurve = 0.32f * blurLevel + 0.68f * blurLevel * blurLevel
-        val curve = if (surfaceMaterial == SurfaceMaterialMode.frostedGlass) {
-            (0.42f + 0.58f * rawCurve).coerceIn(0.42f, 1f)
-        } else {
-            rawCurve
-        }
-        (curve * (if (isLight) 3.6f else 3.2f)).dp
-    }
-    val resolvedRefractionHeight = if (!surfaceMaterial.usesOpticalRefraction) {
-        0.dp
-    } else if (refractionHeight != Dp.Unspecified) {
-        refractionHeight
-    } else {
-        12.dp
-    }
-    val resolvedRefractionAmount = if (!surfaceMaterial.usesOpticalRefraction) {
-        0.dp
-    } else if (refractionAmount != Dp.Unspecified) {
-        refractionAmount
-    } else {
-        22.dp
-    }
-    val resolvedChromatic = if (surfaceMaterial.usesOpticalRefraction) (chromaticAberration ?: false) else false
-    val resolvedSurfaceTint = if (surfaceTint.isSpecified) {
-        surfaceTint
-    } else if (isLight) {
-        val lightEase = 0.12f * blurLevel + 0.28f * blurLevel * blurLevel + 0.60f * blurLevel * blurLevel * blurLevel
-        val minAlpha = if (surfaceMaterial == SurfaceMaterialMode.frostedGlass) 0.26f else 0.02f
-        Color(0xFFFAFAFC).copy(alpha = (minAlpha + lightEase * (0.56f - minAlpha)).coerceIn(minAlpha, 0.62f))
-    } else {
-        val minAlpha = if (surfaceMaterial == SurfaceMaterialMode.frostedGlass) 0.22f else 0.04f
-        Color(0xFF16181E).copy(alpha = (minAlpha + blurLevel * (0.44f - minAlpha)).coerceIn(minAlpha, 0.48f))
-    }
-
-    val useKyant = !powerSave &&
-        surfaceMaterial.usesRealtimeBackdrop &&
-        !suspended &&
-        backdrop != null &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-
-    if (!useKyant) {
-        val fallbackFill = if (isLight) {
-            Color(0xFFFAFBFD).copy(alpha = 0.96f)
-        } else {
-            Color(0xFF1E2028).copy(alpha = 0.95f)
-        }
-        val cleanBorder = if (isLight) {
-            Color(0xFF1D1D1F).copy(alpha = 0.075f)
-        } else {
-            Color.White.copy(alpha = 0.11f)
-        }
-        return this
-            .clip(shape)
-            .background(fallbackFill, shape)
-            .border(width = borderWidth, color = cleanBorder, shape = shape)
-    }
-
-    return this
-        .drawBackdrop(
-            backdrop = backdrop,
-            shape = { shape },
-            effects = {
-                if (isLight) {
-                    vibrancy()
-                }
-                if (resolvedBlurRadius > 0.1.dp) {
-                    blur(radius = resolvedBlurRadius.toPx())
-                }
-                if (resolvedRefractionHeight > 0.5.dp && resolvedRefractionAmount > 0.5.dp) {
-                    lens(
-                        refractionHeight = resolvedRefractionHeight.toPx(),
-                        refractionAmount = resolvedRefractionAmount.toPx(),
-                        depthEffect = true,
-                        chromaticAberration = resolvedChromatic,
-                    )
-                }
-            },
-            highlight = {
-                // 与 Vitro Dock 一致走「润」的路线：Kyant 自带高光仅保留极淡的宽幅柔光（加大 blurRadius、降低 alpha），
-                // 真正的边缘轮廓交给下方 onDrawSurface 里与 Dock 同款的竖向渐变光学描边，彻底消除硬边界感
-                if (isLight) {
-                    Highlight.Ambient.copy(width = 1.dp, blurRadius = 3.dp, alpha = highlightAlpha)
-                } else {
-                    Highlight.Default.copy(width = 1.dp, blurRadius = 3.dp, alpha = highlightAlpha)
-                }
-            },
-            shadow = {
-                if (shadowAlpha > 0.001f) {
-                    Shadow(
-                        radius = shadowRadius,
-                        color = Color.Black.copy(alpha = shadowAlpha),
-                    )
-                } else {
-                    null
-                }
-            },
-            innerShadow = {
-                if (innerShadowAlpha > 0.001f) {
-                    InnerShadow(
-                        radius = 2.dp,
-                        alpha = innerShadowAlpha,
-                    )
-                } else {
-                    null
-                }
-            },
-            onDrawSurface = {
-                if (resolvedSurfaceTint.alpha > 0.001f) {
-                    drawRect(resolvedSurfaceTint)
-                }
-                // Dock 同款光学描边：顶部亮、中段几乎透明、底部极淡，0.8dp 柔和过渡（非实色圆环）
-                if (shape == androidx.compose.foundation.shape.CircleShape && size.width > 2f && size.height > 2f) {
-                    val rimPx = 0.8.dp.toPx()
-                    val inset = rimPx * 0.5f
-                    val r = (size.height - rimPx).coerceAtLeast(1f) * 0.5f
-                    val rimBrush = if (isLight) {
-                        Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = 0.62f),
-                            0.36f to Color.Black.copy(alpha = 0.045f),
-                            1f to Color.Black.copy(alpha = 0.075f),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = 0.34f),
-                            0.38f to Color.White.copy(alpha = 0.10f),
-                            1f to Color.White.copy(alpha = 0.20f),
-                        )
-                    }
-                    drawRoundRect(
-                        brush = rimBrush,
-                        topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
-                        size = androidx.compose.ui.geometry.Size(size.width - rimPx, size.height - rimPx),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = rimPx),
-                    )
-                }
-            },
-        )
-}
-
-/**
- * iOS 27 液态玻璃胶囊按压微胀 + 橡胶阻尼拖拽 + 两次震荡果冻惯性回弹修饰器（非消费事件，可与内部点击/滑选共存）。
- */
-@Composable
-fun Modifier.ios27JellyDragRebound(
-    enabled: Boolean = true,
-    maxDragDp: Dp = 8.dp,
-    pressSwellScale: Float = 1.075f,
-): Modifier {
-    if (!enabled) return this
-    val density = LocalDensity.current
-    val maxDragPx = with(density) { maxDragDp.toPx() }
-    val scaleAnim = remember { Animatable(1f) }
-    val offsetXAnim = remember { Animatable(0f) }
-    val offsetYAnim = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-
-    return this
-        .pointerInput(enabled, maxDragPx) {
-            awaitPointerEventScope {
-                while (true) {
-                    val downEvent = awaitPointerEvent(PointerEventPass.Initial)
-                    val down = downEvent.changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
-                    val startPos = down.position
-                    scope.launch {
-                        scaleAnim.animateTo(
-                            pressSwellScale,
-                            animationSpec = spring(dampingRatio = 0.56f, stiffness = 560f),
-                        )
-                    }
-                    while (true) {
-                        val ev = awaitPointerEvent(PointerEventPass.Initial)
-                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!ch.pressed) {
-                            scope.launch {
-                                // 若轻点松手过快，先补足一个轻度果冻膨胀初速度，确保松手有明显“震两下”的果冻惯性回弹
-                                if (scaleAnim.value < 1.03f) {
-                                    scaleAnim.snapTo(1.055f)
-                                }
-                                launch {
-                                    scaleAnim.animateTo(
-                                        1f,
-                                        animationSpec = spring(dampingRatio = 0.28f, stiffness = 420f),
-                                    )
-                                }
-                                launch {
-                                    offsetXAnim.animateTo(
-                                        0f,
-                                        animationSpec = spring(dampingRatio = 0.30f, stiffness = 360f),
-                                    )
-                                }
-                                launch {
-                                    offsetYAnim.animateTo(
-                                        0f,
-                                        animationSpec = spring(dampingRatio = 0.30f, stiffness = 360f),
-                                    )
-                                }
-                            }
-                            break
-                        }
-                        val dx = ch.position.x - startPos.x
-                        val dy = ch.position.y - startPos.y
-                        val rx = maxDragPx * tanh(dx / (maxDragPx * 2.2f))
-                        val ry = maxDragPx * tanh(dy / (maxDragPx * 2.2f))
-                        scope.launch {
-                            offsetXAnim.snapTo(rx)
-                            offsetYAnim.snapTo(ry)
-                        }
-                    }
-                }
-            }
-        }
-        .graphicsLayer {
-            val s = scaleAnim.value
-            val dx = offsetXAnim.value
-            val dy = offsetYAnim.value
-            scaleX = s + abs(dx) / (maxDragPx.coerceAtLeast(1f) * 26f)
-            scaleY = s - abs(dx) / (maxDragPx.coerceAtLeast(1f) * 42f)
-            translationX = dx
-            translationY = dy
-        }
-}
 
 /**
  * Plan 1: Whisper-soft zero-offset optical halo behind text over crystal-clear Liquid Glass

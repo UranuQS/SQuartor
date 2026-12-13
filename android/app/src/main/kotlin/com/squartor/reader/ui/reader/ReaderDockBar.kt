@@ -1,10 +1,8 @@
 package com.squartor.reader.ui.reader
 
-import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -28,7 +26,6 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,7 +34,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -48,8 +44,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -79,7 +73,6 @@ import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
-import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27FeatheredCenterVeil
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
@@ -87,7 +80,6 @@ import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal fun Modifier.readerRightEdgeFadeMask(
@@ -122,10 +114,6 @@ internal fun Modifier.readerRightEdgeFadeMask(
 
 internal fun computeReaderFullDockWidth(hostMaxWidth: Dp): Dp {
     return minOf(364.dp, (hostMaxWidth - 20.dp).coerceAtLeast(280.dp))
-}
-
-internal fun computeReaderDockPillWidth(hostMaxWidth: Dp): Dp {
-    return (computeReaderFullDockWidth(hostMaxWidth) - 54.dp * 2 - 9.dp * 2).coerceAtLeast(154.dp)
 }
 
 internal val READER_HUD_GLASS_VARIANT: Ios27GlassVariant = Ios27GlassVariant.Chrome
@@ -1013,86 +1001,4 @@ internal fun ReaderAppleMusicBookCapsule(
             )
         }
     }
-}
-
-
-/**
- * Legacy-compatible press feedback aligned with [com.squartor.reader.ui.glass.glassPressable]:
- * - Always uses inward compression (never scales > 1f so parent `.clip(rowShape)` never clips it);
- * - Enforces a ~90ms minimum visual hold for crisp quick taps;
- * - Reads animation state strictly inside `graphicsLayer` / `drawWithCache` with zero per-frame
- *   recomposition and zero per-frame `Path` allocations.
- */
-@Composable
-internal fun Modifier.readerSpringPress(
-    interactionSource: MutableInteractionSource,
-    shape: Shape,
-    haloColor: Color,
-    targetScale: Float = 0.94f,
-): Modifier {
-    val pressedScale = if (targetScale > 1f) 0.94f else targetScale.coerceIn(0.85f, 0.99f)
-    val latestHaloColor by rememberUpdatedState(haloColor)
-    val scaleAnim = remember { Animatable(1f) }
-    val haloAnim = remember { Animatable(0f) }
-
-    LaunchedEffect(interactionSource, pressedScale) {
-        var pressStartMs = 0L
-        interactionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is PressInteraction.Press -> {
-                    pressStartMs = SystemClock.uptimeMillis()
-                    launch {
-                        scaleAnim.animateTo(pressedScale, animationSpec = tween(durationMillis = 60))
-                    }
-                    launch {
-                        haloAnim.animateTo(1f, animationSpec = tween(durationMillis = 40))
-                    }
-                }
-                is PressInteraction.Release -> {
-                    val remain = (90L - (SystemClock.uptimeMillis() - pressStartMs)).coerceAtLeast(0L)
-                    launch {
-                        if (remain > 0L) delay(remain)
-                        launch {
-                            scaleAnim.animateTo(
-                                targetValue = 1f,
-                                animationSpec = spring(dampingRatio = 0.56f, stiffness = 500f),
-                            )
-                        }
-                        launch {
-                            haloAnim.animateTo(0f, animationSpec = tween(durationMillis = 180))
-                        }
-                    }
-                }
-                is PressInteraction.Cancel -> {
-                    launch {
-                        scaleAnim.animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(dampingRatio = 0.76f, stiffness = 520f),
-                        )
-                    }
-                    launch {
-                        haloAnim.animateTo(0f, animationSpec = tween(durationMillis = 140))
-                    }
-                }
-            }
-        }
-    }
-
-    return this
-        .graphicsLayer {
-            val s = scaleAnim.value
-            scaleX = s
-            scaleY = s
-        }
-        .drawWithCache {
-            val cachedOutline = shape.createOutline(size, layoutDirection, this)
-            onDrawWithContent {
-                drawContent()
-                val h = haloAnim.value.coerceIn(0f, 1f)
-                if (h > 0.004f) {
-                    val c = latestHaloColor
-                    drawOutline(outline = cachedOutline, color = c.copy(alpha = c.alpha * h))
-                }
-            }
-        }
 }

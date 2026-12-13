@@ -150,8 +150,6 @@ class VeneraSourceRepository internal constructor(
         uiMessageFlow.value = null
     }
 
-    private val builtinSeedMarker = File(sourcesRootDir, "builtin_sources_v1.seeded")
-
     private fun loadPersistedState() {
         if (reposFile.exists()) {
             runCatching {

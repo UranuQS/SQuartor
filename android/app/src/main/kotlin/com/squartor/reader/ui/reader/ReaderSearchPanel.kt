@@ -509,29 +509,6 @@ internal fun ReaderSearchOverlaySheet(
     }
 }
 
-internal fun Modifier.horizontalDualEdgeFadeMask(): Modifier =
-    this
-        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithCache {
-            val w = size.width.coerceAtLeast(1f)
-            val edgePx = minOf(22.dp.toPx(), w * 0.14f)
-            val leftStop = (edgePx / w).coerceIn(0f, 0.25f)
-            val rightStop = (1f - leftStop).coerceIn(0.75f, 1f)
-            val maskBrush = Brush.horizontalGradient(
-                0f to Color.Transparent,
-                leftStop to Color.Black,
-                rightStop to Color.Black,
-                1f to Color.Transparent,
-            )
-            onDrawWithContent {
-                drawContent()
-                drawRect(
-                    brush = maskBrush,
-                    blendMode = BlendMode.DstIn,
-                )
-            }
-        }
-
 internal fun Modifier.horizontalRightEdgeFadeMask(): Modifier =
     this
         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }

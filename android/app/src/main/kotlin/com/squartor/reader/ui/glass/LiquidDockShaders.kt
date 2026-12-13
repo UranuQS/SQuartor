@@ -485,8 +485,6 @@ internal const val ORB_SIZE_DP = 58f
 internal const val LENS_OVERFLOW_PAD_DP = 14f
 internal const val TOTAL_CONTAINER_HEIGHT_DP = BAR_HEIGHT_DP + LENS_OVERFLOW_PAD_DP * 2f
 internal const val BAR_PADDING_DP = 4f
-internal const val PRESS_GROWTH = 0.125f
-internal const val MAX_PRESS_GROWTH_DP = 14f
 internal const val LENS_GROWTH_DP = 9.0f
 internal const val LENS_MAGNIFY = 0.20f
 internal const val LIFT_SNAP = 0.96f
@@ -500,8 +498,6 @@ internal const val GLOW_GROWTH = 4f
 internal const val GLOW_PEAK = 0.24f
 internal const val OVERDRAG = 0.35f
 internal const val PULL_LIMIT = 7f / 32f
-internal const val PULL_STRETCH = 0.45f
-
 internal fun rubberBand(overshoot: Float, limit: Float): Float {
     if (limit <= 0f) return 0f
     val pull = 1f - 1f / (abs(overshoot) * 0.55f / limit + 1f)
@@ -509,7 +505,6 @@ internal fun rubberBand(overshoot: Float, limit: Float): Float {
 }
 
 internal fun saturate(v: Float): Float = (1.0 - 2.0 / (exp(2.0 * v.toDouble()) + 1.0)).toFloat()
-
 
 internal class DockSpringLoopState(
     var running: Boolean = false,

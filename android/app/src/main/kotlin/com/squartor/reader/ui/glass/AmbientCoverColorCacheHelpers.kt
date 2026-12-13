@@ -378,18 +378,6 @@ internal suspend fun CoverAssetCache.publishLoadedBookState(
     )
 }
 
-internal suspend fun CoverAssetCache.bumpVersionTickMain(
-    includeHomeTick: Boolean = true,
-    includeWaterfallTick: Boolean = false,
-) {
-    notifyBooksUpdatedMain(
-        bookIds = emptyList(),
-        bumpGlobalTick = true,
-        includeHomeTick = includeHomeTick,
-        includeWaterfallTick = includeWaterfallTick,
-    )
-}
-
 internal fun CoverAssetCache.isThumbSharp(bookId: String, thumb: ImageBitmap?): Boolean {
     if (thumb == null) return false
     return thumbIsExtendedByBookId[bookId] == true || thumb.width >= 380

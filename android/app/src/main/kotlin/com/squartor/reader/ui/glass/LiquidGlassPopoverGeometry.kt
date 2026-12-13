@@ -137,25 +137,6 @@ internal fun resolveChildSubmenuStableTint(
         stablePopoverTint.copy(alpha = (stablePopoverTint.alpha + 0.06f).coerceAtMost(0.64f))
 }
 
-internal fun resolveMorphPanelStableTint(
-    usingFallback: Boolean,
-    isDark: Boolean,
-    blurLevel: Float,
-    baseTintAlpha: Float,
-    tintOverride: Color,
-): Color = if (tintOverride.isSpecified) {
-    tintOverride
-} else if (usingFallback) {
-    val restingFallbackAlpha = (0.52f + blurLevel * 0.42f).coerceIn(0.45f, 0.96f)
-    if (isDark) {
-        Color(0xFF202330).copy(alpha = (restingFallbackAlpha + 0.14f).coerceAtMost(0.95f))
-    } else {
-        Color(0xFFF8F9FC).copy(alpha = (restingFallbackAlpha + 0.10f).coerceAtMost(0.97f))
-    }
-} else {
-    ios27ReaderSheetTint(baseTintAlpha, isDark)
-}
-
 internal fun createPopoverChildOpticalRimBrush(isDark: Boolean, hasLightInk: Boolean): Brush =
     if (isDark || hasLightInk) {
         Brush.verticalGradient(
@@ -168,21 +149,6 @@ internal fun createPopoverChildOpticalRimBrush(isDark: Boolean, hasLightInk: Boo
             0f to Color.White.copy(alpha = 0.82f),
             0.38f to Color.Black.copy(alpha = 0.06f),
             1f to Color.Black.copy(alpha = 0.10f),
-        )
-    }
-
-internal fun createMorphPanelOpticalRimBrush(isLight: Boolean): Brush =
-    if (isLight) {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.76f),
-            0.35f to Color.Black.copy(alpha = 0.05f),
-            1f to Color.Black.copy(alpha = 0.08f),
-        )
-    } else {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.30f),
-            0.38f to Color.White.copy(alpha = 0.10f),
-            1f to Color.White.copy(alpha = 0.18f),
         )
     }
 

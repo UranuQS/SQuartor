@@ -18,11 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -77,8 +75,6 @@ internal object AmbientWaterfallRenderer {
     private var lastCompactVersionTick: Int = -1
     private var lastCompactFlowTime: Float = Float.NaN
     private var lastCompactDynamicFrame: LiquidGlassDynamicFrame? = null
-    private var fallbackSharpTiles: List<Bitmap>? = null
-    private var fallbackHazeTiles: List<Bitmap>? = null
 
     // 硬件主屏画布与离屏折射缓冲各自独立拥有专用 Paint 与渐变缓存，彻底杜绝跨尺寸覆写导致的每帧重建与状态竞争
     private val hwBitmapPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
@@ -434,50 +430,6 @@ internal object AmbientWaterfallRenderer {
             cachedWashFilterIsLight = isLight
             cachedWashColorFilter = it
         }
-    }
-
-    private fun ensureFallbackTiles(): Pair<List<Bitmap>, List<Bitmap>> {
-        val existingSharp = fallbackSharpTiles
-        val existingHaze = fallbackHazeTiles
-        if (existingSharp != null && existingHaze != null) {
-            return existingSharp to existingHaze
-        }
-        val palettes = listOf(
-            intArrayOf(0xFF2563EB.toInt(), 0xFF38BDF8.toInt(), 0xFF1E1B4B.toInt()),
-            intArrayOf(0xFFE11D48.toInt(), 0xFFFB7185.toInt(), 0xFF4C0519.toInt()),
-            intArrayOf(0xFF7C3AED.toInt(), 0xFFC084FC.toInt(), 0xFF2E1065.toInt()),
-            intArrayOf(0xFFD97706.toInt(), 0xFFFBBF24.toInt(), 0xFF451A03.toInt()),
-            intArrayOf(0xFF059669.toInt(), 0xFF34D399.toInt(), 0xFF064E3B.toInt()),
-            intArrayOf(0xFFDB2777.toInt(), 0xFFF472B6.toInt(), 0xFF500724.toInt()),
-            intArrayOf(0xFF4F46E5.toInt(), 0xFF818CF8.toInt(), 0xFF1E1B4B.toInt()),
-            intArrayOf(0xFF0891B2.toInt(), 0xFF22D3EE.toInt(), 0xFF083344.toInt()),
-        )
-        val sharpList = ArrayList<Bitmap>(palettes.size)
-        val hazeList = ArrayList<Bitmap>(palettes.size)
-        for (cols in palettes) {
-            val tw = 112
-            val th = 160
-            val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
-            val c = AndroidCanvas(bmp)
-            val p = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG)
-            val rectF = android.graphics.RectF(0f, 0f, tw.toFloat(), th.toFloat())
-            p.shader = AndroidLinearGradient(
-                0f, 0f, tw.toFloat(), th.toFloat(),
-                cols, floatArrayOf(0f, 0.55f, 1f), AndroidShader.TileMode.CLAMP,
-            )
-            c.drawRoundRect(rectF, 12f, 12f, p)
-            p.shader = null
-            p.style = AndroidPaint.Style.STROKE
-            p.strokeWidth = 2.2f
-            p.color = 0x55FFFFFF
-            c.drawRoundRect(android.graphics.RectF(1.5f, 1.5f, tw - 1.5f, th - 1.5f), 11f, 11f, p)
-            bmp.setHasMipMap(true)
-            sharpList.add(bmp)
-            hazeList.add(bmp)
-        }
-        fallbackSharpTiles = sharpList
-        fallbackHazeTiles = hazeList
-        return sharpList to hazeList
     }
 
     /**
@@ -1327,19 +1279,5 @@ private class AmbientLampNode(
             }
         }
         drawContent()
-    }
-}
-
-/**
- * Android 12+ 原生 RenderNode 硬件级高斯模糊修饰符（在独立 RenderThread 执行，0 CPU 开销）。
- */
-fun Modifier.hardwareBlur(radiusDp: Dp): Modifier = this.graphicsLayer {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && radiusDp.value > 0f) {
-        val px = radiusDp.toPx()
-        renderEffect = android.graphics.RenderEffect.createBlurEffect(
-            px,
-            px,
-            android.graphics.Shader.TileMode.DECAL,
-        ).asComposeRenderEffect()
     }
 }

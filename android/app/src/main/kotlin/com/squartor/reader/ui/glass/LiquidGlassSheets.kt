@@ -1,6 +1,5 @@
 package com.squartor.reader.ui.glass
 
-import android.view.Choreographer
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
@@ -11,18 +10,12 @@ import androidx.compose.animation.core.rememberTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,24 +49,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
@@ -81,339 +67,7 @@ import com.squartor.reader.model.SurfaceMaterialMode
 import kotlinx.coroutines.launch
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
-import io.github.itshedimisawi.vitro.glassEffect
-import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.max
-
-/**
- * 为大卡片（「本周累计阅读」、「在读书籍大卡」）及横向列表卡片（「最近阅读」）提供与日夜按钮 / Dock 同源的 120Hz 液态水滴形变物理：
- * - 按压瞬间液态膨胀（`1.046x` / `1.055x`）并联动增强倒角折射与棱镜色散；
- * - 拖动时根据拉力方向动态移动反向缩放锚点（`transformOrigin`），产生高达 `8.5%` 的顺向拉伸与 `4.2%` 的正交体积守恒挤压；
- * - 松手回弹时触发速度耦合的 `jellySpring` 果冻弹性振荡，彻底消除刚体平移的割裂感！
- */
-@Composable
-fun Modifier.liquidGlassInteractiveCard(
-    palette: AppPalette,
-    cornerRadius: Dp = 22.dp,
-    maxPullDp: Dp = 18.dp,
-    pressScaleTarget: Float = 1.046f,
-    stretchRatio: Float = 0.085f,
-    verticalOnly: Boolean = false,
-    onClick: () -> Unit,
-): Modifier {
-    val density = LocalDensity.current
-    val haptics = LocalHapticFeedback.current
-    val currentOnClick by rememberUpdatedState(onClick)
-
-    val offsetX = remember { SimpleSpring(0f) }
-    val offsetY = remember { SimpleSpring(0f) }
-    val pressScale = remember { SimpleSpring(1f) }
-    val lift = remember { SimpleSpring(0f) }
-    val jellyX = remember { SimpleSpring(0f) }
-    val jellyY = remember { SimpleSpring(0f) }
-    val glowAlpha = remember { SimpleSpring(0f) }
-    var glowCenter by remember { mutableStateOf<Offset?>(null) }
-    var layoutOriginInRoot by remember { mutableStateOf(Offset.Zero) }
-
-    val maxPullPx = with(density) { maxPullDp.toPx() }
-    val clickThresholdPx = with(density) { 28.dp.toPx() }
-    val choreographer = remember { Choreographer.getInstance() }
-    var loopRunning by remember { mutableStateOf(false) }
-    var lastNanos by remember { mutableStateOf(0L) }
-
-    val frameCallback = remember(maxPullPx) {
-        object : Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                val dt = if (lastNanos == 0L) 0.008f else ((frameTimeNanos - lastNanos) / 1_000_000_000.0).toFloat()
-                lastNanos = frameTimeNanos
-                offsetX.step(dt)
-                offsetY.step(dt)
-                pressScale.step(dt)
-                lift.step(dt)
-                jellyX.step(dt)
-                jellyY.step(dt)
-                glowAlpha.step(dt)
-
-                // 当位置弹簧运动时，根据回弹/拖拽速度耦合驱动果冻弹性形变振荡
-                if (offsetX.isActive || offsetY.isActive) {
-                    val vxNorm = (abs(offsetX.velocity) / (maxPullPx * 10f).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    val vyNorm = (abs(offsetY.velocity) / (maxPullPx * 10f).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    val jxTarget = vxNorm * 0.045f
-                    val jyTarget = vyNorm * 0.045f
-                    if (abs(jxTarget - jellyX.target) > 0.003f) {
-                        jellyX.springTo(jxTarget, durationMs = 360, bounce = 0.36)
-                    }
-                    if (abs(jyTarget - jellyY.target) > 0.003f) {
-                        jellyY.springTo(jyTarget, durationMs = 360, bounce = 0.36)
-                    }
-                } else if (jellyX.target != 0f || jellyY.target != 0f) {
-                    jellyX.springTo(0f, durationMs = 420, bounce = 0.38)
-                    jellyY.springTo(0f, durationMs = 420, bounce = 0.38)
-                }
-
-                val anyActive = offsetX.isActive || offsetY.isActive || pressScale.isActive ||
-                    lift.isActive || jellyX.isActive || jellyY.isActive || glowAlpha.isActive
-                if (anyActive) {
-                    choreographer.postFrameCallback(this)
-                } else {
-                    loopRunning = false
-                    lastNanos = 0L
-                }
-            }
-        }
-    }
-
-    fun ensureSpringLoop() {
-        if (!loopRunning) {
-            loopRunning = true
-            lastNanos = 0L
-            choreographer.postFrameCallback(frameCallback)
-        }
-    }
-
-    DisposableEffect(frameCallback) {
-        onDispose {
-            loopRunning = false
-            choreographer.removeFrameCallback(frameCallback)
-        }
-    }
-
-    return this
-        .onGloballyPositioned { coords ->
-            layoutOriginInRoot = coords.positionInRoot()
-        }
-        .pointerInput(verticalOnly, maxPullPx) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                val startPos = down.position
-                var pointerId = down.id
-                var lastRawDx = 0f
-                var lastRawDy = 0f
-                var handedOffToHorizontalScroll = false
-                var committed = true
-
-                glowCenter = startPos
-                pressScale.springTo(pressScaleTarget, durationMs = 190, bounce = 0.25)
-                lift.springTo(1f, durationMs = 190, bounce = 0.18)
-                glowAlpha.springTo(0.08f, durationMs = 140, bounce = 0.0)
-                ensureSpringLoop()
-
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Main)
-                    val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
-                    if (change == null || !change.pressed) {
-                        committed = change != null
-                        break
-                    }
-                    pointerId = change.id
-                    glowCenter = change.position
-                    lastRawDx = change.position.x - startPos.x
-                    lastRawDy = change.position.y - startPos.y
-
-                    if (verticalOnly) {
-                        if (!handedOffToHorizontalScroll &&
-                            abs(lastRawDx) > viewConfiguration.touchSlop * 1.15f &&
-                            abs(lastRawDx) > abs(lastRawDy) * 1.15f
-                        ) {
-                            handedOffToHorizontalScroll = true
-                            offsetY.springTo(0f, durationMs = 300, bounce = 0.26)
-                            pressScale.springTo(1f, durationMs = 260, bounce = 0.20)
-                            lift.springTo(0f, durationMs = 260, bounce = 0.12)
-                            glowAlpha.springTo(0f, durationMs = 240, bounce = 0.0)
-                            ensureSpringLoop()
-                        }
-                        if (!handedOffToHorizontalScroll) {
-                            val pulledY = rubberBand2D(lastRawDy, maxPullPx)
-                            offsetY.springTo(pulledY, durationMs = 65, bounce = 0.0)
-                            ensureSpringLoop()
-                            if (abs(lastRawDy) > viewConfiguration.touchSlop * 0.8f) {
-                                change.consume()
-                            }
-                        }
-                    } else {
-                        val pulledX = rubberBand2D(lastRawDx, maxPullPx)
-                        val pulledY = rubberBand2D(lastRawDy, maxPullPx)
-                        offsetX.springTo(pulledX, durationMs = 65, bounce = 0.0)
-                        offsetY.springTo(pulledY, durationMs = 65, bounce = 0.0)
-                        ensureSpringLoop()
-                        change.consume()
-                    }
-                }
-
-                val rawDist = hypot(lastRawDx, lastRawDy)
-                offsetX.springTo(0f, durationMs = 430, bounce = 0.34)
-                offsetY.springTo(0f, durationMs = 430, bounce = 0.34)
-                pressScale.springTo(1f, durationMs = 380, bounce = 0.28)
-                lift.springTo(0f, durationMs = 340, bounce = 0.15)
-                glowAlpha.springTo(0f, durationMs = 320, bounce = 0.0)
-                ensureSpringLoop()
-
-                if (committed && !handedOffToHorizontalScroll && rawDist < clickThresholdPx) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    currentOnClick()
-                }
-            }
-        }
-        .graphicsLayer {
-            val dx = offsetX.value
-            val dy = offsetY.value
-            val signedX = (dx / maxPullPx.coerceAtLeast(1f)).coerceIn(-1f, 1f)
-            val signedY = (dy / maxPullPx.coerceAtLeast(1f)).coerceIn(-1f, 1f)
-            val normX = abs(signedX)
-            val normY = abs(signedY)
-
-            // 动态反向锚点（反向锚点按压形变：拉向右侧时左侧锚定，水滴向右侧延展）
-            transformOrigin = TransformOrigin(
-                pivotFractionX = (0.5f - signedX * 0.26f).coerceIn(0.18f, 0.82f),
-                pivotFractionY = (0.5f - signedY * 0.26f).coerceIn(0.18f, 0.82f),
-            )
-
-            // 顺向水滴拉伸 + 正交方向体积守恒挤压 + 松手果冻振荡 (jellyX / jellyY)
-            val totalStretchX = normX * stretchRatio + jellyX.value
-            val totalStretchY = normY * stretchRatio + jellyY.value
-            val sx = 1f + totalStretchX - totalStretchY * 0.48f
-            val sy = 1f + totalStretchY - totalStretchX * 0.48f
-            scaleX = pressScale.value * sx
-            scaleY = pressScale.value * sy
-            translationX = dx
-            translationY = dy
-        }
-        .liquidGlassCard(
-            palette = palette,
-            cornerRadius = cornerRadius,
-            refractionDp = 42.dp,
-            bevelDp = 19.dp,
-            dispersion = 2.6f,
-            originOverride = layoutOriginInRoot,
-            dragOffsetPx = Offset(offsetX.value, offsetY.value),
-            glowCenterPx = glowCenter,
-            glowStrength = glowAlpha.value,
-        )
-        .clip(squircleShape(cornerRadius))
-}
-
-/**
- * 「最近阅读」横向滑动容器（纯正顺滑左右滚动，无上下拉扯形变、无截断）：
- */
-@Composable
-fun LiquidGlassHorizontalGallery(
-    modifier: Modifier = Modifier,
-    contentPaddingHorizontal: Dp = 20.dp,
-    itemSpacing: Dp = 12.dp,
-    verticalAllowance: Dp = 10.dp,
-    content: @Composable () -> Unit,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = contentPaddingHorizontal, vertical = verticalAllowance),
-        horizontalArrangement = Arrangement.spacedBy(itemSpacing),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        content()
-    }
-}
-
-/**
- * iOS 26/27 磨砂高阶浮层模态对话框容器：
- * - 在独立 Dialog Window 中不挂载嵌套 Vitro `glassBackdrop`/`glassEffect`（规避 RenderNode 循环引用 SIGSEGV），
- *   改为高质感磨砂渐变层 + 顶部高光釉面 + 镜面细边框 + 柔和阴影；
- * - 强制将 `LocalVitroBackdrop` 与 `LocalLiquidGlassBackdrop` 置空，防止子控件跨 Window 继承或共享 Backdrop。
- */
-@Composable
-fun LiquidGlassDialog(
-    onDismissRequest: () -> Unit,
-    palette: AppPalette,
-    cornerRadius: Dp = 28.dp,
-    properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
-    content: @Composable BoxScope.() -> Unit,
-) {
-    val powerSave = LocalPowerSaveMode.current
-    val density = LocalDensity.current
-    val isLight = palette.isLight
-    val dialogShape = RoundedCornerShape(cornerRadius)
-
-    val sheetBrush = remember(isLight) {
-        if (isLight) {
-            Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.96f),
-                    Color(0xFFFAFAFC).copy(alpha = 0.94f),
-                    Color(0xFFF3F4F8).copy(alpha = 0.93f),
-                ),
-            )
-        } else {
-            Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFF23252E).copy(alpha = 0.94f),
-                    Color(0xFF1A1C24).copy(alpha = 0.93f),
-                    Color(0xFF14161D).copy(alpha = 0.92f),
-                ),
-            )
-        }
-    }
-    val sheenBrush = remember(isLight) {
-        Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = if (isLight) 0.42f else 0.08f),
-            0.36f to Color.Transparent,
-        )
-    }
-    val borderBrush = remember(isLight) {
-        if (isLight) {
-            Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = 0.48f),
-                0.45f to Color.White.copy(alpha = 0.14f),
-                1.0f to Color.Black.copy(alpha = 0.05f),
-            )
-        } else {
-            Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = 0.16f),
-                0.45f to Color.White.copy(alpha = 0.06f),
-                1.0f to Color.White.copy(alpha = 0.03f),
-            )
-        }
-    }
-    val shadowModifier = if (powerSave) {
-        Modifier
-    } else {
-        Modifier.graphicsLayer {
-            shadowElevation = with(density) { 24.dp.toPx() }
-            shape = dialogShape
-            clip = false
-        }
-    }
-
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = properties,
-    ) {
-        CompositionLocalProvider(
-            LocalVitroBackdrop provides null,
-            LocalLiquidGlassBackdrop provides null,
-            LocalGlassDarkTheme provides !isLight,
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 24.dp)
-                    .fillMaxWidth()
-                    .then(shadowModifier)
-                    .clip(dialogShape)
-                    .background(sheetBrush)
-                    .background(sheenBrush)
-                    .border(
-                        width = if (isLight) 0.8.dp else 0.75.dp,
-                        brush = borderBrush,
-                        shape = dialogShape,
-                    )
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center,
-                content = content,
-            )
-        }
-    }
-}
 
 @Stable
 internal class RootModalEntry(

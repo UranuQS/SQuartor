@@ -3,8 +3,6 @@ package com.squartor.reader.ui.glass
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -20,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
@@ -65,16 +62,11 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.CornerRadius
@@ -89,10 +81,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
@@ -559,125 +547,6 @@ fun Ios27PrecisionSlider(
                         },
                     ),
             )
-        }
-    }
-}
-
-/**
- * iOS 27 Beta 1 磨砂玻璃分段胶囊切换器（零实心 Primary 色块）：
- * - 外层为低对比半透明胶囊；
- * - 选中指示器为带有顶部高光镜面棱边的磨砂玻璃滑块，随索引弹簧滑动。
- */
-@Composable
-fun <T> Ios27SegmentedPill(
-    options: List<Pair<T, String>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    palette: AppPalette,
-    modifier: Modifier = Modifier,
-    backdrop: GlassBackdrop? = LocalVitroBackdrop.current,
-) {
-    if (options.isEmpty()) return
-
-    val haptics = LocalHapticFeedback.current
-    val readingStyle = LocalReadingStyle.current
-    val isLight = palette.isLight
-    val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-
-    val animatedIndexState = animateFloatAsState(
-        targetValue = selectedIndex.toFloat(),
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
-        label = "ios27SegmentLens",
-    )
-
-    val blurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
-    val trackBg = if (isLight) {
-        Color(0xFF14161D).copy(alpha = 0.055f + blurLevel * 0.025f)
-    } else {
-        Color.White.copy(alpha = 0.085f + blurLevel * 0.035f)
-    }
-    val trackBorder = palette.text.copy(alpha = if (isLight) 0.04f else 0.065f)
-    val lensBg = if (isLight) {
-        Color.White.copy(alpha = 0.76f + blurLevel * 0.16f)
-    } else {
-        Color.White.copy(alpha = 0.16f + blurLevel * 0.10f)
-    }
-    val lensRimBrush = remember(isLight) {
-        Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = if (isLight) 0.42f else 0.18f),
-            0.5f to Color.White.copy(alpha = if (isLight) 0.12f else 0.05f),
-            1.0f to Color.White.copy(alpha = if (isLight) 0.20f else 0.08f),
-        )
-    }
-
-    BoxWithConstraints(
-        modifier = modifier
-            .height(42.dp)
-            .clip(CircleShape)
-            .background(trackBg, CircleShape)
-            .border(0.5.dp, trackBorder, CircleShape)
-            .padding(3.dp),
-    ) {
-        val segmentWidth = maxWidth / options.size
-
-        // 磨砂玻璃滑动指示胶囊
-        Box(
-            modifier = Modifier
-                .graphicsLayer {
-                    translationX = size.width * animatedIndexState.value
-                }
-                .width(segmentWidth)
-                .fillMaxHeight()
-                .drawBehind {
-                    if (isLight) {
-                        drawRoundRect(
-                            color = Color.Black.copy(alpha = 0.05f),
-                            topLeft = Offset(0f, 1.dp.toPx()),
-                            size = size,
-                            cornerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f),
-                        )
-                    }
-                }
-                .clip(CircleShape)
-                .background(lensBg, CircleShape)
-                .border(0.65.dp, lensRimBrush, CircleShape),
-        )
-
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            options.forEach { (item, label) ->
-                val isSelected = item == selected
-                val interactionSource = remember { MutableInteractionSource() }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                        ) {
-                            if (!isSelected) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelect(item)
-                            }
-                        }
-                        .padding(horizontal = 8.dp),
-                ) {
-                    Text(
-                        text = label,
-                        color = if (isSelected) palette.text else palette.muted,
-                        fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
         }
     }
 }

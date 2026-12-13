@@ -10,8 +10,6 @@ import android.view.PixelCopy
 import android.view.View
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -27,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -36,14 +33,12 @@ import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositin
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReaderPalette
-import com.squartor.reader.model.ReadingStyle
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
@@ -54,8 +49,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val READER_PAPER_WIPE_DURATION_MS = 420
-internal const val READER_GLASS_THEME_TRANSITION_MS = 340
-
 internal val ReaderPaperWipeEasing = CubicBezierEasing(0.28f, 0.84f, 0.32f, 1.0f)
 
 /**
@@ -139,79 +132,6 @@ internal fun lerpReaderAppPalette(
         blueMuted = lerpColor(light.blueMuted, dark.blueMuted, t),
     )
 }
-
-/**
- * Smoothly animates [ReaderGlassColors] and [AppPalette] between light and dark paper chrome
- * using a single 0..1 float driver so sheet surfaces, pills, and typography transition in lockstep
- * with the underlying left-to-right paper wipe while keeping idle/same-polarity switches zero-cost.
- */
-@Composable
-internal fun rememberAnimatedReaderChromeTheme(
-    appPalette: AppPalette,
-    style: ReadingStyle,
-    targetPaper: ReaderPalette,
-    overlayOpacity: Float,
-): AnimatedReaderChromeTheme {
-    val targetDark = remember(targetPaper) { targetPaper.background.luminance() < 0.5f }
-    val darkFraction by animateFloatAsState(
-        targetValue = if (targetDark) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = READER_GLASS_THEME_TRANSITION_MS,
-            easing = FastOutSlowInEasing,
-        ),
-        label = "readerGlassDarkFraction",
-    )
-    val lightPaperRef = remember(targetPaper, targetDark) {
-        if (!targetDark) targetPaper else ReaderPalette(
-            id = targetPaper.id,
-            label = targetPaper.label,
-            background = Color.White,
-            text = Color.Black,
-            muted = Color.Gray,
-        )
-    }
-    val darkPaperRef = remember(targetPaper, targetDark) {
-        if (targetDark) targetPaper else ReaderPalette(
-            id = targetPaper.id,
-            label = targetPaper.label,
-            background = Color.Black,
-            text = Color.White,
-            muted = Color.Gray,
-        )
-    }
-    val lightGlass = remember(appPalette, lightPaperRef, overlayOpacity) {
-        ReaderGlassColors.from(appPalette, lightPaperRef, overlayOpacity)
-    }
-    val darkGlass = remember(appPalette, darkPaperRef, overlayOpacity) {
-        ReaderGlassColors.from(appPalette, darkPaperRef, overlayOpacity)
-    }
-    val lightAppPalette = remember(appPalette, style) {
-        if (appPalette.isLight) appPalette else style.resolvePalette(isLight = true)
-    }
-    val darkAppPalette = remember(appPalette, style) {
-        if (!appPalette.isLight) appPalette else style.resolvePalette(isLight = false)
-    }
-    val glass = remember(lightGlass, darkGlass, darkFraction) {
-        lerpReaderGlassColors(lightGlass, darkGlass, darkFraction)
-    }
-    val effectivePalette = remember(lightAppPalette, darkAppPalette, darkFraction) {
-        lerpReaderAppPalette(lightAppPalette, darkAppPalette, darkFraction)
-    }
-    return AnimatedReaderChromeTheme(
-        glass = glass,
-        effectiveGlassPalette = effectivePalette,
-        isChromeDark = darkFraction >= 0.5f,
-        darkFraction = darkFraction,
-    )
-}
-
-@Stable
-internal data class AnimatedReaderChromeTheme(
-    val glass: ReaderGlassColors,
-    val effectiveGlassPalette: AppPalette,
-    val isChromeDark: Boolean,
-    val darkFraction: Float,
-)
 
 /**
  * Zero-flash, pixel-frozen left-to-right paper-wipe controller.
