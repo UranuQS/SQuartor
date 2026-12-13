@@ -2758,7 +2758,7 @@ class BugfixAndPerformanceRegressionTest {
         val host1 = com.squartor.reader.ui.screens.HomeSearchFlipHost(app)
         host1.syncExtensionEnabled(comicEnabled = true, novelEnabled = true)
         host1.setViewMode(com.squartor.reader.ui.screens.OnlineComicViewMode.List)
-        host1.setFeedBrowseFlow(com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.ContinuousScroll)
+        host1.setFeedBrowseFlow(com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.Paged)
         host1.setBrowseMode(com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel)
         com.squartor.reader.ui.screens.saveComicSourceKey(app, "copy_manga")
         com.squartor.reader.ui.screens.saveNovelSourceUrl(app, "https://example.invalid/source")
@@ -2766,7 +2766,7 @@ class BugfixAndPerformanceRegressionTest {
         // Simulate fresh cold start with a brand-new HomeSearchFlipHost instance
         val host2 = com.squartor.reader.ui.screens.HomeSearchFlipHost(app)
         assertEquals(com.squartor.reader.ui.screens.OnlineComicViewMode.List, host2.viewModeState.value)
-        assertEquals(com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.ContinuousScroll, host2.feedBrowseFlowState.value)
+        assertEquals(com.squartor.reader.ui.screens.OnlineFeedBrowseFlow.Paged, host2.feedBrowseFlowState.value)
         assertEquals(com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel, host2.browseModeState.value)
         assertEquals("copy_manga", com.squartor.reader.ui.screens.loadSavedComicSourceKey(app))
         assertEquals("https://example.invalid/source", com.squartor.reader.ui.screens.loadSavedNovelSourceUrl(app))

@@ -183,6 +183,7 @@ data class AnnotationHeroCardSpec(
     val cardBgColor: Color,
     val cardBorderColor: Color,
     val showBorder: Boolean,
+    val borderWidthDp: Dp = 0.5.dp,
     val cornerDp: Dp = 18.dp,
     val centerContentVertically: Boolean = false,
     val renderContent: @Composable () -> Unit,

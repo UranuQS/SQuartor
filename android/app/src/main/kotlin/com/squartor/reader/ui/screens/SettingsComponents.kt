@@ -94,6 +94,7 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroModal
 import com.squartor.reader.ui.glass.Ios27GlassToggle
+import com.squartor.reader.ui.glass.Ios27PrecisionSlider
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
@@ -123,6 +124,7 @@ internal fun <T> SettingsPickerRow(
     @Suppress("UNUSED_PARAMETER") rowShape: Shape = RectangleShape,
     popoverWidth: Dp = 204.dp,
     useScrollableModalThreshold: Int = 7,
+    openCanvas: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
     val powerSave = LocalPowerSaveMode.current
@@ -208,7 +210,12 @@ internal fun <T> SettingsPickerRow(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(
+                start = 8.dp,
+                end = if (openCanvas) 0.dp else 8.dp,
+                top = 4.dp,
+                bottom = 4.dp,
+            ),
         ) {
             if (leadingSwatchColor != null) {
                 Box(
@@ -248,7 +255,12 @@ internal fun <T> SettingsPickerRow(
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 expanded = true
             }
-            .padding(start = 16.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+            .padding(
+                start = if (openCanvas) 0.dp else 16.dp,
+                end = if (openCanvas) 0.dp else 8.dp,
+                top = 7.dp,
+                bottom = 7.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -397,6 +409,7 @@ internal fun SettingsToggleRow(
     subtitle: String? = null,
     @Suppress("UNUSED_PARAMETER") rowShape: Shape = RectangleShape,
     enabled: Boolean = true,
+    openCanvas: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
     val powerSave = LocalPowerSaveMode.current
@@ -419,7 +432,7 @@ internal fun SettingsToggleRow(
             .fillMaxWidth()
             .defaultMinSize(minHeight = if (subtitle.isNullOrBlank()) 54.dp else 64.dp)
             .background(fallbackPressBg)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .padding(horizontal = if (openCanvas) 0.dp else 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -477,6 +490,7 @@ internal fun SettingsActionRow(
     showChevron: Boolean = true,
     enabled: Boolean = true,
     @Suppress("UNUSED_PARAMETER") rowShape: Shape = RectangleShape,
+    openCanvas: Boolean = false,
     leadingContent: (@Composable () -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -508,7 +522,7 @@ internal fun SettingsActionRow(
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .padding(horizontal = 16.dp, vertical = 11.dp),
+            .padding(horizontal = if (openCanvas) 0.dp else 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -578,54 +592,18 @@ internal fun SettingsPillSliderRow(
     onValueChangeFinished: () -> Unit = {},
     subtitle: String? = null,
     sliderContentDescription: String = title,
+    openCanvas: Boolean = false,
 ) {
     val accent = settingsAccentColor(palette)
-    val isLight = palette.isLight
-    val currentOnValueChange by rememberUpdatedState(onValueChange)
-    val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
-    val currentRange by rememberUpdatedState(valueRange)
-    val span = (valueRange.endInclusive - valueRange.start).takeIf { abs(it) > 1e-6f } ?: 1f
-    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-    var isDragging by remember { mutableStateOf(false) }
-    val animatedFraction by animateFloatAsState(
-        targetValue = fraction,
-        animationSpec = if (isDragging) {
-            spring(dampingRatio = 0.96f, stiffness = 1600f)
-        } else {
-            spring(dampingRatio = 0.80f, stiffness = 460f)
-        },
-        label = "settingsPillSliderFraction",
-    )
-    val thumbDotScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.12f else 1f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 500f),
-        label = "settingsPillSliderDotScale",
-    )
-    val trackBg = if (isLight) {
-        Color(0xFF131826).copy(alpha = 0.085f)
-    } else {
-        Color.White.copy(alpha = 0.11f)
-    }
-    val fillBrush = remember(accent, isLight) {
-        if (isLight) {
-            Brush.horizontalGradient(listOf(accent.copy(alpha = 0.86f), accent))
-        } else {
-            Brush.horizontalGradient(
-                listOf(
-                    lerpColor(accent, Color.White, 0.10f).copy(alpha = 0.88f),
-                    lerpColor(accent, Color.White, 0.24f),
-                ),
-            )
-        }
-    }
-    val dotColor = Color.White
-    val dotShadowColor = if (isLight) Color.Black.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.28f)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(
+                horizontal = if (openCanvas) 0.dp else 16.dp,
+                vertical = if (openCanvas) 10.dp else 13.dp,
+            ),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -661,73 +639,22 @@ internal fun SettingsPillSliderRow(
             )
         }
 
-        Canvas(
+        Ios27PrecisionSlider(
+            value = value,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = valueRange,
+            palette = palette,
+            accentColor = accent,
+            continuousWhileDragging = true,
+            compactTrackPadding = true,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp)
-                .clip(CircleShape)
                 .semantics {
                     contentDescription = sliderContentDescription
                     stateDescription = valueLabel
-                }
-                .pointerInput(Unit) {
-                    fun updateAtX(x: Float) {
-                        val trackH = size.height.toFloat()
-                        val usable = (size.width.toFloat() - trackH).coerceAtLeast(1f)
-                        val f = ((x - trackH * 0.5f) / usable).coerceIn(0f, 1f)
-                        val r = currentRange
-                        currentOnValueChange(r.start + (r.endInclusive - r.start) * f)
-                    }
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        isDragging = true
-                        updateAtX(down.position.x)
-                        down.consume()
-                        var pointerId = down.id
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == pointerId }
-                                    ?: event.changes.firstOrNull()
-                                if (change == null || !change.pressed) break
-                                pointerId = change.id
-                                updateAtX(change.position.x)
-                                change.consume()
-                            }
-                        } finally {
-                            isDragging = false
-                            currentOnFinished()
-                        }
-                    }
                 },
-        ) {
-            val w = size.width
-            val h = size.height
-            val radius = CornerRadius(h * 0.5f, h * 0.5f)
-            drawRoundRect(
-                color = trackBg,
-                size = size,
-                cornerRadius = radius,
-            )
-            val fillWidth = (h + (w - h) * animatedFraction).coerceIn(h, w)
-            drawRoundRect(
-                brush = fillBrush,
-                size = Size(fillWidth, h),
-                cornerRadius = radius,
-            )
-            val dotRadius = (h * 0.275f) * thumbDotScale
-            val dotCenterX = (fillWidth - h * 0.5f).coerceIn(h * 0.5f, w - h * 0.5f)
-            drawCircle(
-                color = dotShadowColor,
-                radius = dotRadius * 1.08f,
-                center = Offset(dotCenterX, h * 0.5f + 1.dp.toPx()),
-            )
-            drawCircle(
-                color = dotColor,
-                radius = dotRadius,
-                center = Offset(dotCenterX, h * 0.5f),
-            )
-        }
+        )
     }
 }
 

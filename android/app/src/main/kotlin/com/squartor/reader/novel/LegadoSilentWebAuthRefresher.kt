@@ -20,6 +20,7 @@ internal data class SilentWebAuthRefreshResult(
     val bearerToken: String?,
     val userAgent: String,
     val resolvedUrl: String,
+    val webLocalStorage: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -67,6 +68,113 @@ internal object LegadoSilentWebAuthRefresher {
           return '';
         })();
     """.trimIndent()
+
+    internal val EXTRACT_AUTH_STORAGE_JS: String = """
+        (function() {
+          try {
+            var st = window.localStorage;
+            if (!st || st.length === 0) return '{}';
+            var authRe = /(token|auth|session|user|profile|refresh|login|jwt|account|member|uid|credential|key)/i;
+            var jwtRe = /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/;
+            var out = {};
+            var total = 0;
+            var maxTotal = 16384;
+            var maxEntry = 4096;
+            for (var i = 0; i < st.length; i++) {
+              var k = st.key(i);
+              if (!k) continue;
+              var v = st.getItem(k);
+              if (typeof v !== 'string' || v.length === 0 || v.length > maxEntry) continue;
+              if (authRe.test(k) || jwtRe.test(v)) {
+                if (total + k.length + v.length > maxTotal) continue;
+                out[k] = v;
+                total += k.length + v.length;
+              }
+            }
+            return JSON.stringify(out);
+          } catch (e) {}
+          return '{}';
+        })();
+    """.trimIndent()
+
+    internal fun parseWebStorageJson(rawJsOut: String?): Map<String, String> {
+        if (rawJsOut.isNullOrBlank() || rawJsOut == "null") return emptyMap()
+        val unwrapped = runCatching {
+            val trimmed = rawJsOut.trim()
+            if (trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+                JSONObject("{\"v\":$trimmed}").optString("v", "")
+            } else {
+                trimmed
+            }
+        }.getOrDefault("")
+        if (unwrapped.isBlank() || !unwrapped.startsWith("{")) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(unwrapped)
+            val result = LinkedHashMap<String, String>()
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val v = obj.optString(k, "")
+                if (k.isNotBlank() && v.isNotEmpty() && v.length <= 4096) {
+                    result[k] = v
+                }
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    internal fun buildSeedLocalStorageJs(storage: Map<String, String>): String {
+        if (storage.isEmpty()) return "(function(){ return 0; })();"
+        val payload = JSONObject()
+        storage.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotEmpty()) payload.put(k, v)
+        }
+        val literal = payload.toString()
+        return """
+            (function() {
+              try {
+                var data = $literal;
+                var seeded = 0;
+                for (var k in data) {
+                  if (!Object.prototype.hasOwnProperty.call(data, k)) continue;
+                  var cur = window.localStorage.getItem(k);
+                  if (cur === null || cur === '') {
+                    window.localStorage.setItem(k, data[k]);
+                    seeded++;
+                  }
+                }
+                return seeded;
+              } catch (e) { return 0; }
+            })();
+        """.trimIndent()
+    }
+
+    internal fun seedAndroidWebViewCookies(urls: Collection<String>, cookieHeader: String) {
+        if (cookieHeader.isBlank()) return
+        val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return
+        runCatching { cm.setAcceptCookie(true) }
+        val targets = LinkedHashSet<String>()
+        for (raw in urls) {
+            val u = raw.trim()
+            if (!u.startsWith("http://", ignoreCase = true) && !u.startsWith("https://", ignoreCase = true)) {
+                continue
+            }
+            val host = runCatching { URL(u).host.lowercase() }.getOrDefault("")
+            if (host.isNotBlank()) {
+                targets.add("https://$host/")
+            }
+        }
+        if (targets.isEmpty()) return
+        val pairs = cookieHeader.split(';')
+            .map { it.trim() }
+            .filter { it.indexOf('=') > 0 }
+        for (target in targets) {
+            for (pair in pairs) {
+                runCatching { cm.setCookie(target, "$pair; Path=/") }
+            }
+        }
+        runCatching { cm.flush() }
+    }
 
     internal fun extractJwtExpEpochSec(jwt: String): Long? {
         val parts = jwt.trim().split('.')
@@ -154,10 +262,12 @@ internal object LegadoSilentWebAuthRefresher {
         previousBearer: String?,
         previousCookie: String,
         extractBearer: Boolean,
-        timeoutMs: Long = 8_500L,
+        seedCookieHeader: String = "",
+        seedLocalStorage: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 10_500L,
     ): SilentWebAuthRefreshResult? = withTimeoutOrNull(timeoutMs) {
         withContext(Dispatchers.Main.immediate) {
-            val pageFinished = CompletableDeferred<String>()
+            var pageFinished = CompletableDeferred<String>()
             var wv: WebView? = null
             try {
                 val webView = WebView(appContext).also { wv = it }
@@ -165,6 +275,9 @@ internal object LegadoSilentWebAuthRefresher {
                 runCatching {
                     cm?.setAcceptCookie(true)
                     cm?.setAcceptThirdPartyCookies(webView, true)
+                }
+                if (seedCookieHeader.isNotBlank()) {
+                    seedAndroidWebViewCookies(listOf(targetUrl, sourceUrl), seedCookieHeader)
                 }
                 webView.settings.apply {
                     javaScriptEnabled = true
@@ -199,6 +312,27 @@ internal object LegadoSilentWebAuthRefresher {
                 webView.loadUrl(targetUrl)
                 withTimeoutOrNull(4_500L) { pageFinished.await() }
 
+                // After a fresh install / cleared app data + WebDAV restore, WebView's localStorage
+                // starts empty. Seed restored auth storage keys once and reload so the SPA boots
+                // with its refresh token and automatically mints a fresh Bearer JWT.
+                if (seedLocalStorage.isNotEmpty()) {
+                    val seededDone = CompletableDeferred<Int>()
+                    runCatching {
+                        webView.evaluateJavascript(buildSeedLocalStorageJs(seedLocalStorage)) { raw ->
+                            val count = raw?.trim()?.toIntOrNull() ?: 0
+                            if (!seededDone.isCompleted) seededDone.complete(count)
+                        }
+                    }.onFailure {
+                        if (!seededDone.isCompleted) seededDone.complete(0)
+                    }
+                    val seededCount = withTimeoutOrNull(1_200L) { seededDone.await() } ?: 0
+                    if (seededCount > 0) {
+                        pageFinished = CompletableDeferred()
+                        webView.reload()
+                        withTimeoutOrNull(4_500L) { pageFinished.await() }
+                    }
+                }
+
                 suspend fun evalJwt(): String? {
                     if (!extractBearer) return null
                     val done = CompletableDeferred<String?>()
@@ -214,6 +348,18 @@ internal object LegadoSilentWebAuthRefresher {
                         if (!done.isCompleted) done.complete(null)
                     }
                     return withTimeoutOrNull(1_200L) { done.await() }
+                }
+
+                suspend fun evalStorage(): Map<String, String> {
+                    val done = CompletableDeferred<Map<String, String>>()
+                    runCatching {
+                        webView.evaluateJavascript(EXTRACT_AUTH_STORAGE_JS) { raw ->
+                            if (!done.isCompleted) done.complete(parseWebStorageJson(raw))
+                        }
+                    }.onFailure {
+                        if (!done.isCompleted) done.complete(emptyMap())
+                    }
+                    return withTimeoutOrNull(1_200L) { done.await() }.orEmpty()
                 }
 
                 var bestJwt: String? = null
@@ -237,30 +383,36 @@ internal object LegadoSilentWebAuthRefresher {
 
                     if (extractBearer) {
                         if (jwtChangedAndValid || jwtValidFallback || (previousBearer.isNullOrBlank() && cookieImproved && attempt >= 2)) {
+                            val freshStorage = evalStorage()
                             return@withContext SilentWebAuthRefreshResult(
                                 cookieHeader = curCookie,
                                 bearerToken = curJwt,
                                 userAgent = ua,
                                 resolvedUrl = latestUrl,
+                                webLocalStorage = freshStorage,
                             )
                         }
                     } else if (cookieImproved || (attempt >= 3 && curCookie.isNotBlank())) {
+                        val freshStorage = evalStorage()
                         return@withContext SilentWebAuthRefreshResult(
                             cookieHeader = curCookie,
                             bearerToken = null,
                             userAgent = ua,
                             resolvedUrl = latestUrl,
+                            webLocalStorage = freshStorage,
                         )
                     }
                     delay(320L)
                 }
 
                 if (!bestJwt.isNullOrBlank() || bestCookie.isNotBlank()) {
+                    val freshStorage = evalStorage()
                     SilentWebAuthRefreshResult(
                         cookieHeader = bestCookie,
                         bearerToken = bestJwt,
                         userAgent = ua,
                         resolvedUrl = latestUrl,
+                        webLocalStorage = freshStorage,
                     )
                 } else {
                     null

@@ -1,0 +1,13 @@
+# Squartor ART Baseline Profile (expanded & R8-mapped by AGP compileReleaseArtProfile).
+# Pre-compiles hot startup, navigation, Liquid Glass rendering, reader pagination,
+# and data/state classes to native ARM64 (`speed-profile`) on install.
+
+# Root shell, MainActivity, top chrome, Hero transitions, UI, reader, models & repositories
+HSPLcom/squartor/reader/**;->**(**)**
+Lcom/squartor/reader/**;
+
+# Glass backdrop libraries (Vitro & Kyant0 Backdrop)
+HSPLio/github/itshedimisawi/vitro/**;->**(**)**
+Lio/github/itshedimisawi/vitro/**;
+HSPLcom/kyant/backdrop/**;->**(**)**
+Lcom/kyant/backdrop/**;

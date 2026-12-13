@@ -194,8 +194,8 @@ internal fun resolveTab2PhotoWallOverlayWeight(
 }
 
 /**
- * Atomic Tab 2 TopLeft title + badge snapshot so `统计 | 本周 · 48分钟` and `标注 | N 条标注`
- * never mix mid-flip across `PosterWall ↔ AnnotationsWall`.
+ * Atomic Tab 2 TopLeft title + badge snapshot so `统计 | 本周 · 48分钟` and `标注 | N 条 · M 本书`
+ * (or compact `标注` when empty) never mix mid-flip across `PosterWall ↔ AnnotationsWall`.
  */
 @Immutable
 internal data class Tab2TopLeftLabelState(
@@ -214,7 +214,7 @@ internal fun resolveTab2TopLeftLabelState(
     Tab2TopLeftLabelState(
         isAnnotationsWall = true,
         title = "标注",
-        primaryBadge = annotationsBadge.takeIf { it.isNotBlank() } ?: "全部标注",
+        primaryBadge = annotationsBadge.trim(),
         secondaryBadge = "",
     )
 } else {
@@ -266,6 +266,12 @@ internal fun SharedTopLeftTitlePill(
     val statsAdaptiveChrome = com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost.current
     val isStatsAnnotationsWall = statsAdaptiveChrome?.wallFaceState?.value ==
         com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+    val isStatsBackVisualActive by remember(statsAdaptiveChrome, isStatsAnnotationsWall) {
+        derivedStateOf {
+            (statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                ?: if (isStatsAnnotationsWall) 1f else 0f) >= 0.50f
+        }
+    }
     val tab2SeriesTitle = host.tab2ActiveSeriesTitle
     // Retain last non-null series title & volume count while crossfading out (`1f -> 0f`)
     // so exiting a series NEVER flashes `<  | 0卷` for 1-2 frames!
@@ -337,16 +343,23 @@ internal fun SharedTopLeftTitlePill(
     }
     LaunchedEffect(host, statsAdaptiveChrome, isLight, powerSave) {
         snapshotFlow {
-            val isAnnot = statsAdaptiveChrome?.wallFaceState?.value ==
+            val isAnnotTarget = statsAdaptiveChrome?.wallFaceState?.value ==
                 com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            val flipP = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+            val isAnnot = if (flipP != null) flipP >= 0.50f else isAnnotTarget
+            val isMidFlip = flipP != null && (
+                flipP in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
+                    (isAnnotTarget && flipP < 0.50f) ||
+                    (!isAnnotTarget && flipP >= 0.50f)
+                )
             val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
             val isCleanCanvas = isAnnot || !hasPoster
             val effLight = if (isCleanCanvas) isLight else host.tab2TopIsLightState.value
-            Pair(effLight, isCleanCanvas)
-        }.collectLatest { (isLightNow, isCleanCanvasNow) ->
+            Triple(effLight, isCleanCanvas, isMidFlip)
+        }.collectLatest { (isLightNow, isCleanCanvasNow, isMidFlip) ->
             val targetLight = if (isLightNow) 1f else 0f
             val targetAnnot = if (isCleanCanvasNow) 1f else 0f
-            if (powerSave) {
+            if (powerSave || isMidFlip) {
                 tab2LightFracAnim.snapTo(targetLight)
                 annotationsWallFracAnim.snapTo(targetAnnot)
             } else {
@@ -390,7 +403,7 @@ internal fun SharedTopLeftTitlePill(
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
     val hasPosterWallContent = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
-    val isStatsCleanCanvas = isStatsAnnotationsWall || !hasPosterWallContent
+    val isStatsCleanCanvas = isStatsBackVisualActive || !hasPosterWallContent
     // Use discrete target polarity in composition (text already crossfades cleanly via AnimatedContent);
     // drawBehind still samples tab2LightFracAnim / annotationsWallFracAnim smoothly at 144Hz with 0 recompositions!
     val tab2LightFrac = when {
@@ -467,9 +480,6 @@ internal fun SharedTopLeftTitlePill(
         durationShort = host.tab2DurationShort,
         annotationsBadge = statsAdaptiveChrome?.annotationsSummaryBadgeState?.value.orEmpty(),
     )
-    val tab2LabelState = if (isStatsAnnotationsWall) tab2AnnotLabelState else tab2PosterLabelState
-    val tab2DisplayPrimaryBadge = tab2LabelState.primaryBadge
-    val tab2DisplaySecondaryBadge = tab2LabelState.secondaryBadge
     val tab2SeriesVolText = "${displayTab2SeriesVolCount}卷"
 
     val baseTextStyle = LocalTextStyle.current
@@ -585,8 +595,8 @@ internal fun SharedTopLeftTitlePill(
         tab1Badge,
         tab3Badge,
         selectionTitle,
-        tab2DisplayPrimaryBadge,
-        tab2DisplaySecondaryBadge,
+        tab2PosterLabelState,
+        tab2AnnotLabelState,
         isStatsAnnotationsWall,
         isHomeSearchFace,
         homeSearchTitle,
@@ -666,9 +676,15 @@ internal fun SharedTopLeftTitlePill(
         val tab2PosterW = (startPadPx + dotClusterPx + titleSlotW + dividerClusterPx +
             posterPeriodW + posterGapPx + posterDurW + statsChevronClusterPx + endPadChevronPx + 2f)
             .coerceIn(minPillPx, maxTab2LeftWidthPx)
-        val annotBadgeW = textMeasurer.measure(tab2AnnotLabelState.primaryBadge, style = statsPeriodStyle, maxLines = 1, softWrap = false).size.width.toFloat()
-        val tab2AnnotW = (startPadPx + dotClusterPx + titleSlotW + dividerClusterPx +
-            annotBadgeW + endPadPlainPx + 2f)
+        val hasAnnotBadge = tab2AnnotLabelState.primaryBadge.isNotEmpty()
+        val annotBadgeW = if (hasAnnotBadge) {
+            textMeasurer.measure(tab2AnnotLabelState.primaryBadge, style = statsPeriodStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        } else {
+            0f
+        }
+        val tab2AnnotW = (startPadPx + dotClusterPx + titleSlotW +
+            (if (hasAnnotBadge) dividerClusterPx + annotBadgeW else 0f) +
+            endPadPlainPx + 2f)
             .coerceIn(minPillPx, maxTab2LeftWidthPx)
         val tab2NormalW = if (isStatsAnnotationsWall) tab2AnnotW else tab2PosterW
 
@@ -826,17 +842,6 @@ internal fun SharedTopLeftTitlePill(
     val latestTab2PosterWidthPx = rememberUpdatedState(tab2PosterWidthPx)
     val latestTab2AnnotWidthPx = rememberUpdatedState(tab2AnnotWidthPx)
 
-    fun resolveFlipWidthProgress(t: Float, fromW: Float, toW: Float): Float {
-        // Keep the wider face at full width throughout its visible opacity range (`<= 0.48` or `>= 0.52`),
-        // animating the width smoothly while the narrower face is on screen -> 0 truncation & 0 chevron clipping.
-        val mapped = if (toW >= fromW) {
-            (t / 0.54f).coerceIn(0f, 1f)
-        } else {
-            ((t - 0.46f) / 0.54f).coerceIn(0f, 1f)
-        }
-        return mapped * mapped * (3f - 2f * mapped)
-    }
-
     fun resolveLeftWidthPx(): Float {
         if (isLeftPagerChromeMorph()) {
             val p = (transitionProgressState?.value ?: 1f).coerceIn(0f, 1f)
@@ -847,20 +852,25 @@ internal fun SharedTopLeftTitlePill(
             )
         }
         val curTab = activeChromeTabState.value
-        if (!powerSave && curTab == 0) {
-            val t = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
-            if (t in 0.0015f..0.9985f) {
-                val fromW = latestTab0FrontWidthPx.value
-                val toW = latestTab0SearchWidthPx.value
-                return lerp(fromW, toW, resolveFlipWidthProgress(t, fromW, toW))
+        if (!powerSave && curTab == 0 && !latestIsComicDrillMode.value) {
+            val isSearchFaceNow = homeSearchFlipHost?.isSearchFaceState?.value == true
+            val t = homeSearchFlipHost?.flipProgressState?.floatValue ?: if (isSearchFaceNow) 1f else 0f
+            val isFlipPendingOrActive = t in 0.0015f..0.9985f ||
+                (isSearchFaceNow && t < 0.5f) ||
+                (!isSearchFaceNow && t >= 0.5f)
+            if (isFlipPendingOrActive) {
+                return if (t < 0.5f) latestTab0FrontWidthPx.value else latestTab0SearchWidthPx.value
             }
         }
         if (!powerSave && curTab == 2 && !latestIsStatsSeriesMode.value) {
-            val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
-            if (t in 0.0015f..0.9985f) {
-                val fromW = latestTab2PosterWidthPx.value
-                val toW = latestTab2AnnotWidthPx.value
-                return lerp(fromW, toW, resolveFlipWidthProgress(t, fromW, toW))
+            val isAnnotFaceNow = statsAdaptiveChrome?.wallFaceState?.value ==
+                com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: if (isAnnotFaceNow) 1f else 0f
+            val isFlipPendingOrActive = t in 0.0015f..0.9985f ||
+                (isAnnotFaceNow && t < 0.5f) ||
+                (!isAnnotFaceNow && t >= 0.5f)
+            if (isFlipPendingOrActive) {
+                return if (t < 0.5f) latestTab2PosterWidthPx.value else latestTab2AnnotWidthPx.value
             }
         }
         return springDriver.leftWidthPx.value
@@ -919,13 +929,30 @@ internal fun SharedTopLeftTitlePill(
     // During 0 <-> 1 <-> 2 pager slides, resolveLeftWidthPx() locks 1:1 to transitionProgressState (0 Choreographer lag!);
     // springDriver only animates intra-tab morphs (Selection Mode / Series Drill-Down / shelf label change).
     LaunchedEffect(springDriver, powerSave, isTabPagerTransitioningState, transitionFromTabState, transitionToTabState) {
+        var lastHomeSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
+        var lastStatsAnnotFace = statsAdaptiveChrome?.wallFaceState?.value ==
+            com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
         snapshotFlow { leftTargetWidthPxState.value }.collect { targetW ->
             val neededW = maxOf(springDriver.leftWidthPx.value, targetW, measuredLayout[6])
             if (neededW > lockedCapsuleWidthPx + 0.5f) {
                 lockedCapsuleWidthPx = neededW
             }
             val startW = springDriver.leftWidthPx.value
-            if (powerSave || isLeftPagerChromeMorph() || isLeftEnteringChromeFromSettings() || abs(startW - targetW) <= 1.5f) {
+            val curTabNow = activeChromeTabState.value
+            val isHomeSearchNow = homeSearchFlipHost?.isSearchFaceState?.value == true
+            val isStatsAnnotNow = statsAdaptiveChrome?.wallFaceState?.value ==
+                com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue ?: if (isHomeSearchNow) 1f else 0f
+            val wallFlipT = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: if (isStatsAnnotNow) 1f else 0f
+            val homeFaceChanged = isHomeSearchNow != lastHomeSearchFace
+            val statsFaceChanged = isStatsAnnotNow != lastStatsAnnotFace
+            lastHomeSearchFace = isHomeSearchNow
+            lastStatsAnnotFace = isStatsAnnotNow
+            val isDualFaceFlipActive = !powerSave && !isTabPagerTransitioningState.value && (
+                (curTabNow == 0 && (homeFaceChanged || homeFlipT in 0.0015f..0.9985f || (isHomeSearchNow && homeFlipT < 0.5f) || (!isHomeSearchNow && homeFlipT >= 0.5f))) ||
+                    (curTabNow == 2 && (statsFaceChanged || wallFlipT in 0.0015f..0.9985f || (isStatsAnnotNow && wallFlipT < 0.5f) || (!isStatsAnnotNow && wallFlipT >= 0.5f)))
+                )
+            if (powerSave || isDualFaceFlipActive || isLeftPagerChromeMorph() || isLeftEnteringChromeFromSettings() || abs(startW - targetW) <= 1.5f) {
                 springDriver.leftWidthPx.snapTo(targetW)
             } else {
                 springDriver.leftWidthPx.animateTo(
@@ -1282,10 +1309,10 @@ internal fun SharedTopLeftTitlePill(
                     val isClipped = maxW - clampedVisibleW > 0.75f && size.height > 2f
                     val w0 = resolveLeftTabWeight(0)
                     val w2 = resolveLeftTabWeight(2)
-                    // Tab 0 Light Color-Wash crystal glass tint (smoothly fades to 0 by 50% of 3D flip -> zero brown bleed on Comic face!)
+                    // Tab 0 Light Color-Wash crystal glass tint (stays solid on Front half, clears cleanly at 90° midpoint!)
                     val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
                         ?: if (isHomeSearchFace) 1f else 0f
-                    val homeFrontWashFactor = (1f - homeFlipT * 2f).coerceIn(0f, 1f)
+                    val homeFrontWashFactor = if (homeFlipT < 0.5f) 1f else 0f
                     if (useTab0WashInk && w0 > 0.01f && homeFrontWashFactor > 0.005f && size.height > 2f) {
                         val r = size.height * 0.5f
                         val washTint = tab0Wash.glassTintForBlur(statsBlurLevel, readingStyle.activeWaterfallFilter(isLight))
@@ -1299,10 +1326,30 @@ internal fun SharedTopLeftTitlePill(
                             )
                         }
                     }
-                    val lf = if (usesGlassSurface) tab2LightFracAnim.value.coerceIn(0f, 1f) else if (isLight) 1f else 0f
+                    val wallFlipTNow = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                    val isAnnotTargetNow = statsAdaptiveChrome?.wallFaceState?.value ==
+                        com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+                    val isStatsFlipPendingOrActive = !powerSave && wallFlipTNow != null && (
+                        wallFlipTNow in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
+                            (isAnnotTargetNow && wallFlipTNow < 0.50f) ||
+                            (!isAnnotTargetNow && wallFlipTNow >= 0.50f)
+                        )
+                    val effectiveAnnotFrac = if (isStatsFlipPendingOrActive) {
+                        if (wallFlipTNow >= 0.50f || !hasPosterWallContent) 1f else 0f
+                    } else {
+                        annotationsWallFracAnim.value
+                    }
+                    val lf = if (!usesGlassSurface) {
+                        if (isLight) 1f else 0f
+                    } else if (isStatsFlipPendingOrActive) {
+                        val isCleanNow = wallFlipTNow >= 0.50f || !hasPosterWallContent
+                        if (if (isCleanNow) isLight else host.tab2TopIsLightState.value) 1f else 0f
+                    } else {
+                        tab2LightFracAnim.value.coerceIn(0f, 1f)
+                    }
                     val photoWallOverlayWeight = resolveTab2PhotoWallOverlayWeight(
                         tab2Weight = w2,
-                        annotationsWallFraction = annotationsWallFracAnim.value,
+                        annotationsWallFraction = effectiveAnnotFrac,
                     )
                     val topLum = host.tab2TopLumState.floatValue
                     if (usesGlassSurface && photoWallOverlayWeight > 0.008f && size.height > 2f) {
@@ -1497,11 +1544,9 @@ internal fun SharedTopLeftTitlePill(
                             modifier = Modifier.graphicsLayer {
                                 val t = homeSearchFlipHost?.flipProgressState?.floatValue
                                     ?: if (isHomeSearchFace) 1f else 0f
-                                val a = ((0.48f - t) / 0.16f).coerceIn(0f, 1f)
-                                alpha = a
-                                val sc = 0.96f + 0.04f * a
-                                scaleX = sc
-                                scaleY = sc
+                                alpha = if (t < 0.5f) 1f else 0f
+                                scaleX = 1f
+                                scaleY = 1f
                             },
                         )
                         Text(
@@ -1513,11 +1558,9 @@ internal fun SharedTopLeftTitlePill(
                             modifier = Modifier.graphicsLayer {
                                 val t = homeSearchFlipHost?.flipProgressState?.floatValue
                                     ?: if (isHomeSearchFace) 1f else 0f
-                                val a = ((t - 0.52f) / 0.16f).coerceIn(0f, 1f)
-                                alpha = a
-                                val sc = 0.96f + 0.04f * a
-                                scaleX = sc
-                                scaleY = sc
+                                alpha = if (t >= 0.5f) 1f else 0f
+                                scaleX = 1f
+                                scaleY = 1f
                             },
                         )
                     }
@@ -1595,11 +1638,9 @@ internal fun SharedTopLeftTitlePill(
                                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                     val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
                                         ?: if (isStatsAnnotationsWall) 1f else 0f
-                                    val a = (1f - ((t - 0.38f) / 0.16f)).coerceIn(0f, 1f)
-                                    alpha = a
-                                    val sc = 0.96f + 0.04f * a
-                                    scaleX = sc
-                                    scaleY = sc
+                                    alpha = if (t < 0.5f) 1f else 0f
+                                    scaleX = 1f
+                                    scaleY = 1f
                                 },
                         )
                         Text(
@@ -1614,11 +1655,9 @@ internal fun SharedTopLeftTitlePill(
                                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                     val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
                                         ?: if (isStatsAnnotationsWall) 1f else 0f
-                                    val a = ((t - 0.46f) / 0.16f).coerceIn(0f, 1f)
-                                    alpha = a
-                                    val sc = 0.96f + 0.04f * a
-                                    scaleX = sc
-                                    scaleY = sc
+                                    alpha = if (t >= 0.5f) 1f else 0f
+                                    scaleX = 1f
+                                    scaleY = 1f
                                 },
                         )
                     }
@@ -1660,311 +1699,301 @@ internal fun SharedTopLeftTitlePill(
                     contentAlignment = Alignment.CenterStart,
                     modifier = Modifier.fillMaxHeight(),
                 ) {
-                    // Tab 0 & Tab 1 badge slots (preserves rock-solid stationary badge when tab0Badge == tab1Badge!)
-                    if (sameBadge) {
+                    SharedTopLeftTab01BadgeSlot(
+                        sameBadge = sameBadge,
+                        tab0Badge = tab0Badge,
+                        tab0FrontBadge = tab0FrontBadge,
+                        tab1Badge = tab1Badge,
+                        homeSearchSubtitle = homeSearchSubtitle,
+                        isLight = isLight,
+                        isHomeSearchFace = isHomeSearchFace,
+                        homeSearchFlipHost = homeSearchFlipHost,
+                        activeChromeTabState = activeChromeTabState,
+                        morphDirectionState = morphDirectionState,
+                        slideSpanPx = slideSpanPx,
+                        maxSearchBadgeDp = maxSearchBadgeDp,
+                        tab0DividerColor = tab0DividerColor,
+                        tab01DividerColor = tab01DividerColor,
+                        tab0SubInk = tab0SubInk,
+                        tab01SubInk = tab01SubInk,
+                        tab0ChevronInk = tab0ChevronInk,
+                        tab01ChevronInk = tab01ChevronInk,
+                        sharedBadgeMorphStyle = sharedBadgeMorphStyle,
+                        tab0BadgeStyle = tab0BadgeStyle,
+                        badgeStyle = badgeStyle,
+                        resolveLeftTabWeight = ::resolveLeftTabWeight,
+                    )
+
+                    SharedTopLeftTab23BadgeSlots(
+                        isStatsAnnotationsWall = isStatsAnnotationsWall,
+                        statsAdaptiveChrome = statsAdaptiveChrome,
+                        activeChromeTabState = activeChromeTabState,
+                        morphDirectionState = morphDirectionState,
+                        slideSpanPx = slideSpanPx,
+                        maxTab2LeftWidthPx = maxTab2LeftWidthPx,
+                        titleSlotDp = titleSlotDp,
+                        tab2PosterLabelState = tab2PosterLabelState,
+                        tab2AnnotLabelState = tab2AnnotLabelState,
+                        tab2PrimaryInk = tab2PrimaryInk,
+                        tab2SubInk = tab2SubInk,
+                        tab2DividerColor = tab2DividerColor,
+                        tab2ChevronInk = tab2ChevronInk,
+                        statsPeriodStyle = statsPeriodStyle,
+                        statsDurStyle = statsDurStyle,
+                        statsChevronRotationState = statsChevronRotationState,
+                        tab3Badge = tab3Badge,
+                        tab01DividerColor = tab01DividerColor,
+                        tab01SubInk = tab01SubInk,
+                        badgeStyle = badgeStyle,
+                        resolveLeftTabWeight = ::resolveLeftTabWeight,
+                    )
+                }
+            }
+
+            SharedTopLeftSecondaryLayers(
+                showSelectionLayer = showSelectionLayer,
+                selectionTitle = selectionTitle,
+                selectionMorphAnim = selectionMorphAnim,
+                showStatsSeriesLayer = showStatsSeriesLayer,
+                displayTab2SeriesTitle = displayTab2SeriesTitle,
+                tab2SeriesVolText = tab2SeriesVolText,
+                statsSeriesMorphAnim = statsSeriesMorphAnim,
+                showComicDrillLayer = showComicDrillLayer,
+                displayTab0DrillTitle = displayTab0DrillTitle,
+                tab0DrillCountText = tab0DrillCountText,
+                comicDrillMorphAnim = comicDrillMorphAnim,
+                slideSpanPx = slideSpanPx,
+                maxTab2LeftWidthPx = maxTab2LeftWidthPx,
+                tab01PrimaryInk = tab01PrimaryInk,
+                tab01SubInk = tab01SubInk,
+                tab01DividerColor = tab01DividerColor,
+                tab2PrimaryInk = tab2PrimaryInk,
+                tab2SubInk = tab2SubInk,
+                tab2DividerColor = tab2DividerColor,
+                titleStyle = titleStyle,
+                seriesTitleStyle = seriesTitleStyle,
+                statsPeriodStyle = statsPeriodStyle,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SharedTopLeftTab01BadgeSlot(
+    sameBadge: Boolean,
+    tab0Badge: String?,
+    tab0FrontBadge: String?,
+    tab1Badge: String,
+    homeSearchSubtitle: String,
+    isLight: Boolean,
+    isHomeSearchFace: Boolean,
+    homeSearchFlipHost: com.squartor.reader.ui.screens.HomeSearchFlipHost?,
+    activeChromeTabState: State<Int>,
+    morphDirectionState: androidx.compose.runtime.MutableIntState,
+    slideSpanPx: Float,
+    maxSearchBadgeDp: androidx.compose.ui.unit.Dp,
+    tab0DividerColor: Color,
+    tab01DividerColor: Color,
+    tab0SubInk: Color,
+    tab01SubInk: Color,
+    tab0ChevronInk: Color,
+    tab01ChevronInk: Color,
+    sharedBadgeMorphStyle: TextStyle,
+    tab0BadgeStyle: TextStyle,
+    badgeStyle: TextStyle,
+    resolveLeftTabWeight: (Int) -> Float,
+) {
+    // Tab 0 & Tab 1 badge slots (preserves rock-solid stationary badge when tab0Badge == tab1Badge!)
+    if (sameBadge) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .graphicsLayer {
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    val w01 = (resolveLeftTabWeight(0) + resolveLeftTabWeight(1)).coerceIn(0f, 1f)
+                    alpha = ((w01 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                }
+                .drawWithContent {
+                    val w01 = (resolveLeftTabWeight(0) + resolveLeftTabWeight(1)).coerceIn(0f, 1f)
+                    val a01 = ((w01 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                    if (a01 <= 0.005f) return@drawWithContent
+                    val dir = morphDirectionState.intValue
+                    val tx = if (activeChromeTabState.value >= 2) {
+                        -dir * slideSpanPx * (1f - w01)
+                    } else if (resolveLeftTabWeight(2) + resolveLeftTabWeight(3) > 0.01f) {
+                        dir * slideSpanPx * (1f - w01)
+                    } else {
+                        0f
+                    }
+                    if (abs(tx) > 0.25f) {
+                        translate(left = tx) { this@drawWithContent.drawContent() }
+                    } else {
+                        this@drawWithContent.drawContent()
+                    }
+                },
+        ) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(11.dp)
+                    .drawBehind {
+                        val w0 = resolveLeftTabWeight(0)
+                        val divColor = if (isLight) {
+                            lerpColor(tab01DividerColor, tab0DividerColor, w0)
+                        } else {
+                            tab01DividerColor
+                        }
+                        drawRect(color = divColor)
+                    },
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            BasicText(
+                text = tab1Badge,
+                style = if (isLight) sharedBadgeMorphStyle else badgeStyle,
+                color = {
+                    val w0 = resolveLeftTabWeight(0)
+                    if (isLight) lerpColor(tab01SubInk, tab0SubInk, w0) else tab01SubInk
+                },
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 112.dp),
+            )
+            Spacer(modifier = Modifier.width(3.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(16.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "背景滤镜设置",
+                    tint = tab0ChevronInk,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer {
+                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                            val w0 = resolveLeftTabWeight(0)
+                            val w1 = resolveLeftTabWeight(1)
+                            val denom = (w0 + w1).coerceAtLeast(0.001f)
+                            alpha = (w0 / denom).coerceIn(0f, 1f)
+                        },
+                )
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "切换书架",
+                    tint = tab01ChevronInk,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer {
+                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                            val w0 = resolveLeftTabWeight(0)
+                            val w1 = resolveLeftTabWeight(1)
+                            val denom = (w0 + w1).coerceAtLeast(0.001f)
+                            alpha = (w1 / denom).coerceIn(0f, 1f)
+                        },
+                )
+            }
+        }
+    } else if (tab0Badge != null) {
+        // Distinct badges (`背景滤镜` <-> `默认书架`): keep the vertical `|` divider rock-solid
+        // stationary across Tab 0 <-> Tab 1 while cross-sliding badge labels & chevrons smoothly.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .graphicsLayer {
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    val w01 = (resolveLeftTabWeight(0) + resolveLeftTabWeight(1)).coerceIn(0f, 1f)
+                    alpha = ((w01 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                }
+                .drawWithContent {
+                    val w01 = (resolveLeftTabWeight(0) + resolveLeftTabWeight(1)).coerceIn(0f, 1f)
+                    val a01 = ((w01 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                    if (a01 <= 0.005f) return@drawWithContent
+                    val dir = morphDirectionState.intValue
+                    val tx = if (activeChromeTabState.value >= 2) {
+                        -dir * slideSpanPx * (1f - w01)
+                    } else if (resolveLeftTabWeight(2) + resolveLeftTabWeight(3) > 0.01f) {
+                        dir * slideSpanPx * (1f - w01)
+                    } else {
+                        0f
+                    }
+                    if (abs(tx) > 0.25f) {
+                        translate(left = tx) { this@drawWithContent.drawContent() }
+                    } else {
+                        this@drawWithContent.drawContent()
+                    }
+                },
+        ) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(11.dp)
+                    .drawBehind {
+                        val w0 = resolveLeftTabWeight(0)
+                        val divColor = if (isLight) {
+                            lerpColor(tab01DividerColor, tab0DividerColor, w0)
+                        } else {
+                            tab01DividerColor
+                        }
+                        drawRect(color = divColor)
+                    },
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(contentAlignment = Alignment.CenterStart) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .graphicsLayer {
+                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                            val w0 = resolveLeftTabWeight(0)
+                            alpha = ((w0 - 0.50f) / 0.50f).coerceIn(0f, 1f)
+                        }
+                        .drawWithContent {
+                            val w0 = resolveLeftTabWeight(0)
+                            val a0 = ((w0 - 0.50f) / 0.50f).coerceIn(0f, 1f)
+                            if (a0 <= 0.005f) return@drawWithContent
+                            val dir = morphDirectionState.intValue
+                            val dirSign = if (activeChromeTabState.value == 0) dir else -dir
+                            val tx = dirSign * slideSpanPx * (1f - w0)
+                            val s = 0.94f + 0.06f * a0
+                            if (abs(tx) > 0.25f || abs(s - 1f) > 0.002f) {
+                                withTransform({
+                                    translate(left = tx)
+                                    scale(scaleX = s, scaleY = s)
+                                }) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            } else {
+                                this@drawWithContent.drawContent()
+                            }
+                        },
+                ) {
+                    // 1:1 StatsScreen dual-slot midpoint crossfade (`背景滤镜 ⌄` <-> `全部书源 ⌄`)
+                    Box(contentAlignment = Alignment.CenterStart) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
+                                .then(if (isHomeSearchFace) Modifier.clearAndSetSemantics {} else Modifier)
                                 .graphicsLayer {
                                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                    val w01 = (resolveLeftTabWeight(0) + resolveLeftTabWeight(1)).coerceIn(0f, 1f)
-                                    alpha = ((w01 - 0.24f) / 0.76f).coerceIn(0f, 1f)
-                                }
-                                .drawWithContent {
-                                    val w01 = (resolveLeftTabWeight(0) + resolveLeftTabWeight(1)).coerceIn(0f, 1f)
-                                    val a01 = ((w01 - 0.24f) / 0.76f).coerceIn(0f, 1f)
-                                    if (a01 <= 0.005f) return@drawWithContent
-                                    val dir = morphDirectionState.intValue
-                                    val tx = if (activeChromeTabState.value >= 2) {
-                                        -dir * slideSpanPx * (1f - w01)
-                                    } else if (resolveLeftTabWeight(2) + resolveLeftTabWeight(3) > 0.01f) {
-                                        dir * slideSpanPx * (1f - w01)
-                                    } else {
-                                        0f
-                                    }
-                                    if (abs(tx) > 0.25f) {
-                                        translate(left = tx) { this@drawWithContent.drawContent() }
-                                    } else {
-                                        this@drawWithContent.drawContent()
-                                    }
+                                    val t = homeSearchFlipHost?.flipProgressState?.floatValue
+                                        ?: if (isHomeSearchFace) 1f else 0f
+                                    alpha = if (t < 0.5f) 1f else 0f
+                                    scaleX = 1f
+                                    scaleY = 1f
                                 },
                         ) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(11.dp)
-                                    .drawBehind {
-                                        val w0 = resolveLeftTabWeight(0)
-                                        val divColor = if (isLight) {
-                                            lerpColor(tab01DividerColor, tab0DividerColor, w0)
-                                        } else {
-                                            tab01DividerColor
-                                        }
-                                        drawRect(color = divColor)
-                                    },
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            BasicText(
-                                text = tab1Badge,
-                                style = if (isLight) sharedBadgeMorphStyle else badgeStyle,
-                                color = {
-                                    val w0 = resolveLeftTabWeight(0)
-                                    if (isLight) lerpColor(tab01SubInk, tab0SubInk, w0) else tab01SubInk
-                                },
+                            Text(
+                                text = tab0FrontBadge ?: "背景滤镜",
+                                color = tab0SubInk,
+                                style = tab0BadgeStyle,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.widthIn(max = 112.dp),
                             )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(16.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "背景滤镜设置",
-                                    tint = tab0ChevronInk,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .graphicsLayer {
-                                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                            val w0 = resolveLeftTabWeight(0)
-                                            val w1 = resolveLeftTabWeight(1)
-                                            val denom = (w0 + w1).coerceAtLeast(0.001f)
-                                            alpha = (w0 / denom).coerceIn(0f, 1f)
-                                        },
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "切换书架",
-                                    tint = tab01ChevronInk,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .graphicsLayer {
-                                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                            val w0 = resolveLeftTabWeight(0)
-                                            val w1 = resolveLeftTabWeight(1)
-                                            val denom = (w0 + w1).coerceAtLeast(0.001f)
-                                            alpha = (w1 / denom).coerceIn(0f, 1f)
-                                        },
-                                )
-                            }
-                        }
-                    } else if (tab0Badge != null) {
-                        // Distinct badges (`背景滤镜` <-> `默认书架`): keep the vertical `|` divider rock-solid
-                        // stationary across Tab 0 <-> Tab 1 while cross-sliding badge labels & chevrons smoothly.
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .graphicsLayer {
-                                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                    val w01 = (resolveLeftTabWeight(0) + resolveLeftTabWeight(1)).coerceIn(0f, 1f)
-                                    alpha = ((w01 - 0.24f) / 0.76f).coerceIn(0f, 1f)
-                                }
-                                .drawWithContent {
-                                    val w01 = (resolveLeftTabWeight(0) + resolveLeftTabWeight(1)).coerceIn(0f, 1f)
-                                    val a01 = ((w01 - 0.24f) / 0.76f).coerceIn(0f, 1f)
-                                    if (a01 <= 0.005f) return@drawWithContent
-                                    val dir = morphDirectionState.intValue
-                                    val tx = if (activeChromeTabState.value >= 2) {
-                                        -dir * slideSpanPx * (1f - w01)
-                                    } else if (resolveLeftTabWeight(2) + resolveLeftTabWeight(3) > 0.01f) {
-                                        dir * slideSpanPx * (1f - w01)
-                                    } else {
-                                        0f
-                                    }
-                                    if (abs(tx) > 0.25f) {
-                                        translate(left = tx) { this@drawWithContent.drawContent() }
-                                    } else {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                },
-                        ) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(11.dp)
-                                    .drawBehind {
-                                        val w0 = resolveLeftTabWeight(0)
-                                        val divColor = if (isLight) {
-                                            lerpColor(tab01DividerColor, tab0DividerColor, w0)
-                                        } else {
-                                            tab01DividerColor
-                                        }
-                                        drawRect(color = divColor)
-                                    },
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(contentAlignment = Alignment.CenterStart) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .graphicsLayer {
-                                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                            val w0 = resolveLeftTabWeight(0)
-                                            alpha = ((w0 - 0.50f) / 0.50f).coerceIn(0f, 1f)
-                                        }
-                                        .drawWithContent {
-                                            val w0 = resolveLeftTabWeight(0)
-                                            val a0 = ((w0 - 0.50f) / 0.50f).coerceIn(0f, 1f)
-                                            if (a0 <= 0.005f) return@drawWithContent
-                                            val dir = morphDirectionState.intValue
-                                            val dirSign = if (activeChromeTabState.value == 0) dir else -dir
-                                            val tx = dirSign * slideSpanPx * (1f - w0)
-                                            val s = 0.94f + 0.06f * a0
-                                            if (abs(tx) > 0.25f || abs(s - 1f) > 0.002f) {
-                                                withTransform({
-                                                    translate(left = tx)
-                                                    scale(scaleX = s, scaleY = s)
-                                                }) {
-                                                    this@drawWithContent.drawContent()
-                                                }
-                                            } else {
-                                                this@drawWithContent.drawContent()
-                                            }
-                                        },
-                                ) {
-                                    // 1:1 StatsScreen dual-slot midpoint crossfade (`背景滤镜 ⌄` <-> `全部书源 ⌄`)
-                                    Box(contentAlignment = Alignment.CenterStart) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .then(if (isHomeSearchFace) Modifier.clearAndSetSemantics {} else Modifier)
-                                                .graphicsLayer {
-                                                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                                    val t = homeSearchFlipHost?.flipProgressState?.floatValue
-                                                        ?: if (isHomeSearchFace) 1f else 0f
-                                                    val a = ((0.48f - t) / 0.16f).coerceIn(0f, 1f)
-                                                    alpha = a
-                                                    val sc = 0.96f + 0.04f * a
-                                                    scaleX = sc
-                                                    scaleY = sc
-                                                },
-                                        ) {
-                                            Text(
-                                                text = tab0FrontBadge ?: "背景滤镜",
-                                                color = tab0SubInk,
-                                                style = tab0BadgeStyle,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.widthIn(max = 112.dp),
-                                            )
-                                            Spacer(modifier = Modifier.width(3.dp))
-                                            Icon(
-                                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                                contentDescription = "背景滤镜设置",
-                                                tint = tab0ChevronInk,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .then(if (!isHomeSearchFace) Modifier.clearAndSetSemantics {} else Modifier)
-                                                .graphicsLayer {
-                                                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                                    val t = homeSearchFlipHost?.flipProgressState?.floatValue
-                                                        ?: if (isHomeSearchFace) 1f else 0f
-                                                    val a = ((t - 0.52f) / 0.16f).coerceIn(0f, 1f)
-                                                    alpha = a
-                                                    val sc = 0.96f + 0.04f * a
-                                                    scaleX = sc
-                                                    scaleY = sc
-                                                },
-                                        ) {
-                                            Text(
-                                                text = homeSearchSubtitle,
-                                                color = tab01SubInk,
-                                                style = badgeStyle,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.widthIn(max = maxSearchBadgeDp),
-                                            )
-                                            Spacer(modifier = Modifier.width(3.dp))
-                                            Icon(
-                                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                                contentDescription = "切换书源",
-                                                tint = tab01ChevronInk,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .graphicsLayer {
-                                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                            val w1 = resolveLeftTabWeight(1)
-                                            alpha = ((w1 - 0.50f) / 0.50f).coerceIn(0f, 1f)
-                                        }
-                                        .drawWithContent {
-                                            val w1 = resolveLeftTabWeight(1)
-                                            val a1 = ((w1 - 0.50f) / 0.50f).coerceIn(0f, 1f)
-                                            if (a1 <= 0.005f) return@drawWithContent
-                                            val dir = morphDirectionState.intValue
-                                            val dirSign = if (activeChromeTabState.value == 1) dir else -dir
-                                            val tx = dirSign * slideSpanPx * (1f - w1)
-                                            val s = 0.94f + 0.06f * a1
-                                            if (abs(tx) > 0.25f || abs(s - 1f) > 0.002f) {
-                                                withTransform({
-                                                    translate(left = tx)
-                                                    scale(scaleX = s, scaleY = s)
-                                                }) {
-                                                    this@drawWithContent.drawContent()
-                                                }
-                                            } else {
-                                                this@drawWithContent.drawContent()
-                                            }
-                                        },
-                                ) {
-                                    Text(
-                                        text = tab1Badge,
-                                        color = tab01SubInk,
-                                        style = badgeStyle,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 112.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = "切换书架",
-                                        tint = tab01ChevronInk,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .graphicsLayer {
-                                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                    val w0 = resolveLeftTabWeight(0)
-                                    alpha = ((w0 - 0.24f) / 0.76f).coerceIn(0f, 1f)
-                                }
-                                .drawWithContent {
-                                    val w0 = resolveLeftTabWeight(0)
-                                    val a0 = ((w0 - 0.24f) / 0.76f).coerceIn(0f, 1f)
-                                    if (a0 <= 0.005f) return@drawWithContent
-                                    val dir = morphDirectionState.intValue
-                                    val dirSign = if (activeChromeTabState.value == 0) dir else -dir
-                                    val tx = dirSign * slideSpanPx * (1f - w0)
-                                    if (abs(tx) > 0.25f) {
-                                        translate(left = tx) { this@drawWithContent.drawContent() }
-                                    } else {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                },
-                        ) {
                             Spacer(modifier = Modifier.width(3.dp))
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -1976,352 +2005,515 @@ internal fun SharedTopLeftTitlePill(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
+                                .then(if (!isHomeSearchFace) Modifier.clearAndSetSemantics {} else Modifier)
                                 .graphicsLayer {
                                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                    val w1 = resolveLeftTabWeight(1)
-                                    alpha = ((w1 - 0.24f) / 0.76f).coerceIn(0f, 1f)
-                                }
-                                .drawWithContent {
-                                    val w1 = resolveLeftTabWeight(1)
-                                    val a1 = ((w1 - 0.24f) / 0.76f).coerceIn(0f, 1f)
-                                    if (a1 <= 0.005f) return@drawWithContent
-                                    val dir = morphDirectionState.intValue
-                                    val dirSign = if (activeChromeTabState.value == 1) dir else -dir
-                                    val tx = dirSign * slideSpanPx * (1f - w1)
-                                    if (abs(tx) > 0.25f) {
-                                        translate(left = tx) { this@drawWithContent.drawContent() }
-                                    } else {
-                                        this@drawWithContent.drawContent()
-                                    }
+                                    val t = homeSearchFlipHost?.flipProgressState?.floatValue
+                                        ?: if (isHomeSearchFace) 1f else 0f
+                                    alpha = if (t >= 0.5f) 1f else 0f
+                                    scaleX = 1f
+                                    scaleY = 1f
                                 },
                         ) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(11.dp)
-                                    .background(tab01DividerColor),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = tab1Badge,
+                                text = homeSearchSubtitle,
                                 color = tab01SubInk,
                                 style = badgeStyle,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 112.dp),
+                                modifier = Modifier.widthIn(max = maxSearchBadgeDp),
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "切换书架",
+                                contentDescription = "切换书源",
                                 tint = tab01ChevronInk,
                                 modifier = Modifier.size(16.dp),
                             )
                         }
                     }
-
-                    // Tab 2 (`统计` / `标注`) badge slot: `| 本周 · 48分钟 ⌄`（仅统计海报墙保留小三角，标注页隐藏小三角）
-                    val tab2TrailDp = if (isStatsAnnotationsWall) 15.5.dp else 11.dp
-                    val maxStatsBadgeDp = with(density) {
-                        (maxTab2LeftWidthPx - (15.5.dp + 7.dp + 7.5.dp + titleSlotDp + 8.dp + 1.dp + 8.dp + tab2TrailDp).toPx())
-                            .coerceAtLeast(48.dp.toPx())
-                            .toDp()
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .graphicsLayer {
-                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                val w2 = resolveLeftTabWeight(2)
-                                alpha = ((w2 - 0.24f) / 0.76f).coerceIn(0f, 1f)
-                            }
-                            .drawWithContent {
-                                val w2 = resolveLeftTabWeight(2)
-                                val a2 = ((w2 - 0.24f) / 0.76f).coerceIn(0f, 1f)
-                                if (a2 <= 0.005f) return@drawWithContent
-                                val dir = morphDirectionState.intValue
-                                val dirSign = if (activeChromeTabState.value == 2) dir else -dir
-                                val tx = dirSign * slideSpanPx * (1f - w2)
-                                if (abs(tx) > 0.25f) {
-                                    translate(left = tx) { this@drawWithContent.drawContent() }
-                                } else {
-                                    this@drawWithContent.drawContent()
-                                }
-                            },
-                    ) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(13.dp)
-                                .background(tab2DividerColor),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Box(
-                            contentAlignment = Alignment.CenterStart,
-                            modifier = Modifier.widthIn(max = maxStatsBadgeDp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .then(if (isStatsAnnotationsWall) Modifier.clearAndSetSemantics {} else Modifier)
-                                    .graphicsLayer {
-                                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                        val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
-                                            ?: if (isStatsAnnotationsWall) 1f else 0f
-                                        val a = (1f - ((t - 0.38f) / 0.16f)).coerceIn(0f, 1f)
-                                        alpha = a
-                                        val sc = 0.96f + 0.04f * a
-                                        scaleX = sc
-                                        scaleY = sc
-                                    },
-                            ) {
-                                Text(
-                                    text = tab2PosterLabelState.primaryBadge,
-                                    color = tab2PrimaryInk,
-                                    style = statsPeriodStyle,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (tab2PosterLabelState.secondaryBadge.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = tab2PosterLabelState.secondaryBadge,
-                                        color = tab2SubInk,
-                                        style = statsDurStyle,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "展开阅读活跃与时间段",
-                                    tint = tab2ChevronInk,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .graphicsLayer { rotationZ = statsChevronRotationState.value },
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .then(if (!isStatsAnnotationsWall) Modifier.clearAndSetSemantics {} else Modifier)
-                                    .graphicsLayer {
-                                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                        val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
-                                            ?: if (isStatsAnnotationsWall) 1f else 0f
-                                        val a = ((t - 0.46f) / 0.16f).coerceIn(0f, 1f)
-                                        alpha = a
-                                        val sc = 0.96f + 0.04f * a
-                                        scaleX = sc
-                                        scaleY = sc
-                                    },
-                            ) {
-                                Text(
-                                    text = tab2AnnotLabelState.primaryBadge,
-                                    color = tab2PrimaryInk,
-                                    style = statsPeriodStyle,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (tab2AnnotLabelState.secondaryBadge.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = tab2AnnotLabelState.secondaryBadge,
-                                        color = tab2SubInk,
-                                        style = statsDurStyle,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(4.5.dp))
-                            }
-                        }
-                    }
-
-                    // Tab 3 (`设置`) badge slot: `| v1.0.0`
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .graphicsLayer {
-                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                                val w3 = resolveLeftTabWeight(3)
-                                alpha = ((w3 - 0.24f) / 0.76f).coerceIn(0f, 1f)
-                            }
-                            .drawWithContent {
-                                val w3 = resolveLeftTabWeight(3)
-                                val a3 = ((w3 - 0.24f) / 0.76f).coerceIn(0f, 1f)
-                                if (a3 <= 0.005f) return@drawWithContent
-                                val dir = morphDirectionState.intValue
-                                val dirSign = if (activeChromeTabState.value == 3) dir else -dir
-                                val tx = dirSign * slideSpanPx * (1f - w3)
-                                if (abs(tx) > 0.25f) {
-                                    translate(left = tx) { this@drawWithContent.drawContent() }
-                                } else {
-                                    this@drawWithContent.drawContent()
-                                }
-                            },
-                    ) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(11.dp)
-                                .background(tab01DividerColor),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = tab3Badge,
-                            color = tab01SubInk,
-                            style = badgeStyle,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 112.dp),
-                        )
-                    }
                 }
-            }
-
-            // Tab 1 Selection mode layer (`已选 N 本`) — mounted only while active or crossfading out
-            if (showSelectionLayer) {
-                Box(
-                    contentAlignment = Alignment.CenterStart,
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .padding(horizontal = 15.5.dp)
-                        .graphicsLayer {
-                            val selT = selectionMorphAnim.value.coerceIn(0f, 1f)
-                            val a = ((selT - 0.25f) / 0.75f).coerceIn(0f, 1f)
-                            alpha = a
-                            val s = 0.92f + 0.08f * a
-                            scaleX = s
-                            scaleY = s
-                            translationX = slideSpanPx * (1f - selT)
-                        },
-                ) {
-                    Text(
-                        text = selectionTitle,
-                        color = tab01PrimaryInk,
-                        style = titleStyle,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            // Tab 2 Series drill-down layer (`‹ 系列名 | N卷`) — mounted only while active or crossfading out
-            if (showStatsSeriesLayer) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .fillMaxHeight()
-                        .widthIn(max = with(density) { maxTab2LeftWidthPx.toDp() })
-                        .padding(start = 15.dp, end = 12.dp)
                         .graphicsLayer {
-                            val serT = statsSeriesMorphAnim.value.coerceIn(0f, 1f)
-                            val a = ((serT - 0.25f) / 0.75f).coerceIn(0f, 1f)
-                            alpha = a
-                            val s = 0.92f + 0.08f * a
-                            scaleX = s
-                            scaleY = s
-                            translationX = slideSpanPx * (1f - serT)
+                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                            val w1 = resolveLeftTabWeight(1)
+                            alpha = ((w1 - 0.50f) / 0.50f).coerceIn(0f, 1f)
+                        }
+                        .drawWithContent {
+                            val w1 = resolveLeftTabWeight(1)
+                            val a1 = ((w1 - 0.50f) / 0.50f).coerceIn(0f, 1f)
+                            if (a1 <= 0.005f) return@drawWithContent
+                            val dir = morphDirectionState.intValue
+                            val dirSign = if (activeChromeTabState.value == 1) dir else -dir
+                            val tx = dirSign * slideSpanPx * (1f - w1)
+                            val s = 0.94f + 0.06f * a1
+                            if (abs(tx) > 0.25f || abs(s - 1f) > 0.002f) {
+                                withTransform({
+                                    translate(left = tx)
+                                    scale(scaleX = s, scaleY = s)
+                                }) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            } else {
+                                this@drawWithContent.drawContent()
+                            }
                         },
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronLeft,
-                        contentDescription = "返回系列总览",
-                        tint = tab2PrimaryInk,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = displayTab2SeriesTitle,
-                        color = tab2PrimaryInk,
-                        style = seriesTitleStyle,
+                        text = tab1Badge,
+                        color = tab01SubInk,
+                        style = badgeStyle,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.widthIn(max = 112.dp),
                     )
-                    Spacer(modifier = Modifier.width(7.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(12.dp)
-                            .background(tab2DividerColor),
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "切换书架",
+                        tint = tab01ChevronInk,
+                        modifier = Modifier.size(16.dp),
                     )
-                    Spacer(modifier = Modifier.width(7.dp))
+                }
+            }
+        }
+    } else {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .graphicsLayer {
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    val w0 = resolveLeftTabWeight(0)
+                    alpha = ((w0 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                }
+                .drawWithContent {
+                    val w0 = resolveLeftTabWeight(0)
+                    val a0 = ((w0 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                    if (a0 <= 0.005f) return@drawWithContent
+                    val dir = morphDirectionState.intValue
+                    val dirSign = if (activeChromeTabState.value == 0) dir else -dir
+                    val tx = dirSign * slideSpanPx * (1f - w0)
+                    if (abs(tx) > 0.25f) {
+                        translate(left = tx) { this@drawWithContent.drawContent() }
+                    } else {
+                        this@drawWithContent.drawContent()
+                    }
+                },
+        ) {
+            Spacer(modifier = Modifier.width(3.dp))
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "背景滤镜设置",
+                tint = tab0ChevronInk,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .graphicsLayer {
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    val w1 = resolveLeftTabWeight(1)
+                    alpha = ((w1 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                }
+                .drawWithContent {
+                    val w1 = resolveLeftTabWeight(1)
+                    val a1 = ((w1 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                    if (a1 <= 0.005f) return@drawWithContent
+                    val dir = morphDirectionState.intValue
+                    val dirSign = if (activeChromeTabState.value == 1) dir else -dir
+                    val tx = dirSign * slideSpanPx * (1f - w1)
+                    if (abs(tx) > 0.25f) {
+                        translate(left = tx) { this@drawWithContent.drawContent() }
+                    } else {
+                        this@drawWithContent.drawContent()
+                    }
+                },
+        ) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(11.dp)
+                    .background(tab01DividerColor),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = tab1Badge,
+                color = tab01SubInk,
+                style = badgeStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 112.dp),
+            )
+            Spacer(modifier = Modifier.width(3.dp))
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "切换书架",
+                tint = tab01ChevronInk,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SharedTopLeftTab23BadgeSlots(
+    isStatsAnnotationsWall: Boolean,
+    statsAdaptiveChrome: com.squartor.reader.ui.screens.StatsAdaptiveChromeHost?,
+    activeChromeTabState: State<Int>,
+    morphDirectionState: androidx.compose.runtime.MutableIntState,
+    slideSpanPx: Float,
+    maxTab2LeftWidthPx: Float,
+    titleSlotDp: androidx.compose.ui.unit.Dp,
+    tab2PosterLabelState: Tab2TopLeftLabelState,
+    tab2AnnotLabelState: Tab2TopLeftLabelState,
+    tab2PrimaryInk: Color,
+    tab2SubInk: Color,
+    tab2DividerColor: Color,
+    tab2ChevronInk: Color,
+    statsPeriodStyle: TextStyle,
+    statsDurStyle: TextStyle,
+    statsChevronRotationState: State<Float>,
+    tab3Badge: String,
+    tab01DividerColor: Color,
+    tab01SubInk: Color,
+    badgeStyle: TextStyle,
+    resolveLeftTabWeight: (Int) -> Float,
+) {
+    val density = LocalDensity.current
+    val hasAnnotBadge = tab2AnnotLabelState.primaryBadge.isNotEmpty()
+    // Tab 2 (`统计` / `标注`) badge slot: `| 本周 · 48分钟 ⌄`（仅统计海报墙保留小三角；标注页空态干净隐藏 `|`）
+    val tab2TrailDp = if (isStatsAnnotationsWall) 15.5.dp else 11.dp
+    val maxStatsBadgeDp = with(density) {
+        (maxTab2LeftWidthPx - (15.5.dp + 7.dp + 7.5.dp + titleSlotDp + 8.dp + 1.dp + 8.dp + tab2TrailDp).toPx())
+            .coerceAtLeast(48.dp.toPx())
+            .toDp()
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .graphicsLayer {
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                val w2 = resolveLeftTabWeight(2)
+                alpha = ((w2 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+            }
+            .drawWithContent {
+                val w2 = resolveLeftTabWeight(2)
+                val a2 = ((w2 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                if (a2 <= 0.005f) return@drawWithContent
+                val dir = morphDirectionState.intValue
+                val dirSign = if (activeChromeTabState.value == 2) dir else -dir
+                val tx = dirSign * slideSpanPx * (1f - w2)
+                if (abs(tx) > 0.25f) {
+                    translate(left = tx) { this@drawWithContent.drawContent() }
+                } else {
+                    this@drawWithContent.drawContent()
+                }
+            },
+    ) {
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(13.dp)
+                .graphicsLayer {
+                    val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                        ?: if (isStatsAnnotationsWall) 1f else 0f
+                    alpha = if (t >= 0.5f && !hasAnnotBadge) 0f else 1f
+                }
+                .background(tab2DividerColor),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier.widthIn(max = maxStatsBadgeDp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .then(if (isStatsAnnotationsWall) Modifier.clearAndSetSemantics {} else Modifier)
+                    .graphicsLayer {
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                        val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                            ?: if (isStatsAnnotationsWall) 1f else 0f
+                        alpha = if (t < 0.5f) 1f else 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                    },
+            ) {
+                Text(
+                    text = tab2PosterLabelState.primaryBadge,
+                    color = tab2PrimaryInk,
+                    style = statsPeriodStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (tab2PosterLabelState.secondaryBadge.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(3.dp))
                     Text(
-                        text = tab2SeriesVolText,
+                        text = tab2PosterLabelState.secondaryBadge,
                         color = tab2SubInk,
+                        style = statsDurStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.width(2.dp))
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "展开阅读活跃与时间段",
+                    tint = tab2ChevronInk,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer { rotationZ = statsChevronRotationState.value },
+                )
+            }
+            if (hasAnnotBadge) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .then(if (!isStatsAnnotationsWall) Modifier.clearAndSetSemantics {} else Modifier)
+                        .graphicsLayer {
+                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                            val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                                ?: if (isStatsAnnotationsWall) 1f else 0f
+                            alpha = if (t >= 0.5f) 1f else 0f
+                            scaleX = 1f
+                            scaleY = 1f
+                        },
+                ) {
+                    Text(
+                        text = tab2AnnotLabelState.primaryBadge,
+                        color = tab2PrimaryInk,
                         style = statsPeriodStyle,
                         maxLines = 1,
                         softWrap = false,
-                    )
-                }
-            }
-
-            // Tab 0 Comic drill-down layer (`‹ Komiic | 8本`) — 1:1 visual clone of Stats' Series capsule!
-            if (showComicDrillLayer) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .widthIn(max = with(density) { maxTab2LeftWidthPx.toDp() })
-                        .padding(start = 15.dp, end = 12.dp)
-                        .graphicsLayer {
-                            val drillT = comicDrillMorphAnim.value.coerceIn(0f, 1f)
-                            val a = ((drillT - 0.25f) / 0.75f).coerceIn(0f, 1f)
-                            alpha = a
-                            val s = 0.92f + 0.08f * a
-                            scaleX = s
-                            scaleY = s
-                            translationX = slideSpanPx * (1f - drillT)
-                        },
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronLeft,
-                        contentDescription = "返回全部结果",
-                        tint = tab01PrimaryInk,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = displayTab0DrillTitle,
-                        color = tab01PrimaryInk,
-                        style = seriesTitleStyle,
-                        maxLines = 1,
-                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (tab0DrillCountText.isNotEmpty()) {
-                        Spacer(modifier = Modifier.width(7.dp))
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(12.dp)
-                                .background(tab01DividerColor),
-                        )
-                        Spacer(modifier = Modifier.width(7.dp))
+                    if (tab2AnnotLabelState.secondaryBadge.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = tab0DrillCountText,
-                            color = tab01SubInk,
-                            style = statsPeriodStyle,
+                            text = tab2AnnotLabelState.secondaryBadge,
+                            color = tab2SubInk,
+                            style = statsDurStyle,
                             maxLines = 1,
                             softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    Spacer(modifier = Modifier.width(4.5.dp))
                 }
+            }
+        }
+    }
+
+    // Tab 3 (`设置`) badge slot: `| v1.0.0`
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .graphicsLayer {
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                val w3 = resolveLeftTabWeight(3)
+                alpha = ((w3 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+            }
+            .drawWithContent {
+                val w3 = resolveLeftTabWeight(3)
+                val a3 = ((w3 - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                if (a3 <= 0.005f) return@drawWithContent
+                val dir = morphDirectionState.intValue
+                val dirSign = if (activeChromeTabState.value == 3) dir else -dir
+                val tx = dirSign * slideSpanPx * (1f - w3)
+                if (abs(tx) > 0.25f) {
+                    translate(left = tx) { this@drawWithContent.drawContent() }
+                } else {
+                    this@drawWithContent.drawContent()
+                }
+            },
+    ) {
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(11.dp)
+                .background(tab01DividerColor),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = tab3Badge,
+            color = tab01SubInk,
+            style = badgeStyle,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 112.dp),
+        )
+    }
+}
+
+@Composable
+private fun SharedTopLeftSecondaryLayers(
+    showSelectionLayer: Boolean,
+    selectionTitle: String,
+    selectionMorphAnim: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    showStatsSeriesLayer: Boolean,
+    displayTab2SeriesTitle: String,
+    tab2SeriesVolText: String,
+    statsSeriesMorphAnim: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    showComicDrillLayer: Boolean,
+    displayTab0DrillTitle: String,
+    tab0DrillCountText: String,
+    comicDrillMorphAnim: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    slideSpanPx: Float,
+    maxTab2LeftWidthPx: Float,
+    tab01PrimaryInk: Color,
+    tab01SubInk: Color,
+    tab01DividerColor: Color,
+    tab2PrimaryInk: Color,
+    tab2SubInk: Color,
+    tab2DividerColor: Color,
+    titleStyle: TextStyle,
+    seriesTitleStyle: TextStyle,
+    statsPeriodStyle: TextStyle,
+) {
+    val density = LocalDensity.current
+    // Tab 1 Selection mode layer (`已选 N 本`) — mounted only while active or crossfading out
+    if (showSelectionLayer) {
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 15.5.dp)
+                .graphicsLayer {
+                    val selT = selectionMorphAnim.value.coerceIn(0f, 1f)
+                    val a = ((selT - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                    alpha = a
+                    val s = 0.92f + 0.08f * a
+                    scaleX = s
+                    scaleY = s
+                    translationX = slideSpanPx * (1f - selT)
+                },
+        ) {
+            Text(
+                text = selectionTitle,
+                color = tab01PrimaryInk,
+                style = titleStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+
+    // Tab 2 Series drill-down layer (`‹ 系列名 | N卷`) — mounted only while active or crossfading out
+    if (showStatsSeriesLayer) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxHeight()
+                .widthIn(max = with(density) { maxTab2LeftWidthPx.toDp() })
+                .padding(start = 15.dp, end = 12.dp)
+                .graphicsLayer {
+                    val serT = statsSeriesMorphAnim.value.coerceIn(0f, 1f)
+                    val a = ((serT - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                    alpha = a
+                    val s = 0.92f + 0.08f * a
+                    scaleX = s
+                    scaleY = s
+                    translationX = slideSpanPx * (1f - serT)
+                },
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ChevronLeft,
+                contentDescription = "返回系列总览",
+                tint = tab2PrimaryInk,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = displayTab2SeriesTitle,
+                color = tab2PrimaryInk,
+                style = seriesTitleStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Spacer(modifier = Modifier.width(7.dp))
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(12.dp)
+                    .background(tab2DividerColor),
+            )
+            Spacer(modifier = Modifier.width(7.dp))
+            Text(
+                text = tab2SeriesVolText,
+                color = tab2SubInk,
+                style = statsPeriodStyle,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+
+    // Tab 0 Comic drill-down layer (`‹ Komiic | 8本`) — 1:1 visual clone of Stats' Series capsule!
+    if (showComicDrillLayer) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxHeight()
+                .widthIn(max = with(density) { maxTab2LeftWidthPx.toDp() })
+                .padding(start = 15.dp, end = 12.dp)
+                .graphicsLayer {
+                    val drillT = comicDrillMorphAnim.value.coerceIn(0f, 1f)
+                    val a = ((drillT - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                    alpha = a
+                    val s = 0.92f + 0.08f * a
+                    scaleX = s
+                    scaleY = s
+                    translationX = slideSpanPx * (1f - drillT)
+                },
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ChevronLeft,
+                contentDescription = "返回全部结果",
+                tint = tab01PrimaryInk,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = displayTab0DrillTitle,
+                color = tab01PrimaryInk,
+                style = seriesTitleStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (tab0DrillCountText.isNotEmpty()) {
+                Spacer(modifier = Modifier.width(7.dp))
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(12.dp)
+                        .background(tab01DividerColor),
+                )
+                Spacer(modifier = Modifier.width(7.dp))
+                Text(
+                    text = tab0DrillCountText,
+                    color = tab01SubInk,
+                    style = statsPeriodStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }

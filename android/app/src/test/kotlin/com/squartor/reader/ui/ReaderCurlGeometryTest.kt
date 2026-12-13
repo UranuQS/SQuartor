@@ -161,19 +161,19 @@ class ReaderCurlGeometryTest {
         val legacyRestored = ReadingStyle.fromJson(JSONObject("{}"))
         assertTrue(legacyRestored.tapPageTurnEnabled)
         assertEquals("Grid3", legacyRestored.shelfViewMode)
-        assertEquals("PagedFlip", legacyRestored.shelfBrowseMode)
+        assertEquals("ContinuousScroll", legacyRestored.shelfBrowseMode)
         assertFalse(legacyRestored.statsGroupBySeries)
 
         val custom = ReadingStyle(
             tapPageTurnEnabled = false,
             shelfViewMode = "ListView",
-            shelfBrowseMode = "ContinuousScroll",
+            shelfBrowseMode = "PagedFlip",
             statsGroupBySeries = true,
         )
         val restored = ReadingStyle.fromJson(custom.toJson())
         assertFalse(restored.tapPageTurnEnabled)
         assertEquals("ListView", restored.shelfViewMode)
-        assertEquals("ContinuousScroll", restored.shelfBrowseMode)
+        assertEquals("PagedFlip", restored.shelfBrowseMode)
         assertTrue(restored.statsGroupBySeries)
     }
 

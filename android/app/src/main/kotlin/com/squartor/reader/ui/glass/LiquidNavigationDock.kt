@@ -854,11 +854,17 @@ fun LiquidNavigationDock(
     val lightRestCapsuleFill = remember(palette.primary, palette.primarySoft, blurLevel) {
         ios27DockRestingPillColorFor(palette = palette, blurLevel = blurLevel, isDark = false, isPhotoWall = false)
     }
+    val settingsLightRestCapsuleFill = remember(resolvedSettingsPalette.primary, resolvedSettingsPalette.primarySoft, blurLevel) {
+        ios27DockRestingPillColorFor(palette = resolvedSettingsPalette, blurLevel = blurLevel, isDark = false, isPhotoWall = false)
+    }
     val darkPhotoRestCapsuleFill = remember(palette.primary, palette.primarySoft, blurLevel) {
         ios27DockRestingPillColorFor(palette = palette, blurLevel = blurLevel, isDark = true, isPhotoWall = true)
     }
     val darkBaseRestCapsuleFill = remember(palette.primary, palette.primarySoft, blurLevel) {
         ios27DockRestingPillColorFor(palette = palette, blurLevel = blurLevel, isDark = true, isPhotoWall = false)
+    }
+    val settingsDarkBaseRestCapsuleFill = remember(resolvedSettingsPalette.primary, resolvedSettingsPalette.primarySoft, blurLevel) {
+        ios27DockRestingPillColorFor(palette = resolvedSettingsPalette, blurLevel = blurLevel, isDark = true, isPhotoWall = false)
     }
     val lightRestCapsuleStroke = remember(palette.primary) {
         ios27DockRestingPillStrokeColorFor(palette = palette, isDark = false, isPhotoWall = false)
@@ -1460,8 +1466,11 @@ fun LiquidNavigationDock(
                 pillShape = pillShape,
                 fallbackBorderColor = fallbackBorderColor,
                 lightRestCapsuleFill = lightRestCapsuleFill,
+                settingsLightRestCapsuleFill = settingsLightRestCapsuleFill,
                 darkBaseRestCapsuleFill = darkBaseRestCapsuleFill,
+                settingsDarkBaseRestCapsuleFill = settingsDarkBaseRestCapsuleFill,
                 darkPhotoRestCapsuleFill = darkPhotoRestCapsuleFill,
+                settingsAccentFracState = settingsAccentFracState,
                 lightRestCapsuleStroke = lightRestCapsuleStroke,
                 darkBaseRestCapsuleStroke = darkBaseRestCapsuleStroke,
                 darkPhotoRestCapsuleStroke = darkPhotoRestCapsuleStroke,

@@ -317,6 +317,7 @@ data class BookEntry(
     val sourceSha256: String? = null,
     val remoteComicMeta: com.squartor.reader.comic.RemoteComicMeta? = null,
     val remoteNovelMeta: com.squartor.reader.novel.RemoteNovelMeta? = null,
+    val metaUpdatedAtMillis: Long? = null,
 ) {
     val formatLabel: String
         get() = when (format) {
@@ -335,6 +336,63 @@ data class BookEntry(
      */
     val isFinished: Boolean
         get() = finishedAtMillis != null || progress >= BOOK_FINISHED_PROGRESS_THRESHOLD
+
+    /**
+     * Reconciles `finishedAtMillis` and `progress` when an ongoing online comic or light novel
+     * publishes new chapters beyond the locally tracked chapter count.
+     *
+     * - Local finished books (EPUB/PDF/CBZ/TXT/MOBI) are untouched.
+     * - If the source glitches and returns fewer or equal chapters, nothing is reverted.
+     * - When genuine new chapters are appended beyond `nextChapterIndex`, `finishedAtMillis` is
+     *   cleared so the book smoothly transitions from「已读完」back to「在读」without resetting the
+     *   user's current chapter/page position, and `progress` is rescaled to the new total.
+     */
+    fun reconcileOnlineChapterExpansion(
+        newChapterCount: Int,
+        nextChapterIndex: Int,
+        newChapters: List<ReaderChapter> = emptyList(),
+    ): Pair<Long?, Double> {
+        val isOnlineSerialized = format == BookFormat.webComic || format == BookFormat.webNovel
+        val oldChapterCount = chapters.size
+        if (!isOnlineSerialized || oldChapterCount <= 0 || newChapterCount <= oldChapterCount) {
+            return finishedAtMillis to progress
+        }
+        if (format == BookFormat.webComic && newChapters.size == newChapterCount) {
+            val activeTrack = resolveComicTrackIndicesForChapter(newChapters, nextChapterIndex)
+            if (activeTrack != null) {
+                val localIdx = activeTrack.indexOf(nextChapterIndex)
+                if (localIdx >= activeTrack.lastIndex) {
+                    return finishedAtMillis to progress
+                }
+                val oldTrack = resolveComicTrackIndicesForChapter(
+                    chapters,
+                    currentChapterIndex.coerceIn(0, oldChapterCount - 1),
+                )
+                val oldTrackCount = (oldTrack?.size ?: oldChapterCount).coerceAtLeast(1)
+                val newTrackCount = activeTrack.size.coerceAtLeast(1)
+                if (newTrackCount <= oldTrackCount) {
+                    return finishedAtMillis to progress
+                }
+                val completedWeight = if (isFinished) {
+                    oldTrackCount.toDouble()
+                } else {
+                    progress.coerceIn(0.0, 1.0) * oldTrackCount.toDouble()
+                }
+                val rescaled = (completedWeight / newTrackCount.toDouble()).coerceIn(0.0, 0.985)
+                return null to rescaled
+            }
+        }
+        if (nextChapterIndex >= newChapterCount - 1) {
+            return finishedAtMillis to progress
+        }
+        val completedChapterWeight = if (isFinished) {
+            oldChapterCount.toDouble()
+        } else {
+            progress.coerceIn(0.0, 1.0) * oldChapterCount.toDouble()
+        }
+        val rescaledProgress = (completedChapterWeight / newChapterCount.toDouble()).coerceIn(0.0, 0.985)
+        return null to rescaledProgress
+    }
 
     val allCustomShelfNames: Set<String>
         get() = buildSet {
@@ -396,6 +454,9 @@ data class BookEntry(
         put("sourceSha256", sourceSha256 ?: JSONObject.NULL)
         put("remoteComicMeta", remoteComicMeta?.toJson() ?: JSONObject.NULL)
         put("remoteNovelMeta", remoteNovelMeta?.toJson() ?: JSONObject.NULL)
+        if (metaUpdatedAtMillis != null) {
+            put("metaUpdatedAt", formatIso8601(metaUpdatedAtMillis))
+        }
     }
 
     companion object {
@@ -480,6 +541,11 @@ data class BookEntry(
                 sourceSha256 = obj.optString("sourceSha256").takeIf { it.isNotEmpty() && !obj.isNull("sourceSha256") },
                 remoteComicMeta = com.squartor.reader.comic.RemoteComicMeta.fromJson(obj.optJSONObject("remoteComicMeta")),
                 remoteNovelMeta = com.squartor.reader.novel.RemoteNovelMeta.fromJson(obj.optJSONObject("remoteNovelMeta")),
+                metaUpdatedAtMillis = if (obj.isNull("metaUpdatedAt") || !obj.has("metaUpdatedAt")) {
+                    null
+                } else {
+                    parseIso8601(obj.optString("metaUpdatedAt"))
+                },
             )
         }
     }
@@ -601,9 +667,44 @@ fun formatIso8601(millis: Long): String {
         .format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
 }
 
+internal val COMIC_VOLUME_CHAPTER_REGEX = Regex(
+    """(第?\s*\d+\s*卷|卷\s*\d+|vol\.?\s*\d+|volume\s*\d+|单行本|單行本|全一册|全一冊|番外卷)""",
+    RegexOption.IGNORE_CASE,
+)
+
+/**
+ * For mixed online comics containing BOTH tankobon volumes (`单行本`) and serial episodes (`连载话`),
+ * isolates the chapter indices belonging to the track that contains [activeChapterIndex].
+ * Returns `null` when all chapters belong to a single track (homogeneous comic), so single-track
+ * comics and novels always use the complete chapter list unchanged.
+ */
+fun resolveComicTrackIndicesForChapter(
+    chapters: List<ReaderChapter>,
+    activeChapterIndex: Int,
+): List<Int>? {
+    if (chapters.size < 2 || activeChapterIndex !in chapters.indices) return null
+    val isVolumeFlags = BooleanArray(chapters.size) { idx ->
+        COMIC_VOLUME_CHAPTER_REGEX.containsMatchIn(chapters[idx].title.trim())
+    }
+    var volumeCount = 0
+    for (flag in isVolumeFlags) {
+        if (flag) volumeCount++
+    }
+    if (volumeCount == 0 || volumeCount == chapters.size) return null
+    val targetIsVolume = isVolumeFlags[activeChapterIndex]
+    return buildList(if (targetIsVolume) volumeCount else chapters.size - volumeCount) {
+        for (idx in chapters.indices) {
+            if (isVolumeFlags[idx] == targetIsVolume) add(idx)
+        }
+    }
+}
+
 /**
  * Computes per-chapter weights favoring real character/word counts so zero-text front matter
  * (such as cover/illustration/TOC pages) does not inflate early progress to 10%+.
+ * For sparsely populated online chapters (`null` wordCount or `null` cachedPageCount), unknown
+ * chapters are estimated using the median of known positive counts instead of falling back to
+ * `1.0`, preventing a single visited 25-page chapter from weighing 25x more than unvisited ones.
  */
 fun buildChapterProgressWeights(chapters: List<ReaderChapter>): DoubleArray {
     if (chapters.isEmpty()) return DoubleArray(0)
@@ -613,10 +714,12 @@ fun buildChapterProgressWeights(chapters: List<ReaderChapter>): DoubleArray {
             (chapters[idx].wordCount ?: 0).coerceAtLeast(0).toDouble()
         }
     }
-    val hasPageCounts = chapters.any { (it.cachedPageCount ?: 0) > 0 }
-    if (hasPageCounts) {
+    val positivePageCounts = chapters.mapNotNull { it.cachedPageCount?.takeIf { pc -> pc > 0 } }
+    if (positivePageCounts.isNotEmpty()) {
+        val sorted = positivePageCounts.sorted()
+        val medianPages = sorted[sorted.size / 2].toDouble().coerceAtLeast(1.0)
         return DoubleArray(chapters.size) { idx ->
-            (chapters[idx].cachedPageCount ?: 1).coerceAtLeast(1).toDouble()
+            chapters[idx].cachedPageCount?.takeIf { it > 0 }?.toDouble() ?: medianPages
         }
     }
     return DoubleArray(chapters.size) { 1.0 }
@@ -625,6 +728,9 @@ fun buildChapterProgressWeights(chapters: List<ReaderChapter>): DoubleArray {
 /**
  * Computes normalized overall reading progress in [0.0, 1.0] weighted by chapter word/page length
  * when available, falling back cleanly to chapter count otherwise.
+ * When [scopeByComicTrack] is true and a comic mixes tankobon volumes (`单行本`) with serial
+ * episodes (`连载话`), progress and 100% completion are evaluated within the active track so
+ * finishing all serial episodes cleanly reaches 100% even when bundled volumes are also listed.
  */
 fun computeWeightedReadingProgress(
     chapters: List<ReaderChapter>,
@@ -633,11 +739,29 @@ fun computeWeightedReadingProgress(
     page: Int,
     pageCount: Int,
     isScrollAtBookEnd: Boolean = false,
+    scopeByComicTrack: Boolean = false,
 ): Double {
     val count = if (chapters.isNotEmpty()) chapters.size else chapterCountFallback
     if (count <= 0) return 0.0
     if (isScrollAtBookEnd) return 1.0
-    val safeChapter = chapterIndex.coerceIn(0, count - 1)
+    val safeRawChapter = chapterIndex.coerceIn(0, count - 1)
+    if (scopeByComicTrack && chapters.isNotEmpty()) {
+        val trackIndices = resolveComicTrackIndicesForChapter(chapters, safeRawChapter)
+        if (trackIndices != null) {
+            val localChapterIdx = trackIndices.indexOf(safeRawChapter).coerceAtLeast(0)
+            val trackChapters = trackIndices.map { chapters[it] }
+            return computeWeightedReadingProgress(
+                chapters = trackChapters,
+                chapterCountFallback = trackChapters.size,
+                chapterIndex = localChapterIdx,
+                page = page,
+                pageCount = pageCount,
+                isScrollAtBookEnd = false,
+                scopeByComicTrack = false,
+            )
+        }
+    }
+    val safeChapter = safeRawChapter
     val safePageCount = pageCount.coerceAtLeast(1)
     val safePage = page.coerceIn(0, safePageCount - 1)
     val isLastChapter = safeChapter >= count - 1

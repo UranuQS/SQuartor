@@ -967,8 +967,7 @@ internal fun SettingsUnifiedGlassBackdropHost(
     val reuseResidentPreBlur = useSharedPreBlur &&
         sharedSubPageHost != null &&
         sharedSubPageHost.preBlur.backdrop != null &&
-        sharedSubPageHost.preBlur.hasBaked &&
-        sharedSubPageHost.signatureState.longValue == glowSig
+        sharedSubPageHost.preBlur.hasBaked
 
     val bgBackdrop = if (useRealtimeBackdrop && !useSharedPreBlur && !reuseResidentPreBlur) {
         rememberGlassBackdrop()

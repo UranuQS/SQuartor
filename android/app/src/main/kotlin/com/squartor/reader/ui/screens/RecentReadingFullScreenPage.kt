@@ -2,6 +2,7 @@ package com.squartor.reader.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
@@ -12,10 +13,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollFactory
@@ -180,6 +183,7 @@ fun RecentReadingFullScreenPage(
     retainedReaderBookId: String? = null,
     retiringHeroBookIds: List<String> = emptyList(),
     onCommitPendingReorder: () -> Unit = {},
+    onPersistListView: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -205,7 +209,12 @@ fun RecentReadingFullScreenPage(
     val dividerColor = palette.text.copy(alpha = if (isLight) 0.08f else 0.09f)
 
     var selectedFilter by remember { mutableStateOf(RecentReadingFilterTab.All) }
-    var isListView by remember { mutableStateOf(false) } // Default: Scheme A 3-Column Grid
+    var isListView by remember { mutableStateOf(readingStyle.recentReadingListView) }
+    LaunchedEffect(readingStyle.recentReadingListView) {
+        if (isListView != readingStyle.recentReadingListView) {
+            isListView = readingStyle.recentReadingListView
+        }
+    }
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var isSelectionMode by remember { mutableStateOf(false) }
@@ -825,7 +834,9 @@ fun RecentReadingFullScreenPage(
                         onClick = {
                             if (isSelectionMode) return@ShelfActionPillItem
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            isListView = !isListView
+                            val nextListView = !isListView
+                            isListView = nextListView
+                            onPersistListView(nextListView)
                         },
                     ),
                     ShelfActionPillItem(
@@ -1438,10 +1449,9 @@ private fun RecentReadingListRow(
         selectProgress.coerceIn(0f, 1f),
     )
     val barTrackColor = palette.text.copy(alpha = if (isLight) 0.10f else 0.14f)
-    val continueBg = accentText.copy(alpha = if (isDark) 0.20f else 0.12f)
     val coverBoundsRef = remember(book.id) { arrayOfNulls<Rect>(1) }
 
-    val pct = (book.progress.coerceIn(0.0, 1.0) * 100.0).roundToInt()
+    val pct = com.squartor.reader.model.formatReadingProgressPercent(book.progress, book.isFinished)
     val relativeTime = remember(model.timestampMillis) { formatRecentRelativeTime(model.timestampMillis) }
     val currentChapterTitle = book.chapters.getOrNull(book.currentChapterIndex)?.title
     val metaLine = remember(book.author, currentChapterTitle, relativeTime) {
@@ -1577,54 +1587,34 @@ private fun RecentReadingListRow(
                 }
             }
 
-            Spacer(modifier = Modifier.width(10.dp))
-
-            AnimatedContent(
-                targetState = isSelectionMode,
-                transitionSpec = {
-                    (fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing)) +
-                        scaleIn(
-                            initialScale = 0.78f,
-                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                        )) togetherWith
-                        (fadeOut(tween(durationMillis = 140, easing = FastOutSlowInEasing)) +
-                            scaleOut(
-                                targetScale = 0.78f,
-                                animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
-                            ))
-                },
-                label = "recentListTrailingSelectionMorph",
-            ) { selecting ->
-                if (selecting) {
+            AnimatedVisibility(
+                visible = isSelectionMode,
+                enter = expandHorizontally(
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    expandFrom = Alignment.End,
+                ) + fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing)) +
+                    scaleIn(
+                        initialScale = 0.78f,
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    ),
+                exit = shrinkHorizontally(
+                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                    shrinkTowards = Alignment.End,
+                ) + fadeOut(tween(durationMillis = 140, easing = FastOutSlowInEasing)) +
+                    scaleOut(
+                        targetScale = 0.78f,
+                        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+                    ),
+                label = "recentListTrailingSelectionVisibility",
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(modifier = Modifier.width(10.dp))
                     RecentSelectionBadge(
                         visible = true,
                         selected = isSelected,
                         palette = palette,
                         size = 22.dp,
                     )
-                } else {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .height(30.dp)
-                            .clip(CircleShape)
-                            .background(continueBg)
-                            .glassPressable(
-                                onClick = { onClick(coverBoundsRef[0]) },
-                                shape = CircleShape,
-                                tier = GlassPressTier.CapsuleItem,
-                                isDarkSurface = isDark,
-                            )
-                            .padding(horizontal = 13.dp),
-                    ) {
-                        Text(
-                            text = "继续",
-                            color = accentText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                        )
-                    }
                 }
             }
         }

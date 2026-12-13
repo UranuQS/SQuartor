@@ -90,7 +90,7 @@ internal fun FullUncroppedPinchCanvas(
     miniDockBottomDp: Dp,
     miniDockTopClearanceDp: Dp,
     palette: AppPalette,
-    coverTick: Int,
+    coverTick: Int = CoverAssetCache.versionTick,
     onRequestSeriesFlip: (String?, Offset) -> Unit,
     onOpenBookFromFocusedTile: (BookEntry, Rect?) -> Unit,
     onZoneLuminanceEvaluated: (topLum: Float, miniDockLum: Float, mainDockLum: Float) -> Unit,
@@ -155,11 +155,16 @@ internal fun FullUncroppedPinchCanvas(
         if (ambientEchoBooks.isNotEmpty()) {
             val missing = ambientEchoBooks.filter { CoverAssetCache.getThumb(it.id) == null }
             if (missing.isNotEmpty()) {
-                CoverAssetCache.preloadBooks(
-                    books = missing,
-                    includeExtendedAssets = false,
-                    coalesceBatchUpdates = true,
-                )
+                kotlinx.coroutines.delay(520L)
+                val stillMissing = missing.filter { CoverAssetCache.getThumb(it.id) == null }
+                if (stillMissing.isNotEmpty()) {
+                    CoverAssetCache.preloadBooks(
+                        books = stillMissing,
+                        includeExtendedAssets = false,
+                        coalesceBatchUpdates = true,
+                        isHomeRelevant = false,
+                    )
+                }
             }
         }
     }
@@ -215,24 +220,26 @@ internal fun FullUncroppedPinchCanvas(
     val latestOnCameraFocusedChangedState = rememberUpdatedState(onCameraFocusedChanged)
 
     // Lightweight thumbnail map for 144Hz wall rendering (10x lower GPU bandwidth than full-res raw covers!)
-    // 无封面与 TXT 书籍自动回退到主题统一的 Style B 排版书封缓存，消除死灰占位块
+    // 无封面与 TXT 书籍自动回退到主题统一的 Style B 排版书封缓存，消除死灰占位块；
+    // 有真实封面的书籍若缩略图尚在后台解码中，直接返回 null 走零开销哑光底色占位，绝不在主线程
+    // 为几十本真封面漫画白白合成 420×592 StaticLayout 排版位图！
     val t2sEnabled = com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified
     val thumbsByUnitId = remember(wallUnitById, coverTick, palette.primary, t2sEnabled) {
         HashMap<String, ImageBitmap?>(wallUnitById.size).apply {
             for ((uid, u) in wallUnitById) {
-                val realThumb = if (u.leadBook.format != BookFormat.txt) {
-                    CoverAssetCache.getThumb(u.leadBook.id)
+                val hasRealCover = u.leadBook.format != BookFormat.txt && !u.leadBook.coverPath.isNullOrBlank()
+                if (hasRealCover) {
+                    put(uid, CoverAssetCache.getThumb(u.leadBook.id))
                 } else {
-                    null
+                    put(
+                        uid,
+                        StatsTypographicCoverCache.getOrCreate(
+                            book = u.leadBook,
+                            palette = palette,
+                            convertToSimplified = t2sEnabled,
+                        ),
+                    )
                 }
-                put(
-                    uid,
-                    realThumb ?: StatsTypographicCoverCache.getOrCreate(
-                        book = u.leadBook,
-                        palette = palette,
-                        convertToSimplified = t2sEnabled,
-                    ),
-                )
             }
         }
     }
@@ -267,7 +274,7 @@ internal fun FullUncroppedPinchCanvas(
                 val aspect = if (u.leadBook.format == BookFormat.txt) {
                     0.706f
                 } else {
-                    CoverAssetCache.resolveCoverAspect(u.leadBook, CoverAssetCache.getThumb(u.leadBook.id))
+                    CoverAssetCache.resolveCoverAspectCachedOnly(u.leadBook, CoverAssetCache.getThumb(u.leadBook.id))
                 }
                 UncroppedPosterInput(u.id, u.seconds, aspect)
             }

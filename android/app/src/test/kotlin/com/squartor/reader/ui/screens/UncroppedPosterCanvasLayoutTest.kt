@@ -287,6 +287,84 @@ class UncroppedPosterCanvasLayoutTest {
         assertTrue("Surrounding manga panels should vary aspect ratios (spread=$spread, aspects=$echoAspects)", spread >= 1.5f)
     }
 
+    @Test
+    fun centerFocusCore_heroIsAlwaysLargestAndNeverEmitsGiantSingletonTail_acrossOneToFortyBooks() {
+        val aspects = floatArrayOf(0.66f, 0.70f, 0.72f, 0.75f, 0.68f, 0.80f)
+        val vw = 1080f
+        val vh = 2400f
+        for (n in 1..40) {
+            val inputs = (1..n).map { i ->
+                UncroppedPosterInput(
+                    id = "cf_book_$i",
+                    seconds = if (i == 1) 480 else (240 / i).coerceAtLeast(8),
+                    aspectRatio = aspects[i % aspects.size],
+                )
+            }
+            for (tier in listOf(StatsGranularity.Week, StatsGranularity.Month, StatsGranularity.Year)) {
+                val res = UncroppedPosterCanvasLayout.layout(
+                    items = inputs,
+                    granularity = tier,
+                    viewportWidth = vw,
+                    viewportHeight = vh,
+                    layoutMode = com.squartor.reader.model.StatsPosterLayoutMode.centerFocus,
+                )
+                val coreTiles = res.macroTiles
+                assertEquals("centerFocus core must contain all $n books once in $tier", n, coreTiles.size)
+                val hero = coreTiles.first { it.rank == 0 }
+                val heroArea = hero.width.toDouble() * hero.height.toDouble()
+                for (t in coreTiles) {
+                    if (t.rank > 0) {
+                        val area = t.width.toDouble() * t.height.toDouble()
+                        assertTrue(
+                            "centerFocus hero #0 ($heroArea) must be strictly larger than #${t.rank} ($area) for n=$n tier=$tier",
+                            heroArea > area * 1.04,
+                        )
+                    }
+                }
+                if (n >= 3) {
+                    val last = coreTiles.maxBy { it.rank }
+                    val lastArea = last.width.toDouble() * last.height.toDouble()
+                    assertTrue(
+                        "Smallest-read book #${last.rank} must never exceed 70% of Hero #0 in centerFocus (n=$n, $lastArea vs $heroArea)",
+                        lastArea < heroArea * 0.70,
+                    )
+                }
+                val sumMacroArea = coreTiles.sumOf { it.width.toDouble() * it.height.toDouble() }
+                val expectedMacroArea = res.macroWidth.toDouble() * res.macroHeight.toDouble()
+                assertTrue(
+                    "centerFocus macro block must have 0px gaps (n=$n tier=$tier: $sumMacroArea vs $expectedMacroArea)",
+                    abs(sumMacroArea - expectedMacroArea) / expectedMacroArea.coerceAtLeast(1.0) < 0.005,
+                )
+                for (i in coreTiles.indices) {
+                    val a = coreTiles[i]
+                    for (j in i + 1 until coreTiles.size) {
+                        val b = coreTiles[j]
+                        val ox = minOf(a.x + a.width, b.x + b.width) - maxOf(a.x, b.x)
+                        val oy = minOf(a.y + a.height, b.y + b.height) - maxOf(a.y, b.y)
+                        assertTrue(
+                            "centerFocus overlap for n=$n tier=$tier between ${a.id} and ${b.id} (ox=$ox, oy=$oy)",
+                            ox <= 0.5f || oy <= 0.5f,
+                        )
+                    }
+                }
+                if (n >= 8) {
+                    val clusterAspect = res.macroWidth / res.macroHeight.coerceAtLeast(1f)
+                    assertTrue(
+                        "centerFocus cluster for n=$n tier=$tier should stay compact ~square/circular (W/H=$clusterAspect, ${res.macroWidth}x${res.macroHeight})",
+                        clusterAspect in 0.60f..1.65f,
+                    )
+                }
+                if (n == 26) {
+                    val clusterAspect = res.macroWidth / res.macroHeight.coerceAtLeast(1f)
+                    assertTrue(
+                        "26-book centerFocus cluster must pack near 1:1 square/circle (W/H=$clusterAspect, ${res.macroWidth}x${res.macroHeight})",
+                        clusterAspect in 0.72f..1.38f,
+                    )
+                }
+            }
+        }
+    }
+
     private fun assertViewportFullyPavedZeroOverlap(
         tiles: List<UncroppedPosterTile>,
         panX: Float,

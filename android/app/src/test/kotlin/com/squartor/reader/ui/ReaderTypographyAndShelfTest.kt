@@ -872,11 +872,14 @@ class ReaderTypographyAndShelfTest {
             resolveReaderTapAction(tapXRatio = 0.15f, tapPageTurnEnabled = false, reverseTapPageTurn = false, isMangaRtl = true),
         )
 
-        // Volume keys respect LTR vs Manga RTL cleanly
+        // Volume Down always advances to logical next page in both LTR and Japanese Manga RTL mode
+        // unless reverseVolumeKeyPageTurn is explicitly enabled.
         assertTrue(resolveVolumeKeyAdvancesNext(isVolumeUp = false, reverseVolumeKeyPageTurn = false, isMangaRtl = false))
         assertFalse(resolveVolumeKeyAdvancesNext(isVolumeUp = true, reverseVolumeKeyPageTurn = false, isMangaRtl = false))
-        assertTrue(resolveVolumeKeyAdvancesNext(isVolumeUp = true, reverseVolumeKeyPageTurn = false, isMangaRtl = true))
-        assertFalse(resolveVolumeKeyAdvancesNext(isVolumeUp = false, reverseVolumeKeyPageTurn = false, isMangaRtl = true))
+        assertTrue(resolveVolumeKeyAdvancesNext(isVolumeUp = false, reverseVolumeKeyPageTurn = false, isMangaRtl = true))
+        assertFalse(resolveVolumeKeyAdvancesNext(isVolumeUp = true, reverseVolumeKeyPageTurn = false, isMangaRtl = true))
+        assertTrue(resolveVolumeKeyAdvancesNext(isVolumeUp = true, reverseVolumeKeyPageTurn = true, isMangaRtl = true))
+        assertFalse(resolveVolumeKeyAdvancesNext(isVolumeUp = false, reverseVolumeKeyPageTurn = true, isMangaRtl = true))
     }
 
     @Test

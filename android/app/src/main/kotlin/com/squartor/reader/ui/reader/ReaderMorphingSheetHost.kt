@@ -226,7 +226,7 @@ internal fun rememberMorphSheetDockRevealProvider(
                 latestTargetOpen.value -> 0f
                 !latestSheetVisible.value || morph.isSettledClosed -> 1f
                 else -> {
-                    val raw = ((0.130f - morph.collapseMetric) / 0.055f).coerceIn(0f, 1f)
+                    val raw = ((0.068f - morph.collapseMetric) / 0.032f).coerceIn(0f, 1f)
                     raw * raw * (3f - 2f * raw)
                 }
             }
@@ -297,16 +297,10 @@ internal fun rememberMorphSheetPullDismissController(
         pullAnimJobHolder[0] = null
         if (targetOpen) {
             pullOffsetYState.floatValue = 0f
-        } else if (pullOffsetYState.floatValue > 0.5f) {
-            val startY = pullOffsetYState.floatValue
-            animate(
-                initialValue = startY,
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.96f, stiffness = 480f, visibilityThreshold = 0.5f),
-            ) { v, _ ->
-                pullOffsetYState.floatValue = v
-            }
         }
+        // When dismissing via pull-down (`targetOpen == false`), keep `pullOffsetYState` anchored
+        // at release offset so `centerY` folds it monotonically via `* effectiveCenterT` into a
+        // single continuous C¹ trajectory instead of fighting a competing upward spring.
     }
 
     return remember(pullScope, view, pullDismissDistPx, pullDismissVelPx, pullRubberKneePx) {
@@ -370,9 +364,9 @@ private fun computeCollapseFadeAlpha(
 ): Float {
     if (targetOpen) return 1f
     if (atomicDarkTopCapsuleSwap) {
-        return if (collapseMetric <= 0.048f) 0f else 1f
+        return if (collapseMetric <= 0.035f) 0f else 1f
     }
-    val dockTakeoverRaw = ((0.080f - collapseMetric) / 0.038f).coerceIn(0f, 1f)
+    val dockTakeoverRaw = ((0.046f - collapseMetric) / 0.024f).coerceIn(0f, 1f)
     val dockTakeover = dockTakeoverRaw * dockTakeoverRaw * (3f - 2f * dockTakeoverRaw)
     return (1f - dockTakeover).coerceIn(0f, 1f)
 }
@@ -1288,27 +1282,29 @@ internal fun ReaderMorphingSheetHost(
             else -> layoutH - with(composeDensity) { (dockBottomDp + 86.dp).toPx() }
         }
 
-        // Converge spring tail cleanly to exact 0.0px resting center & bounds BEFORE handoff at 0.048f
-        // so Dark Mode atomic top-capsule swap lands at pixel-identical 132x44dp coordinates (zero jump).
+        // Converge ALL THREE closing spring tails (width, height, center) symmetrically onto exact
+        // 0.0px resting capsule dimensions BEFORE handoff dissolves at 0.046f -> 0.022f so tall
+        // sheets (e.g. BookInfo 680dp -> 44dp) never accelerate/cliff-drop in the final segment.
         val effectiveCenterT = if (!targetOpen) {
-            ((morph.centerT - 0.048f) / 0.952f).coerceIn(0f, 1f)
+            ((morph.centerT - 0.032f) / 0.968f).coerceIn(0f, 1f)
         } else {
             morph.centerT
         }
-        val effectiveWidthT = if (!targetOpen && isPaperDark && isTopCapsuleOrigin) {
-            ((morph.rawWidthT - 0.048f) / 0.952f).coerceIn(0f, 1f)
+        val effectiveWidthT = if (!targetOpen) {
+            ((morph.rawWidthT - 0.032f) / 0.968f).coerceIn(0f, 1f)
         } else {
             morph.rawWidthT
         }
-        val effectiveHeightT = if (!targetOpen && isPaperDark && isTopCapsuleOrigin) {
-            ((morph.rawHeightT - 0.048f) / 0.952f).coerceIn(0f, 1f)
+        val effectiveHeightT = if (!targetOpen) {
+            ((morph.rawHeightT - 0.032f) / 0.968f).coerceIn(0f, 1f)
         } else {
             morph.rawHeightT
         }
         val curBoundsT = morph.boundsT
         val dragY = externalDragOffsetYProvider().coerceAtLeast(0f)
-        val dragFrac = if (dragY > 0.5f) {
-            (dragY / with(composeDensity) { 320.dp.toPx() }).coerceIn(0f, 1f)
+        val effectiveDragY = if (targetOpen) dragY else dragY * effectiveCenterT
+        val dragFrac = if (effectiveDragY > 0.5f) {
+            (effectiveDragY / with(composeDensity) { 320.dp.toPx() }).coerceIn(0f, 1f)
         } else {
             0f
         }
@@ -1316,7 +1312,7 @@ internal fun ReaderMorphingSheetHost(
         val curW = ((startW + (endW - startW) * effectiveWidthT) * dragScale).coerceAtLeast(16f)
         val curH = ((startH + (endH - startH) * effectiveHeightT) * dragScale).coerceAtLeast(16f)
         val centerX = startCenterX + (endCenterX - startCenterX) * effectiveCenterT
-        val centerY = startCenterY + (endCenterY - startCenterY) * effectiveCenterT + dragY * 0.85f
+        val centerY = startCenterY + (endCenterY - startCenterY) * effectiveCenterT + effectiveDragY * 0.85f
 
         val startCornerPx = minOf(startW, startH) * 0.5f
         val endCornerPx = with(composeDensity) { resolvedEndCornerDp.toPx() }

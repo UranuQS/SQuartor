@@ -515,22 +515,38 @@ internal fun rememberMainReaderHeroCoordinator(
                 launchAnnotationSpecState.value?.key?.startsWith("comic_chapter_") == true
             if (isComicChapterTileLaunch && closingId != null) {
                 // Plan 1: Dynamically retarget comic chapter-tile close animation to the user's current
-                // chapter tile (e.g. entered ch 96, exited ch 106). If the tile is off-screen, cleanly
-                // fall back to centered shrink-and-fade instead of morphing back to stale ch 96!
+                // chapter tile (e.g. entered ch 96, exited ch 106). Always check live pendingBookPatches
+                // and launchedChapterOverrideState BEFORE stale latestBooks so quick open+exit or in-reader
+                // TOC jumps resolve the exact live chapter pill instead of dropping the close morph!
+                val pendingChIdx = viewModel.peekPendingBookProgress(closingId)?.chapterIndex
+                    ?: chromeState.homeSearchFlipHost.pendingChapterIndexByBookIdState.value[closingId]
+                val overrideChIdx = launchedChapterOverrideState.value?.takeIf { it.first == closingId }?.second
                 val closingBook = latestBooks.firstOrNull { it.id == closingId }
                     ?: viewModel.transientOnlineBook.value?.takeIf { it.id == closingId }
                     ?: chromeState.homeSearchFlipHost.recentTransientBooksState.value.firstOrNull { it.id == closingId }
-                val closingChIdx = closingBook?.currentChapterIndex ?: -1
+                val closingChIdx = pendingChIdx ?: overrideChIdx ?: closingBook?.currentChapterIndex ?: -1
+                if (closingChIdx >= 0) {
+                    val curOverlay = chromeState.homeSearchFlipHost.pendingChapterIndexByBookIdState.value
+                    if (curOverlay[closingId] != closingChIdx) {
+                        chromeState.homeSearchFlipHost.pendingChapterIndexByBookIdState.value =
+                            curOverlay + (closingId to closingChIdx)
+                    }
+                }
                 val retarget = chromeState.homeSearchFlipHost.resolveLiveDetailChapterCloseTarget
                     ?.invoke(closingId, closingChIdx)
                 if (retarget != null) {
                     launchSourceRectState.value = retarget.first
                     launchAnnotationSpecState.value = retarget.second
                 } else {
-                    isFadeClosingToDetailState.value = true
-                    launchSourceRectState.value = null
-                    launchSlotKindState.value = HeroLandingSlotKind.Other
-                    launchAnnotationSpecState.value = null
+                    val launchedSameChapter = closingChIdx >= 0 &&
+                        launchAnnotationSpecState.value?.key?.endsWith("_$closingChIdx") == true &&
+                        launchSourceRectState.value != null
+                    if (!launchedSameChapter) {
+                        isFadeClosingToDetailState.value = true
+                        launchSourceRectState.value = null
+                        launchSlotKindState.value = HeroLandingSlotKind.Other
+                        launchAnnotationSpecState.value = null
+                    }
                 }
             }
             val isOnlineComicDetailOpen =
@@ -655,12 +671,20 @@ internal fun rememberMainReaderHeroCoordinator(
                                     readerContentReveal.snapTo(0f)
                                 }
                             }
+                            val closeAxisThreshold = if (launchSlotKindState.value == HeroLandingSlotKind.AnnotationCard ||
+                                launchSlotKindState.value == HeroLandingSlotKind.ShelfGrid3 ||
+                                launchSlotKindState.value == HeroLandingSlotKind.ShelfList
+                            ) {
+                                0.0012f
+                            } else {
+                                HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD
+                            }
                             launch {
                                 runTrackedCloseSpring(
                                     heroExpandX,
                                     HeroMotionSpec.CLOSE_X_STIFFNESS,
                                     HeroMotionSpec.CLOSE_X_INITIAL_VELOCITY,
-                                    HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                                    closeAxisThreshold,
                                 )
                             }
                             launch {
@@ -668,7 +692,7 @@ internal fun rememberMainReaderHeroCoordinator(
                                     heroExpandY,
                                     HeroMotionSpec.CLOSE_Y_STIFFNESS,
                                     HeroMotionSpec.CLOSE_Y_INITIAL_VELOCITY,
-                                    HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                                    closeAxisThreshold,
                                 )
                             }
                             launch {
@@ -1443,17 +1467,27 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                         // Preserve Online Detail's already-warm backdrop freeze while Reader opens over
                         // an opaque Detail page, so returning Reader -> Detail -> Online Feed reuses the
                         // warm Online Feed textures with 0ms re-record instead of spiking 27.7ms on exit!
+                        val activeDetailFreezeChSuffix = if (hasOpenDetail && currentBookId != null) {
+                            val chIdx = chromeState.homeSearchFlipHost.pendingChapterIndexByBookIdState.value[currentBookId]
+                                ?: heroState.launchedChapterOverrideState.value
+                                    ?.takeIf { it.first == currentBookId }
+                                    ?.second
+                                ?: -1
+                            if (chIdx >= 0) ":ch=$chIdx" else ""
+                        } else {
+                            ""
+                        }
                         val activeHeroFreezeKey = when {
                             hasOpenDetail && primaryDetailDepth >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD -> {
                                 val detailId = chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value?.launchId
                                     ?: chromeState.homeSearchFlipHost.activeDetailLaunchIdState.longValue
-                                "detail:$detailId"
+                                "detail:$detailId$activeDetailFreezeChSuffix"
                             }
                             currentBookId != null -> "book:$currentBookId:${heroState.openSessionNonceState.intValue}"
                             hasOpenDetail -> {
                                 val detailId = chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value?.launchId
                                     ?: chromeState.homeSearchFlipHost.activeDetailLaunchIdState.longValue
-                                "detail:$detailId"
+                                "detail:$detailId$activeDetailFreezeChSuffix"
                             }
                             else -> heroUnifiedFreezeState.bookId
                         }
@@ -1955,6 +1989,7 @@ internal fun MainReaderHeroOverlayHost(
         launchSlotKindState = heroState.launchSlotKindState,
         launchAnnotationSpecState = heroState.launchAnnotationSpecState,
         launchAnnotationJumpTargetState = heroState.launchAnnotationJumpTargetState,
+        launchedChapterOverrideState = heroState.launchedChapterOverrideState,
         launchOriginTabState = heroState.launchOriginTabState,
         tabCoord = tabCoord,
         launchedFromSeriesSheetState = heroState.launchedFromSeriesSheetState,

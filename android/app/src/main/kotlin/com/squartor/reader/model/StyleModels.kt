@@ -664,7 +664,7 @@ data class ReadingStyle(
     val volumeKeyPageTurn: Boolean = false,
     val reverseVolumeKeyPageTurn: Boolean = false,
     val shelfViewMode: String = "Grid3",
-    val shelfBrowseMode: String = "PagedFlip",
+    val shelfBrowseMode: String = "ContinuousScroll",
     val firstLineIndent: Boolean = true,
     val dimJapaneseText: Boolean = false,
     val hideJapaneseText: Boolean = false,
@@ -701,6 +701,7 @@ data class ReadingStyle(
     val autoCheckUpdatesOnStartup: Boolean = true,
     val seriesDrawerGridMode: Boolean = true,
     val statsGroupBySeries: Boolean = false,
+    val recentReadingListView: Boolean = false,
     val onlineComicExtensionEnabled: Boolean = false,
     val onlineNovelExtensionEnabled: Boolean = false,
 ) {
@@ -899,6 +900,7 @@ data class ReadingStyle(
         put("hideR18InWaterfall", hideR18InWaterfall)
         put("seriesDrawerGridMode", seriesDrawerGridMode)
         put("statsGroupBySeries", statsGroupBySeries)
+        put("recentReadingListView", recentReadingListView)
         put("onlineComicExtensionEnabled", onlineComicExtensionEnabled)
         put("onlineNovelExtensionEnabled", onlineNovelExtensionEnabled)
     }
@@ -966,7 +968,7 @@ data class ReadingStyle(
                 volumeKeyPageTurn = obj.optBoolean("volumeKeyPageTurn", false),
                 reverseVolumeKeyPageTurn = obj.optBoolean("reverseVolumeKeyPageTurn", false),
                 shelfViewMode = obj.optString("shelfViewMode").ifBlank { "Grid3" },
-                shelfBrowseMode = obj.optString("shelfBrowseMode").ifBlank { "PagedFlip" },
+                shelfBrowseMode = obj.optString("shelfBrowseMode").ifBlank { "ContinuousScroll" },
                 firstLineIndent = obj.optBoolean("firstLineIndent", true),
                 dimJapaneseText = obj.optBoolean("dimJapaneseText", false),
                 hideJapaneseText = obj.optBoolean("hideJapaneseText", false),
@@ -1039,6 +1041,7 @@ data class ReadingStyle(
                 autoCheckUpdatesOnStartup = obj.optBoolean("autoCheckUpdatesOnStartup", true),
                 seriesDrawerGridMode = obj.optBoolean("seriesDrawerGridMode", true),
                 statsGroupBySeries = obj.optBoolean("statsGroupBySeries", false),
+                recentReadingListView = obj.optBoolean("recentReadingListView", false),
                 onlineComicExtensionEnabled = obj.optBoolean("onlineComicExtensionEnabled", false),
                 onlineNovelExtensionEnabled = obj.optBoolean("onlineNovelExtensionEnabled", false),
             )
@@ -1088,6 +1091,7 @@ data class CloudSyncSettings(
     val password: String = "",
     val lastUploadAtMillis: Long? = null,
     val lastDownloadAtMillis: Long? = null,
+    val autoDownloadOnStartup: Boolean = true,
 ) {
     val configured: Boolean
         get() = endpoint.trim().isNotEmpty() && username.trim().isNotEmpty() && password.isNotEmpty()
@@ -1099,6 +1103,7 @@ data class CloudSyncSettings(
         put("password", password)
         put("lastUploadAt", lastUploadAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
         put("lastDownloadAt", lastDownloadAtMillis?.let { formatIso8601(it) } ?: JSONObject.NULL)
+        put("autoDownloadOnStartup", autoDownloadOnStartup)
     }
 
     companion object {
@@ -1109,6 +1114,7 @@ data class CloudSyncSettings(
             password = obj.optString("password", ""),
             lastUploadAtMillis = if (obj.isNull("lastUploadAt")) null else parseIso8601(obj.optString("lastUploadAt")),
             lastDownloadAtMillis = if (obj.isNull("lastDownloadAt")) null else parseIso8601(obj.optString("lastDownloadAt")),
+            autoDownloadOnStartup = obj.optBoolean("autoDownloadOnStartup", true),
         )
     }
 }

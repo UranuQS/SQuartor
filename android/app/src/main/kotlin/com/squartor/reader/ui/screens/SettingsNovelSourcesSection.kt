@@ -1,6 +1,7 @@
 package com.squartor.reader.ui.screens
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
@@ -31,6 +32,8 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
@@ -57,6 +60,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +79,7 @@ import com.squartor.reader.ui.glass.Ios27GlassToggle
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
+import kotlinx.coroutines.launch
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 import io.github.itshedimisawi.vitro.GlassBackdrop
@@ -89,6 +95,7 @@ internal fun SettingsNovelInstalledSourcesContent(
     repo: LegadoSourceRepository,
     sources: List<LegadoBookSource>,
     loginStateVersion: Int,
+    reorderMode: Boolean = false,
     palette: AppPalette,
     backdrop: GlassBackdrop?,
     onOpenLogin: (LegadoBookSource) -> Unit,
@@ -107,6 +114,8 @@ internal fun SettingsNovelInstalledSourcesContent(
     }
     var menuAnchorRect by remember { mutableStateOf(Rect.Zero) }
     var menuOrbVisibility by remember { mutableFloatStateOf(1f) }
+    var removingNovelUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val novelRemoveScope = androidx.compose.runtime.rememberCoroutineScope()
     val activeMenuOwnerUrl = (menuTargetSource ?: menuLastSource)?.bookSourceUrl
 
     IosSettingsSection(
@@ -124,6 +133,39 @@ internal fun SettingsNovelInstalledSourcesContent(
             )
         } else {
             sources.forEachIndexed { idx, src ->
+                androidx.compose.runtime.key(src.bookSourceUrl) {
+                var rowHeightPx by remember { mutableFloatStateOf(0f) }
+                var prevRowIndex by remember { androidx.compose.runtime.mutableIntStateOf(idx) }
+                val swapOffsetY = remember { Animatable(0f) }
+                LaunchedEffect(idx) {
+                    val delta = prevRowIndex - idx
+                    prevRowIndex = idx
+                    if (delta != 0 && rowHeightPx > 1f && !powerSave) {
+                        swapOffsetY.snapTo(delta * rowHeightPx)
+                        swapOffsetY.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(
+                                dampingRatio = 0.78f,
+                                stiffness = 460f,
+                                visibilityThreshold = 0.5f,
+                            ),
+                        )
+                    } else {
+                        swapOffsetY.snapTo(0f)
+                    }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = src.bookSourceUrl !in removingNovelUrls,
+                    enter = androidx.compose.animation.EnterTransition.None,
+                    exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
+                    modifier = Modifier
+                        .zIndex(if (kotlin.math.abs(swapOffsetY.value) > 1f) 2f else 0f)
+                        .graphicsLayer { translationY = swapOffsetY.value }
+                        .onSizeChanged { sz ->
+                            if (sz.height > 0) rowHeightPx = sz.height.toFloat()
+                        },
+                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                 if (idx > 0) SettingsRowDivider(palette)
                 val isLoggedIn = remember(src.bookSourceUrl, loginStateVersion, sources) {
                     repo.hasSavedLoginState(src.bookSourceUrl)
@@ -159,6 +201,7 @@ internal fun SettingsNovelInstalledSourcesContent(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 60.dp)
                         .glassPressable(
+                            enabled = !reorderMode,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 menuAnchorRect = rowMoreAnchor
@@ -223,47 +266,123 @@ internal fun SettingsNovelInstalledSourcesContent(
                             }
                         }
                     }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(30.dp)
-                            .onGloballyPositioned { coords ->
-                                if (coords.isAttached) rowMoreAnchor = coords.boundsInRoot()
-                            }
-                            .graphicsLayer {
-                                alpha = rowOrbVisibility.coerceIn(0f, 1f)
-                                val s = rowOrbLandScale.value
-                                scaleX = s
-                                scaleY = s
-                            }
-                            .glassPressable(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    menuAnchorRect = rowMoreAnchor
-                                    menuTargetSource = src
-                                },
-                                shape = CircleShape,
-                                tier = GlassPressTier.Orb,
-                                isDarkSurface = isDark,
-                            )
-                            .clip(CircleShape)
-                            .background(palette.text.copy(alpha = if (isDark) 0.07f else 0.055f)),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreHoriz,
-                            contentDescription = "书源操作",
-                            tint = palette.muted,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                    Ios27GlassToggle(
-                        checked = src.enabled,
-                        onCheckedChange = { checked ->
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            repo.toggleSourceEnabled(src.bookSourceUrl, checked)
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = reorderMode,
+                        transitionSpec = {
+                            (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                                androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { if (targetState) it / 4 else -it / 4 })
+                                .togetherWith(
+                                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                                        androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(120, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { if (targetState) -it / 4 else it / 4 },
+                                )
                         },
-                        palette = palette,
-                    )
+                        label = "novelSourceReorderTrailing",
+                    ) { inReorder ->
+                    if (inReorder) {
+                        val canMoveUp = idx > 0
+                        val canMoveDown = idx < sources.lastIndex
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .glassPressable(
+                                        enabled = canMoveUp,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            repo.moveSource(src.bookSourceUrl, -1)
+                                        },
+                                        shape = CircleShape,
+                                        tier = GlassPressTier.Orb,
+                                        isDarkSurface = isDark,
+                                    )
+                                    .clip(CircleShape)
+                                    .background(palette.text.copy(alpha = if (canMoveUp) (if (isDark) 0.10f else 0.07f) else 0.03f)),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                    contentDescription = "上移",
+                                    tint = if (canMoveUp) palette.text else palette.muted.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .glassPressable(
+                                        enabled = canMoveDown,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            repo.moveSource(src.bookSourceUrl, 1)
+                                        },
+                                        shape = CircleShape,
+                                        tier = GlassPressTier.Orb,
+                                        isDarkSurface = isDark,
+                                    )
+                                    .clip(CircleShape)
+                                    .background(palette.text.copy(alpha = if (canMoveDown) (if (isDark) 0.10f else 0.07f) else 0.03f)),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "下移",
+                                    tint = if (canMoveDown) palette.text else palette.muted.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .onGloballyPositioned { coords ->
+                                        if (coords.isAttached) rowMoreAnchor = coords.boundsInRoot()
+                                    }
+                                    .graphicsLayer {
+                                        alpha = rowOrbVisibility.coerceIn(0f, 1f)
+                                        val s = rowOrbLandScale.value
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    .glassPressable(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            menuAnchorRect = rowMoreAnchor
+                                            menuTargetSource = src
+                                        },
+                                        shape = CircleShape,
+                                        tier = GlassPressTier.Orb,
+                                        isDarkSurface = isDark,
+                                    )
+                                    .clip(CircleShape)
+                                    .background(palette.text.copy(alpha = if (isDark) 0.07f else 0.055f)),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreHoriz,
+                                    contentDescription = "书源操作",
+                                    tint = palette.muted,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                            Ios27GlassToggle(
+                                checked = src.enabled,
+                                onCheckedChange = { checked ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    repo.toggleSourceEnabled(src.bookSourceUrl, checked)
+                                },
+                                palette = rememberSettingsAccentPalette(palette),
+                            )
+                        }
+                    }
+                    }
+                }
+                }
+                }
                 }
             }
         }
@@ -273,29 +392,59 @@ internal fun SettingsNovelInstalledSourcesContent(
     val popoverSrcLoggedIn = remember(popoverSrc?.bookSourceUrl, loginStateVersion, sources) {
         popoverSrc != null && repo.hasSavedLoginState(popoverSrc.bookSourceUrl)
     }
-    val popoverItems = remember(popoverSrc, popoverSrcLoggedIn) {
+    val popoverItems = remember(popoverSrc, popoverSrcLoggedIn, sources) {
         val s = popoverSrc ?: return@remember emptyList()
-        listOf(
-            VitroGlassPopoverItem(
-                label = if (popoverSrcLoggedIn) "账号管理" else "登录账号",
-                icon = if (popoverSrcLoggedIn) Icons.Rounded.Person else Icons.AutoMirrored.Rounded.Login,
-                onClick = { onOpenLogin(s) },
-            ),
-            VitroGlassPopoverItem(
-                label = "修改源地址",
-                icon = Icons.Rounded.Edit,
-                onClick = { onEditUrl(s) },
-            ),
-            VitroGlassPopoverItem(
-                label = "移除书源",
-                icon = Icons.Rounded.DeleteOutline,
-                tint = Color(0xFFE5484D),
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onRemoveSource(s)
-                },
-            ),
-        )
+        val sIdx = sources.indexOfFirst { it.bookSourceUrl == s.bookSourceUrl }
+        buildList {
+            if (sIdx > 0) {
+                add(
+                    VitroGlassPopoverItem(
+                        label = "上移",
+                        icon = Icons.Rounded.KeyboardArrowUp,
+                        onClick = { repo.moveSource(s.bookSourceUrl, -1) },
+                    ),
+                )
+            }
+            if (sIdx in 0 until sources.lastIndex) {
+                add(
+                    VitroGlassPopoverItem(
+                        label = "下移",
+                        icon = Icons.Rounded.KeyboardArrowDown,
+                        onClick = { repo.moveSource(s.bookSourceUrl, 1) },
+                    ),
+                )
+            }
+            add(
+                VitroGlassPopoverItem(
+                    label = if (popoverSrcLoggedIn) "账号管理" else "登录账号",
+                    icon = if (popoverSrcLoggedIn) Icons.Rounded.Person else Icons.AutoMirrored.Rounded.Login,
+                    onClick = { onOpenLogin(s) },
+                ),
+            )
+            add(
+                VitroGlassPopoverItem(
+                    label = "修改源地址",
+                    icon = Icons.Rounded.Edit,
+                    onClick = { onEditUrl(s) },
+                ),
+            )
+            add(
+                VitroGlassPopoverItem(
+                    label = "移除书源",
+                    icon = Icons.Rounded.DeleteOutline,
+                    tint = Color(0xFFE5484D),
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        novelRemoveScope.launch {
+                            removingNovelUrls = removingNovelUrls + s.bookSourceUrl
+                            kotlinx.coroutines.delay(240L)
+                            onRemoveSource(s)
+                            removingNovelUrls = removingNovelUrls - s.bookSourceUrl
+                        }
+                    },
+                ),
+            )
+        }
     }
     VitroGlassPopoverMenu(
         visible = menuTargetSource != null,

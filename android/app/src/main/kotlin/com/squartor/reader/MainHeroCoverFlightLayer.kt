@@ -1075,7 +1075,7 @@ internal fun HeroAnnotationCardMorphLayer(
     val startH = startRect.height.coerceAtLeast(16f)
     val startWidthDp = with(rootDensity) { startW.toDp() }
     val startHeightDp = with(rootDensity) { startH.toDp() }
-    val borderStrokePx = with(rootDensity) { 0.5.dp.toPx().coerceAtLeast(1f) }
+    val borderStrokePx = with(rootDensity) { spec.borderWidthDp.toPx().coerceAtLeast(1f) }
     val scratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
     val borderScratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
     val cardFreezeLayer = rememberGraphicsLayer()
@@ -1093,6 +1093,10 @@ internal fun HeroAnnotationCardMorphLayer(
                     val isClosing = activeReaderBookIdState.value == null
                     val cardAlpha = if (!isClosing) {
                         1f - heroFlightSmoothstep01(((tAvg - 0.04f) / 0.26f).coerceIn(0f, 1f))
+                    } else if (spec.centerContentVertically) {
+                        // Compact chapter pill: reveal cleanly in the final docking stretch so the
+                        // small pill text never floats stretched across a large mid-air slab.
+                        1f - heroFlightSmoothstep01(((tAvg - 0.08f) / 0.24f).coerceIn(0f, 1f))
                     } else {
                         1f - heroFlightSmoothstep01(((tAvg - 0.14f) / 0.32f).coerceIn(0f, 1f))
                     }
@@ -1105,7 +1109,7 @@ internal fun HeroAnnotationCardMorphLayer(
                         val cardW = scratch[HeroGeo.CARD_W]
                         val cardH = scratch[HeroGeo.CARD_H]
                         val scale = if (spec.centerContentVertically) {
-                            minOf(cardW / startW, cardH / startH).coerceAtLeast(0.05f)
+                            minOf(cardW / startW, cardH / startH).coerceIn(0.05f, 1.35f)
                         } else {
                             (cardW / startW).coerceAtLeast(0.05f)
                         }
@@ -1194,7 +1198,7 @@ internal fun HeroCoverFlightDisplayLayer(
     startRect: Rect,
     startCornerDp: Dp,
     rootDensity: Density,
-    targetReaderThemePalette: AppPalette,
+    landingPalette: AppPalette,
     activeReaderBookIdState: State<String?>,
     heroExpandX: Animatable<Float, AnimationVector1D>,
     heroExpandY: Animatable<Float, AnimationVector1D>,
@@ -1316,7 +1320,7 @@ internal fun HeroCoverFlightDisplayLayer(
                                 },
                         ) {
                             BookCoverFrame(
-                                palette = targetReaderThemePalette,
+                                palette = landingPalette,
                                 modifier = Modifier.fillMaxSize(),
                                 width = cardWDp,
                                 height = cardHDp,
@@ -1325,7 +1329,7 @@ internal fun HeroCoverFlightDisplayLayer(
                             ) {
                                 TypographicCoverPlaceholder(
                                     book = readerBook,
-                                    palette = targetReaderThemePalette,
+                                    palette = landingPalette,
                                     isCompact = cardWDp < 72.dp || cardHDp < 96.dp,
                                     isLarge = cardWDp >= 132.dp,
                                 )
@@ -1486,12 +1490,34 @@ internal fun RetiringHeroFlightOverlayLayer(
     val flightElevPx = with(rootDensity) { (if (isLight) 14.dp else 18.dp).toPx() }
     val flightTint = if (isLight) Color.Black.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.44f)
     val homeFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    val t2sEnabled = com.squartor.reader.ui.glass.LocalReadingStyle.current.convertAppTraditionalToSimplified
 
     for (flight in retiringFlights) {
         key(flight.flightId) {
-            val coverThumb = remember(flight.book.id, flight.book.coverPath, CoverAssetCache.versionTick) {
-                CoverAssetCache.getThumb(flight.book.id)
-                    ?: flight.book.coverPath?.takeIf { it.isNotBlank() }?.let { CoverBitmapCache.get(it) }
+            val coverThumb = remember(
+                flight.book.id,
+                flight.book.coverPath,
+                flight.slotKind,
+                CoverAssetCache.versionTick,
+                palette,
+                t2sEnabled,
+            ) {
+                if (flight.slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.StatsPosterTile) {
+                    val realStatsThumb = if (flight.book.format != com.squartor.reader.model.BookFormat.txt) {
+                        CoverAssetCache.getThumb(flight.book.id)
+                            ?: flight.book.coverPath?.takeIf { it.isNotBlank() }?.let { CoverBitmapCache.get(it) }
+                    } else {
+                        null
+                    }
+                    realStatsThumb ?: com.squartor.reader.ui.screens.StatsTypographicCoverCache.getOrCreate(
+                        book = flight.book,
+                        palette = palette,
+                        convertToSimplified = t2sEnabled,
+                    )
+                } else {
+                    CoverAssetCache.getThumb(flight.book.id)
+                        ?: flight.book.coverPath?.takeIf { it.isNotBlank() }?.let { CoverBitmapCache.get(it) }
+                }
             }
             val activeDetailAuraPrimary = if (flight.slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.ComicDetailCover) {
                 homeFlipHost?.activeDetailAuraPrimaryState?.value

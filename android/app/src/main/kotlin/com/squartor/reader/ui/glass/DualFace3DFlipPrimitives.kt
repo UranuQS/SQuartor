@@ -50,10 +50,10 @@ internal const val DUAL_FACE_FLIP_REST_LOW = 0.0015f
 internal const val DUAL_FACE_FLIP_REST_HIGH = 0.9985f
 
 private const val DUAL_FACE_FLIP_OFFSCREEN_PARK_PX = -10000
-private const val DUAL_FACE_FLIP_CAMERA_DISTANCE_DP = 15f
+internal const val DUAL_FACE_FLIP_CAMERA_DISTANCE_DP = 15f
 private const val DUAL_FACE_FLIP_MAX_CORNER_DP = 32f
-private const val DUAL_FACE_FLIP_MIN_SCALE_DROP = 0.125f
-private const val DUAL_FACE_FLIP_TILT_X_DEG = 2.5f
+internal const val DUAL_FACE_FLIP_MIN_SCALE_DROP = 0.125f
+internal const val DUAL_FACE_FLIP_TILT_X_DEG = 2.5f
 private const val DUAL_FACE_FLIP_BOTTOM_GLOW_ALPHA = 0.085f
 
 /**
@@ -490,10 +490,13 @@ internal fun DrawScope.drawDualFaceFlipCardRim(
 @Stable
 internal class DualFaceFlipCoordContext(
     private val isRotatedProvider: () -> Boolean,
+    private val faceKeyProvider: (() -> Int)? = null,
+    val hasDualFaces: Boolean = false,
 ) {
     var faceCoords: LayoutCoordinates? = null
     var flatTargetCoords: LayoutCoordinates? = null
     fun isRotated(): Boolean = isRotatedProvider()
+    fun faceKey(): Int = faceKeyProvider?.invoke() ?: 0
 }
 
 internal val LocalDualFaceFlipCoordContext =
@@ -534,7 +537,17 @@ internal fun resolveBackdropSampleOrigin(
     if (flipCoordCtx != null && flipCoordCtx.isRotated()) {
         val flatTarget = flipCoordCtx.flatTargetCoords?.takeIf { it.isAttached }
         if (flatTarget != null) {
-            return runCatching { bCoords.localPositionOf(flatTarget, Offset.Zero) }.getOrNull()
+            val basePos = runCatching { bCoords.localPositionOf(flatTarget, Offset.Zero) }.getOrNull()
+            if (basePos != null) {
+                val innerFace = flipCoordCtx.faceCoords?.takeIf { it.isAttached }
+                if (innerFace != null) {
+                    val rel = runCatching { innerFace.localPositionOf(pCoords, Offset.Zero) }.getOrNull()
+                    if (rel != null && rel.x.isFinite() && rel.y.isFinite()) {
+                        return basePos + rel
+                    }
+                }
+                return basePos
+            }
         }
     }
     val faceCoords = when {

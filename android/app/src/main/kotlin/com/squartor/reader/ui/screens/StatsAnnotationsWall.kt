@@ -2,23 +2,37 @@ package com.squartor.reader.ui.screens
 
 import android.content.Context
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,63 +43,102 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import com.squartor.reader.LocalSharedTopChromeHost
+import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.data.BookMangaDetector
 import com.squartor.reader.data.EpubStreamEngine
 import com.squartor.reader.model.AnnotationStyle
@@ -93,27 +146,32 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReaderAnnotation
-import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.model.cleanBookTitle
-import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.AnnotationHeroCardSpec
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.Ios27LiquidSegmentedPill
+import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalAnnotationHeroSpecRegistrar
 import com.squartor.reader.ui.glass.LocalHeroAnnotationSlotAlpha
-import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
-import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.VitroPopoverPlacement
+import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
+import com.squartor.reader.ui.glass.scrollEdgeVeil
+import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
 import com.squartor.reader.ui.reader.ReaderGalleryThumbCache
 import com.squartor.reader.ui.reader.ReaderImageCache
 import com.squartor.reader.ui.reader.ReaderPreloadCache
 import io.github.itshedimisawi.vitro.GlassBackdrop
+import io.github.itshedimisawi.vitro.glassBackdrop
+import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -121,20 +179,42 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.tanh
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * Filter tab options for the Stats Annotations Wall (`全书书签与标注统计墙`).
+ * Note: `All` is retained for pure-JVM aggregation tests; the UI exposes the 3 dedicated slots
+ * (`Bookmark`, `Highlight`, `Note`) matching Shelf's 3-slot Liquid Glass secondary capsule.
  */
 internal enum class StatsAnnotationFilterKind(val label: String) {
     All("全部"),
     Bookmark("书签"),
     Highlight("划线"),
     Note("想法"),
+}
+
+internal val STATS_ANNOTATION_VISIBLE_TABS: List<StatsAnnotationFilterKind> = listOf(
+    StatsAnnotationFilterKind.Bookmark,
+    StatsAnnotationFilterKind.Highlight,
+    StatsAnnotationFilterKind.Note,
+)
+
+/**
+ * Sort order options for the Stats Annotations Wall (`≡ 排序`).
+ */
+internal enum class StatsAnnotationSortOrder(val label: String) {
+    NewestFirst("最新优先"),
+    OldestFirst("最早优先"),
+    ByBook("按书籍分组"),
 }
 
 /**
@@ -334,6 +414,8 @@ internal fun aggregateLibraryAnnotations(
     annotationsByBook: Map<String, List<ReaderAnnotation>> = emptyMap(),
     periodOffset: Int = 0,
     zoneId: ZoneId = ZoneId.systemDefault(),
+    sortOrder: StatsAnnotationSortOrder = StatsAnnotationSortOrder.NewestFirst,
+    searchQuery: String = "",
 ): StatsAnnotationsAggregation {
     val (windowStart, windowEndExclusive) = resolveStatsGranularityWindowMillis(
         granularity = granularity,
@@ -465,7 +547,8 @@ internal fun aggregateLibraryAnnotations(
     )
 
     val validColorIdx = highlightColorIndex?.takeIf { it in STATS_HIGHLIGHT_SWATCHES.indices }
-    val filteredItems = bookScopedItems
+    val normalizedQuery = searchQuery.trim()
+    val filteredUnsorted = bookScopedItems
         .filter { item ->
             val kindOk = when (filterKind) {
                 StatsAnnotationFilterKind.All -> true
@@ -475,13 +558,39 @@ internal fun aggregateLibraryAnnotations(
                 StatsAnnotationFilterKind.Note -> item.kind == StatsAnnotationItemKind.Note
             }
             if (!kindOk) return@filter false
-            if (validColorIdx != null && filterKind != StatsAnnotationFilterKind.Bookmark) {
+            val colorOk = if (validColorIdx != null && filterKind != StatsAnnotationFilterKind.Bookmark) {
                 item.kind != StatsAnnotationItemKind.Bookmark && item.highlightColorIndex == validColorIdx
             } else {
                 true
             }
+            if (!colorOk) return@filter false
+            if (normalizedQuery.isEmpty()) {
+                true
+            } else {
+                item.excerptText.contains(normalizedQuery, ignoreCase = true) ||
+                    (item.noteText?.contains(normalizedQuery, ignoreCase = true) == true) ||
+                    item.bookTitle.contains(normalizedQuery, ignoreCase = true) ||
+                    item.chapterTitle.contains(normalizedQuery, ignoreCase = true) ||
+                    (item.customTitle?.contains(normalizedQuery, ignoreCase = true) == true)
+            }
         }
-        .sortedWith(compareByDescending<StatsAnnotationWallItem> { it.createdAtMillis }.thenBy { it.key })
+
+    val filteredItems = when (sortOrder) {
+        StatsAnnotationSortOrder.NewestFirst -> filteredUnsorted.sortedWith(
+            compareByDescending<StatsAnnotationWallItem> { it.createdAtMillis }.thenBy { it.key },
+        )
+        StatsAnnotationSortOrder.OldestFirst -> filteredUnsorted.sortedWith(
+            compareBy<StatsAnnotationWallItem> { it.createdAtMillis }.thenBy { it.key },
+        )
+        StatsAnnotationSortOrder.ByBook -> filteredUnsorted.sortedWith(
+            compareBy<StatsAnnotationWallItem> { it.bookTitle.lowercase(Locale.ROOT) }
+                .thenBy { it.book.id }
+                .thenBy { it.chapterIndex }
+                .thenBy { it.charOffset }
+                .thenByDescending { it.createdAtMillis }
+                .thenBy { it.key },
+        )
+    }
 
     return StatsAnnotationsAggregation(
         items = filteredItems,
@@ -682,13 +791,13 @@ internal suspend fun resolveStatsMangaBookmarkThumb(
 /**
  * Full-Library Bookmarks & Annotations Statistics Wall (`全书书签与标注统计墙`):
  * - Designed as the back face of Stats Screen's dual canvas (3D card-flip sibling to the Cover Poster Wall).
- * - Compact KPI summary strip (`书签 / 划线 / 想法 / 涉及书`) + spring-animated segmented kind filter
- *   (`全部 / 书签 / 划线 / 想法`) + 5-color fluorescent highlighter dots + horizontal book filter chips.
- * - 2-column staggered masonry (`LazyVerticalStaggeredGrid`) rendering rich text highlight/note cards
- *   (fluorescent vertical bar, quote excerpt, soft note callout, mini book cover + chapter caption) and
+ * - 1:1 Shelf-aligned chrome: second-row 3-slot Liquid Glass capsule (`书签 N | 划线 N | 想法 N`) hosted natively
+ *   inside `SharedSecondaryMorphCapsule`, paired with the top-right 3-icon action capsule (`🔍 搜索 | ≡ 排序 | 📖 书籍筛选`).
+ * - Smooth `AnimatedVisibility` 5-color fluorescent highlighter dots for both `划线` and `想法`.
+ * - 2-column staggered masonry (`LazyVerticalStaggeredGrid`) rendering L1 Tonal Bento excerpt cards
+ *   (fluorescent vertical bar, 15sp quote excerpt, soft note callout, mini book cover + chapter caption) and
  *   manga bookmark cards (actual page thumbnail with corner page badge, graceful fallback when unavailable).
- * - Styled crisply across Dark Mode, Light Mode, and all 3 `SurfaceMaterialMode` tiers (`liquidGlass`,
- *   `frostedGlass`, `cleanMinimal`) with zero white-on-white or clipping defects.
+ * - Typographic empty state anchored at upper-third (~38%) with direct all-time period escape hatch.
  */
 @Composable
 internal fun StatsAnnotationsWallContent(
@@ -710,28 +819,73 @@ internal fun StatsAnnotationsWallContent(
     onExportItemMarkdown: ((StatsAnnotationWallItem) -> Unit)? = null,
     onDeleteBookmark: ((bookId: String, bookmarkId: String) -> Unit)? = null,
     onDeleteAnnotation: ((bookId: String, annotationId: String) -> Unit)? = null,
-    @Suppress("UNUSED_PARAMETER") onExportAllMarkdown: ((markdown: String, periodLabel: String) -> Unit)? = null,
+    onExportAllMarkdown: ((markdown: String, periodLabel: String) -> Unit)? = null,
+    onExportCurrentMarkdown: (() -> Unit)? = null,
     onFilteredItemsChanged: ((List<StatsAnnotationWallItem>) -> Unit)? = null,
+    onSwitchToAllGranularity: (() -> Unit)? = null,
+    isAnnotationsWallActive: Boolean = true,
 ) {
     val isDark = !palette.isLight
     val powerSave = LocalPowerSaveMode.current
     val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val effectiveBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop) null else backdrop
+    val sharedTopChromeHost = LocalSharedTopChromeHost.current
+    val localContentBackdrop = rememberGlassBackdrop()
+    val useLivePopoverBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
+    val effectiveBackdrop = if (useLivePopoverBackdrop) (backdrop ?: localContentBackdrop) else null
     val clipboard = LocalClipboardManager.current
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
-    val allGridState = rememberLazyStaggeredGridState()
+    val focusManager = LocalFocusManager.current
+    val softwareKeyboardController = LocalSoftwareKeyboardController.current
     val bookmarkGridState = rememberLazyStaggeredGridState()
     val highlightGridState = rememberLazyStaggeredGridState()
     val noteGridState = rememberLazyStaggeredGridState()
 
-    var filterKind by remember { mutableStateOf(StatsAnnotationFilterKind.All) }
+    var filterKind by remember { mutableStateOf(StatsAnnotationFilterKind.Highlight) }
     var selectedColorIndex by remember { mutableStateOf<Int?>(null) }
     var selectedBookId by remember { mutableStateOf<String?>(null) }
+    var sortOrder by remember { mutableStateOf(StatsAnnotationSortOrder.NewestFirst) }
+    var searchExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
 
     // Long-press action popover anchor state
     var actionTargetItem by remember { mutableStateOf<StatsAnnotationWallItem?>(null) }
     var actionAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+    var cardPopoverPresenting by remember { mutableStateOf(false) }
+
+    // Top-right 3-icon capsule popover anchor & recoil states (Sort + Book Filter)
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var sortPopoverPresenting by remember { mutableStateOf(false) }
+    var sortOrbVisibility by remember { mutableFloatStateOf(1f) }
+    var bookMenuExpanded by remember { mutableStateOf(false) }
+    var bookPopoverPresenting by remember { mutableStateOf(false) }
+    var bookOrbVisibility by remember { mutableFloatStateOf(1f) }
+    val rightActionAnchorCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    var rightActionAnchorBounds by remember { mutableStateOf<Rect?>(null) }
+
+    LaunchedEffect(isAnnotationsWallActive) {
+        if (!isAnnotationsWallActive) {
+            sortMenuExpanded = false
+            bookMenuExpanded = false
+            actionTargetItem = null
+            focusManager.clearFocus(force = true)
+            softwareKeyboardController?.hide()
+        }
+    }
+
+    LaunchedEffect(searchExpanded, powerSave) {
+        if (searchExpanded && !powerSave) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    BackHandler(enabled = isAnnotationsWallActive && searchExpanded) {
+        searchQuery = ""
+        searchExpanded = false
+        focusManager.clearFocus(force = true)
+        softwareKeyboardController?.hide()
+    }
 
     val aggregation = remember(
         books,
@@ -742,6 +896,8 @@ internal fun StatsAnnotationsWallContent(
         filterKind,
         selectedColorIndex,
         selectedBookId,
+        sortOrder,
+        searchQuery,
     ) {
         aggregateLibraryAnnotations(
             books = books,
@@ -752,7 +908,13 @@ internal fun StatsAnnotationsWallContent(
             bookIdFilter = selectedBookId,
             annotationsByBook = annotationsByBook,
             periodOffset = periodOffset,
+            sortOrder = sortOrder,
+            searchQuery = searchQuery,
         )
+    }
+
+    val hasAllTimeAnnotations = remember(books, annotationsByBook) {
+        books.any { it.bookmarks.isNotEmpty() || !annotationsByBook[it.id].isNullOrEmpty() }
     }
 
     // Clear stale book filter if the selected book has no items in the newly chosen period
@@ -776,92 +938,331 @@ internal fun StatsAnnotationsWallContent(
     }
     val coverTick = CoverAssetCache.versionTick
 
-    val kindOptions = remember {
-        StatsAnnotationFilterKind.entries.map { it to it.label }
+    val onSelectFilterKind: (StatsAnnotationFilterKind) -> Unit = { next ->
+        if (next != filterKind) {
+            filterKind = next
+            actionTargetItem = null
+            if (next == StatsAnnotationFilterKind.Bookmark) {
+                selectedColorIndex = null
+            }
+        }
     }
-    val isCleanMinimal = surfaceMaterial == SurfaceMaterialMode.cleanMinimal
-    // Soft, borderless / whisper-hairline card surfaces matching FrostedSectionCard (SettingsScreen / ShelfScreen)
-    val cardBgColor = when {
-        isCleanMinimal && !isDark -> Color(0xFFFFFFFF)
-        isCleanMinimal && isDark -> Color(0xFF191B22)
-        !isDark -> Color.White.copy(alpha = 0.90f)
-        else -> Color(0xFF1B1C22).copy(alpha = 0.90f)
+
+    val latestFilterKind by rememberUpdatedState(filterKind)
+    val latestPowerSave by rememberUpdatedState(powerSave)
+    val tabSwipeModifier = Modifier.pointerInput(Unit) {
+        val touchSlop = viewConfiguration.touchSlop
+        val edgeGuardPx = 22.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.position.x < edgeGuardPx || down.position.x > size.width - edgeGuardPx) {
+                return@awaitEachGesture
+            }
+            val pointerId = down.id
+            var totalDx = 0f
+            var totalDy = 0f
+            var lockedHorizontal = false
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                if (!change.pressed) break
+                if (!lockedHorizontal && change.isConsumed) break
+                val d = change.positionChange()
+                totalDx += d.x
+                totalDy += d.y
+                if (!lockedHorizontal) {
+                    val ax = abs(totalDx)
+                    val ay = abs(totalDy)
+                    if (ay > touchSlop && ay >= ax) break
+                    if (ax > touchSlop && ax > ay * 1.15f) {
+                        lockedHorizontal = true
+                        change.consume()
+                    }
+                } else {
+                    change.consume()
+                }
+            }
+            if (lockedHorizontal) {
+                val threshold = if (latestPowerSave) 64f else 72f
+                val entries = STATS_ANNOTATION_VISIBLE_TABS
+                val curIdx = entries.indexOf(latestFilterKind).coerceAtLeast(0)
+                val nextIdx = when {
+                    totalDx < -threshold -> (curIdx + 1).coerceAtMost(entries.lastIndex)
+                    totalDx > threshold -> (curIdx - 1).coerceAtLeast(0)
+                    else -> curIdx
+                }
+                if (nextIdx != curIdx) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val next = entries[nextIdx]
+                    filterKind = next
+                    actionTargetItem = null
+                    if (next == StatsAnnotationFilterKind.Bookmark) {
+                        selectedColorIndex = null
+                    }
+                }
+            }
+        }
     }
-    val cardBorderColor = when {
-        !isDark -> Color(0xFF10131C).copy(alpha = if (isCleanMinimal) 0.055f else 0.028f)
-        else -> Color.White.copy(alpha = if (isCleanMinimal) 0.075f else 0.060f)
+
+    // Unified L1 Tonal Bento surfaces (pure white in light; neutral 6% white over canvas in dark, zero MD3 tint)
+    val cardBgColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFFFFFFF)
+    val cardBorderColor = if (isDark) {
+        Color.White.copy(alpha = 0.065f)
+    } else {
+        Color(0xFF10131C).copy(alpha = 0.055f)
     }
     val cardPrimaryText = if (isDark) Color(0xFFF4F6FA) else Color(0xFF14161F)
     val cardSecondaryText = if (isDark) Color(0xFFA8ADBE) else Color(0xFF565B6C)
     val cardSubtleText = if (isDark) Color(0xFF7B8094) else Color(0xFF818799)
     val heroAnnotationSlotAlpha = LocalHeroAnnotationSlotAlpha.current
     val registerAnnotationHeroSpec = LocalAnnotationHeroSpecRegistrar.current
+    val readingStyle = LocalReadingStyle.current
+    val accentInk = if (isDark) lerpColor(palette.primarySoft, Color.White, 0.18f) else palette.accentText
+    val convertZh = readingStyle.convertAppTraditionalToSimplified
 
     val annotationsCanvasBg = if (isDark) palette.unifiedDarkCanvas else palette.background
+    val heroCardBgColor = remember(cardBgColor, annotationsCanvasBg) {
+        cardBgColor.compositeOver(annotationsCanvasBg)
+    }
+
+    // Wire 1:1 Shelf-style TopRight 3-icon capsule & SharedSecondaryMorphCapsule 3-slot filter bar
+    if (sharedTopChromeHost != null) {
+        val latestOnSelectFilterKind = rememberUpdatedState(onSelectFilterKind)
+        val latestSecondaryProps = rememberUpdatedState(filterKind to aggregation.summary)
+        val latestSearchExpanded = rememberUpdatedState(searchExpanded)
+        val onSearchClick = remember<() -> Unit>(haptics, focusManager, softwareKeyboardController) {
+            {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                sortMenuExpanded = false
+                bookMenuExpanded = false
+                actionTargetItem = null
+                if (latestSearchExpanded.value) {
+                    searchQuery = ""
+                    searchExpanded = false
+                    focusManager.clearFocus(force = true)
+                    softwareKeyboardController?.hide()
+                } else {
+                    searchExpanded = true
+                }
+            }
+        }
+        val onSortClick = remember(haptics) {
+            {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                rightActionAnchorBounds = rightActionAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                bookMenuExpanded = false
+                actionTargetItem = null
+                sortMenuExpanded = true
+            }
+        }
+        val onBooksClick = remember(haptics) {
+            {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                rightActionAnchorBounds = rightActionAnchorCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
+                sortMenuExpanded = false
+                actionTargetItem = null
+                bookMenuExpanded = true
+            }
+        }
+        val actionPillItems = remember(
+            searchExpanded,
+            searchQuery,
+            sortOrder,
+            selectedBookId,
+            accentInk,
+            palette.text,
+            onSearchClick,
+            onSortClick,
+            onBooksClick,
+        ) {
+            listOf(
+                ShelfActionPillItem(
+                    key = "annot_search",
+                    icon = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                    contentDescription = if (searchExpanded) "收起搜索" else "搜索标注",
+                    tint = if (searchExpanded || searchQuery.isNotBlank()) accentInk else palette.text,
+                    animateIconChange = true,
+                    onClick = onSearchClick,
+                ),
+                ShelfActionPillItem(
+                    key = "annot_sort",
+                    icon = Icons.AutoMirrored.Rounded.Sort,
+                    contentDescription = "排序方式",
+                    tint = if (sortOrder != StatsAnnotationSortOrder.NewestFirst) accentInk else palette.text,
+                    onClick = onSortClick,
+                ),
+                ShelfActionPillItem(
+                    key = "annot_books",
+                    icon = Icons.AutoMirrored.Rounded.MenuBook,
+                    contentDescription = "按书籍筛选",
+                    tint = if (selectedBookId != null) accentInk else palette.text,
+                    onClick = onBooksClick,
+                ),
+            )
+        }
+        val actionPillHidden = sortMenuExpanded || sortPopoverPresenting || bookMenuExpanded || bookPopoverPresenting
+        val wholeActionPillVisibilityProvider = remember {
+            {
+                val sortVis = if (sortMenuExpanded) 0f else sortOrbVisibility
+                val bookVis = if (bookMenuExpanded) 0f else bookOrbVisibility
+                minOf(sortVis, bookVis)
+            }
+        }
+        val onRightActionPillPlaced = remember {
+            { coords: LayoutCoordinates ->
+                rightActionAnchorCoords[0] = coords
+            }
+        }
+        val stableAnnotSecondaryBarSlot = remember(sharedTopChromeHost) {
+            @Composable { livePalette: AppPalette, liveBackdrop: GlassBackdrop?, liveSuspended: Boolean ->
+                val (curKind, curSummary) = latestSecondaryProps.value
+                StatsAnnotationsFilterCapsuleTrack(
+                    selectedKind = curKind,
+                    summary = curSummary,
+                    palette = livePalette,
+                    tabPillBackdrop = liveBackdrop,
+                    suspended = liveSuspended,
+                    suppressOuterGlass = true,
+                    onSelectKind = { next -> latestOnSelectFilterKind.value(next) },
+                )
+            }
+        }
+        SideEffect {
+            if (sharedTopChromeHost.tab2AnnotationsActionItems != actionPillItems) {
+                sharedTopChromeHost.tab2AnnotationsActionItems = actionPillItems
+            }
+            if (sharedTopChromeHost.tab2AnnotationsActionPillHidden != actionPillHidden) {
+                sharedTopChromeHost.tab2AnnotationsActionPillHidden = actionPillHidden
+            }
+            if (sharedTopChromeHost.tab2AnnotationsActionPillVisibilityProvider !== wholeActionPillVisibilityProvider) {
+                sharedTopChromeHost.tab2AnnotationsActionPillVisibilityProvider = wholeActionPillVisibilityProvider
+            }
+            if (sharedTopChromeHost.tab2OnAnnotationsActionPillPlaced !== onRightActionPillPlaced) {
+                sharedTopChromeHost.tab2OnAnnotationsActionPillPlaced = onRightActionPillPlaced
+            }
+            if (sharedTopChromeHost.tab2AnnotSecondaryBarContent !== stableAnnotSecondaryBarSlot) {
+                sharedTopChromeHost.tab2AnnotSecondaryBarContent = stableAnnotSecondaryBarSlot
+            }
+            if (!sharedTopChromeHost.tab2AnnotSecondaryBarVisible) {
+                sharedTopChromeHost.tab2AnnotSecondaryBarVisible = true
+            }
+        }
+        DisposableEffect(sharedTopChromeHost) {
+            onDispose {
+                sharedTopChromeHost.tab2AnnotationsActionItems = emptyList()
+                sharedTopChromeHost.tab2AnnotationsActionPillHidden = false
+                sharedTopChromeHost.tab2AnnotationsActionPillVisibilityProvider = null
+                sharedTopChromeHost.tab2OnAnnotationsActionPillPlaced = null
+                sharedTopChromeHost.tab2AnnotSecondaryBarContent = null
+                sharedTopChromeHost.tab2AnnotSecondaryBarVisible = false
+            }
+        }
+    }
+
+    val recordLocalBackdrop = useLivePopoverBackdrop &&
+        backdrop == null &&
+        (sortMenuExpanded || sortPopoverPresenting || bookMenuExpanded || bookPopoverPresenting || actionTargetItem != null || cardPopoverPresenting)
+    val showColorDotsNow = filterKind != StatsAnnotationFilterKind.Bookmark && (
+        if (filterKind == StatsAnnotationFilterKind.Note) {
+            aggregation.summary.noteCount > 0
+        } else {
+            aggregation.summary.highlightCount > 0
+        }
+    )
+
     Box(
         modifier = modifier.fillMaxSize(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = topBarPadding + 10.dp),
-        ) {
-            // Stationary top KPI summary + kind pill + book filter strip (zero vertical jump across tab switches!)
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-            ) {
-                StatsAnnotationsKpiCard(
-                    summary = aggregation.summary,
-                    periodLabel = periodLabel,
-                    palette = palette,
-                    isDark = isDark,
-                    isCleanMinimal = isCleanMinimal,
-                    cardBgColor = cardBgColor,
-                    cardBorderColor = cardBorderColor,
-                )
-
-                // Smooth spring-animated 4-segment kind filter pill (`全部 / 书签 / 划线 / 想法`)
-                Ios27LiquidSegmentedPill(
-                    options = kindOptions,
-                    selected = filterKind,
-                    onSelect = { next ->
-                        if (next != filterKind) {
-                            filterKind = next
-                            actionTargetItem = null
-                            if (next == StatsAnnotationFilterKind.Bookmark) {
-                                selectedColorIndex = null
-                            }
-                        }
+                .then(
+                    if (recordLocalBackdrop) {
+                        Modifier
+                            .glassBackdrop(localContentBackdrop)
+                            .background(annotationsCanvasBg)
+                    } else {
+                        Modifier
                     },
-                    palette = palette,
-                    isDarkSurface = isDark,
-                    height = 36.dp,
-                    modifier = Modifier.fillMaxWidth(),
                 )
+                .padding(top = topBarPadding),
+        ) {
+            // Standalone fallback 3-slot Liquid Glass capsule when hosted without SharedTopChromeHost (unit tests / detail host)
+            if (sharedTopChromeHost == null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                StatsAnnotationsFilterCapsuleTrack(
+                    selectedKind = filterKind,
+                    summary = aggregation.summary,
+                    palette = palette,
+                    tabPillBackdrop = null,
+                    suspended = false,
+                    suppressOuterGlass = false,
+                    onSelectKind = onSelectFilterKind,
+                )
+            }
 
-                // Horizontal book filter chip strip when >= 2 books have annotations in period
-                if (aggregation.availableBooks.size > 1) {
-                    StatsAnnotationBookFilterRow(
-                        availableBooks = aggregation.availableBooks,
-                        selectedBookId = selectedBookId,
+            // Expandable frosted search bar triggered by TopRight 🔍 icon
+            // Must NOT sample ancestor `effectiveBackdrop` from inside the recorded Column subtree (UI_DESIGN_SPEC §6.5).
+            AnimatedVisibility(
+                visible = searchExpanded,
+                enter = expandVertically(
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                    expandFrom = Alignment.Top,
+                ) + fadeIn(tween(durationMillis = if (powerSave) 0 else 200, easing = FastOutSlowInEasing)),
+                exit = shrinkVertically(
+                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
+                    shrinkTowards = Alignment.Top,
+                ) + fadeOut(tween(durationMillis = if (powerSave) 0 else 150, easing = FastOutSlowInEasing)),
+            ) {
+                StatsAnnotationsSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    onDismiss = {
+                        searchQuery = ""
+                        searchExpanded = false
+                        focusManager.clearFocus(force = true)
+                        softwareKeyboardController?.hide()
+                    },
+                    focusRequester = searchFocusRequester,
+                    palette = palette,
+                    readingStyle = readingStyle,
+                    accentColor = accentInk,
+                    powerSave = powerSave,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 2.dp),
+                )
+            }
+
+            // Smooth AnimatedVisibility 5-color fluorescent highlighter strip for both 划线 and 想法 (zero bare-if pop-in!)
+            AnimatedVisibility(
+                visible = showColorDotsNow,
+                enter = expandVertically(
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                    expandFrom = Alignment.Top,
+                ) + fadeIn(tween(durationMillis = if (powerSave) 0 else 200, easing = FastOutSlowInEasing)),
+                exit = shrinkVertically(
+                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f),
+                    shrinkTowards = Alignment.Top,
+                ) + fadeOut(tween(durationMillis = if (powerSave) 0 else 150, easing = FastOutSlowInEasing)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 2.dp),
+                ) {
+                    StatsHighlightColorDotRow(
+                        selectedColorIndex = selectedColorIndex,
+                        colorSemantics = colorSemantics,
                         palette = palette,
                         isDark = isDark,
-                        onSelectBookId = { nextId ->
+                        onToggleColor = { idx ->
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            selectedBookId = if (selectedBookId == nextId) null else nextId
+                            selectedColorIndex = if (selectedColorIndex == idx) null else idx
                         },
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Directional horizontal slide across `全部 / 书签 / 划线 / 想法` carrying both the 5-color
-            // highlighter strip (non-Bookmark tabs only) and the 2-column masonry / empty state together
-            // with zero vertical bounce and zero card shadow clipping (`SizeTransform(clip = false)`).
+            // Directional horizontal slide across `书签 / 划线 / 想法` carrying the 2-column Bento masonry wall.
             AnimatedContent(
                 targetState = filterKind,
                 contentKey = { it.ordinal },
@@ -886,7 +1287,8 @@ internal fun StatsAnnotationsWallContent(
                 label = "statsAnnotationsFilterKindSlide",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f)
+                    .then(tabSwipeModifier),
             ) { tabKind ->
                 val tabColorIdx = if (tabKind == StatsAnnotationFilterKind.Bookmark) null else selectedColorIndex
                 val tabAggregation = remember(
@@ -898,6 +1300,8 @@ internal fun StatsAnnotationsWallContent(
                     tabKind,
                     tabColorIdx,
                     selectedBookId,
+                    sortOrder,
+                    searchQuery,
                 ) {
                     aggregateLibraryAnnotations(
                         books = books,
@@ -908,185 +1312,222 @@ internal fun StatsAnnotationsWallContent(
                         bookIdFilter = selectedBookId,
                         annotationsByBook = annotationsByBook,
                         periodOffset = periodOffset,
+                        sortOrder = sortOrder,
+                        searchQuery = searchQuery,
                     )
                 }
                 val tabGridState = when (tabKind) {
-                    StatsAnnotationFilterKind.All -> allGridState
                     StatsAnnotationFilterKind.Bookmark -> bookmarkGridState
-                    StatsAnnotationFilterKind.Highlight -> highlightGridState
+                    StatsAnnotationFilterKind.Highlight,
+                    StatsAnnotationFilterKind.All -> highlightGridState
                     StatsAnnotationFilterKind.Note -> noteGridState
                 }
 
-                LazyVerticalStaggeredGrid(
-                    columns = StaggeredGridCells.Fixed(2),
-                    state = tabGridState,
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 2.dp,
-                        bottom = bottomDockPadding + 24.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(11.dp),
-                    verticalItemSpacing = 11.dp,
+                AnimatedContent(
+                    targetState = tabAggregation.items.isEmpty(),
+                    transitionSpec = {
+                        val durIn = if (powerSave) 0 else 200
+                        val durOut = if (powerSave) 0 else 150
+                        fadeIn(tween(durationMillis = durIn, easing = FastOutSlowInEasing))
+                            .togetherWith(fadeOut(tween(durationMillis = durOut, easing = FastOutSlowInEasing)))
+                    },
+                    label = "statsAnnotationsEmptyVsGrid_${tabKind.name}",
                     modifier = Modifier.fillMaxSize(),
-                ) {
-                    // 5-color fluorescent highlighter strip lives inside the sliding tab pane (non-Bookmark tabs only)
-                    if (tabKind != StatsAnnotationFilterKind.Bookmark && tabAggregation.summary.highlightCount > 0) {
-                        item(key = "annotations_color_dots_${tabKind.name}", span = StaggeredGridItemSpan.FullLine) {
-                            StatsHighlightColorDotRow(
-                                selectedColorIndex = selectedColorIndex,
-                                colorSemantics = colorSemantics,
-                                palette = palette,
-                                isDark = isDark,
-                                onToggleColor = { idx ->
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    selectedColorIndex = if (selectedColorIndex == idx) null else idx
-                                },
-                            )
-                        }
-                    }
-
-                    if (tabAggregation.items.isEmpty()) {
-                        item(key = "annotations_empty_state_${tabKind.name}", span = StaggeredGridItemSpan.FullLine) {
-                            val hasActiveFilters = tabKind != StatsAnnotationFilterKind.All ||
-                                tabColorIdx != null ||
-                                selectedBookId != null
-                            StatsAnnotationsEmptyStateCard(
-                                periodLabel = periodLabel,
-                                hasActiveFilters = hasActiveFilters,
-                                palette = palette,
-                                cardBgColor = cardBgColor,
-                                cardBorderColor = cardBorderColor,
-                                primaryText = cardPrimaryText,
-                                secondaryText = cardSecondaryText,
-                                onResetFilters = {
-                                    filterKind = StatsAnnotationFilterKind.All
-                                    selectedColorIndex = null
-                                    selectedBookId = null
-                                },
-                            )
+                ) { isEmptyTab ->
+                    if (isEmptyTab) {
+                        val hasActiveSubFilters = tabColorIdx != null ||
+                            selectedBookId != null ||
+                            searchQuery.isNotBlank()
+                        val showSwitchToAll = !hasActiveSubFilters &&
+                            granularity != StatsGranularity.All &&
+                            hasAllTimeAnnotations &&
+                            onSwitchToAllGranularity != null
+                        BoxWithConstraints(
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            val safeBottomPad = (maxHeight - 210.dp)
+                                .coerceAtLeast(0.dp)
+                                .coerceAtMost(bottomDockPadding)
+                            Box(
+                                contentAlignment = BiasAlignment(horizontalBias = 0f, verticalBias = -0.28f),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(bottom = safeBottomPad),
+                            ) {
+                                StatsAnnotationsEmptyState(
+                                    tabKind = tabKind,
+                                    periodTotalCount = tabAggregation.summary.totalItemCount,
+                                    granularity = granularity,
+                                    periodLabel = periodLabel,
+                                    hasActiveFilters = hasActiveSubFilters,
+                                    showSwitchToAll = showSwitchToAll,
+                                    palette = palette,
+                                    primaryText = cardPrimaryText,
+                                    secondaryText = cardSecondaryText,
+                                    onSwitchToAll = {
+                                        onSwitchToAllGranularity?.invoke()
+                                        val allAgg = aggregateLibraryAnnotations(
+                                            books = books,
+                                            granularity = StatsGranularity.All,
+                                            nowMillis = nowMillis,
+                                            filterKind = tabKind,
+                                            annotationsByBook = annotationsByBook,
+                                        )
+                                        if (allAgg.items.isEmpty()) {
+                                            filterKind = when {
+                                                allAgg.summary.highlightCount > 0 -> StatsAnnotationFilterKind.Highlight
+                                                allAgg.summary.bookmarkCount > 0 -> StatsAnnotationFilterKind.Bookmark
+                                                allAgg.summary.noteCount > 0 -> StatsAnnotationFilterKind.Note
+                                                else -> filterKind
+                                            }
+                                        }
+                                    },
+                                    onResetFilters = {
+                                        selectedColorIndex = null
+                                        selectedBookId = null
+                                        searchQuery = ""
+                                    },
+                                )
+                            }
                         }
                     } else {
-                        items(
-                            items = tabAggregation.items,
-                            key = { it.key },
-                        ) { item ->
-                            val bookThumb = remember(item.book.id, coverTick) {
-                                if (item.book.format != BookFormat.txt) CoverAssetCache.getThumb(item.book.id) else null
-                            }
-                            var cardRect by remember(item.key) { mutableStateOf<Rect?>(null) }
-                            val isActionTarget = actionTargetItem?.key == item.key
+                        LazyVerticalStaggeredGrid(
+                            columns = StaggeredGridCells.Fixed(2),
+                            state = tabGridState,
+                            contentPadding = PaddingValues(
+                                start = 20.dp,
+                                end = 20.dp,
+                                top = if (showColorDotsNow || searchExpanded) 8.dp else 12.dp,
+                                bottom = bottomDockPadding + 24.dp,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalItemSpacing = 10.dp,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .scrollEdgeVeil(
+                                    spec = ScrollEdgeTokens.SheetTop,
+                                    enableTop = tabGridState.canScrollBackward,
+                                    enableBottom = false,
+                                    enabled = tabGridState.canScrollBackward,
+                                ),
+                        ) {
+                            items(
+                                items = tabAggregation.items,
+                                key = { it.key },
+                            ) { item ->
+                                val bookThumb = remember(item.book.id, coverTick) {
+                                    if (item.book.format != BookFormat.txt) CoverAssetCache.getThumb(item.book.id) else null
+                                }
+                                var cardRect by remember(item.key) { mutableStateOf<Rect?>(null) }
+                                val isActionTarget = actionTargetItem?.key == item.key
 
-                            if (item.isMangaBook && item.kind == StatsAnnotationItemKind.Bookmark) {
-                                var latestMangaPageThumb by remember(item.key) { mutableStateOf<ImageBitmap?>(null) }
-                                StatsMangaBookmarkMasonryCard(
-                                    item = item,
-                                    bookCoverThumb = bookThumb,
-                                    nowMillis = nowMillis,
-                                    palette = palette,
-                                    isDark = isDark,
-                                    isCleanMinimal = isCleanMinimal,
-                                    cardBgColor = cardBgColor,
-                                    cardBorderColor = cardBorderColor,
-                                    primaryText = cardPrimaryText,
-                                    secondaryText = cardSecondaryText,
-                                    isActionHighlighted = isActionTarget,
-                                    slotAlphaProvider = { heroAnnotationSlotAlpha(item.key) },
-                                    resolveMangaBookmarkThumb = resolveMangaBookmarkThumb,
-                                    onPageThumbReady = { latestMangaPageThumb = it },
-                                    onMeasuredBounds = { cardRect = it },
-                                    onClick = {
-                                        val capturedPageThumb = latestMangaPageThumb
-                                        registerAnnotationHeroSpec?.invoke(
-                                            AnnotationHeroCardSpec(
-                                                key = item.key,
-                                                cardBgColor = cardBgColor,
-                                                cardBorderColor = cardBorderColor,
-                                                showBorder = isDark || isCleanMinimal,
-                                                renderContent = {
-                                                    StatsMangaBookmarkMasonryCard(
-                                                        item = item,
-                                                        bookCoverThumb = bookThumb,
-                                                        nowMillis = nowMillis,
-                                                        palette = palette,
-                                                        isDark = isDark,
-                                                        isCleanMinimal = isCleanMinimal,
-                                                        cardBgColor = cardBgColor,
-                                                        cardBorderColor = cardBorderColor,
-                                                        primaryText = cardPrimaryText,
-                                                        secondaryText = cardSecondaryText,
-                                                        isHeroProxy = true,
-                                                        preloadedPageThumb = capturedPageThumb,
-                                                        resolveMangaBookmarkThumb = null,
-                                                        onMeasuredBounds = {},
-                                                        onClick = {},
-                                                        onLongPress = {},
-                                                    )
-                                                },
-                                            ),
-                                        )
-                                        onOpenAnnotation(item.book, item.chapterIndex, item.charOffset.coerceAtLeast(0), cardRect)
-                                    },
-                                    onLongPress = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        actionAnchorBounds = cardRect
-                                        actionTargetItem = item
-                                    },
-                                )
-                            } else {
-                                StatsTextAnnotationMasonryCard(
-                                    item = item,
-                                    bookCoverThumb = bookThumb,
-                                    nowMillis = nowMillis,
-                                    colorSemantics = colorSemantics,
-                                    palette = palette,
-                                    isDark = isDark,
-                                    isCleanMinimal = isCleanMinimal,
-                                    cardBgColor = cardBgColor,
-                                    cardBorderColor = cardBorderColor,
-                                    primaryText = cardPrimaryText,
-                                    secondaryText = cardSecondaryText,
-                                    subtleText = cardSubtleText,
-                                    isActionHighlighted = isActionTarget,
-                                    slotAlphaProvider = { heroAnnotationSlotAlpha(item.key) },
-                                    onMeasuredBounds = { cardRect = it },
-                                    onClick = {
-                                        registerAnnotationHeroSpec?.invoke(
-                                            AnnotationHeroCardSpec(
-                                                key = item.key,
-                                                cardBgColor = cardBgColor,
-                                                cardBorderColor = cardBorderColor,
-                                                showBorder = isDark || isCleanMinimal,
-                                                renderContent = {
-                                                    StatsTextAnnotationMasonryCard(
-                                                        item = item,
-                                                        bookCoverThumb = bookThumb,
-                                                        nowMillis = nowMillis,
-                                                        colorSemantics = colorSemantics,
-                                                        palette = palette,
-                                                        isDark = isDark,
-                                                        isCleanMinimal = isCleanMinimal,
-                                                        cardBgColor = cardBgColor,
-                                                        cardBorderColor = cardBorderColor,
-                                                        primaryText = cardPrimaryText,
-                                                        secondaryText = cardSecondaryText,
-                                                        subtleText = cardSubtleText,
-                                                        isHeroProxy = true,
-                                                        onMeasuredBounds = {},
-                                                        onClick = {},
-                                                        onLongPress = {},
-                                                    )
-                                                },
-                                            ),
-                                        )
-                                        onOpenAnnotation(item.book, item.chapterIndex, item.charOffset.coerceAtLeast(0), cardRect)
-                                    },
-                                    onLongPress = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        actionAnchorBounds = cardRect
-                                        actionTargetItem = item
-                                    },
-                                )
+                                if (item.isMangaBook && item.kind == StatsAnnotationItemKind.Bookmark) {
+                                    var latestMangaPageThumb by remember(item.key) { mutableStateOf<ImageBitmap?>(null) }
+                                    StatsMangaBookmarkMasonryCard(
+                                        item = item,
+                                        bookCoverThumb = bookThumb,
+                                        nowMillis = nowMillis,
+                                        palette = palette,
+                                        isDark = isDark,
+                                        cardBgColor = cardBgColor,
+                                        cardBorderColor = cardBorderColor,
+                                        primaryText = cardPrimaryText,
+                                        secondaryText = cardSecondaryText,
+                                        isActionHighlighted = isActionTarget,
+                                        slotAlphaProvider = { heroAnnotationSlotAlpha(item.key) },
+                                        resolveMangaBookmarkThumb = resolveMangaBookmarkThumb,
+                                        onPageThumbReady = { latestMangaPageThumb = it },
+                                        onMeasuredBounds = { cardRect = it },
+                                        onClick = {
+                                            val capturedPageThumb = latestMangaPageThumb
+                                            registerAnnotationHeroSpec?.invoke(
+                                                AnnotationHeroCardSpec(
+                                                    key = item.key,
+                                                    cardBgColor = heroCardBgColor,
+                                                    cardBorderColor = cardBorderColor,
+                                                    showBorder = true,
+                                                    renderContent = {
+                                                        StatsMangaBookmarkMasonryCard(
+                                                            item = item,
+                                                            bookCoverThumb = bookThumb,
+                                                            nowMillis = nowMillis,
+                                                            palette = palette,
+                                                            isDark = isDark,
+                                                            cardBgColor = cardBgColor,
+                                                            cardBorderColor = cardBorderColor,
+                                                            primaryText = cardPrimaryText,
+                                                            secondaryText = cardSecondaryText,
+                                                            isHeroProxy = true,
+                                                            preloadedPageThumb = capturedPageThumb,
+                                                            resolveMangaBookmarkThumb = null,
+                                                            onMeasuredBounds = {},
+                                                            onClick = {},
+                                                            onLongPress = {},
+                                                        )
+                                                    },
+                                                ),
+                                            )
+                                            onOpenAnnotation(item.book, item.chapterIndex, item.charOffset.coerceAtLeast(0), cardRect)
+                                        },
+                                        onLongPress = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            actionAnchorBounds = cardRect
+                                            actionTargetItem = item
+                                        },
+                                    )
+                                } else {
+                                    StatsTextAnnotationMasonryCard(
+                                        item = item,
+                                        bookCoverThumb = bookThumb,
+                                        nowMillis = nowMillis,
+                                        colorSemantics = colorSemantics,
+                                        palette = palette,
+                                        isDark = isDark,
+                                        cardBgColor = cardBgColor,
+                                        cardBorderColor = cardBorderColor,
+                                        primaryText = cardPrimaryText,
+                                        secondaryText = cardSecondaryText,
+                                        subtleText = cardSubtleText,
+                                        isActionHighlighted = isActionTarget,
+                                        slotAlphaProvider = { heroAnnotationSlotAlpha(item.key) },
+                                        onMeasuredBounds = { cardRect = it },
+                                        onClick = {
+                                            registerAnnotationHeroSpec?.invoke(
+                                                AnnotationHeroCardSpec(
+                                                    key = item.key,
+                                                    cardBgColor = heroCardBgColor,
+                                                    cardBorderColor = cardBorderColor,
+                                                    showBorder = true,
+                                                    renderContent = {
+                                                        StatsTextAnnotationMasonryCard(
+                                                            item = item,
+                                                            bookCoverThumb = bookThumb,
+                                                            nowMillis = nowMillis,
+                                                            colorSemantics = colorSemantics,
+                                                            palette = palette,
+                                                            isDark = isDark,
+                                                            cardBgColor = cardBgColor,
+                                                            cardBorderColor = cardBorderColor,
+                                                            primaryText = cardPrimaryText,
+                                                            secondaryText = cardSecondaryText,
+                                                            subtleText = cardSubtleText,
+                                                            isHeroProxy = true,
+                                                            onMeasuredBounds = {},
+                                                            onClick = {},
+                                                            onLongPress = {},
+                                                        )
+                                                    },
+                                                ),
+                                            )
+                                            onOpenAnnotation(item.book, item.chapterIndex, item.charOffset.coerceAtLeast(0), cardRect)
+                                        },
+                                        onLongPress = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            actionAnchorBounds = cardRect
+                                            actionTargetItem = item
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -1188,123 +1629,466 @@ internal fun StatsAnnotationsWallContent(
             placement = VitroPopoverPlacement.AdjacentVertical,
             anchorGapDp = 10.dp,
             bottomClearanceDp = bottomDockPadding,
+            onPresentingChanged = { cardPopoverPresenting = it },
+        )
+
+        // TopRight ≡ Sort Order Liquid Glass Popover (UI_DESIGN_SPEC §4 recoil + §6.6 Liquid Glass)
+        val sortPopoverItems = remember(sortOrder) {
+            StatsAnnotationSortOrder.entries.map { order ->
+                VitroGlassPopoverItem(
+                    label = order.label,
+                    selected = sortOrder == order,
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        sortOrder = order
+                        sortMenuExpanded = false
+                    },
+                )
+            }
+        }
+        VitroGlassPopoverMenu(
+            visible = sortMenuExpanded,
+            anchorBoundsInRoot = rightActionAnchorBounds,
+            items = sortPopoverItems,
+            palette = palette,
+            onDismiss = { sortMenuExpanded = false },
+            backdrop = effectiveBackdrop,
+            width = 188.dp,
+            anchorCornerDp = 22.dp,
+            anchorIcon = null,
+            placement = VitroPopoverPlacement.CoverAnchor,
+            bottomClearanceDp = bottomDockPadding,
+            onPresentingChanged = { sortPopoverPresenting = it },
+            onOrbVisibilityChanged = { sortOrbVisibility = it },
+        )
+
+        // TopRight 📖 Book Filter + Export Markdown Liquid Glass Popover (UI_DESIGN_SPEC §4 recoil + §6.6 Liquid Glass)
+        val bookPopoverItems = remember(
+            aggregation.availableBooks,
+            aggregation.items,
+            selectedBookId,
+            convertZh,
+            periodLabel,
+            colorSemantics,
+            onExportCurrentMarkdown,
+            onExportAllMarkdown,
+        ) {
+            buildList {
+                add(
+                    VitroGlassPopoverItem(
+                        label = "全部书籍",
+                        selected = selectedBookId == null,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            selectedBookId = null
+                            bookMenuExpanded = false
+                        },
+                    ),
+                )
+                aggregation.availableBooks.forEach { bk ->
+                    add(
+                        VitroGlassPopoverItem(
+                            label = cleanBookTitle(bk.title).displayAppZh(convertZh),
+                            selected = selectedBookId == bk.id,
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                selectedBookId = if (selectedBookId == bk.id) null else bk.id
+                                bookMenuExpanded = false
+                            },
+                        ),
+                    )
+                }
+                add(
+                    VitroGlassPopoverItem(
+                        label = "导出 Markdown",
+                        icon = Icons.Rounded.Share,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            if (onExportCurrentMarkdown != null) {
+                                onExportCurrentMarkdown.invoke()
+                            } else {
+                                val md = buildAnnotationsMarkdownExport(
+                                    items = aggregation.items,
+                                    periodLabel = periodLabel,
+                                    colorSemantics = colorSemantics,
+                                )
+                                if (onExportAllMarkdown != null) {
+                                    onExportAllMarkdown.invoke(md, periodLabel)
+                                } else {
+                                    clipboard.setText(AnnotatedString(md))
+                                }
+                            }
+                            bookMenuExpanded = false
+                        },
+                    ),
+                )
+            }
+        }
+        VitroGlassPopoverMenu(
+            visible = bookMenuExpanded,
+            anchorBoundsInRoot = rightActionAnchorBounds,
+            items = bookPopoverItems,
+            palette = palette,
+            onDismiss = { bookMenuExpanded = false },
+            backdrop = effectiveBackdrop,
+            width = 216.dp,
+            anchorCornerDp = 22.dp,
+            anchorIcon = null,
+            placement = VitroPopoverPlacement.CoverAnchor,
+            bottomClearanceDp = bottomDockPadding,
+            onPresentingChanged = { bookPopoverPresenting = it },
+            onOrbVisibilityChanged = { bookOrbVisibility = it },
         )
     }
 }
 
+/**
+ * 1:1 Shelf-identical 3-slot Liquid Glass Segmented Capsule (`书签 N | 划线 N | 想法 N`),
+ * hosted natively inside `SharedSecondaryMorphCapsule` (`suppressOuterGlass = true`) so Tab 1 ↔ Tab 2
+ * transitions and 3D flips morph in place with zero flash; falls back to standalone glass in tests.
+ */
 @Composable
-private fun StatsAnnotationsKpiCard(
+internal fun StatsAnnotationsFilterCapsuleTrack(
+    selectedKind: StatsAnnotationFilterKind,
     summary: StatsAnnotationsSummary,
-    periodLabel: String,
     palette: AppPalette,
-    isDark: Boolean,
-    isCleanMinimal: Boolean,
-    cardBgColor: Color,
-    cardBorderColor: Color,
+    tabPillBackdrop: GlassBackdrop?,
+    suspended: Boolean,
+    suppressOuterGlass: Boolean,
+    onSelectKind: (StatsAnnotationFilterKind) -> Unit,
 ) {
-    val cardShape = RoundedCornerShape(24.dp)
-    val primaryInk = if (isDark) Color(0xFFF5F6FA) else Color(0xFF14161F)
-    val subInk = if (isDark) Color(0xFFA7ACBE) else Color(0xFF5A5F72)
-    val dividerColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
-    val kpiAccent = if (isDark) lerpColor(palette.primarySoft, Color.White, 0.16f) else palette.accentText
+    val haptics = LocalHapticFeedback.current
+    val readingStyle = LocalReadingStyle.current
+    val powerSave = LocalPowerSaveMode.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val isDarkGlass = !palette.isLight
+    val dockBlurLevel = readingStyle.glassBlurLevel.coerceIn(0f, 1f)
+    val activeInnerCapsuleColor = remember(isDarkGlass, dockBlurLevel) {
+        if (!isDarkGlass) {
+            val lightEase = 0.12f * dockBlurLevel + 0.28f * dockBlurLevel * dockBlurLevel + 0.60f * dockBlurLevel * dockBlurLevel * dockBlurLevel
+            val a = (0.34f + lightEase * 0.48f).coerceIn(0.32f, 0.84f)
+            Color.White.copy(alpha = a)
+        } else {
+            val a = (0.09f + dockBlurLevel * 0.26f).coerceIn(0.09f, 0.36f)
+            Color(0xFFF0F2FA).copy(alpha = a)
+        }
+    }
+    val selectedPillTextColor = if (palette.isLight) {
+        palette.accentText
+    } else {
+        lerpColor(palette.primarySoft, Color.White, 0.20f)
+    }
+    val unselectedPillTextColor = if (palette.isLight) Color(0xFF44424A) else Color(0xFFE6E8F2)
+    val tabs = STATS_ANNOTATION_VISIBLE_TABS
+    val effectiveSelectedKind = if (selectedKind in tabs) selectedKind else StatsAnnotationFilterKind.Highlight
 
-    val surfaceModifier = Modifier
-        .fillMaxWidth()
-        .then(
-            if (isCleanMinimal) {
-                Modifier.shadow(
-                    elevation = if (isDark) 3.dp else 2.dp,
-                    shape = cardShape,
-                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.20f else 0.045f),
-                    spotColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.06f),
-                )
-            } else {
-                Modifier
-            },
-        )
-        .clip(cardShape)
-        .background(cardBgColor)
-        .then(
-            if (isDark || isCleanMinimal) {
-                Modifier.border(width = 0.5.dp, color = cardBorderColor, shape = cardShape)
-            } else {
-                Modifier
-            },
-        )
+    val tabBounds = remember { mutableStateMapOf<StatsAnnotationFilterKind, Pair<Float, Float>>() }
+    val pillLeftAnim = remember { Animatable(0f) }
+    val pillWidthAnim = remember { Animatable(0f) }
+    var pillInitialized by remember { mutableStateOf(false) }
+    var isDraggingThumb by remember { mutableStateOf(false) }
+    var dragPreviewKind by remember { mutableStateOf<StatsAnnotationFilterKind?>(null) }
 
-    Box(modifier = surfaceModifier) {
-        CompositionLocalProvider(
-            LocalVitroBackdrop provides null,
-            LocalKyantBackdrop provides null,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Start,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(kpiAccent),
+    val latestSelectedKind by rememberUpdatedState(effectiveSelectedKind)
+    val latestOnSelectKind by rememberUpdatedState(onSelectKind)
+    val effectiveHighlightedKind = dragPreviewKind ?: effectiveSelectedKind
+
+    LaunchedEffect(effectiveSelectedKind, powerSave) {
+        snapshotFlow { tabBounds[effectiveSelectedKind] }.collectLatest { bounds ->
+            if (bounds == null || isDraggingThumb) return@collectLatest
+            val (targetLeft, targetWidth) = bounds
+            if (targetWidth <= 0f) return@collectLatest
+            if (!pillInitialized || powerSave) {
+                pillLeftAnim.snapTo(targetLeft)
+                pillWidthAnim.snapTo(targetWidth)
+                pillInitialized = true
+            } else {
+                coroutineScope {
+                    launch {
+                        pillLeftAnim.animateTo(
+                            targetValue = targetLeft,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 440f),
                         )
-                        Text(
-                            text = "${periodLabel}书签与标注",
-                            color = primaryInk,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    }
+                    launch {
+                        pillWidthAnim.animateTo(
+                            targetValue = targetWidth,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 440f),
                         )
                     }
                 }
+            }
+        }
+    }
 
+    fun resolveKindAtX(x: Float): StatsAnnotationFilterKind {
+        var best = latestSelectedKind
+        var bestDist = Float.MAX_VALUE
+        for (kind in tabs) {
+            val b = tabBounds[kind] ?: continue
+            val cx = b.first + b.second * 0.5f
+            val dist = abs(x - cx)
+            if (dist < bestDist) {
+                bestDist = dist
+                best = kind
+            }
+        }
+        return best
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (suppressOuterGlass) Modifier else Modifier.padding(horizontal = 20.dp))
+            .height(44.dp),
+    ) {
+        val isolatedTrackBackdrop = rememberIsolatedVitroBackdrop(tabPillBackdrop)
+        if (!suppressOuterGlass) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        syncVitroBackdropCoordinates(
+                            from = tabPillBackdrop,
+                            to = isolatedTrackBackdrop,
+                        )
+                    }
+                    .ios27GlassSurface(
+                        shape = CircleShape,
+                        palette = palette,
+                        style = readingStyle,
+                        variant = Ios27GlassVariant.Chrome,
+                        backdrop = if (powerSave) null else isolatedTrackBackdrop,
+                        isInteractive = false,
+                        showContrastBorder = false,
+                        isHidden = false,
+                        suspendVitroBlur = powerSave || suspended,
+                        showFingerHighlight = false,
+                    ),
+            )
+        }
+
+        val insetPx = with(density) { 3.dp.toPx() }
+        var trackInnerWidthPx by remember { mutableFloatStateOf(0f) }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 3.dp)
+                .onPlaced { coords ->
+                    val w = coords.size.width.toFloat()
+                    if (w > 0f && abs(trackInnerWidthPx - w) > 0.5f) {
+                        trackInnerWidthPx = w
+                    }
+                }
+                .pointerInput(tabs) {
+                    val touchSlopPx = viewConfiguration.touchSlop * 0.5f
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startX = down.position.x
+                        val startY = down.position.y
+                        val curSelBounds = tabBounds[latestSelectedKind]
+                        val startedOnSelectedPill = curSelBounds != null &&
+                            startX >= curSelBounds.first - 12f &&
+                            startX <= curSelBounds.first + curSelBounds.second + 12f
+                        var dragging = false
+                        var grabOffsetInPill = 0f
+                        var hoveredKind = latestSelectedKind
+
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (dragging) {
+                                    change.consume()
+                                    val targetKind = hoveredKind
+                                    val targetBounds = tabBounds[targetKind]
+                                    isDraggingThumb = false
+                                    dragPreviewKind = null
+                                    if (targetKind != latestSelectedKind) {
+                                        latestOnSelectKind(targetKind)
+                                    }
+                                    if (targetBounds != null) {
+                                        scope.launch {
+                                            launch {
+                                                pillLeftAnim.animateTo(
+                                                    targetBounds.first,
+                                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+                                                )
+                                            }
+                                            launch {
+                                                pillWidthAnim.animateTo(
+                                                    targetBounds.second,
+                                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                break
+                            }
+                            val dx = change.position.x - startX
+                            val dy = change.position.y - startY
+                            if (!dragging && abs(dx) > touchSlopPx && abs(dx) >= abs(dy) * 0.85f) {
+                                dragging = true
+                                isDraggingThumb = true
+                                val currentLeft = pillLeftAnim.value
+                                val currentWidth = pillWidthAnim.value.coerceAtLeast(1f)
+                                grabOffsetInPill = if (startedOnSelectedPill) {
+                                    (startX - currentLeft).coerceIn(currentWidth * 0.2f, currentWidth * 0.8f)
+                                } else {
+                                    currentWidth * 0.5f
+                                }
+                                hoveredKind = resolveKindAtX(change.position.x)
+                                dragPreviewKind = hoveredKind
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            if (dragging) {
+                                change.consume()
+                                val nextKind = resolveKindAtX(change.position.x)
+                                if (nextKind != hoveredKind) {
+                                    hoveredKind = nextKind
+                                    dragPreviewKind = nextKind
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val nextWidth = tabBounds[nextKind]?.second
+                                    if (nextWidth != null && nextWidth > 1f) {
+                                        scope.launch {
+                                            pillWidthAnim.animateTo(
+                                                nextWidth,
+                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
+                                            )
+                                        }
+                                    }
+                                }
+                                val pillW = pillWidthAnim.value.coerceAtLeast(1f)
+                                val minLeft = tabBounds[tabs.first()]?.first ?: 0f
+                                val lastBounds = tabBounds[tabs.last()]
+                                val maxLeft = if (lastBounds != null) {
+                                    (lastBounds.first + lastBounds.second - pillW).coerceAtLeast(minLeft)
+                                } else {
+                                    (trackInnerWidthPx - pillW).coerceAtLeast(0f)
+                                }
+                                val rawLeft = change.position.x - grabOffsetInPill
+                                val dampedLeft = when {
+                                    rawLeft < minLeft -> minLeft - 14f * tanh((minLeft - rawLeft) / 42f)
+                                    rawLeft > maxLeft -> maxLeft + 14f * tanh((rawLeft - maxLeft) / 42f)
+                                    else -> rawLeft
+                                }
+                                scope.launch {
+                                    pillLeftAnim.snapTo(dampedLeft)
+                                }
+                            }
+                        }
+                    }
+                },
+        ) {
+            CompositionLocalProvider(LocalOverscrollFactory provides null) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min),
+                        .fillMaxSize()
+                        .zIndex(1f)
+                        .clip(CircleShape)
+                        .drawBehind {
+                            val pillH = (size.height - insetPx * 2f).coerceAtLeast(1f)
+                            val currentBounds = tabBounds[effectiveSelectedKind]
+                            val pillLeft = if (pillInitialized) pillLeftAnim.value else (currentBounds?.first ?: 0f)
+                            val pillWidth = if (pillInitialized) pillWidthAnim.value else (currentBounds?.second ?: 0f)
+                            if (pillWidth > 2f) {
+                                val r = pillH * 0.5f
+                                if (!isDarkGlass && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                                    PrebakedOuterShadow.draw(
+                                        scope = this,
+                                        left = pillLeft,
+                                        top = insetPx + 1.dp.toPx(),
+                                        width = pillWidth,
+                                        height = pillH,
+                                        spreadPx = 3.5.dp.toPx(),
+                                        tint = Color.Black,
+                                        alpha = 0.055f,
+                                        cornerRadiusPx = r,
+                                    )
+                                }
+                                drawRoundRect(
+                                    color = activeInnerCapsuleColor,
+                                    topLeft = Offset(pillLeft, insetPx),
+                                    size = Size(pillWidth, pillH),
+                                    cornerRadius = CornerRadius(r, r),
+                                )
+                            }
+                        },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StatsKpiMetricCell(
-                        value = summary.bookmarkCount,
-                        label = "书签",
-                        valueColor = primaryInk,
-                        labelColor = subInk,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box(modifier = Modifier.width(0.8.dp).fillMaxHeight(0.65f).background(dividerColor))
-                    StatsKpiMetricCell(
-                        value = summary.highlightCount,
-                        label = "划线",
-                        valueColor = primaryInk,
-                        labelColor = subInk,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box(modifier = Modifier.width(0.8.dp).fillMaxHeight(0.65f).background(dividerColor))
-                    StatsKpiMetricCell(
-                        value = summary.noteCount,
-                        label = "想法",
-                        valueColor = kpiAccent,
-                        labelColor = subInk,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box(modifier = Modifier.width(0.8.dp).fillMaxHeight(0.65f).background(dividerColor))
-                    StatsKpiMetricCell(
-                        value = summary.bookCount,
-                        label = "涉及书",
-                        valueColor = primaryInk,
-                        labelColor = subInk,
-                        modifier = Modifier.weight(1f),
-                    )
+                    tabs.forEach { kind ->
+                        key(kind) {
+                            val isSelected = effectiveHighlightedKind == kind
+                            val selectProgressState = animateFloatAsState(
+                                targetValue = if (isSelected) 1f else 0f,
+                                animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f),
+                                label = "annotTabSelectProgress_${kind.name}",
+                            )
+                            val count = when (kind) {
+                                StatsAnnotationFilterKind.Bookmark -> summary.bookmarkCount
+                                StatsAnnotationFilterKind.Highlight,
+                                StatsAnnotationFilterKind.All -> summary.highlightCount
+                                StatsAnnotationFilterKind.Note -> summary.noteCount
+                            }
+                            val tabInteraction = remember(kind) { MutableInteractionSource() }
+                            val isTabPressed by tabInteraction.collectIsPressedAsState()
+                            val tabPressScale by animateFloatAsState(
+                                targetValue = if (isTabPressed && !isDraggingThumb) 0.95f else 1f,
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 580f),
+                                label = "annotTabPressScale_${kind.name}",
+                            )
+                            val textColor by animateColorAsState(
+                                targetValue = if (isSelected) selectedPillTextColor else unselectedPillTextColor,
+                                animationSpec = tween(durationMillis = if (powerSave) 0 else 200),
+                                label = "annotTabTextColor_${kind.name}",
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .semantics { contentDescription = kind.label }
+                                    .onPlaced { coords ->
+                                        tabBounds[kind] = coords.positionInParent().x to coords.size.width.toFloat()
+                                    }
+                                    .graphicsLayer {
+                                        scaleX = tabPressScale
+                                        scaleY = tabPressScale
+                                    }
+                                    .clickable(
+                                        interactionSource = tabInteraction,
+                                        indication = null,
+                                    ) {
+                                        if (effectiveSelectedKind != kind) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        onSelectKind(kind)
+                                    }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier.graphicsLayer {
+                                        val s = 1f + 0.025f * selectProgressState.value
+                                        scaleX = s
+                                        scaleY = s
+                                    },
+                                ) {
+                                    Text(
+                                        text = "${kind.label} $count",
+                                        color = textColor,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        style = TabularNumStyle,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1312,33 +2096,127 @@ private fun StatsAnnotationsKpiCard(
 }
 
 @Composable
-private fun StatsKpiMetricCell(
-    value: Int,
-    label: String,
-    valueColor: Color,
-    labelColor: Color,
+private fun StatsAnnotationsSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    focusRequester: FocusRequester,
+    palette: AppPalette,
+    readingStyle: com.squartor.reader.model.ReadingStyle,
+    accentColor: Color,
+    powerSave: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = modifier.padding(vertical = 2.dp),
+    val focusManager = LocalFocusManager.current
+    val softwareKeyboardController = LocalSoftwareKeyboardController.current
+    val searchInteraction = remember { MutableInteractionSource() }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .ios27GlassSurface(
+                shape = CircleShape,
+                palette = palette,
+                style = readingStyle,
+                variant = Ios27GlassVariant.Chrome,
+                backdrop = null,
+                isInteractive = false,
+                showContrastBorder = true,
+                shadowScale = 0.75f,
+                suspendVitroBlur = powerSave,
+                showFingerHighlight = false,
+            )
+            .clickable(
+                interactionSource = searchInteraction,
+                indication = null,
+                onClick = { runCatching { focusRequester.requestFocus() } },
+            )
+            .padding(horizontal = 14.dp),
     ) {
-        Text(
-            text = value.toString(),
-            color = valueColor,
-            fontSize = 19.sp,
-            fontWeight = FontWeight.Bold,
-            style = TabularNumStyle.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-            maxLines = 1,
+        Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = null,
+            tint = palette.text.copy(alpha = if (palette.isLight) 0.56f else 0.65f),
+            modifier = Modifier.size(18.dp),
         )
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (query.isEmpty()) {
+                Text(
+                    text = "搜索摘录、想法、书名或章节…",
+                    color = palette.text.copy(alpha = if (palette.isLight) 0.45f else 0.52f),
+                    fontSize = 13.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = palette.text,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                cursorBrush = SolidColor(accentColor),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        focusManager.clearFocus(force = true)
+                        softwareKeyboardController?.hide()
+                    },
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+            )
+        }
+        AnimatedVisibility(
+            visible = query.isNotEmpty(),
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.72f),
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.72f),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .padding(end = 6.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(palette.text.copy(alpha = if (palette.isLight) 0.12f else 0.18f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onQueryChange("") },
+                    ),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "清空搜索",
+                    tint = palette.text.copy(alpha = 0.78f),
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+        }
         Text(
-            text = label,
-            color = labelColor,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            text = "收起",
+            color = accentColor,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                )
+                .padding(horizontal = 4.dp, vertical = 4.dp),
         )
     }
 }
@@ -1429,101 +2307,6 @@ private fun StatsHighlightColorDotRow(
 }
 
 @Composable
-private fun StatsAnnotationBookFilterRow(
-    availableBooks: List<BookEntry>,
-    selectedBookId: String?,
-    palette: AppPalette,
-    isDark: Boolean,
-    onSelectBookId: (String?) -> Unit,
-) {
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        item(key = "book_filter_all") {
-            StatsBookFilterChip(
-                label = "全部书籍",
-                selected = selectedBookId == null,
-                palette = palette,
-                isDark = isDark,
-                onClick = { onSelectBookId(null) },
-            )
-        }
-        items(items = availableBooks, key = { "book_filter_${it.id}" }) { book ->
-            StatsBookFilterChip(
-                label = cleanBookTitle(book.title).displayAppZh(),
-                selected = selectedBookId == book.id,
-                palette = palette,
-                isDark = isDark,
-                onClick = { onSelectBookId(book.id) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun StatsBookFilterChip(
-    label: String,
-    selected: Boolean,
-    palette: AppPalette,
-    isDark: Boolean,
-    onClick: () -> Unit,
-) {
-    val bgColor by animateColorAsState(
-        targetValue = when {
-            selected -> palette.primary.copy(alpha = if (isDark) 0.30f else 0.14f)
-            isDark -> Color.White.copy(alpha = 0.08f)
-            else -> Color.Black.copy(alpha = 0.055f)
-        },
-        animationSpec = tween(160, easing = FastOutSlowInEasing),
-        label = "statsBookChipBg",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            selected -> palette.accentText.copy(alpha = if (isDark) 0.55f else 0.38f)
-            isDark -> Color.White.copy(alpha = 0.10f)
-            else -> Color.Black.copy(alpha = 0.07f)
-        },
-        animationSpec = tween(160, easing = FastOutSlowInEasing),
-        label = "statsBookChipBorder",
-    )
-    val textColor by animateColorAsState(
-        targetValue = when {
-            selected -> if (isDark) lerpColor(palette.primarySoft, Color.White, 0.22f) else palette.accentText
-            isDark -> Color(0xFFD5D9E6)
-            else -> Color(0xFF3E4250)
-        },
-        animationSpec = tween(160, easing = FastOutSlowInEasing),
-        label = "statsBookChipText",
-    )
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(bgColor)
-            .border(width = 0.7.dp, color = borderColor, shape = CircleShape)
-            .glassPressable(
-                onClick = onClick,
-                shape = CircleShape,
-                tier = GlassPressTier.CapsuleItem,
-                haptic = null,
-                isDarkSurface = isDark,
-            )
-            .padding(horizontal = 11.dp, vertical = 6.dp),
-    ) {
-        Text(
-            text = label,
-            color = textColor,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-        )
-    }
-}
-
-@Composable
 private fun StatsTextAnnotationMasonryCard(
     item: StatsAnnotationWallItem,
     bookCoverThumb: ImageBitmap?,
@@ -1531,7 +2314,6 @@ private fun StatsTextAnnotationMasonryCard(
     colorSemantics: Map<Int, String>,
     palette: AppPalette,
     isDark: Boolean,
-    isCleanMinimal: Boolean,
     cardBgColor: Color,
     cardBorderColor: Color,
     primaryText: Color,
@@ -1577,29 +2359,17 @@ private fun StatsTextAnnotationMasonryCard(
                 .onGloballyPositioned { coords ->
                     if (coords.isAttached) onMeasuredBounds(coords.boundsInRoot())
                 }
-                .then(
-                    if (isCleanMinimal) {
-                        Modifier.shadow(
-                            elevation = if (isDark) 3.dp else 2.dp,
-                            shape = cardShape,
-                            ambientColor = Color.Black.copy(alpha = if (isDark) 0.18f else 0.045f),
-                            spotColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.055f),
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
                 .clip(cardShape)
                 .background(cardBgColor)
                 .then(
-                    when {
-                        isActionHighlighted -> Modifier.border(
+                    if (isActionHighlighted) {
+                        Modifier.border(
                             width = 1.25.dp,
                             color = palette.primary.copy(alpha = if (isDark) 0.72f else 0.56f),
                             shape = cardShape,
                         )
-                        isDark || isCleanMinimal -> Modifier.border(width = 0.5.dp, color = cardBorderColor, shape = cardShape)
-                        else -> Modifier
+                    } else {
+                        Modifier.border(width = 0.5.dp, color = cardBorderColor, shape = cardShape)
                     },
                 )
                 .glassPressable(
@@ -1686,8 +2456,8 @@ private fun StatsTextAnnotationMasonryCard(
             Text(
                 text = displayExcerpt,
                 color = primaryText.copy(alpha = if (isDark) 0.94f else 0.92f),
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
                 fontWeight = FontWeight.Normal,
                 maxLines = 6,
                 overflow = TextOverflow.Ellipsis,
@@ -1799,7 +2569,6 @@ private fun StatsMangaBookmarkMasonryCard(
     nowMillis: Long,
     palette: AppPalette,
     isDark: Boolean,
-    isCleanMinimal: Boolean,
     cardBgColor: Color,
     cardBorderColor: Color,
     primaryText: Color,
@@ -1854,29 +2623,17 @@ private fun StatsMangaBookmarkMasonryCard(
                 .onGloballyPositioned { coords ->
                     if (coords.isAttached) onMeasuredBounds(coords.boundsInRoot())
                 }
-                .then(
-                    if (isCleanMinimal) {
-                        Modifier.shadow(
-                            elevation = if (isDark) 3.dp else 2.dp,
-                            shape = cardShape,
-                            ambientColor = Color.Black.copy(alpha = if (isDark) 0.18f else 0.045f),
-                            spotColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.055f),
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
                 .clip(cardShape)
                 .background(cardBgColor)
                 .then(
-                    when {
-                        isActionHighlighted -> Modifier.border(
+                    if (isActionHighlighted) {
+                        Modifier.border(
                             width = 1.25.dp,
                             color = palette.primary.copy(alpha = if (isDark) 0.72f else 0.56f),
                             shape = cardShape,
                         )
-                        isDark || isCleanMinimal -> Modifier.border(width = 0.5.dp, color = cardBorderColor, shape = cardShape)
-                        else -> Modifier
+                    } else {
+                        Modifier.border(width = 0.5.dp, color = cardBorderColor, shape = cardShape)
                     },
                 )
                 .glassPressable(
@@ -2028,77 +2785,119 @@ private fun StatsMangaBookmarkMasonryCard(
 }
 
 @Composable
-private fun StatsAnnotationsEmptyStateCard(
+private fun StatsAnnotationsEmptyState(
+    tabKind: StatsAnnotationFilterKind,
+    periodTotalCount: Int,
+    granularity: StatsGranularity,
     periodLabel: String,
     hasActiveFilters: Boolean,
+    showSwitchToAll: Boolean,
     palette: AppPalette,
-    cardBgColor: Color,
-    cardBorderColor: Color,
     primaryText: Color,
     secondaryText: Color,
+    onSwitchToAll: () -> Unit,
     onResetFilters: () -> Unit,
 ) {
     val isDark = !palette.isLight
-    val shape = RoundedCornerShape(22.dp)
+    val accent = if (isDark) lerpColor(palette.primarySoft, Color.White, 0.16f) else palette.accentText
+    val quoteTint = (if (isDark) palette.primarySoft else palette.primary).copy(alpha = 0.14f)
+    val headline = when {
+        hasActiveFilters -> "当前筛选下暂无记录"
+        periodTotalCount == 0 && granularity == StatsGranularity.All -> "还没有标注或书签"
+        periodTotalCount == 0 -> "${periodLabel}暂无标注"
+        granularity == StatsGranularity.All -> "还没有${tabKind.label}"
+        else -> "${periodLabel}暂无${tabKind.label}"
+    }
+    val hint = if (hasActiveFilters) {
+        "调整搜索词或筛选条件即可查看其他摘录"
+    } else {
+        "阅读时划词或添加书签，会汇聚到这里"
+    }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 24.dp)
-            .clip(shape)
-            .background(cardBgColor)
-            .then(
-                if (isDark) Modifier.border(width = 0.5.dp, color = cardBorderColor, shape = shape)
-                else Modifier,
-            )
-            .padding(horizontal = 24.dp, vertical = 32.dp),
+            .padding(horizontal = 32.dp),
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Bookmark,
-            contentDescription = null,
-            tint = palette.accentText.copy(alpha = 0.72f),
-            modifier = Modifier.size(30.dp),
-        )
         Text(
-            text = if (hasActiveFilters) "当前筛选下暂无标注" else "${periodLabel}还没有书签或划线记录",
+            text = "“",
+            color = quoteTint,
+            fontSize = 64.sp,
+            lineHeight = 48.sp,
+            fontWeight = FontWeight.Light,
+            style = TextStyle(
+                fontFamily = FontFamily.Serif,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+            maxLines = 1,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = headline,
             color = primaryText,
-            fontSize = 14.5.sp,
+            fontSize = 15.5.sp,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = if (hasActiveFilters) {
-                "可以切换荧光色或重置筛选查看全部摘录"
-            } else {
-                "在阅读时添加书签或长按划词记录想法，它们会汇聚在这里"
-            },
-            color = secondaryText,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
+            text = hint,
+            color = secondaryText.copy(alpha = 0.85f),
+            fontSize = 12.5.sp,
+            lineHeight = 18.sp,
             textAlign = TextAlign.Center,
+            maxLines = 2,
+            modifier = Modifier.widthIn(max = 260.dp),
         )
-        if (hasActiveFilters) {
-            Spacer(modifier = Modifier.height(4.dp))
+        if (showSwitchToAll) {
+            Spacer(modifier = Modifier.height(14.dp))
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .height(30.dp)
+                    .heightIn(min = 38.dp)
                     .clip(CircleShape)
-                    .background(palette.primary.copy(alpha = if (isDark) 0.24f else 0.12f))
+                    .glassPressable(
+                        onClick = onSwitchToAll,
+                        shape = CircleShape,
+                        tier = GlassPressTier.CapsuleItem,
+                        isDarkSurface = isDark,
+                    )
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = "查看全部时间 ›",
+                    color = accent,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                )
+            }
+        } else if (hasActiveFilters) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .clip(CircleShape)
                     .glassPressable(
                         onClick = onResetFilters,
                         shape = CircleShape,
                         tier = GlassPressTier.CapsuleItem,
                         isDarkSurface = isDark,
                     )
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 Text(
                     text = "重置筛选",
-                    color = palette.accentText,
-                    style = com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle(12.sp, FontWeight.SemiBold),
+                    color = accent,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 )
             }
         }

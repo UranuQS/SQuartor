@@ -695,14 +695,13 @@ internal fun BoxScope.ReaderOverlayChromeHost(
         val hostMaxWidth = maxWidth
         val hostMaxHeight = maxHeight
         val defaultSheetWidthDp = minOf(352.dp, (hostMaxWidth - 24.dp).coerceAtLeast(260.dp))
-        val tocSheetHeightDp = (hostMaxHeight * 0.69f)
-            .coerceIn(460.dp, 660.dp)
-            .coerceAtMost((hostMaxHeight - safeTop - dockBottomDp - 130.dp).coerceAtLeast(360.dp))
-        // Match TOC tall height cleanly; balanced 3-tab Aa fills cleanly without scrolling overflow.
+        val tocSheetHeightDp = (hostMaxHeight - safeTop - dockBottomDp - 134.dp)
+            .coerceAtLeast(460.dp)
+        // Match TOC full available height so Reader Settings (阅读版式 / 文本与交互 / 版式精调) fits on one page without vertical scrolling.
         val settingsSheetHeightDp = tocSheetHeightDp
         val fullSheetWidthDp = minOf(392.dp, (hostMaxWidth - 20.dp).coerceAtLeast(280.dp))
-        val fullSheetHeightDp = (hostMaxHeight - safeTop - dockBottomDp - 20.dp)
-            .coerceIn(360.dp, 740.dp)
+        val fullSheetHeightDp = (hostMaxHeight - safeTop - dockBottomDp - 16.dp)
+            .coerceAtLeast(460.dp)
         val wheelBarWidthDp = computeReaderFullDockWidth(hostMaxWidth)
         val hasChapterScrubber = chapterCount > 1
         val hasReturnPill = !returnToPositionLabel.isNullOrBlank() && onReturnToPreviousPosition != null

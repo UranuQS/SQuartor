@@ -36,7 +36,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -79,6 +80,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
@@ -99,6 +101,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -128,6 +131,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
@@ -141,12 +145,15 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -206,12 +213,16 @@ import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -596,11 +607,16 @@ private fun OnlineComicDetailFullScreenContent(
                     val added = res.comments.filter { it.id !in existing }
                     commentsList = commentsList + added
                     commentsPage = targetPage
-                    commentsMaxPage = if (added.isEmpty()) targetPage else (res.maxPage ?: targetPage)
+                    commentsMaxPage = if (added.isEmpty()) {
+                        targetPage
+                    } else {
+                        res.maxPage?.takeIf { it > 0 } ?: (targetPage + 1)
+                    }
                 } else {
                     commentsList = res.comments
                     commentsPage = targetPage
-                    commentsMaxPage = res.maxPage ?: targetPage
+                    commentsMaxPage = res.maxPage?.takeIf { it > 0 }
+                        ?: if (res.comments.isNotEmpty()) targetPage + 1 else targetPage
                 }
             }
             commentsLoadedOnce = true
@@ -631,13 +647,13 @@ private fun OnlineComicDetailFullScreenContent(
             }
         }
     }
-    LaunchedEffect(summaryKey, flipHost) {
+    val localFlipHostForOrb = LocalHomeSearchFlipHost.current
+    LaunchedEffect(summaryKey, flipHost, localFlipHostForOrb) {
         var lastPublishedKey: String? = "__unset__"
         snapshotFlow { Triple(heroProgress.value, isClosing, suppressCloseHeroFlight) }.collect { (prog, closing, cleanFade) ->
             flipHost?.detailHeroBackdropDepthState?.floatValue = if (cleanFade) 0f else prog.coerceIn(0f, 1f)
             // Keep the resting slot hidden throughout closing until onDismissFinished() atomically
             // clears BOTH detailHeroBookIdState and detailPageOverlayContentState in the same frame!
-            // Releasing early at prog <= 0.002f caused a 1-frame double-draw glow flash!
             val nextKey: String? = if (cleanFade || launch.originRect == Rect.Zero) {
                 null
             } else {
@@ -707,11 +723,7 @@ private fun OnlineComicDetailFullScreenContent(
     }
 
     val explicitOriginContainer = launch.originContainerRect?.takeIf { it.width >= 32f && it.height >= 32f }
-    val isSheetSharedCoverMorph = launch.launchedOverReader && explicitOriginContainer != null
-    val hasSharedHeroCoverRect = isSheetSharedCoverMorph &&
-        launch.originRect.width >= 16f &&
-        launch.originRect.height >= 16f &&
-        launch.originRect != explicitOriginContainer
+    val isOrbContainerMorph = launch.launchedOverReader && explicitOriginContainer != null
     val isCoverlessRowContainerMorph = !launch.launchedOverReader &&
         explicitOriginContainer != null &&
         (launch.isCoverlessRowLaunch || (launch.initialCoverBitmap == null && summary.cover.isBlank()))
@@ -733,7 +745,9 @@ private fun OnlineComicDetailFullScreenContent(
         }
         val closingLaunchId = launch.launchId
         val useCleanFade = skipHeroFlight || launch.originRect == Rect.Zero
-        closeEntryReveal = if (isCoverlessRowContainerMorph) {
+        closeEntryReveal = if (isOrbContainerMorph) {
+            heroFlightSmoothstep01(((heroProgress.value.coerceIn(0f, 1f) - 0.14f) / 0.34f).coerceIn(0f, 1f))
+        } else if (isCoverlessRowContainerMorph) {
             computeCoverlessDetailContentAlpha(
                 p = heroProgress.value,
                 closing = false,
@@ -750,7 +764,6 @@ private fun OnlineComicDetailFullScreenContent(
         // signature & scroll offset: Sibling B skips Close Frame 0 completely (0ms Vitro / tree draw!).
         val sigNow = detailTransitionFreezeState.currentSignatureProvider?.invoke()
         val warmReadyNow = !useCleanFade &&
-            !hasSharedHeroCoverRect &&
             detailTransitionFreezeState.hasOriginContainer &&
             detailTransitionFreezeState.recorded &&
             detailTransitionFreezeState.warmBaked &&
@@ -802,6 +815,7 @@ private fun OnlineComicDetailFullScreenContent(
                     //   cleanly in 85ms instead of floating over unrelated cards.
                     var handoffEarly = false
                     var handoffOffscreen = false
+                    val closeOriginTab = flipHost?.activeTabIndexProvider?.invoke()
                     coroutineScope {
                         val springJob = launch {
                             heroProgress.animateTo(
@@ -810,29 +824,54 @@ private fun OnlineComicDetailFullScreenContent(
                                 animationSpec = spring(
                                     dampingRatio = HeroMotionSpec.DAMPING_CRITICAL,
                                     stiffness = HeroMotionSpec.CLOSE_X_STIFFNESS,
-                                    visibilityThreshold = HeroMotionSpec.AXIS_VISIBILITY_THRESHOLD,
+                                    visibilityThreshold = 0.0012f,
                                 ),
                             )
                         }
                         val scrollHandoffWatcher = launch {
-                            val host = flipHost ?: return@launch
+                            val host = flipHost
+                            if (host == null && !isOrbContainerMorph) return@launch
                             while (springJob.isActive) {
                                 androidx.compose.runtime.withFrameNanos { }
                                 val pNow = heroProgress.value
-                                val scrolling = host.isUnderlyingComicFeedScrolling?.invoke() == true
-                                val liveNow = host.liveComicCoverRectResolver?.invoke(summaryKey)
-                                if (liveNow != null) {
-                                    detailTransitionFreezeState.liveFeedRectSeen = true
-                                }
-                                if (scrolling && pNow <= 0.045f) {
+                                // Orb-to-page close handoff at p <= 0.008f (within ~2.7dp of the 38dp orb,
+                                // avoiding any abrupt final-segment speed-up cliff!) -> atomically reveals
+                                // the live orb and fires C¹ elastic recoil in the exact same snapshot!
+                                if (isOrbContainerMorph && pNow <= 0.008f) {
                                     handoffEarly = true
+                                    localFlipHostForOrb?.standaloneDetailOrbRecoilTickState?.intValue =
+                                        (localFlipHostForOrb.standaloneDetailOrbRecoilTickState.intValue) + 1
                                     springJob.cancel()
                                     break
                                 }
-                                if (detailTransitionFreezeState.liveFeedRectSeen && liveNow == null) {
-                                    handoffOffscreen = true
-                                    springJob.cancel()
-                                    break
+                                if (host != null) {
+                                    val tabSwitchedOrSliding =
+                                        (closeOriginTab != null && host.activeTabIndexProvider?.invoke() != closeOriginTab) ||
+                                            host.isTabPagerTransitioningProvider?.invoke() == true
+                                    if (tabSwitchedOrSliding) {
+                                        if (pNow <= 0.08f) {
+                                            handoffEarly = true
+                                        } else {
+                                            handoffOffscreen = true
+                                        }
+                                        springJob.cancel()
+                                        break
+                                    }
+                                    val scrolling = host.isUnderlyingComicFeedScrolling?.invoke() == true
+                                    val liveNow = host.liveComicCoverRectResolver?.invoke(summaryKey)
+                                    if (liveNow != null) {
+                                        detailTransitionFreezeState.liveFeedRectSeen = true
+                                    }
+                                    if (scrolling && pNow <= 0.045f) {
+                                        handoffEarly = true
+                                        springJob.cancel()
+                                        break
+                                    }
+                                    if (detailTransitionFreezeState.liveFeedRectSeen && liveNow == null) {
+                                        handoffOffscreen = true
+                                        springJob.cancel()
+                                        break
+                                    }
                                 }
                             }
                         }
@@ -997,7 +1036,16 @@ private fun OnlineComicDetailFullScreenContent(
             }
         }
         ?.currentChapterIndex
-    val livePendingChapterIndex = existingInShelf?.id?.let { bookId ->
+    val deterministicHeroBookId = remember(existingInShelf?.id, isLightNovel, summary.sourceKey, summary.id) {
+        existingInShelf?.id ?: if (isLightNovel) {
+            com.squartor.reader.novel.WebNovelStreamEngine.stableBookId(summary.sourceKey, summary.id)
+        } else {
+            val safeSrc = summary.sourceKey.replace(SAFE_COMIC_ID_REGEX, "_").take(24)
+            val safeComic = summary.id.replace(SAFE_COMIC_ID_REGEX, "_").take(40)
+            "webcomic_${safeSrc}_$safeComic"
+        }
+    }
+    val livePendingChapterIndex = (existingInShelf?.id ?: deterministicHeroBookId).let { bookId ->
         flipHost?.pendingChapterIndexByBookIdState?.value?.get(bookId)
             ?: pendingChapterIndexByBookId[bookId]
     }
@@ -1008,15 +1056,6 @@ private fun OnlineComicDetailFullScreenContent(
         ?: transientChapterIndex
     var lastLaunchedFromChapterTile by remember(summaryKey) { mutableStateOf(false) }
     val chapterTileBoundsMap = remember(summaryKey) { java.util.HashMap<Int, Rect>() }
-    val deterministicHeroBookId = remember(existingInShelf?.id, isLightNovel, summary.sourceKey, summary.id) {
-        existingInShelf?.id ?: if (isLightNovel) {
-            com.squartor.reader.novel.WebNovelStreamEngine.stableBookId(summary.sourceKey, summary.id)
-        } else {
-            val safeSrc = summary.sourceKey.replace(SAFE_COMIC_ID_REGEX, "_").take(24)
-            val safeComic = summary.id.replace(SAFE_COMIC_ID_REGEX, "_").take(40)
-            "webcomic_${safeSrc}_$safeComic"
-        }
-    }
     val readerHeroSlotAlpha = LocalHeroBookSlotAlpha.current
 
     LaunchedEffect(coverBmp) {
@@ -1426,6 +1465,8 @@ private fun OnlineComicDetailFullScreenContent(
     val cardMorphCornerPx = with(density) {
         when {
             isCoverlessRowContainerMorph -> 0f
+            isOrbContainerMorph ->
+                minOf(explicitOriginContainer.width, explicitOriginContainer.height) * 0.5f
             explicitOriginContainer != null -> 28.dp.toPx()
             launch.launchedOverReader -> 16.dp.toPx()
             launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowHero -> 13.dp.toPx()
@@ -1519,12 +1560,15 @@ private fun OnlineComicDetailFullScreenContent(
             out[HeroGeo.HOST_CORNER] = 0f
             out[HeroGeo.START_W] = windowWidthPx
             true
-        } else if (isSheetSharedCoverMorph) {
+        } else if (isOrbContainerMorph) {
             val sr = resolveLiveStartRect()
+            // Gently ease vertical span (`pH = p * (0.68 + 0.32 * p)`) so the 2.35x taller vertical
+            // travel naturally converges into a plump 1:1 circle as it docks into the 38dp orb!
+            val pH = (pNow * (0.68f + 0.32f * pNow)).coerceIn(0f, 1f)
             val curLeft = lerp(sr.left, 0f, pNow)
-            val curTop = lerp(sr.top, 0f, pNow)
+            val curTop = lerp(sr.top, 0f, pH)
             val curRight = lerp(sr.right, windowWidthPx, pNow)
-            val curBottom = lerp(sr.bottom, windowHeightPx, pNow)
+            val curBottom = lerp(sr.bottom, windowHeightPx, pH)
             val curW = (curRight - curLeft).coerceAtLeast(1f)
             val curH = (curBottom - curTop).coerceAtLeast(1f)
             val curCorner = lerp(cardMorphCornerPx, deviceCornerPx, pNow)
@@ -1746,6 +1790,25 @@ private fun OnlineComicDetailFullScreenContent(
                 }
             },
     ) {
+        // [0.7] Subtle backdrop depth scrim behind the blooming orb-to-page card
+        // Finishes fading to 0f by p = 0.14f (well before p = 0.045f orb docking) so the sheet
+        // brightness around the button never snaps at landing!
+        if (isOrbContainerMorph && !suppressCloseHeroFlight) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(0.7f)
+                    .drawBehind {
+                        val pNow = heroProgress.value.coerceIn(0f, 1f)
+                        val peak = if (isDark) 0.40f else 0.22f
+                        val scrimT = heroFlightSmoothstep01(((pNow - 0.14f) / 0.86f).coerceIn(0f, 1f))
+                        val scrimA = (peak * scrimT).coerceIn(0f, peak)
+                        if (scrimA > 0.002f) {
+                            drawRect(color = Color.Black.copy(alpha = scrimA))
+                        }
+                    },
+            )
+        }
         // [0.8] Exact local-book pre-baked 9-patch GPU outer drop shadow beneath the expanding card
         if (!powerSave && originContainer != null && !suppressCloseHeroFlight && !isCoverlessRowContainerMorph) {
             val readingNowHeroPadPx = with(density) { 13.dp.toPx() }
@@ -1758,7 +1821,10 @@ private fun OnlineComicDetailFullScreenContent(
                 heroExpandX = heroProgress,
                 heroExpandY = heroProgress,
                 resolveCloseSeriesStackFade = {
-                    if (isClosing && launch.sourceBookId != null && flipHost?.detailHeroBookIdState?.value != launch.sourceBookId) {
+                    if (isOrbContainerMorph) {
+                        // Dissolve outer drop shadow cleanly before p = 0.045f orb handoff (0 shadow pop).
+                        heroFlightSmoothstep01(((heroProgress.value - 0.06f) / 0.18f).coerceIn(0f, 1f))
+                    } else if (isClosing && launch.sourceBookId != null && flipHost?.detailHeroBookIdState?.value != launch.sourceBookId) {
                         0f
                     } else {
                         1f
@@ -1789,55 +1855,36 @@ private fun OnlineComicDetailFullScreenContent(
             (launch.sourceSlotKind == HeroLandingSlotKind.ShelfList ||
                 launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3)
         ) {
-            val isGrid3Slot = launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3
-            val slotGlowBitmap = remember { ShelfBookGlowBitmapCache.get() }
-            val slotGlowColor = remember(slotAmbientColor, isDark) {
-                val base = resolveCoverShelfAccent(rawCoverColor = slotAmbientColor, isLight = !isDark)
-                    ?: if (!isDark) Color(0xFF64748B) else Color(0xFF94A3B8)
-                base
-            }
-            val slotGlowColorFilter = remember(slotGlowColor) { ColorFilter.tint(slotGlowColor) }
-            val slotGlowPeakAlpha = if (isGrid3Slot) {
-                if (!isDark) 0.15f else 0.21f
-            } else {
-                if (!isDark) 0.19f else 0.27f
-            }
-            val slotGlowScratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(0.9f)
-                    .drawBehind {
-                        val pNow = heroProgress.value.coerceIn(0f, 1f)
-                        val glowFade = (1f - (pNow / 0.16f)).coerceIn(0f, 1f)
-                        val smoothGlow = glowFade * glowFade * (3f - 2f * glowFade)
-                        val alpha = slotGlowPeakAlpha * smoothGlow
-                        if (alpha <= 0.002f) return@drawBehind
-                        resolveCoverBoxState(slotGlowScratch)
-                        val left = slotGlowScratch[HeroGeo.HOST_LEFT]
-                        val top = slotGlowScratch[HeroGeo.HOST_TOP]
-                        val w = slotGlowScratch[HeroGeo.HOST_W]
-                        val h = slotGlowScratch[HeroGeo.HOST_H]
-                        if (w <= 2f || h <= 2f) return@drawBehind
-                        val glowRadius = h * (if (isGrid3Slot) 0.64f else 0.72f)
-                        val centerX = left + w * 0.50f
-                        val centerY = top + h * (if (isGrid3Slot) 0.54f else 0.52f)
-                        val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
-                        drawImage(
-                            image = slotGlowBitmap,
-                            dstOffset = IntOffset(
-                                (centerX - glowRadius).roundToInt(),
-                                (centerY - glowRadius).roundToInt(),
-                            ),
-                            dstSize = IntSize(diameterPx, diameterPx),
-                            alpha = alpha,
-                            colorFilter = slotGlowColorFilter,
-                        )
-                    },
+            OnlineComicDetailSlotAmbientGlowLayer(
+                isGrid3Slot = launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3,
+                sourceBookForAmbient = sourceBookForAmbient,
+                isDark = isDark,
+                heroProgress = heroProgress,
+                resolveCoverBoxState = resolveCoverBoxState,
             )
         }
 
         // [1 + 2] Unified zero-allocation physical-R-corner hardware clipped card container
+        val matchedOrbStartBg = remember(localFlipHostForOrb, isDark, isOrbContainerMorph) {
+            val published = localFlipHostForOrb?.standaloneDetailOrbFillColor ?: Color.Unspecified
+            if (isOrbContainerMorph && published != Color.Unspecified && published.alpha >= 0.99f) {
+                published
+            } else if (isDark) {
+                Color(0xFF2D2E33)
+            } else {
+                Color(0xFFDCDEE4)
+            }
+        }
+        val matchedOrbIconInk = remember(localFlipHostForOrb, isDark, isOrbContainerMorph) {
+            val published = localFlipHostForOrb?.standaloneDetailOrbInkColor ?: Color.Unspecified
+            if (isOrbContainerMorph && published != Color.Unspecified) {
+                published
+            } else if (isDark) {
+                Color(0xFFF5F5F7)
+            } else {
+                Color(0xFF1D1D1F)
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1848,13 +1895,9 @@ private fun OnlineComicDetailFullScreenContent(
                     if (originContainer != null && !suppressCloseHeroFlight && !fullyExpanded) {
                         shape = heroCardBoundsShape
                         clip = true
-                        alpha = 1f
-                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
                     } else {
                         shape = androidx.compose.ui.graphics.RectangleShape
                         clip = false
-                        alpha = 1f
-                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
                     }
                 }
                 .drawBehind {
@@ -1865,9 +1908,14 @@ private fun OnlineComicDetailFullScreenContent(
                     // 100% opaque throughout flight while ONLY the inner content crossfades.
                     if (originContainer != null && !suppressCloseHeroFlight) {
                         val pNow = heroProgress.value.coerceIn(0f, 1f)
-                        if (isSheetSharedCoverMorph) {
+                        if (isOrbContainerMorph) {
                             if (pNow < HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) {
-                                drawRect(color = canvasBg)
+                                val blendT = if (!isClosing) {
+                                    heroFlightSmoothstep01(((pNow - 0.04f) / 0.40f).coerceIn(0f, 1f))
+                                } else {
+                                    heroFlightSmoothstep01(((pNow - 0.14f) / 0.74f).coerceIn(0f, 1f))
+                                }
+                                drawRect(color = lerpColor(matchedOrbStartBg, canvasBg, blendT))
                             }
                         } else if (isCoverlessRowContainerMorph) {
                             if (pNow < HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) {
@@ -1958,6 +2006,58 @@ private fun OnlineComicDetailFullScreenContent(
                                 }
                             }
                         }
+                    } else if (
+                        !isOrbContainerMorph &&
+                        originContainer != null &&
+                        !suppressCloseHeroFlight &&
+                        (launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
+                            launch.sourceSlotKind == HeroLandingSlotKind.ShelfList)
+                    ) {
+                        val pNow = heroProgress.value.coerceIn(0f, 1f)
+                        val chromeReveal = if (isClosing) {
+                            heroFlightSmoothstep01(((0.24f - pNow) / 0.24f).coerceIn(0f, 1f))
+                        } else {
+                            1f - heroFlightSmoothstep01((pNow / 0.20f).coerceIn(0f, 1f))
+                        }
+                        if (chromeReveal > 0.005f) {
+                            resolveCoverBoxState(coverDrawScratch)
+                            val cLeft = coverDrawScratch[HeroGeo.CARD_LEFT]
+                            val cTop = coverDrawScratch[HeroGeo.CARD_TOP]
+                            val cW = coverDrawScratch[HeroGeo.CARD_W]
+                            val cH = coverDrawScratch[HeroGeo.CARD_H]
+                            val cRad = coverDrawScratch[HeroGeo.CARD_CORNER]
+                            if (cW > 2f && cH > 2f) {
+                                val creaseW = 6.dp.toPx().coerceAtMost(cW)
+                                if (creaseW > 0.5f) {
+                                    drawImage(
+                                        image = SpineCreaseBitmapCache.get(!isDark),
+                                        dstOffset = IntOffset(cLeft.roundToInt(), cTop.roundToInt()),
+                                        dstSize = IntSize(
+                                            width = creaseW.roundToInt().coerceAtLeast(1),
+                                            height = cH.roundToInt().coerceAtLeast(1),
+                                        ),
+                                        alpha = chromeReveal,
+                                    )
+                                }
+                                val strokePx = 0.7.dp.toPx().coerceAtLeast(1f)
+                                val half = strokePx * 0.5f
+                                val rimColor = if (!isDark) {
+                                    Color.Black.copy(alpha = 0.09f * chromeReveal)
+                                } else {
+                                    Color.White.copy(alpha = 0.17f * chromeReveal)
+                                }
+                                drawRoundRect(
+                                    color = rimColor,
+                                    topLeft = Offset(cLeft + half, cTop + half),
+                                    size = Size((cW - strokePx).coerceAtLeast(1f), (cH - strokePx).coerceAtLeast(1f)),
+                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(
+                                        (cRad - half).coerceAtLeast(0f),
+                                        (cRad - half).coerceAtLeast(0f),
+                                    ),
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx),
+                                )
+                            }
+                        }
                     }
                 },
         ) {
@@ -1983,11 +2083,16 @@ private fun OnlineComicDetailFullScreenContent(
                         if (!fullyExpanded && size.width > 1f && size.height > 1f) {
                             resolveCoverBoxState(layer2Scratch)
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                            if (isSheetSharedCoverMorph) {
-                                translationX = 0f
-                                translationY = 0f
-                                scaleX = 1f
-                                scaleY = 1f
+                            if (isOrbContainerMorph) {
+                                val cardLeft = layer2Scratch[HeroGeo.CARD_LEFT]
+                                val cardTop = layer2Scratch[HeroGeo.CARD_TOP]
+                                val cardW = layer2Scratch[HeroGeo.CARD_W]
+                                val cardH = layer2Scratch[HeroGeo.CARD_H]
+                                val subScale = maxOf(cardW / size.width, cardH / size.height).coerceAtLeast(0.05f)
+                                translationX = cardLeft + (cardW - size.width * subScale) * 0.5f
+                                translationY = cardTop
+                                scaleX = subScale
+                                scaleY = subScale
                             } else if (isCoverlessRowContainerMorph) {
                                 translationX = 0f
                                 translationY = layer2Scratch[HeroGeo.CARD_TOP]
@@ -2016,8 +2121,8 @@ private fun OnlineComicDetailFullScreenContent(
                             return@drawBehind
                         }
                         val pNow = heroProgress.value.coerceIn(0f, 1f)
-                        val closeAlpha = if (isSheetSharedCoverMorph) {
-                            1f
+                        val closeAlpha = if (isOrbContainerMorph) {
+                            heroFlightSmoothstep01(((pNow - 0.48f) / 0.44f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
                         } else if (isCoverlessRowContainerMorph) {
                             computeCoverlessDetailContentAlpha(
                                 p = pNow,
@@ -2084,11 +2189,16 @@ private fun OnlineComicDetailFullScreenContent(
                     if (originContainer != null && !suppressCloseHeroFlight && !fullyExpanded && size.width > 1f && size.height > 1f) {
                         resolveCoverBoxState(layer1Scratch)
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                        if (isSheetSharedCoverMorph) {
-                            translationX = 0f
-                            translationY = 0f
-                            scaleX = 1f
-                            scaleY = 1f
+                        if (isOrbContainerMorph) {
+                            val cardLeft = layer1Scratch[HeroGeo.CARD_LEFT]
+                            val cardTop = layer1Scratch[HeroGeo.CARD_TOP]
+                            val cardW = layer1Scratch[HeroGeo.CARD_W]
+                            val cardH = layer1Scratch[HeroGeo.CARD_H]
+                            val subScale = maxOf(cardW / size.width, cardH / size.height).coerceAtLeast(0.05f)
+                            translationX = cardLeft + (cardW - size.width * subScale) * 0.5f
+                            translationY = cardTop
+                            scaleX = subScale
+                            scaleY = subScale
                         } else if (isCoverlessRowContainerMorph) {
                             translationX = 0f
                             translationY = layer1Scratch[HeroGeo.CARD_TOP]
@@ -2104,8 +2214,12 @@ private fun OnlineComicDetailFullScreenContent(
                             scaleX = widthScale
                             scaleY = widthScale
                         }
-                        val resolvedAlpha = if (isSheetSharedCoverMorph) {
-                            1f
+                        val resolvedAlpha = if (isOrbContainerMorph) {
+                            if (!isClosing) {
+                                heroFlightSmoothstep01(((pNow - 0.14f) / 0.34f).coerceIn(0f, 1f))
+                            } else {
+                                heroFlightSmoothstep01(((pNow - 0.48f) / 0.44f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
+                            }
                         } else if (isCoverlessRowContainerMorph) {
                             computeCoverlessDetailContentAlpha(
                                 p = pNow,
@@ -2233,16 +2347,15 @@ private fun OnlineComicDetailFullScreenContent(
                             return@drawWithContent
                         }
                         if (wPx > 1 && hPx > 1) {
-                            val hasWarmBaked = !hasSharedHeroCoverRect &&
-                                detailTransitionFreezeState.recorded &&
+                            val hasWarmBaked = detailTransitionFreezeState.recorded &&
                                 detailTransitionFreezeState.warmBaked &&
                                 detailTransitionFreezeState.size == freezeSize &&
                                 detailTransitionFreezeState.signature == sigNow
                             if (!hasWarmBaked) {
                                 recordHalfResFreeze()
                             }
-                            val closeAlpha = if (isSheetSharedCoverMorph) {
-                                1f
+                            val closeAlpha = if (isOrbContainerMorph) {
+                                heroFlightSmoothstep01(((pNow - 0.48f) / 0.44f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
                             } else if (isCoverlessRowContainerMorph) {
                                 computeCoverlessDetailContentAlpha(
                                     p = pNow,
@@ -2298,298 +2411,19 @@ private fun OnlineComicDetailFullScreenContent(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
             if (mountDetailContent) {
-            // ── Derived Lower-Section State (kept above LazyColumn so chapter rows are 100% virtualized!) ──
-            val novelComments = novelDetails?.comments.orEmpty()
-            val novelSourceSupportsComments = remember(isLightNovel, novelSummary?.sourceUrl, novelRepo) {
-                isLightNovel && novelSummary != null && novelRepo?.sourceSupportsComments(novelSummary.sourceUrl) == true
-            }
-            val showCommentsTab = if (isLightNovel) {
-                novelComments.isNotEmpty() || novelSourceSupportsComments
-            } else {
-                sourceSupportsComments && commentsSupported
-            }
-            val effectiveLowerTab = if (showCommentsTab) activeLowerTab else 0
-            val rawChapters = loadedDetails?.chapters.orEmpty()
-            val dividerInk = palette.text.copy(alpha = if (isDark) 0.10f else 0.075f)
-            val novelSections = remember(isLightNovel, novelDetails?.chapters, reverseChapters) {
-                if (isLightNovel) {
-                    partitionNovelDirectory(novelDetails?.chapters.orEmpty(), reverseChapters)
-                } else {
-                    emptyList()
-                }
-            }
-            val chapterGroups = remember(isLightNovel, rawChapters) {
-                if (isLightNovel) emptyList() else partitionComicChapters(rawChapters)
-            }
-            val safeGroupIdx = selectedGroupIndex.coerceIn(0, (chapterGroups.size - 1).coerceAtLeast(0))
-            val activeGroup = chapterGroups.getOrNull(safeGroupIdx)
-            val groupChapters = activeGroup?.chapters.orEmpty()
-            val chapters = remember(isLightNovel, groupChapters, reverseChapters) {
-                when {
-                    isLightNovel -> emptyList()
-                    reverseChapters -> groupChapters.asReversed()
-                    else -> groupChapters
-                }
-            }
-            val totalRanges = if (chapters.isEmpty()) 0 else ((chapters.size - 1) / CHAPTER_RANGE_SIZE) + 1
-            val safeRangeIdx = selectedRangeIndex.coerceIn(0, (totalRanges - 1).coerceAtLeast(0))
-            val rangeLabels = remember(isLightNovel, chapters, totalRanges) {
-                if (isLightNovel) {
-                    emptyList()
-                } else {
-                    (0 until totalRanges).map { rIdx ->
-                        val from = rIdx * CHAPTER_RANGE_SIZE
-                        val to = min(from + CHAPTER_RANGE_SIZE, chapters.size) - 1
-                        val firstCh = chapters[from]
-                        val lastCh = chapters[to]
-                        val a = compactChapterRangeEndpoint(firstCh.title, firstCh.index)
-                        val b = compactChapterRangeEndpoint(lastCh.title, lastCh.index)
-                        if (a == b) a else "$a–$b"
-                    }
-                }
-            }
-            val visibleChapters = remember(isLightNovel, chapters, safeRangeIdx) {
-                if (isLightNovel || chapters.isEmpty()) {
-                    emptyList()
-                } else {
-                    val from = safeRangeIdx * CHAPTER_RANGE_SIZE
-                    val to = min(from + CHAPTER_RANGE_SIZE, chapters.size)
-                    chapters.subList(from, to)
-                }
-            }
-            val visibleChapterRows = remember(isLightNovel, visibleChapters) {
-                if (isLightNovel) emptyList() else visibleChapters.chunked(3)
-            }
-            val chapterBodyState = when {
-                loading -> "loading"
-                errorMsg != null && loadedDetails == null -> "error"
-                if (isLightNovel) novelSections.isEmpty() else visibleChapters.isEmpty() -> "empty"
-                else -> "ready"
-            }
-            val chapterIndexLookup = remember(isLightNovel, loadedDetails) {
-                if (isLightNovel) {
-                    emptyMap()
-                } else {
-                    buildMap<Pair<String, String>, Int>(loadedDetails?.chapters?.size ?: 0) {
-                        loadedDetails?.chapters?.forEachIndexed { idx, item ->
-                            putIfAbsent(item.id to item.title, idx)
-                        }
-                    }
-                }
-            }
-            val tileActiveBg = remember(isDark, accent) {
-                androidx.compose.ui.graphics.lerp(
-                    if (isDark) Color(0xFF0B0C10) else Color(0xFFF0F2F7),
-                    accent,
-                    if (isDark) 0.24f else 0.14f,
-                )
-            }
-            val tileCurrentFill = remember(isDark, accent) {
-                accent.copy(alpha = if (isDark) 0.24f else 0.14f)
-            }
-            val tileActiveBorder = remember(isDark, accent) {
-                accent.copy(alpha = if (isDark) 0.56f else 0.42f)
-            }
-
-            // Lightweight GPU-driven directional reveal for lower tab / group / range / load transitions
-            // without duplicating 50-tile subtrees inside AnimatedContent!
-            val lowerBodyAlpha = remember(summaryKey) { Animatable(1f) }
-            val lowerBodyOffsetX = remember(summaryKey) { Animatable(0f) }
-            val prevLowerStateRef = remember(summaryKey) {
-                arrayOf<Any?>(effectiveLowerTab, chapterBodyState, safeGroupIdx, safeRangeIdx, reverseChapters)
-            }
-            LaunchedEffect(effectiveLowerTab, chapterBodyState, safeGroupIdx, safeRangeIdx, reverseChapters, powerSave) {
-                val prevTab = prevLowerStateRef[0] as Int
-                val prevBody = prevLowerStateRef[1] as String
-                val prevGrp = prevLowerStateRef[2] as Int
-                val prevRng = prevLowerStateRef[3] as Int
-                val prevRev = prevLowerStateRef[4] as Boolean
-                prevLowerStateRef[0] = effectiveLowerTab
-                prevLowerStateRef[1] = chapterBodyState
-                prevLowerStateRef[2] = safeGroupIdx
-                prevLowerStateRef[3] = safeRangeIdx
-                prevLowerStateRef[4] = reverseChapters
-                if (powerSave) {
-                    lowerBodyAlpha.snapTo(1f)
-                    lowerBodyOffsetX.snapTo(0f)
-                    return@LaunchedEffect
-                }
-                val tabChanged = prevTab != effectiveLowerTab
-                val rangeOrGroupChanged = prevGrp != safeGroupIdx || prevRng != safeRangeIdx || prevRev != reverseChapters
-                val loadChanged = prevBody != chapterBodyState
-                if (!tabChanged && !rangeOrGroupChanged && !loadChanged) return@LaunchedEffect
-                val slidePx = when {
-                    tabChanged -> (if (effectiveLowerTab > prevTab) 1f else -1f) * (windowWidthPx * 0.14f)
-                    rangeOrGroupChanged -> {
-                        val fwd = if (safeGroupIdx != prevGrp) safeGroupIdx >= prevGrp else safeRangeIdx >= prevRng
-                        (if (fwd) 1f else -1f) * (windowWidthPx * 0.10f)
-                    }
-                    else -> 0f
-                }
-                coroutineScope {
-                    launch {
-                        lowerBodyAlpha.snapTo(if (loadChanged && !tabChanged && !rangeOrGroupChanged) 0f else 0.25f)
-                        lowerBodyAlpha.animateTo(1f, tween(200, easing = FastOutSlowInEasing))
-                    }
-                    if (slidePx != 0f) {
-                        launch {
-                            lowerBodyOffsetX.snapTo(slidePx)
-                            lowerBodyOffsetX.animateTo(
-                                targetValue = 0f,
-                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                            )
-                        }
-                    } else {
-                        lowerBodyOffsetX.snapTo(0f)
-                    }
-                }
-            }
-
-            // Plan 1: Silently keep Detail's active chapter range synced while the user advances chapters
-            // inside Reader (e.g. entered at ch 96 in `50-98`, read to ch 106 in `99-148`), without
-            // fighting manual range taps when browsing Detail.
-            var lastSyncedChapterIdx by remember(summaryKey) { mutableStateOf(effectiveCurrentChapterIndex) }
-            LaunchedEffect(effectiveCurrentChapterIndex, chapterGroups.size, reverseChapters) {
-                val curIdx = effectiveCurrentChapterIndex ?: return@LaunchedEffect
-                if (curIdx == lastSyncedChapterIdx) return@LaunchedEffect
-                for (gIdx in chapterGroups.indices) {
-                    val gList = chapterGroups[gIdx].chapters
-                    val ordered = if (reverseChapters) gList.asReversed() else gList
-                    val pos = ordered.indexOfFirst { it.index == curIdx }
-                    if (pos >= 0) {
-                        val rIdx = pos / CHAPTER_RANGE_SIZE
-                        if (selectedGroupIndex != gIdx) {
-                            selectedGroupIndex = gIdx
-                            onSelectedGroupIndexUpdated(gIdx)
-                        }
-                        if (selectedRangeIndex != rIdx) {
-                            selectedRangeIndex = rIdx
-                            onSelectedRangeIndexUpdated(rIdx)
-                        }
-                        lastSyncedChapterIdx = curIdx
-                        break
-                    }
-                }
-            }
-
-            // When the user launched THIS Reader session from a chapter tile and read across chapters
-            // (e.g. 96 -> 106), silently center the newly-active chapter tile behind the open Reader
-            // (works even when the row is virtualized off-screen in LazyColumn!) so closing Reader
-            // morphs cleanly into the live `106` tile!
-            val topVisibleThresholdPx = with(density) { (topInset + 54.dp).toPx() }
-            LaunchedEffect(isReaderOpen, effectiveCurrentChapterIndex, safeGroupIdx, safeRangeIdx, lastLaunchedFromChapterTile, visibleChapters.size) {
-                if (!isReaderOpen || !lastLaunchedFromChapterTile) return@LaunchedEffect
-                val curIdx = effectiveCurrentChapterIndex ?: return@LaunchedEffect
-                val posInVisible = visibleChapters.indexOfFirst { it.index == curIdx }
-                if (posInVisible < 0) return@LaunchedEffect
-                val existingRect = chapterTileBoundsMap[curIdx]
-                val offScreen = existingRect == null ||
-                    existingRect.bottom <= topVisibleThresholdPx + 24f ||
-                    existingRect.top >= windowHeightPx - 48f
-                if (offScreen) {
-                    val targetRowIndex = 1 + (posInVisible / 3)
-                    lazyListState.scrollToItem(
-                        index = targetRowIndex,
-                        scrollOffset = -(windowHeightPx * 0.48f).roundToInt(),
-                    )
-                }
-            }
-
-            // Kept in a small leaf composable so the already-large Detail method does not
-            // exhaust DEX registers.
-            OnlineComicDetailChapterCloseRetargetRegistration(
-                flipHost = flipHost,
-                launchedOverReader = launch.launchedOverReader,
-                summaryKey = summaryKey,
-                deterministicHeroBookId = deterministicHeroBookId,
-                visibleChapters = visibleChapters,
-                chapterTileBoundsMap = chapterTileBoundsMap,
-                topVisibleThresholdPx = topVisibleThresholdPx,
-                windowHeightPx = windowHeightPx,
-                accent = accent,
-                accentOnGlass = accentOnGlass,
-                isDark = isDark,
-            )
-
-            val lowerSwipeModifier = if (showCommentsTab) {
-                Modifier.pointerInput(showCommentsTab, activeLowerTab) {
-                    var dragTotal = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { dragTotal = 0f },
-                        onHorizontalDrag = { _, dragAmount -> dragTotal += dragAmount },
-                        onDragEnd = {
-                            if (dragTotal < -90f && activeLowerTab == 0) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                activeLowerTab = 1
-                            } else if (dragTotal > 90f && activeLowerTab == 1) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                activeLowerTab = 0
-                            }
-                        },
-                    )
-                }
-            } else {
-                Modifier
-            }
-
-            val activeSourceComments = if (isLightNovel) novelComments else commentsList
-            val commentAnalysis = rememberOnlineCommentThreadAnalysis(
-                comments = activeSourceComments,
-                reverseComments = reverseComments,
-            )
-            var highlightedCommentIdx by remember(summaryKey, reverseComments, activeSourceComments.size) {
-                mutableIntStateOf(-1)
-            }
-
-            // Seamless infinite scroll for inline comic comments: auto-fetch the next page
-            // whenever the user scrolls within 4 items of the bottom (zero manual load buttons!).
-            LaunchedEffect(
-                lazyListState,
-                effectiveLowerTab,
-                isLightNovel,
-                commentsPage,
-                commentsMaxPage,
-                commentsLoading,
-                commentsLoadingMore,
-                commentsLoadMoreError,
-                commentsList.size,
-            ) {
-                if (effectiveLowerTab != 1 ||
-                    isLightNovel ||
-                    commentsLoading ||
-                    commentsLoadingMore ||
-                    commentsLoadMoreError != null ||
-                    commentsPage >= commentsMaxPage ||
-                    commentsList.isEmpty()
-                ) {
-                    return@LaunchedEffect
-                }
-                snapshotFlow {
-                    val info = lazyListState.layoutInfo
-                    val total = info.totalItemsCount
-                    val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-                    total > 0 && lastVisible >= (total - 4).coerceAtLeast(0)
-                }.collect { nearEnd ->
-                    if (nearEnd && !commentsLoading && !commentsLoadingMore && commentsPage < commentsMaxPage && commentsLoadMoreError == null) {
-                        fetchCommentsPage(commentsPage + 1, append = true)
-                    }
-                }
-            }
-
-            LazyColumn(
-                state = lazyListState,
-                contentPadding = PaddingValues(bottom = navBottom + 88.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                item(key = "detail_top_header") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                OnlineDetailHeroCoverSection(
+                OnlineComicDetailMainBody(
                     summaryKey = summaryKey,
                     summary = summary,
+                    launch = launch,
                     loadedDetails = loadedDetails,
                     novelDetails = novelDetails,
                     novelSummary = novelSummary,
                     isLightNovel = isLightNovel,
+                    repo = repo,
+                    novelRepo = novelRepo,
+                    flipHost = flipHost,
+                    deterministicHeroBookId = deterministicHeroBookId,
+                    lazyListState = lazyListState,
                     coverBmp = coverBmp,
                     initiallyCachedCover = initialCover != null || launch.initialCoverBitmap != null,
                     coverLoadFailed = coverLoadFailed,
@@ -2597,61 +2431,34 @@ private fun OnlineComicDetailFullScreenContent(
                     displayAuthor = displayAuthor,
                     displayUpdateTime = displayUpdateTime,
                     topInset = topInset,
+                    navBottom = navBottom,
                     heroCoverWidthDp = heroCoverWidthDp,
+                    windowWidthPx = windowWidthPx,
+                    windowHeightPx = windowHeightPx,
                     canvasBg = canvasBg,
                     auraPrimary = auraPrimary,
                     auraSecondary = auraSecondary,
                     isDark = isDark,
                     palette = palette,
-                    suppressCloseHeroFlight = suppressCloseHeroFlight,
-                    isHeroSettledForMeasure = { !isClosing && heroProgress.value >= 0.999f },
-                    onMeasuredTargetRect = { measuredTargetRectRef[0] = it },
-                    readerSlotAlphaProvider = {
-                        // Static cover stays at alpha=1f during Detail's own Hero flight (no separate
-                        // flying cover handoff -> 0-frame flash), while still hiding (alpha=0f) whenever
-                        // Reader's cover Hero flight is airborne for this book — even when Detail was
-                        // opened from Shelf/Recent and `detailHeroBookIdState` holds the same bookId.
-                        if (launch.launchedOverReader) {
-                            if (hasSharedHeroCoverRect && !suppressCloseHeroFlight && (isClosing || heroProgress.value < HeroMotionSpec.FULLY_EXPANDED_THRESHOLD)) {
-                                0f
-                            } else {
-                                1f
-                            }
-                        } else {
-                            val readerOnly = flipHost?.readerOnlyHeroSlotAlphaProvider
-                            if (readerOnly != null) {
-                                readerOnly(deterministicHeroBookId).coerceIn(0f, 1f)
-                            } else if (flipHost?.detailHeroBookIdState?.value == deterministicHeroBookId) {
-                                1f
-                            } else {
-                                readerHeroSlotAlpha(deterministicHeroBookId).coerceIn(0f, 1f)
-                            }
-                        }
-                    },
-                    detailContentRevealAlphaProvider = { detailContentRevealAlphaState.value },
-                )
-
-                OnlineDetailTagStripRow(
-                    taggedItems = taggedItems,
-                    isLightNovel = isLightNovel,
-                    sourceKey = summary.sourceKey,
-                    palette = palette,
-                    canvasBg = canvasBg,
+                    comicPalette = comicPalette,
+                    accent = accent,
+                    accentOnGlass = accentOnGlass,
+                    primarySolidBg = primarySolidBg,
+                    ctaInk = ctaInk,
                     chipGlassBg = chipGlassBg,
                     rimCol = rimCol,
-                    detailContentRevealAlphaProvider = { detailContentRevealAlphaState.value },
-                    onTagCopied = { copiedTagToast = it },
-                    onComicTagClicked = { srcKey, ns, tag ->
-                        val effectiveNs = if (isLightNovel) "__light_novel__" else ns
-                        onSearchByTag?.invoke(srcKey, effectiveNs, tag)
-                        triggerClose(skipHeroFlight = true)
-                    },
-                )
-
-                OnlineDetailActionAndSynopsisSection(
+                    powerSave = powerSave,
+                    suppressCloseHeroFlight = suppressCloseHeroFlight,
+                    isClosing = isClosing,
+                    isReaderOpen = isReaderOpen,
+                    heroOpenSettled = heroOpenSettled,
+                    heroProgress = heroProgress,
+                    measuredTargetRectRef = measuredTargetRectRef,
+                    readerHeroSlotAlpha = readerHeroSlotAlpha,
+                    heroAnnotationSlotAlpha = heroAnnotationSlotAlpha,
+                    detailContentRevealAlphaState = detailContentRevealAlphaState,
+                    taggedItems = taggedItems,
                     inShelf = inShelf,
-                    isLightNovel = isLightNovel,
-                    loadedDetails = loadedDetails,
                     actionBusy = actionBusy,
                     pendingAutoStartReading = pendingAutoStartReading,
                     effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
@@ -2659,107 +2466,43 @@ private fun OnlineComicDetailFullScreenContent(
                     synopsisExpanded = synopsisExpanded,
                     onToggleSynopsis = { synopsisExpanded = !synopsisExpanded },
                     onOpenShelfSheet = { showShelfSheet = true },
-                    onStartReadingClick = { chIdx -> startReading(chIdx) },
-                    palette = palette,
-                    isDark = isDark,
-                    powerSave = powerSave,
-                    accentOnGlass = accentOnGlass,
-                    primarySolidBg = primarySolidBg,
-                    suppressCloseHeroFlight = suppressCloseHeroFlight,
-                    detailContentRevealAlphaProvider = { detailContentRevealAlphaState.value },
-                )
-
-                OnlineDetailLowerTabHeader(
-                    summaryKey = summaryKey,
-                    isLightNovel = isLightNovel,
-                    showCommentsTab = showCommentsTab,
+                    onTagCopied = { copiedTagToast = it },
+                    onComicTagClicked = { srcKey, ns, tag ->
+                        val effectiveNs = if (isLightNovel) "__light_novel__" else ns
+                        onSearchByTag?.invoke(srcKey, effectiveNs, tag)
+                        triggerClose(skipHeroFlight = true)
+                    },
+                    sourceSupportsComments = sourceSupportsComments,
+                    commentsSupported = commentsSupported,
                     activeLowerTab = activeLowerTab,
-                    effectiveLowerTab = effectiveLowerTab,
-                    rawChaptersCount = rawChapters.size,
-                    chaptersCount = chapters.size,
-                    effectiveCommentCount = if (isLightNovel) novelComments.size else commentsList.size,
-                    reverseChapters = reverseChapters,
-                    reverseComments = reverseComments,
-                    chapterGroups = chapterGroups,
-                    safeGroupIdx = safeGroupIdx,
-                    totalRanges = totalRanges,
-                    safeRangeIdx = safeRangeIdx,
-                    rangeLabels = rangeLabels,
-                    palette = palette,
-                    canvasBg = canvasBg,
-                    accent = accent,
-                    accentOnGlass = accentOnGlass,
-                    dividerInk = dividerInk,
-                    rimCol = rimCol,
-                    isDark = isDark,
-                    powerSave = powerSave,
-                    suppressCloseHeroFlight = suppressCloseHeroFlight,
-                    detailContentRevealAlphaProvider = { detailContentRevealAlphaState.value },
                     onSelectLowerTab = { activeLowerTab = it },
-                    onToggleSort = {
-                        if (effectiveLowerTab == 0) {
-                            reverseChapters = !reverseChapters
-                            onReverseChaptersUpdated(reverseChapters)
-                            selectedRangeIndex = 0
-                            onSelectedRangeIndexUpdated(0)
-                        } else {
-                            reverseComments = !reverseComments
-                        }
-                    },
-                    onSelectGroup = { gIdx ->
-                        selectedGroupIndex = gIdx
-                        onSelectedGroupIndexUpdated(gIdx)
-                        selectedRangeIndex = 0
-                        onSelectedRangeIndexUpdated(0)
-                    },
-                    onSelectRange = { rIdx ->
-                        selectedRangeIndex = rIdx
-                        onSelectedRangeIndexUpdated(rIdx)
-                    },
-                )
-                }
-                }
-
-                onlineDetailLowerBodyItems(
-                    effectiveLowerTab = effectiveLowerTab,
-                    chapterBodyState = chapterBodyState,
-                    isLightNovel = isLightNovel,
-                    summaryKey = summaryKey,
-                    sourceKey = summary.sourceKey,
-                    repo = repo,
-                    novelRepo = novelRepo,
-                    novelSourceUrl = novelSummary?.sourceUrl,
-                    novelDetails = novelDetails,
-                    novelSections = novelSections,
-                    novelComments = novelComments,
-                    commentsList = commentsList,
-                    commentAnalysis = commentAnalysis,
-                    highlightedCommentIdx = highlightedCommentIdx,
-                    onJumpToParentComment = { targetIdx ->
-                        scope.launch {
-                            highlightedCommentIdx = targetIdx
-                            runCatching {
-                                lazyListState.animateScrollToItem(
-                                    index = 2 + targetIdx,
-                                    scrollOffset = -(topVisibleThresholdPx + 24f).roundToInt(),
-                                )
-                            }
-                            delay(1300L)
-                            if (highlightedCommentIdx == targetIdx) highlightedCommentIdx = -1
-                        }
+                    reverseChapters = reverseChapters,
+                    onReverseChaptersChange = {
+                        reverseChapters = it
+                        onReverseChaptersUpdated(it)
                     },
                     reverseComments = reverseComments,
+                    onReverseCommentsChange = { reverseComments = it },
+                    selectedGroupIndex = selectedGroupIndex,
+                    onSelectedGroupIndexChange = {
+                        selectedGroupIndex = it
+                        onSelectedGroupIndexUpdated(it)
+                    },
+                    selectedRangeIndex = selectedRangeIndex,
+                    onSelectedRangeIndexChange = {
+                        selectedRangeIndex = it
+                        onSelectedRangeIndexUpdated(it)
+                    },
                     loading = loading,
+                    errorMsg = errorMsg,
                     detailSettledForComments = detailSettledForComments,
+                    commentsList = commentsList,
                     commentsLoading = commentsLoading,
                     commentsLoadingMore = commentsLoadingMore,
                     commentsError = commentsError,
                     commentsLoadMoreError = commentsLoadMoreError,
                     commentsPage = commentsPage,
                     commentsMaxPage = commentsMaxPage,
-                    errorMsg = errorMsg,
-                    heroOpenSettled = heroOpenSettled,
-                    reverseChapters = reverseChapters,
                     expandedNovelSectionIds = expandedNovelSectionIds,
                     everExpandedNovelSectionIds = everExpandedNovelSectionIds,
                     onToggleNovelSectionExpanded = { secId, expand ->
@@ -2772,42 +2515,12 @@ private fun OnlineComicDetailFullScreenContent(
                             expandedNovelSectionIds - secId
                         }
                     },
-                    effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
-                    actionBusy = actionBusy,
-                    visibleChapterRows = visibleChapterRows,
-                    safeGroupIdx = safeGroupIdx,
-                    safeRangeIdx = safeRangeIdx,
-                    chapterIndexLookup = chapterIndexLookup,
+                    lastLaunchedFromChapterTile = lastLaunchedFromChapterTile,
                     chapterTileBoundsMap = chapterTileBoundsMap,
-                    heroAnnotationSlotAlpha = heroAnnotationSlotAlpha,
-                    lowerSwipeModifier = lowerSwipeModifier,
-                    lowerBodyAlphaProvider = { lowerBodyAlpha.value },
-                    lowerBodyOffsetXProvider = { lowerBodyOffsetX.value },
-                    palette = palette,
-                    comicPalette = comicPalette,
-                    accent = accent,
-                    accentOnGlass = accentOnGlass,
-                    ctaInk = ctaInk,
-                    chipGlassBg = chipGlassBg,
-                    rimCol = rimCol,
-                    tileCurrentFill = tileCurrentFill,
-                    tileActiveBg = tileActiveBg,
-                    tileActiveBorder = tileActiveBorder,
-                    dividerInk = dividerInk,
-                    isDark = isDark,
-                    powerSave = powerSave,
                     onRetryDetail = { reloadNonce += 1 },
-                    onRetryComments = { if (!isLightNovel) fetchCommentsPage(1, append = false) },
-                    onLoadMoreComments = { if (!isLightNovel) fetchCommentsPage(commentsPage + 1, append = true) },
-                    onStartReading = { chIdx, rect, spec ->
-                        startReading(
-                            chapterIndex = chIdx,
-                            chapterTileRect = rect,
-                            chapterTileSpec = spec,
-                        )
-                    },
+                    onFetchCommentsPage = ::fetchCommentsPage,
+                    onStartReading = ::startReading,
                 )
-            }
             }
         }
         }
@@ -2837,139 +2550,1243 @@ private fun OnlineComicDetailFullScreenContent(
         }
         }
 
-        // ── [2] Flush Card-Fill Cover Overlay OR Coverless Row Content Crossfade (inside solid [1]) ──
-        val loadedOverlayCover = coverBmp?.takeIf { !it.isRecycled }
-        if (originContainer != null && !suppressCloseHeroFlight && !isCoverlessRowContainerMorph && !isSheetSharedCoverMorph && loadedOverlayCover != null) {
+        // ── [2] Flush Card-Fill Cover Overlay / Coverless Row Preview / Orb Icon Crossfade (inside solid [1]) ──
+        OnlineComicDetailFlightOverlays(
+            originContainer = originContainer,
+            suppressCloseHeroFlight = suppressCloseHeroFlight,
+            isCoverlessRowContainerMorph = isCoverlessRowContainerMorph,
+            isOrbContainerMorph = isOrbContainerMorph,
+            coverBmp = coverBmp,
+            fitWidthDp = fitWidthDp,
+            fitHeightDp = fitHeightDp,
+            fitW = fitW,
+            fitH = fitH,
+            isDark = isDark,
+            isClosing = isClosing,
+            heroProgress = heroProgress,
+            coverDrawScratch = coverDrawScratch,
+            resolveCoverBoxState = resolveCoverBoxState,
+            resolveLiveStartRect = resolveLiveStartRect,
+            summary = summary,
+            novelSummary = novelSummary,
+            existingInShelf = existingInShelf,
+            palette = palette,
+            launch = launch,
+            matchedOrbIconInk = matchedOrbIconInk,
+        )
+        }
+    }
+
+    // ── Bottom Sheet 1: Lazily mount `加入书架` only once requested (zero Frame-0 modal overhead!) ──
+    OnlineComicDetailShelfSheetHost(
+        summaryKey = summaryKey,
+        showShelfSheet = showShelfSheet,
+        onDismiss = { showShelfSheet = false },
+        displayTitle = displayTitle,
+        displayAuthor = displayAuthor,
+        sourceName = summary.sourceName,
+        coverBmp = coverBmp,
+        auraPrimary = auraPrimary,
+        comicPalette = comicPalette,
+        effectiveDetailBackdrop = effectiveDetailBackdrop,
+        libraryBooks = libraryBooks,
+        availableShelves = availableShelves,
+        existingInShelf = existingInShelf,
+        onCreateShelf = onCreateShelf,
+        isLightNovel = isLightNovel,
+        novelSummary = novelSummary,
+        novelDetails = novelDetails,
+        summaryDescription = summary.description,
+        buildFallbackDetails = ::buildFallbackDetails,
+        onSaveNovelShelves = onSaveNovelShelves,
+        onSaveShelves = onSaveShelves,
+    )
+}
+
+@Composable
+internal fun OnlineComicDetailMainBody(
+    summaryKey: String,
+    summary: VeneraComicSummary,
+    launch: ActiveOnlineComicLaunch,
+    loadedDetails: VeneraComicDetails?,
+    novelDetails: com.squartor.reader.novel.OnlineNovelDetails?,
+    novelSummary: com.squartor.reader.novel.OnlineNovelSummary?,
+    isLightNovel: Boolean,
+    repo: VeneraSourceRepository,
+    novelRepo: com.squartor.reader.novel.LegadoSourceRepository?,
+    flipHost: HomeSearchFlipHost?,
+    deterministicHeroBookId: String,
+    lazyListState: androidx.compose.foundation.lazy.LazyListState,
+    coverBmp: Bitmap?,
+    initiallyCachedCover: Boolean,
+    coverLoadFailed: Boolean,
+    displayTitle: String,
+    displayAuthor: String,
+    displayUpdateTime: String,
+    topInset: androidx.compose.ui.unit.Dp,
+    navBottom: androidx.compose.ui.unit.Dp,
+    heroCoverWidthDp: androidx.compose.ui.unit.Dp,
+    windowWidthPx: Float,
+    windowHeightPx: Float,
+    canvasBg: Color,
+    auraPrimary: Color,
+    auraSecondary: Color,
+    isDark: Boolean,
+    palette: AppPalette,
+    comicPalette: AppPalette,
+    accent: Color,
+    accentOnGlass: Color,
+    primarySolidBg: Color,
+    ctaInk: Color,
+    chipGlassBg: Color,
+    rimCol: Color,
+    powerSave: Boolean,
+    suppressCloseHeroFlight: Boolean,
+    isClosing: Boolean,
+    isReaderOpen: Boolean,
+    heroOpenSettled: Boolean,
+    heroProgress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    measuredTargetRectRef: Array<Rect?>,
+    readerHeroSlotAlpha: (String) -> Float,
+    heroAnnotationSlotAlpha: (String) -> Float,
+    detailContentRevealAlphaState: androidx.compose.runtime.State<Float>,
+    taggedItems: List<Pair<String, String>>,
+    inShelf: Boolean,
+    actionBusy: Boolean,
+    pendingAutoStartReading: Boolean,
+    effectiveCurrentChapterIndex: Int?,
+    resumeChapterTitle: String?,
+    synopsisExpanded: Boolean,
+    onToggleSynopsis: () -> Unit,
+    onOpenShelfSheet: () -> Unit,
+    onTagCopied: (String) -> Unit,
+    onComicTagClicked: (sourceKey: String, namespace: String, tag: String) -> Unit,
+    sourceSupportsComments: Boolean,
+    commentsSupported: Boolean,
+    activeLowerTab: Int,
+    onSelectLowerTab: (Int) -> Unit,
+    reverseChapters: Boolean,
+    onReverseChaptersChange: (Boolean) -> Unit,
+    reverseComments: Boolean,
+    onReverseCommentsChange: (Boolean) -> Unit,
+    selectedGroupIndex: Int,
+    onSelectedGroupIndexChange: (Int) -> Unit,
+    selectedRangeIndex: Int,
+    onSelectedRangeIndexChange: (Int) -> Unit,
+    loading: Boolean,
+    errorMsg: String?,
+    detailSettledForComments: Boolean,
+    commentsList: List<VeneraComicComment>,
+    commentsLoading: Boolean,
+    commentsLoadingMore: Boolean,
+    commentsError: String?,
+    commentsLoadMoreError: String?,
+    commentsPage: Int,
+    commentsMaxPage: Int,
+    expandedNovelSectionIds: Set<String>,
+    everExpandedNovelSectionIds: Set<String>,
+    onToggleNovelSectionExpanded: (String, Boolean) -> Unit,
+    lastLaunchedFromChapterTile: Boolean,
+    chapterTileBoundsMap: HashMap<Int, Rect>,
+    onRetryDetail: () -> Unit,
+    onFetchCommentsPage: (Int, Boolean) -> Unit,
+    onStartReading: (Int, Rect?, com.squartor.reader.ui.glass.AnnotationHeroCardSpec?) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+
+    val novelComments = novelDetails?.comments.orEmpty()
+    val novelSourceSupportsComments = remember(isLightNovel, novelSummary?.sourceUrl, novelRepo) {
+        isLightNovel && novelSummary != null && novelRepo?.sourceSupportsComments(novelSummary.sourceUrl) == true
+    }
+    val showCommentsTab = if (isLightNovel) {
+        novelComments.isNotEmpty() || novelSourceSupportsComments
+    } else {
+        sourceSupportsComments && commentsSupported
+    }
+    val effectiveLowerTab = if (showCommentsTab) activeLowerTab else 0
+    val rawChapters = loadedDetails?.chapters.orEmpty()
+    val dividerInk = palette.text.copy(alpha = if (isDark) 0.10f else 0.075f)
+    val novelSections = remember(isLightNovel, novelDetails?.chapters, reverseChapters) {
+        if (isLightNovel) {
+            partitionNovelDirectory(novelDetails?.chapters.orEmpty(), reverseChapters)
+        } else {
+            emptyList()
+        }
+    }
+    val chapterGroups = remember(isLightNovel, rawChapters) {
+        if (isLightNovel) emptyList() else partitionComicChapters(rawChapters)
+    }
+    val safeGroupIdx = selectedGroupIndex.coerceIn(0, (chapterGroups.size - 1).coerceAtLeast(0))
+    val activeGroup = chapterGroups.getOrNull(safeGroupIdx)
+    val groupChapters = activeGroup?.chapters.orEmpty()
+    val chapters = remember(isLightNovel, groupChapters, reverseChapters) {
+        when {
+            isLightNovel -> emptyList()
+            reverseChapters -> groupChapters.asReversed()
+            else -> groupChapters
+        }
+    }
+    val totalRanges = if (chapters.isEmpty()) 0 else ((chapters.size - 1) / CHAPTER_RANGE_SIZE) + 1
+    val safeRangeIdx = selectedRangeIndex.coerceIn(0, (totalRanges - 1).coerceAtLeast(0))
+    val rangeLabels = remember(isLightNovel, chapters, totalRanges) {
+        if (isLightNovel) {
+            emptyList()
+        } else {
+            (0 until totalRanges).map { rIdx ->
+                val from = rIdx * CHAPTER_RANGE_SIZE
+                val to = min(from + CHAPTER_RANGE_SIZE, chapters.size) - 1
+                val firstCh = chapters[from]
+                val lastCh = chapters[to]
+                val a = compactChapterRangeEndpoint(firstCh.title, firstCh.index)
+                val b = compactChapterRangeEndpoint(lastCh.title, lastCh.index)
+                if (a == b) a else "$a–$b"
+            }
+        }
+    }
+    val visibleChapters = remember(isLightNovel, chapters, safeRangeIdx) {
+        if (isLightNovel || chapters.isEmpty()) {
+            emptyList()
+        } else {
+            val from = safeRangeIdx * CHAPTER_RANGE_SIZE
+            val to = min(from + CHAPTER_RANGE_SIZE, chapters.size)
+            chapters.subList(from, to)
+        }
+    }
+    val visibleChapterRows = remember(isLightNovel, visibleChapters) {
+        if (isLightNovel) emptyList() else visibleChapters.chunked(3)
+    }
+    val chapterBodyState = when {
+        loading -> "loading"
+        errorMsg != null && loadedDetails == null -> "error"
+        if (isLightNovel) novelSections.isEmpty() else visibleChapters.isEmpty() -> "empty"
+        else -> "ready"
+    }
+    val chapterIndexLookup = remember(isLightNovel, loadedDetails) {
+        if (isLightNovel) {
+            emptyMap()
+        } else {
+            buildMap<Pair<String, String>, Int>(loadedDetails?.chapters?.size ?: 0) {
+                loadedDetails?.chapters?.forEachIndexed { idx, item ->
+                    putIfAbsent(item.id to item.title, idx)
+                }
+            }
+        }
+    }
+    val tileCurrentFill = remember(isDark, accent) {
+        accent.copy(alpha = if (isDark) 0.24f else 0.14f)
+    }
+    val tileActiveBg = remember(tileCurrentFill, canvasBg) {
+        tileCurrentFill.compositeOver(canvasBg)
+    }
+    val tileActiveBorder = remember(isDark, accent) {
+        accent.copy(alpha = if (isDark) 0.56f else 0.42f)
+    }
+
+    val lowerBodyAlpha = remember(summaryKey) { Animatable(1f) }
+    val lowerBodyOffsetX = remember(summaryKey) { Animatable(0f) }
+    val lowerPagerProgress = remember(summaryKey) { Animatable(effectiveLowerTab.toFloat()) }
+    var isHorizontalTabDragging by remember(summaryKey) { mutableStateOf(false) }
+    var isHorizontalTabAnimating by remember(summaryKey) { mutableStateOf(false) }
+    var pagerSettleJob by remember(summaryKey) { mutableStateOf<Job?>(null) }
+    var containerTopInRootPx by remember(summaryKey) { mutableFloatStateOf(0f) }
+    var dividerBottomInRootPx by remember(summaryKey) { mutableFloatStateOf(0f) }
+
+    val isShowingDualLowerPanes by remember(summaryKey, showCommentsTab) {
+        derivedStateOf {
+            showCommentsTab && (
+                isHorizontalTabDragging ||
+                    isHorizontalTabAnimating ||
+                    lowerPagerProgress.value in 0.002f..0.998f
+                )
+        }
+    }
+
+    LaunchedEffect(effectiveLowerTab, showCommentsTab) {
+        val target = if (showCommentsTab) effectiveLowerTab.toFloat() else 0f
+        if (!isHorizontalTabDragging && !isHorizontalTabAnimating && lowerPagerProgress.value != target) {
+            lowerPagerProgress.snapTo(target)
+        }
+    }
+
+    LaunchedEffect(summaryKey, showCommentsTab, isLightNovel, detailSettledForComments) {
+        snapshotFlow { lowerPagerProgress.value > 0.03f }
+            .distinctUntilChanged()
+            .collect { peekingComments ->
+                if (peekingComments &&
+                    showCommentsTab &&
+                    !isLightNovel &&
+                    detailSettledForComments &&
+                    !commentsLoading &&
+                    commentsList.isEmpty() &&
+                    commentsError == null
+                ) {
+                    onFetchCommentsPage(1, false)
+                }
+            }
+    }
+
+    val prevLowerStateRef = remember(summaryKey) {
+        arrayOf<Any?>(chapterBodyState, safeGroupIdx, safeRangeIdx, reverseChapters)
+    }
+    LaunchedEffect(chapterBodyState, safeGroupIdx, safeRangeIdx, reverseChapters, powerSave) {
+        val prevBody = prevLowerStateRef[0] as String
+        val prevGrp = prevLowerStateRef[1] as Int
+        val prevRng = prevLowerStateRef[2] as Int
+        val prevRev = prevLowerStateRef[3] as Boolean
+        prevLowerStateRef[0] = chapterBodyState
+        prevLowerStateRef[1] = safeGroupIdx
+        prevLowerStateRef[2] = safeRangeIdx
+        prevLowerStateRef[3] = reverseChapters
+        if (powerSave) {
+            lowerBodyAlpha.snapTo(1f)
+            lowerBodyOffsetX.snapTo(0f)
+            return@LaunchedEffect
+        }
+        val rangeOrGroupChanged = prevGrp != safeGroupIdx || prevRng != safeRangeIdx || prevRev != reverseChapters
+        val loadChanged = prevBody != chapterBodyState
+        if (!rangeOrGroupChanged && !loadChanged) return@LaunchedEffect
+        val slidePx = if (rangeOrGroupChanged) {
+            val fwd = if (safeGroupIdx != prevGrp) safeGroupIdx >= prevGrp else safeRangeIdx >= prevRng
+            (if (fwd) 1f else -1f) * (windowWidthPx * 0.10f)
+        } else {
+            0f
+        }
+        coroutineScope {
+            launch {
+                lowerBodyAlpha.snapTo(if (loadChanged && !rangeOrGroupChanged) 0f else 0.25f)
+                lowerBodyAlpha.animateTo(1f, tween(200, easing = FastOutSlowInEasing))
+            }
+            if (slidePx != 0f) {
+                launch {
+                    lowerBodyOffsetX.snapTo(slidePx)
+                    lowerBodyOffsetX.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                    )
+                }
+            } else {
+                lowerBodyOffsetX.snapTo(0f)
+            }
+        }
+    }
+
+    var lastSyncedChapterIdx by remember(summaryKey) { mutableStateOf(effectiveCurrentChapterIndex) }
+    LaunchedEffect(effectiveCurrentChapterIndex, chapterGroups.size, reverseChapters) {
+        val curIdx = effectiveCurrentChapterIndex ?: return@LaunchedEffect
+        if (curIdx == lastSyncedChapterIdx) return@LaunchedEffect
+        for (gIdx in chapterGroups.indices) {
+            val gList = chapterGroups[gIdx].chapters
+            val ordered = if (reverseChapters) gList.asReversed() else gList
+            val pos = ordered.indexOfFirst { it.index == curIdx }
+            if (pos >= 0) {
+                val rIdx = pos / CHAPTER_RANGE_SIZE
+                if (selectedGroupIndex != gIdx) {
+                    onSelectedGroupIndexChange(gIdx)
+                }
+                if (selectedRangeIndex != rIdx) {
+                    onSelectedRangeIndexChange(rIdx)
+                }
+                lastSyncedChapterIdx = curIdx
+                break
+            }
+        }
+    }
+
+    val topVisibleThresholdPx = with(density) { (topInset + 54.dp).toPx() }
+    LaunchedEffect(isReaderOpen, effectiveCurrentChapterIndex, safeGroupIdx, safeRangeIdx, lastLaunchedFromChapterTile, visibleChapters.size) {
+        if (!isReaderOpen || !lastLaunchedFromChapterTile) return@LaunchedEffect
+        val curIdx = effectiveCurrentChapterIndex ?: return@LaunchedEffect
+        val posInVisible = visibleChapters.indexOfFirst { it.index == curIdx }
+        if (posInVisible < 0) return@LaunchedEffect
+        val existingRect = chapterTileBoundsMap[curIdx]
+        val offScreen = existingRect == null ||
+            existingRect.bottom <= topVisibleThresholdPx + 24f ||
+            existingRect.top >= windowHeightPx - 48f
+        if (offScreen) {
+            val targetRowIndex = (if (!isLightNovel) 2 else 1) + (posInVisible / 3)
+            lazyListState.scrollToItem(
+                index = targetRowIndex,
+                scrollOffset = -(windowHeightPx * 0.48f).roundToInt(),
+            )
+        }
+    }
+
+    OnlineComicDetailChapterCloseRetargetRegistration(
+        flipHost = flipHost,
+        launchedOverReader = launch.launchedOverReader,
+        summaryKey = summaryKey,
+        deterministicHeroBookId = deterministicHeroBookId,
+        visibleChapters = visibleChapters,
+        chapterIndexLookup = chapterIndexLookup,
+        chapterTileBoundsMap = chapterTileBoundsMap,
+        topVisibleThresholdPx = topVisibleThresholdPx,
+        windowHeightPx = windowHeightPx,
+        accent = accent,
+        accentOnGlass = accentOnGlass,
+        canvasBg = canvasBg,
+        isDark = isDark,
+    )
+
+    val latestShowCommentsTab by rememberUpdatedState(showCommentsTab)
+    val latestEffectiveLowerTab by rememberUpdatedState(effectiveLowerTab)
+    val latestWindowWidthPx by rememberUpdatedState(windowWidthPx)
+    val latestTopVisibleThresholdPx by rememberUpdatedState(topVisibleThresholdPx)
+    val latestPowerSave by rememberUpdatedState(powerSave)
+    val latestOnSelectLowerTab by rememberUpdatedState(onSelectLowerTab)
+    val latestOnFetchCommentsPage by rememberUpdatedState(onFetchCommentsPage)
+    val latestIsLightNovel by rememberUpdatedState(isLightNovel)
+    val latestDetailSettledForComments by rememberUpdatedState(detailSettledForComments)
+    val latestCommentsLoading by rememberUpdatedState(commentsLoading)
+    val latestCommentsEmpty by rememberUpdatedState(commentsList.isEmpty())
+    val latestCommentsError by rememberUpdatedState(commentsError)
+
+    val animateToLowerTab: (Int, Float) -> Unit = remember(summaryKey, lazyListState) {
+        { targetTabRaw, initialVelocityPxPerSec ->
+            val targetTab = if (latestShowCommentsTab) targetTabRaw.coerceIn(0, 1) else 0
+            if (targetTab == 1 &&
+                !latestIsLightNovel &&
+                latestDetailSettledForComments &&
+                !latestCommentsLoading &&
+                latestCommentsEmpty &&
+                latestCommentsError == null
+            ) {
+                latestOnFetchCommentsPage(1, false)
+            }
+            pagerSettleJob?.cancel()
+            pagerSettleJob = scope.launch {
+                isHorizontalTabAnimating = true
+                try {
+                    if (latestPowerSave) {
+                        lowerPagerProgress.snapTo(targetTab.toFloat())
+                    } else {
+                        val initVelFrac = (-initialVelocityPxPerSec / latestWindowWidthPx.coerceAtLeast(1f))
+                            .coerceIn(-6f, 6f)
+                        lowerPagerProgress.animateTo(
+                            targetValue = targetTab.toFloat(),
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                            initialVelocity = initVelFrac,
+                        )
+                    }
+                    if (targetTab != latestEffectiveLowerTab) {
+                        if (lazyListState.firstVisibleItemIndex >= 1) {
+                            lazyListState.scrollToItem(
+                                index = 1,
+                                scrollOffset = -latestTopVisibleThresholdPx.roundToInt(),
+                            )
+                        }
+                        latestOnSelectLowerTab(targetTab)
+                    }
+                } finally {
+                    isHorizontalTabAnimating = false
+                }
+            }
+        }
+    }
+
+    val edgeBackGuardPx = with(density) { 22.dp.toPx() }
+    val tabHeaderTouchAllowancePx = with(density) { 44.dp.toPx() }
+    val lowerContinuousSwipeModifier = Modifier.pointerInput(summaryKey) {
+        val touchSlop = viewConfiguration.touchSlop
+        val velocityTracker = VelocityTracker()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (!latestShowCommentsTab) return@awaitEachGesture
+            if (down.position.x < edgeBackGuardPx || down.position.x > size.width - edgeBackGuardPx) {
+                return@awaitEachGesture
+            }
+            if (lazyListState.firstVisibleItemIndex == 0 && dividerBottomInRootPx > 0f) {
+                val dividerLocalY = dividerBottomInRootPx - containerTopInRootPx
+                if (down.position.y < dividerLocalY - tabHeaderTouchAllowancePx) {
+                    return@awaitEachGesture
+                }
+            }
+            val pointerId = down.id
+            var totalDx = 0f
+            var totalDy = 0f
+            var horizontalLocked = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                    if (!change.pressed) break
+                    if (!horizontalLocked && change.isConsumed) break
+                    val d = change.positionChange()
+                    totalDx += d.x
+                    totalDy += d.y
+                    if (!horizontalLocked) {
+                        val absX = abs(totalDx)
+                        val absY = abs(totalDy)
+                        if (absY > touchSlop && absY >= absX) {
+                            break
+                        }
+                        if (absX > touchSlop && absX > absY * 1.12f) {
+                            val curP = lowerPagerProgress.value
+                            val pushingPastStart = curP <= 0.001f && totalDx > 0f
+                            val pushingPastEnd = curP >= 0.999f && totalDx < 0f
+                            if (pushingPastStart || pushingPastEnd) {
+                                break
+                            }
+                            horizontalLocked = true
+                            pagerSettleJob?.cancel()
+                            isHorizontalTabAnimating = false
+                            isHorizontalTabDragging = true
+                            velocityTracker.resetTracking()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            change.consume()
+                            val widthPx = latestWindowWidthPx.coerceAtLeast(1f)
+                            val initialP = (curP - d.x / widthPx).coerceIn(0f, 1f)
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                lowerPagerProgress.snapTo(initialP)
+                            }
+                        }
+                    } else {
+                        change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        val widthPx = latestWindowWidthPx.coerceAtLeast(1f)
+                        val nextP = (lowerPagerProgress.value - d.x / widthPx).coerceIn(0f, 1f)
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            lowerPagerProgress.snapTo(nextP)
+                        }
+                    }
+                }
+            } finally {
+                if (horizontalLocked) {
+                    isHorizontalTabDragging = false
+                    val velX = velocityTracker.calculateVelocity().x
+                    val curP = lowerPagerProgress.value
+                    val baseTab = latestEffectiveLowerTab
+                    val targetTab = when {
+                        velX < -520f -> 1
+                        velX > 520f -> 0
+                        baseTab == 0 -> if (curP >= 0.34f) 1 else 0
+                        else -> if (curP <= 0.66f) 0 else 1
+                    }
+                    if (targetTab != baseTab) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    animateToLowerTab(targetTab, velX)
+                }
+            }
+        }
+    }
+
+    val activeSourceComments = if (isLightNovel) novelComments else commentsList
+    val commentAnalysis = rememberOnlineCommentThreadAnalysis(
+        comments = activeSourceComments,
+        reverseComments = reverseComments,
+    )
+    var highlightedCommentIdx by remember(summaryKey, reverseComments, activeSourceComments.size) {
+        mutableIntStateOf(-1)
+    }
+
+    LaunchedEffect(
+        lazyListState,
+        effectiveLowerTab,
+        isLightNovel,
+        commentsPage,
+        commentsMaxPage,
+        commentsLoading,
+        commentsLoadingMore,
+        commentsLoadMoreError,
+        commentsList.size,
+    ) {
+        if (effectiveLowerTab != 1 ||
+            isLightNovel ||
+            commentsLoading ||
+            commentsLoadingMore ||
+            commentsLoadMoreError != null ||
+            commentsPage >= commentsMaxPage ||
+            commentsList.isEmpty()
+        ) {
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            val info = lazyListState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            total > 0 && lastVisible >= (total - 4).coerceAtLeast(0)
+        }.collect { nearEnd ->
+            if (nearEnd && !commentsLoading && !commentsLoadingMore && commentsPage < commentsMaxPage && commentsLoadMoreError == null) {
+                onFetchCommentsPage(commentsPage + 1, true)
+            }
+        }
+    }
+
+    val activeLowerPagerOffsetXProvider: () -> Float = {
+        val p = if (showCommentsTab) lowerPagerProgress.value.coerceIn(0f, 1f) else 0f
+        if (effectiveLowerTab == 0) {
+            -p * windowWidthPx
+        } else {
+            (1f - p) * windowWidthPx
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                containerTopInRootPx = coords.positionInRoot().y
+            }
+            .then(lowerContinuousSwipeModifier),
+    ) {
+        LazyColumn(
+            state = lazyListState,
+            contentPadding = PaddingValues(bottom = navBottom + 88.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            item(key = "detail_top_header") {
+                OnlineComicDetailTopHeaderColumn(
+                    summaryKey = summaryKey,
+                    summary = summary,
+                    loadedDetails = loadedDetails,
+                    novelDetails = novelDetails,
+                    novelSummary = novelSummary,
+                    isLightNovel = isLightNovel,
+                    coverBmp = coverBmp,
+                    initiallyCachedCover = initiallyCachedCover,
+                    coverLoadFailed = coverLoadFailed,
+                    displayTitle = displayTitle,
+                    displayAuthor = displayAuthor,
+                    displayUpdateTime = displayUpdateTime,
+                    topInset = topInset,
+                    heroCoverWidthDp = heroCoverWidthDp,
+                    canvasBg = canvasBg,
+                    auraPrimary = auraPrimary,
+                    auraSecondary = auraSecondary,
+                    isDark = isDark,
+                    palette = palette,
+                    suppressCloseHeroFlight = suppressCloseHeroFlight,
+                    isHeroSettledForMeasure = { !isClosing && heroProgress.value >= 0.999f },
+                    onMeasuredTargetRect = { measuredTargetRectRef[0] = it },
+                    readerSlotAlphaProvider = {
+                        if (launch.launchedOverReader) {
+                            1f
+                        } else {
+                            val readerOnly = flipHost?.readerOnlyHeroSlotAlphaProvider
+                            if (readerOnly != null) {
+                                readerOnly(deterministicHeroBookId).coerceIn(0f, 1f)
+                            } else if (flipHost?.detailHeroBookIdState?.value == deterministicHeroBookId) {
+                                1f
+                            } else {
+                                readerHeroSlotAlpha(deterministicHeroBookId).coerceIn(0f, 1f)
+                            }
+                        }
+                    },
+                    detailContentRevealAlphaProvider = { detailContentRevealAlphaState.value },
+                    taggedItems = taggedItems,
+                    chipGlassBg = chipGlassBg,
+                    rimCol = rimCol,
+                    onTagCopied = onTagCopied,
+                    onComicTagClicked = onComicTagClicked,
+                    inShelf = inShelf,
+                    actionBusy = actionBusy,
+                    pendingAutoStartReading = pendingAutoStartReading,
+                    effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
+                    resumeChapterTitle = resumeChapterTitle,
+                    synopsisExpanded = synopsisExpanded,
+                    onToggleSynopsis = onToggleSynopsis,
+                    onOpenShelfSheet = onOpenShelfSheet,
+                    onStartReadingClick = { chIdx -> onStartReading(chIdx, null, null) },
+                    powerSave = powerSave,
+                    accentOnGlass = accentOnGlass,
+                    primarySolidBg = primarySolidBg,
+                    showCommentsTab = showCommentsTab,
+                    lowerPagerProgressProvider = { lowerPagerProgress.value },
+                    rawChaptersCount = rawChapters.size,
+                    chaptersCount = chapters.size,
+                    reverseChapters = reverseChapters,
+                    reverseComments = reverseComments,
+                    accent = accent,
+                    dividerInk = dividerInk,
+                    onDividerBottomInRootChanged = { dividerBottomInRootPx = it },
+                    onSelectLowerTab = { targetTab -> animateToLowerTab(targetTab, 0f) },
+                    onToggleSortForTab = { tab ->
+                        if (tab == 0) {
+                            onReverseChaptersChange(!reverseChapters)
+                            onSelectedRangeIndexChange(0)
+                        } else {
+                            onReverseCommentsChange(!reverseComments)
+                        }
+                    },
+                )
+            }
+
+            onlineDetailLowerBodyItems(
+                effectiveLowerTab = effectiveLowerTab,
+                chapterBodyState = chapterBodyState,
+                isLightNovel = isLightNovel,
+                summaryKey = summaryKey,
+                sourceKey = summary.sourceKey,
+                repo = repo,
+                novelRepo = novelRepo,
+                novelSourceUrl = novelSummary?.sourceUrl,
+                novelDetails = novelDetails,
+                novelSections = novelSections,
+                commentAnalysis = commentAnalysis,
+                highlightedCommentIdx = highlightedCommentIdx,
+                onJumpToParentComment = { targetIdx ->
+                    scope.launch {
+                        highlightedCommentIdx = targetIdx
+                        runCatching {
+                            lazyListState.animateScrollToItem(
+                                index = 2 + targetIdx,
+                                scrollOffset = -(topVisibleThresholdPx + 24f).roundToInt(),
+                            )
+                        }
+                        delay(1300L)
+                        if (highlightedCommentIdx == targetIdx) highlightedCommentIdx = -1
+                    }
+                },
+                reverseComments = reverseComments,
+                loading = loading,
+                detailSettledForComments = detailSettledForComments,
+                commentsLoading = commentsLoading,
+                commentsLoadingMore = commentsLoadingMore,
+                commentsError = commentsError,
+                commentsLoadMoreError = commentsLoadMoreError,
+                commentsPage = commentsPage,
+                commentsMaxPage = commentsMaxPage,
+                errorMsg = errorMsg,
+                heroOpenSettled = heroOpenSettled,
+                reverseChapters = reverseChapters,
+                chapterGroups = chapterGroups,
+                totalRanges = totalRanges,
+                rangeLabels = rangeLabels,
+                expandedNovelSectionIds = expandedNovelSectionIds,
+                everExpandedNovelSectionIds = everExpandedNovelSectionIds,
+                onToggleNovelSectionExpanded = onToggleNovelSectionExpanded,
+                effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
+                actionBusy = actionBusy,
+                visibleChapterRows = visibleChapterRows,
+                safeGroupIdx = safeGroupIdx,
+                safeRangeIdx = safeRangeIdx,
+                chapterIndexLookup = chapterIndexLookup,
+                chapterTileBoundsMap = chapterTileBoundsMap,
+                heroAnnotationSlotAlpha = heroAnnotationSlotAlpha,
+                lowerPagerOffsetXProvider = activeLowerPagerOffsetXProvider,
+                lowerRevealAlphaProvider = { detailContentRevealAlphaState.value },
+                lowerBodyAlphaProvider = { lowerBodyAlpha.value * detailContentRevealAlphaState.value },
+                lowerBodyOffsetXProvider = { activeLowerPagerOffsetXProvider() + lowerBodyOffsetX.value },
+                palette = palette,
+                comicPalette = comicPalette,
+                canvasBg = canvasBg,
+                accent = accent,
+                accentOnGlass = accentOnGlass,
+                ctaInk = ctaInk,
+                chipGlassBg = chipGlassBg,
+                rimCol = rimCol,
+                tileCurrentFill = tileCurrentFill,
+                tileActiveBg = tileActiveBg,
+                tileActiveBorder = tileActiveBorder,
+                dividerInk = dividerInk,
+                isDark = isDark,
+                powerSave = powerSave,
+                onSelectGroup = { gIdx ->
+                    onSelectedGroupIndexChange(gIdx)
+                    onSelectedRangeIndexChange(0)
+                },
+                onSelectRange = onSelectedRangeIndexChange,
+                onRetryDetail = onRetryDetail,
+                onRetryComments = { if (!isLightNovel) onFetchCommentsPage(1, false) },
+                onLoadMoreComments = { if (!isLightNovel) onFetchCommentsPage(commentsPage + 1, true) },
+                onStartReading = onStartReading,
+            )
+        }
+
+        if (isShowingDualLowerPanes) {
+            val overlayTopPx = if (lazyListState.firstVisibleItemIndex == 0 && dividerBottomInRootPx > 0f) {
+                (dividerBottomInRootPx - containerTopInRootPx).coerceAtLeast(0f)
+            } else {
+                topVisibleThresholdPx
+            }
+            val overlayTopDp = with(density) { overlayTopPx.toDp() }
             Box(
                 modifier = Modifier
-                    .size(width = fitWidthDp, height = fitHeightDp)
-                    .graphicsLayer {
-                        val pNow = heroProgress.value.coerceIn(0f, 1f)
-                        val coverAlpha = computeOnlineComicCoverOverlayAlpha(
-                            p = pNow,
-                            closing = isClosing,
-                        )
-                        if (coverAlpha <= 0.003f) {
-                            alpha = 0f
-                            return@graphicsLayer
-                        }
-                        alpha = coverAlpha
-                        compositingStrategy = if (coverAlpha < 0.999f) {
-                            androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                        } else {
-                            androidx.compose.ui.graphics.CompositingStrategy.Auto
-                        }
-                        resolveCoverBoxState(coverDrawScratch)
-                        val cardLeft = coverDrawScratch[HeroGeo.CARD_LEFT]
-                        val cardTop = coverDrawScratch[HeroGeo.CARD_TOP]
-                        val cardW = coverDrawScratch[HeroGeo.CARD_W]
-                        val cardH = coverDrawScratch[HeroGeo.CARD_H]
-                        val coverScale = maxOf(
-                            cardW / fitW.coerceAtLeast(1f),
-                            cardH / fitH.coerceAtLeast(1f),
-                        ).coerceAtLeast(0.05f)
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
-                        scaleX = coverScale
-                        scaleY = coverScale
-                        translationX = (cardLeft + cardW * 0.5f) - fitW * 0.5f
-                        translationY = (cardTop + cardH * 0.5f) - fitH * 0.5f
-                    }
-                    .background(if (isDark) Color(0xFF1F222D) else Color(0xFFE9ECF2)),
+                    .fillMaxSize()
+                    .padding(top = overlayTopDp)
+                    .clipToBounds(),
             ) {
+                if (effectiveLowerTab == 0) {
+                    OnlineDetailIncomingCommentsPreview(
+                        isLightNovel = isLightNovel,
+                        sourceKey = summary.sourceKey,
+                        repo = repo,
+                        novelRepo = novelRepo,
+                        novelSourceUrl = novelSummary?.sourceUrl,
+                        commentAnalysis = commentAnalysis,
+                        loading = loading,
+                        detailSettledForComments = detailSettledForComments,
+                        commentsLoading = commentsLoading,
+                        commentsError = commentsError,
+                        comicPalette = comicPalette,
+                        accent = accent,
+                        accentOnGlass = accentOnGlass,
+                        dividerInk = dividerInk,
+                        isDark = isDark,
+                        powerSave = powerSave,
+                        modifier = Modifier.graphicsLayer {
+                            val p = lowerPagerProgress.value.coerceIn(0f, 1f)
+                            translationX = (1f - p) * windowWidthPx
+                            alpha = detailContentRevealAlphaState.value
+                        },
+                    )
+                } else {
+                    OnlineDetailIncomingChaptersPreview(
+                        isLightNovel = isLightNovel,
+                        chapterBodyState = chapterBodyState,
+                        summaryKey = summaryKey,
+                        chapterGroups = chapterGroups,
+                        safeGroupIdx = safeGroupIdx,
+                        totalRanges = totalRanges,
+                        safeRangeIdx = safeRangeIdx,
+                        rangeLabels = rangeLabels,
+                        visibleChapterRows = visibleChapterRows,
+                        novelSections = novelSections,
+                        chapterIndexLookup = chapterIndexLookup,
+                        effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
+                        errorMsg = errorMsg,
+                        palette = palette,
+                        canvasBg = canvasBg,
+                        accent = accent,
+                        accentOnGlass = accentOnGlass,
+                        chipGlassBg = chipGlassBg,
+                        rimCol = rimCol,
+                        tileCurrentFill = tileCurrentFill,
+                        tileActiveBg = tileActiveBg,
+                        tileActiveBorder = tileActiveBorder,
+                        dividerInk = dividerInk,
+                        isDark = isDark,
+                        powerSave = powerSave,
+                        modifier = Modifier.graphicsLayer {
+                            val p = lowerPagerProgress.value.coerceIn(0f, 1f)
+                            translationX = -p * windowWidthPx
+                            alpha = detailContentRevealAlphaState.value
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OnlineComicDetailTopHeaderColumn(
+    summaryKey: String,
+    summary: VeneraComicSummary,
+    loadedDetails: VeneraComicDetails?,
+    novelDetails: com.squartor.reader.novel.OnlineNovelDetails?,
+    novelSummary: com.squartor.reader.novel.OnlineNovelSummary?,
+    isLightNovel: Boolean,
+    coverBmp: Bitmap?,
+    initiallyCachedCover: Boolean,
+    coverLoadFailed: Boolean,
+    displayTitle: String,
+    displayAuthor: String,
+    displayUpdateTime: String,
+    topInset: androidx.compose.ui.unit.Dp,
+    heroCoverWidthDp: androidx.compose.ui.unit.Dp,
+    canvasBg: Color,
+    auraPrimary: Color,
+    auraSecondary: Color,
+    isDark: Boolean,
+    palette: AppPalette,
+    suppressCloseHeroFlight: Boolean,
+    isHeroSettledForMeasure: () -> Boolean,
+    onMeasuredTargetRect: (Rect) -> Unit,
+    readerSlotAlphaProvider: () -> Float,
+    detailContentRevealAlphaProvider: () -> Float,
+    taggedItems: List<Pair<String, String>>,
+    chipGlassBg: Color,
+    rimCol: Color,
+    onTagCopied: (String) -> Unit,
+    onComicTagClicked: (sourceKey: String, namespace: String, tag: String) -> Unit,
+    inShelf: Boolean,
+    actionBusy: Boolean,
+    pendingAutoStartReading: Boolean,
+    effectiveCurrentChapterIndex: Int?,
+    resumeChapterTitle: String?,
+    synopsisExpanded: Boolean,
+    onToggleSynopsis: () -> Unit,
+    onOpenShelfSheet: () -> Unit,
+    onStartReadingClick: (Int) -> Unit,
+    powerSave: Boolean,
+    accentOnGlass: Color,
+    primarySolidBg: Color,
+    showCommentsTab: Boolean,
+    lowerPagerProgressProvider: () -> Float,
+    rawChaptersCount: Int,
+    chaptersCount: Int,
+    reverseChapters: Boolean,
+    reverseComments: Boolean,
+    accent: Color,
+    dividerInk: Color,
+    onDividerBottomInRootChanged: (Float) -> Unit,
+    onSelectLowerTab: (Int) -> Unit,
+    onToggleSortForTab: (Int) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        OnlineDetailHeroCoverSection(
+            summaryKey = summaryKey,
+            summary = summary,
+            loadedDetails = loadedDetails,
+            novelDetails = novelDetails,
+            novelSummary = novelSummary,
+            isLightNovel = isLightNovel,
+            coverBmp = coverBmp,
+            initiallyCachedCover = initiallyCachedCover,
+            coverLoadFailed = coverLoadFailed,
+            displayTitle = displayTitle,
+            displayAuthor = displayAuthor,
+            displayUpdateTime = displayUpdateTime,
+            topInset = topInset,
+            heroCoverWidthDp = heroCoverWidthDp,
+            canvasBg = canvasBg,
+            auraPrimary = auraPrimary,
+            auraSecondary = auraSecondary,
+            isDark = isDark,
+            palette = palette,
+            suppressCloseHeroFlight = suppressCloseHeroFlight,
+            isHeroSettledForMeasure = isHeroSettledForMeasure,
+            onMeasuredTargetRect = onMeasuredTargetRect,
+            readerSlotAlphaProvider = readerSlotAlphaProvider,
+            detailContentRevealAlphaProvider = detailContentRevealAlphaProvider,
+        )
+
+        OnlineDetailTagStripRow(
+            taggedItems = taggedItems,
+            isLightNovel = isLightNovel,
+            sourceKey = summary.sourceKey,
+            palette = palette,
+            canvasBg = canvasBg,
+            chipGlassBg = chipGlassBg,
+            rimCol = rimCol,
+            detailContentRevealAlphaProvider = detailContentRevealAlphaProvider,
+            onTagCopied = onTagCopied,
+            onComicTagClicked = onComicTagClicked,
+        )
+
+        OnlineDetailActionAndSynopsisSection(
+            inShelf = inShelf,
+            isLightNovel = isLightNovel,
+            loadedDetails = loadedDetails,
+            actionBusy = actionBusy,
+            pendingAutoStartReading = pendingAutoStartReading,
+            effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
+            resumeChapterTitle = resumeChapterTitle,
+            synopsisExpanded = synopsisExpanded,
+            onToggleSynopsis = onToggleSynopsis,
+            onOpenShelfSheet = onOpenShelfSheet,
+            onStartReadingClick = onStartReadingClick,
+            palette = palette,
+            isDark = isDark,
+            powerSave = powerSave,
+            accentOnGlass = accentOnGlass,
+            primarySolidBg = primarySolidBg,
+            suppressCloseHeroFlight = suppressCloseHeroFlight,
+            detailContentRevealAlphaProvider = detailContentRevealAlphaProvider,
+        )
+
+        OnlineDetailLowerTabHeader(
+            isLightNovel = isLightNovel,
+            showCommentsTab = showCommentsTab,
+            lowerPagerProgressProvider = lowerPagerProgressProvider,
+            rawChaptersCount = rawChaptersCount,
+            chaptersCount = chaptersCount,
+            reverseChapters = reverseChapters,
+            reverseComments = reverseComments,
+            palette = palette,
+            accent = accent,
+            dividerInk = dividerInk,
+            isDark = isDark,
+            suppressCloseHeroFlight = suppressCloseHeroFlight,
+            detailContentRevealAlphaProvider = detailContentRevealAlphaProvider,
+            onDividerBottomInRootChanged = onDividerBottomInRootChanged,
+            onSelectLowerTab = onSelectLowerTab,
+            onToggleSortForTab = onToggleSortForTab,
+        )
+    }
+}
+
+@Composable
+internal fun OnlineComicDetailSlotAmbientGlowLayer(
+    isGrid3Slot: Boolean,
+    sourceBookForAmbient: BookEntry?,
+    isDark: Boolean,
+    heroProgress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    resolveCoverBoxState: (FloatArray) -> Boolean,
+) {
+    val slotGlowBitmap = remember { ShelfBookGlowBitmapCache.get() }
+    val shelfExtractedCoverColor = remember(
+        sourceBookForAmbient?.id,
+        sourceBookForAmbient?.coverPath,
+        CoverAssetCache.versionTick,
+    ) {
+        sourceBookForAmbient?.let { CoverAssetCache.getExtractedCoverColor(it) }
+    }
+    val slotChromaticAccent = remember(shelfExtractedCoverColor, isDark) {
+        resolveCoverShelfAccent(rawCoverColor = shelfExtractedCoverColor, isLight = !isDark)
+    }
+    val slotGlowColor = remember(slotChromaticAccent, isDark) {
+        slotChromaticAccent ?: if (!isDark) Color(0xFF64748B) else Color(0xFF94A3B8)
+    }
+    val slotGlowColorFilter = remember(slotGlowColor) { ColorFilter.tint(slotGlowColor) }
+    val slotGlowPeakAlpha = if (isGrid3Slot) {
+        when {
+            slotChromaticAccent != null && !isDark -> 0.15f
+            slotChromaticAccent != null -> 0.21f
+            !isDark -> 0.08f
+            else -> 0.10f
+        }
+    } else {
+        when {
+            slotChromaticAccent != null && !isDark -> 0.19f
+            slotChromaticAccent != null -> 0.27f
+            !isDark -> 0.11f
+            else -> 0.14f
+        }
+    }
+    val slotGlowScratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(0.9f)
+            .drawBehind {
+                val pNow = heroProgress.value.coerceIn(0f, 1f)
+                val glowFade = (1f - (pNow / 0.16f)).coerceIn(0f, 1f)
+                val smoothGlow = glowFade * glowFade * (3f - 2f * glowFade)
+                val alpha = slotGlowPeakAlpha * smoothGlow
+                if (alpha <= 0.002f) return@drawBehind
+                resolveCoverBoxState(slotGlowScratch)
+                val left = slotGlowScratch[HeroGeo.HOST_LEFT]
+                val top = slotGlowScratch[HeroGeo.HOST_TOP]
+                val w = slotGlowScratch[HeroGeo.HOST_W]
+                val h = slotGlowScratch[HeroGeo.HOST_H]
+                if (w <= 2f || h <= 2f) return@drawBehind
+                val glowRadius = h * (if (isGrid3Slot) 0.64f else 0.72f)
+                val centerX = left + w * 0.50f
+                val centerY = top + h * (if (isGrid3Slot) 0.54f else 0.52f)
+                val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
+                drawImage(
+                    image = slotGlowBitmap,
+                    dstOffset = IntOffset(
+                        (centerX - glowRadius).roundToInt(),
+                        (centerY - glowRadius).roundToInt(),
+                    ),
+                    dstSize = IntSize(diameterPx, diameterPx),
+                    alpha = alpha,
+                    colorFilter = slotGlowColorFilter,
+                )
+            },
+    )
+}
+
+@Composable
+internal fun OnlineComicDetailFlightOverlays(
+    originContainer: Rect?,
+    suppressCloseHeroFlight: Boolean,
+    isCoverlessRowContainerMorph: Boolean,
+    isOrbContainerMorph: Boolean,
+    coverBmp: Bitmap?,
+    fitWidthDp: androidx.compose.ui.unit.Dp,
+    fitHeightDp: androidx.compose.ui.unit.Dp,
+    fitW: Float,
+    fitH: Float,
+    isDark: Boolean,
+    isClosing: Boolean,
+    heroProgress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    coverDrawScratch: FloatArray,
+    resolveCoverBoxState: (FloatArray) -> Boolean,
+    resolveLiveStartRect: () -> Rect,
+    summary: VeneraComicSummary,
+    novelSummary: com.squartor.reader.novel.OnlineNovelSummary?,
+    existingInShelf: BookEntry?,
+    palette: AppPalette,
+    launch: ActiveOnlineComicLaunch,
+    matchedOrbIconInk: Color,
+) {
+    val density = LocalDensity.current
+    val loadedOverlayCover = coverBmp?.takeIf { !it.isRecycled }
+    val showTypographicCoverFlight = loadedOverlayCover == null &&
+        originContainer != null &&
+        !suppressCloseHeroFlight &&
+        !isCoverlessRowContainerMorph &&
+        !isOrbContainerMorph &&
+        (novelSummary != null || summary.cover.isBlank())
+    if (originContainer != null && !suppressCloseHeroFlight && !isCoverlessRowContainerMorph && !isOrbContainerMorph && (loadedOverlayCover != null || showTypographicCoverFlight)) {
+        Box(
+            modifier = Modifier
+                .size(width = fitWidthDp, height = fitHeightDp)
+                .graphicsLayer {
+                    val pNow = heroProgress.value.coerceIn(0f, 1f)
+                    val coverAlpha = computeOnlineComicCoverOverlayAlpha(
+                        p = pNow,
+                        closing = isClosing,
+                    )
+                    if (coverAlpha <= 0.003f) {
+                        alpha = 0f
+                        return@graphicsLayer
+                    }
+                    alpha = coverAlpha
+                    compositingStrategy = if (coverAlpha < 0.999f) {
+                        androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    } else {
+                        androidx.compose.ui.graphics.CompositingStrategy.Auto
+                    }
+                    resolveCoverBoxState(coverDrawScratch)
+                    val cardLeft = coverDrawScratch[HeroGeo.CARD_LEFT]
+                    val cardTop = coverDrawScratch[HeroGeo.CARD_TOP]
+                    val cardW = coverDrawScratch[HeroGeo.CARD_W]
+                    val cardH = coverDrawScratch[HeroGeo.CARD_H]
+                    val coverScale = maxOf(
+                        cardW / fitW.coerceAtLeast(1f),
+                        cardH / fitH.coerceAtLeast(1f),
+                    ).coerceAtLeast(0.05f)
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                    scaleX = coverScale
+                    scaleY = coverScale
+                    translationX = (cardLeft + cardW * 0.5f) - fitW * 0.5f
+                    translationY = (cardTop + cardH * 0.5f) - fitH * 0.5f
+                }
+                .background(if (isDark) Color(0xFF1F222D) else Color(0xFFE9ECF2)),
+        ) {
+            if (loadedOverlayCover != null) {
                 Image(
                     bitmap = loadedOverlayCover.asImageBitmap(),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-            }
-        } else if (originContainer != null && !suppressCloseHeroFlight && isCoverlessRowContainerMorph) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        val pNow = heroProgress.value.coerceIn(0f, 1f)
-                        val previewAlpha = computeCoverlessRowPreviewAlpha(
-                            p = pNow,
-                            closing = isClosing,
-                        )
-                        if (previewAlpha <= 0.003f) {
-                            alpha = 0f
-                            return@graphicsLayer
-                        }
-                        val sr = resolveLiveStartRect()
-                        translationX = 0f
-                        translationY = lerp(sr.top, 0f, pNow)
-                        alpha = previewAlpha
-                        compositingStrategy = if (previewAlpha < 0.999f) {
-                            androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                        } else {
-                            androidx.compose.ui.graphics.CompositingStrategy.Auto
-                        }
-                    },
-            ) {
-                OnlineNovelTextOnlyRowPreview(
-                    summary = summary,
-                    novelSummary = novelSummary,
-                    existingBook = existingInShelf,
-                    palette = palette,
-                    showSourceBadge = launch.showCoverlessSourceBadge,
-                    slotHeightDp = launch.coverlessSlotHeightDp,
-                )
-            }
-        }
-        }
-        // ── [3] Dec-6 (`f485e5f`) True Shared-Element Hero Cover Flight (144Hz GPU-only) ──
-        // Flies the single shared cover smoothly between ReaderBookInfoSheet's big centered cover
-        // (`launch.originRect`) and OnlineComicDetailHeader's cover (`measuredTargetRect ?: predictedTargetRect`)
-        // while the 100% opaque 28dp rounded card expands/shrinks underneath (zero fade-in/fade-out, zero double cover!).
-        val sharedFlightCover = coverBmp?.takeIf { !it.isRecycled }
-        if (hasSharedHeroCoverRect && !suppressCloseHeroFlight && sharedFlightCover != null) {
-            val sharedCoverImage = remember(sharedFlightCover) { sharedFlightCover.asImageBitmap() }
-            val startCoverRect = launch.originRect
-            val baseEndRect = measuredTargetRectRef[0] ?: predictedTargetRect
-            val endW = baseEndRect.width.coerceAtLeast(1f)
-            val endH = baseEndRect.height.coerceAtLeast(1f)
-            val endWidthDp = with(density) { endW.toDp() }
-            val endHeightDp = with(density) { endH.toDp() }
-            val coverCornerShape = remember { RoundedCornerShape(16.dp) }
-            Box(
-                modifier = Modifier
-                    .zIndex(2f)
-                    .size(width = endWidthDp, height = endHeightDp)
-                    .graphicsLayer {
-                        val pNow = heroProgress.value.coerceIn(0f, 1f)
-                        if (!isClosing && pNow >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) {
-                            alpha = 0f
-                            return@graphicsLayer
-                        }
-                        val targetRect = measuredTargetRectRef[0] ?: predictedTargetRect
-                        val curLeft = lerp(startCoverRect.left, targetRect.left, pNow)
-                        val curTop = lerp(startCoverRect.top, targetRect.top, pNow)
-                        val curW = lerp(startCoverRect.width, targetRect.width, pNow).coerceAtLeast(1f)
-                        val curH = lerp(startCoverRect.height, targetRect.height, pNow).coerceAtLeast(1f)
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                        translationX = curLeft
-                        translationY = curTop
-                        scaleX = curW / endW
-                        scaleY = curH / endH
-                        alpha = 1f
-                        shadowElevation = lerp(14f, 20f, pNow) * density.density
-                        shape = coverCornerShape
-                        clip = true
-                    },
-            ) {
-                androidx.compose.foundation.Image(
-                    bitmap = sharedCoverImage,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
+            } else {
+                val baseCoverWDp = 138.dp
+                val baseCoverHDp = 138.dp / 0.71f
+                val baseCoverWPx = with(density) { baseCoverWDp.toPx().coerceAtLeast(1f) }
+                val baseCoverHPx = with(density) { baseCoverHDp.toPx().coerceAtLeast(1f) }
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize(),
-                )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = baseCoverWDp, height = baseCoverHDp)
+                            .graphicsLayer {
+                                scaleX = (fitW / baseCoverWPx).coerceAtLeast(0.1f)
+                                scaleY = (fitH / baseCoverHPx).coerceAtLeast(0.1f)
+                            },
+                    ) {
+                        UnifiedTypographicBookCover(
+                            title = existingInShelf?.title ?: novelSummary?.title ?: summary.title,
+                            author = existingInShelf?.author ?: novelSummary?.author ?: summary.subtitle,
+                            palette = palette,
+                            fontSize = 13.5.sp,
+                            lineHeight = 18.5.sp,
+                            maxLines = 4,
+                            contentPadding = 12.dp,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             }
+        }
+    } else if (originContainer != null && !suppressCloseHeroFlight && isCoverlessRowContainerMorph) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val pNow = heroProgress.value.coerceIn(0f, 1f)
+                    val previewAlpha = computeCoverlessRowPreviewAlpha(
+                        p = pNow,
+                        closing = isClosing,
+                    )
+                    if (previewAlpha <= 0.003f) {
+                        alpha = 0f
+                        return@graphicsLayer
+                    }
+                    val sr = resolveLiveStartRect()
+                    translationX = 0f
+                    translationY = lerp(sr.top, 0f, pNow)
+                    alpha = previewAlpha
+                    compositingStrategy = if (previewAlpha < 0.999f) {
+                        androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    } else {
+                        androidx.compose.ui.graphics.CompositingStrategy.Auto
+                    }
+                },
+        ) {
+            OnlineNovelTextOnlyRowPreview(
+                summary = summary,
+                novelSummary = novelSummary,
+                existingBook = existingInShelf,
+                palette = palette,
+                showSourceBadge = launch.showCoverlessSourceBadge,
+                slotHeightDp = launch.coverlessSlotHeightDp,
+            )
+        }
+    } else if (originContainer != null && !suppressCloseHeroFlight && isOrbContainerMorph) {
+        val orbIconBoxPx = with(density) { 38.dp.toPx() }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(38.dp)
+                .graphicsLayer {
+                    val pNow = heroProgress.value.coerceIn(0f, 1f)
+                    val iconAlpha = if (!isClosing) {
+                        1f - heroFlightSmoothstep01((pNow / 0.14f).coerceIn(0f, 1f))
+                    } else {
+                        1f - heroFlightSmoothstep01(((pNow - 0.04f) / 0.24f).coerceIn(0f, 1f))
+                    }
+                    if (iconAlpha <= 0.003f) {
+                        alpha = 0f
+                        return@graphicsLayer
+                    }
+                    resolveCoverBoxState(coverDrawScratch)
+                    val cx = coverDrawScratch[HeroGeo.CARD_LEFT] + coverDrawScratch[HeroGeo.CARD_W] * 0.5f
+                    val cy = coverDrawScratch[HeroGeo.CARD_TOP] + coverDrawScratch[HeroGeo.CARD_H] * 0.5f
+                    val bloomS = lerp(1f, 1.32f, (pNow / 0.22f).coerceIn(0f, 1f))
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                    translationX = cx - orbIconBoxPx * 0.5f
+                    translationY = cy - orbIconBoxPx * 0.5f
+                    scaleX = bloomS
+                    scaleY = bloomS
+                    alpha = iconAlpha
+                },
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoStories,
+                contentDescription = null,
+                tint = matchedOrbIconInk,
+                modifier = Modifier.size(17.dp),
+            )
         }
     }
+}
 
-    // ── Bottom Sheet 1: Lazily mount `加入书架` only once requested (zero Frame-0 modal overhead!) ──
+@Composable
+internal fun OnlineComicDetailShelfSheetHost(
+    summaryKey: String,
+    showShelfSheet: Boolean,
+    onDismiss: () -> Unit,
+    displayTitle: String,
+    displayAuthor: String,
+    sourceName: String,
+    coverBmp: Bitmap?,
+    auraPrimary: Color,
+    comicPalette: AppPalette,
+    effectiveDetailBackdrop: io.github.itshedimisawi.vitro.GlassBackdrop?,
+    libraryBooks: List<BookEntry>,
+    availableShelves: List<String>,
+    existingInShelf: BookEntry?,
+    onCreateShelf: (String) -> Unit,
+    isLightNovel: Boolean,
+    novelSummary: com.squartor.reader.novel.OnlineNovelSummary?,
+    novelDetails: com.squartor.reader.novel.OnlineNovelDetails?,
+    summaryDescription: String,
+    buildFallbackDetails: () -> VeneraComicDetails,
+    onSaveNovelShelves: suspend (com.squartor.reader.novel.OnlineNovelDetails, Boolean, Set<String>) -> BookEntry?,
+    onSaveShelves: suspend (VeneraComicDetails, Boolean, Set<String>) -> BookEntry?,
+) {
+    val scope = rememberCoroutineScope()
     var mountShelfSheet by remember(summaryKey) { mutableStateOf(false) }
     if (showShelfSheet && !mountShelfSheet) {
         mountShelfSheet = true
@@ -2977,11 +3794,11 @@ private fun OnlineComicDetailFullScreenContent(
     if (mountShelfSheet) {
         OnlineComicMultiShelfSheet(
             visible = showShelfSheet,
-            onDismiss = { showShelfSheet = false },
+            onDismiss = onDismiss,
             comicTitle = displayTitle,
             comicMeta = listOfNotNull(
                 displayAuthor.takeIf { it.isNotBlank() },
-                summary.sourceName.takeIf { it.isNotBlank() },
+                sourceName.takeIf { it.isNotBlank() },
             ).joinToString(" · "),
             coverBitmap = coverBmp,
             auraColor = auraPrimary,
@@ -2992,13 +3809,13 @@ private fun OnlineComicDetailFullScreenContent(
             existingBook = existingInShelf,
             onCreateShelf = onCreateShelf,
             onConfirm = { includeDefaultShelf, selectedCustomShelves ->
-                showShelfSheet = false
+                onDismiss()
                 if (isLightNovel && novelSummary != null) {
                     val targetNovel = novelDetails ?: com.squartor.reader.novel.OnlineNovelDetails(
                         summary = novelSummary,
                         tocUrl = novelSummary.bookUrl,
                         chapters = emptyList(),
-                        description = summary.description,
+                        description = summaryDescription,
                         tags = novelSummary.tags,
                         coverUrl = novelSummary.coverUrl,
                     )

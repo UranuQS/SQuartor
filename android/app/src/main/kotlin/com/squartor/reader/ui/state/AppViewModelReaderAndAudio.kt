@@ -494,14 +494,11 @@ internal fun AppViewModel.updateStyleImpl(newStyle: ReadingStyle) {
     }
     val mergedStyle = buildPersistableStyle(newStyle)
     _style.value = mergedStyle
-    pendingStyleToSave = mergedStyle
+    pendingStyleToSave = null
     styleSaveJob?.cancel()
-    styleSaveJob = viewModelScope.launch(Dispatchers.IO) {
-        delay(150L)
-        val snapshot = pendingStyleToSave ?: return@launch
-        pendingStyleToSave = null
-        repository.saveStyle(snapshot)
-    }
+    // Persist immediately via non-blocking SharedPreferences.apply() so discrete toggles
+    // (e.g. mangaEnhancePreset, brightnessMode) are never lost on rapid exit or WebDAV sync.
+    repository.saveStyle(mergedStyle)
 
     if (paginationChanged && _books.value.isNotEmpty()) {
         val baseBooks = consumePendingPatchesInto(_books.value)
@@ -1042,6 +1039,7 @@ internal fun AppViewModel.updateBookProgressImpl(
                 page = safePg,
                 pageCount = safePgCount,
                 chapters = transient.chapters,
+                scopeByComicTrack = transient.format == BookFormat.webComic,
             )
         }
         val dwellMs = if (isActiveOpenNow && activeBookOpenedAtElapsedMs > 0L) {
@@ -1068,6 +1066,7 @@ internal fun AppViewModel.updateBookProgressImpl(
             lastReadAtMillis = if (earnedNow) System.currentTimeMillis() else transient.lastReadAtMillis,
         )
         _transientOnlineBook.value = updatedTransient
+        synchronized(patchLock) { syncPendingChapterOverlayLocked() }
         val chapterChanged = safeChIdx != transient.currentChapterIndex
         if (earnedNow) {
             stageOrRecordRecentTransientBook(updatedTransient)
@@ -1115,6 +1114,7 @@ internal fun AppViewModel.updateBookProgressImpl(
             page = safePage,
             pageCount = safePageCount,
             chapters = latest.chapters,
+            scopeByComicTrack = latest.format == BookFormat.webComic,
         )
     }
 

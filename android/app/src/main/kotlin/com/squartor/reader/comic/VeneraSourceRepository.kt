@@ -19,6 +19,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +29,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -172,10 +174,17 @@ class VeneraSourceRepository internal constructor(
                         val o = arr.optJSONObject(i) ?: continue
                         val rec = VeneraSourceRecord.fromJson(o)
                         if (rec.key.isNotBlank() && File(scriptsDir, rec.scriptFileName).exists()) {
+                            val storageLogged = storage.isLogged(rec.key)
+                            val storageUser = storage.loggedUsername(rec.key)
+                            val effectiveLogged = storageLogged || rec.isLoggedIn
+                            val effectiveUser = storageUser.ifBlank { rec.loggedInUsername }
+                            if (effectiveLogged && !storageLogged) {
+                                storage.setLogged(rec.key, true, effectiveUser.ifBlank { "WebView" })
+                            }
                             add(
                                 rec.copy(
-                                    isLoggedIn = storage.isLogged(rec.key),
-                                    loggedInUsername = storage.loggedUsername(rec.key),
+                                    isLoggedIn = effectiveLogged,
+                                    loggedInUsername = if (effectiveLogged) effectiveUser else "",
                                 ),
                             )
                         }
@@ -338,12 +347,16 @@ class VeneraSourceRepository internal constructor(
             File(scriptsDir, safeFile).writeText(scriptText, Charsets.UTF_8)
         }
         val prev = existingList.firstOrNull { it.key == inspected.key }
+        val preservedLoggedIn = storage.isLogged(inspected.key) || (prev?.isLoggedIn == true)
+        val preservedUsername = storage.loggedUsername(inspected.key).ifBlank { prev?.loggedInUsername.orEmpty() }
         val finalRec = inspected.copy(
             scriptFileName = safeFile,
             updateUrl = inspected.updateUrl.ifBlank { fallbackUpdateUrl },
             repoUrl = repoUrl.ifBlank { prev?.repoUrl.orEmpty() },
             description = description.ifBlank { prev?.description.orEmpty() },
             enabled = prev?.enabled ?: true,
+            isLoggedIn = preservedLoggedIn,
+            loggedInUsername = preservedUsername,
             installedAtMillis = prev?.installedAtMillis ?: System.currentTimeMillis(),
             updatedAtMillis = System.currentTimeMillis(),
         )
@@ -355,6 +368,21 @@ class VeneraSourceRepository internal constructor(
     fun setSourceEnabled(sourceKey: String, enabled: Boolean) {
         val rec = _sources.value.firstOrNull { it.key == sourceKey } ?: return
         updateRecordInList(rec.copy(enabled = enabled))
+    }
+
+    fun moveSource(sourceKey: String, delta: Int): Boolean {
+        if (delta == 0) return false
+        val cur = _sources.value
+        val idx = cur.indexOfFirst { it.key == sourceKey }
+        if (idx < 0) return false
+        val target = (idx + delta).coerceIn(0, cur.lastIndex)
+        if (target == idx) return false
+        val next = cur.toMutableList()
+        val moved = next.removeAt(idx)
+        next.add(target, moved)
+        _sources.value = next
+        persistManifest(next)
+        return true
     }
 
     suspend fun removeSource(sourceKey: String) {
@@ -419,6 +447,12 @@ class VeneraSourceRepository internal constructor(
             val sObj = storage.loadAllSettingsJson(rec.key)
             if (sObj.length() > 0) settingsObj.put(rec.key, sObj)
             val dObj = storage.loadAllDataJson(rec.key)
+            if (rec.isLoggedIn && dObj.optBoolean("__sq_logged_in", false) != true) {
+                dObj.put("__sq_logged_in", true)
+                if (rec.loggedInUsername.isNotBlank()) {
+                    dObj.put("__sq_logged_user", rec.loggedInUsername)
+                }
+            }
             if (dObj.length() > 0) dataObj.put(rec.key, dObj)
         }
         root.put("sources", sourcesArr)
@@ -475,7 +509,24 @@ class VeneraSourceRepository internal constructor(
             val ks = dataObj.keys()
             while (ks.hasNext()) {
                 val sourceKey = ks.next()
-                val c = storage.mergeDataJson(sourceKey, dataObj.optJSONObject(sourceKey), overwriteExisting)
+                val rawIncoming = dataObj.optJSONObject(sourceKey) ?: continue
+                val sanitizedIncoming = if (overwriteExisting) {
+                    rawIncoming
+                } else {
+                    // During bidirectional merge, NEVER let an older cloud snapshot's negative login
+                    // flag (`__sq_logged_in = false` or empty `__sq_logged_user`) downgrade local auth!
+                    JSONObject().apply {
+                        val innerKeys = rawIncoming.keys()
+                        while (innerKeys.hasNext()) {
+                            val k = innerKeys.next()
+                            val v = rawIncoming.opt(k)
+                            if (k == "__sq_logged_in" && v != true) continue
+                            if (k == "__sq_logged_user" && (v as? String).isNullOrBlank()) continue
+                            put(k, v)
+                        }
+                    }
+                }
+                val c = storage.mergeDataJson(sourceKey, sanitizedIncoming, overwriteExisting)
                 if (c > 0) changedCount += c
             }
         }
@@ -512,10 +563,19 @@ class VeneraSourceRepository internal constructor(
                             runCatching { runtime.unregisterSource(parsed.key) }
                         }
                     }
+                    val restoredLogged = storage.isLogged(parsed.key) ||
+                        parsed.isLoggedIn ||
+                        (!overwriteExisting && existingIdx != null && curList[existingIdx].isLoggedIn)
+                    val restoredUser = storage.loggedUsername(parsed.key)
+                        .ifBlank { parsed.loggedInUsername }
+                        .ifBlank { if (existingIdx != null) curList[existingIdx].loggedInUsername else "" }
+                    if (restoredLogged && !storage.isLogged(parsed.key)) {
+                        storage.setLogged(parsed.key, true, restoredUser.ifBlank { "已登录" })
+                    }
                     val restoredRec = parsed.copy(
                         scriptFileName = safeFileName,
-                        isLoggedIn = storage.isLogged(parsed.key),
-                        loggedInUsername = storage.loggedUsername(parsed.key),
+                        isLoggedIn = restoredLogged,
+                        loggedInUsername = if (restoredLogged) restoredUser else "",
                     )
                     if (existingIdx != null) {
                         if (curList[existingIdx] != restoredRec) {
@@ -531,11 +591,15 @@ class VeneraSourceRepository internal constructor(
                     }
                 }
             }
-            // Refresh login flags on all existing entries as well
+            // Refresh login flags on all existing entries (monotonically preserving local login on merge)
             for (i in curList.indices) {
                 val rec = curList[i]
-                val logged = storage.isLogged(rec.key)
-                val user = storage.loggedUsername(rec.key)
+                val storageLogged = storage.isLogged(rec.key)
+                val logged = if (overwriteExisting) storageLogged else (storageLogged || rec.isLoggedIn)
+                val user = storage.loggedUsername(rec.key).ifBlank { if (logged) rec.loggedInUsername else "" }
+                if (logged && !storageLogged) {
+                    storage.setLogged(rec.key, true, user.ifBlank { "WebView" })
+                }
                 if (rec.isLoggedIn != logged || rec.loggedInUsername != user) {
                     curList[i] = rec.copy(isLoggedIn = logged, loggedInUsername = user)
                     manifestChanged = true
@@ -547,9 +611,15 @@ class VeneraSourceRepository internal constructor(
             }
         } else if (dataObj != null || cookiesChanged > 0) {
             val curList = _sources.value.map { rec ->
+                val storageLogged = storage.isLogged(rec.key)
+                val logged = if (overwriteExisting) storageLogged else (storageLogged || rec.isLoggedIn)
+                val user = storage.loggedUsername(rec.key).ifBlank { if (logged) rec.loggedInUsername else "" }
+                if (logged && !storageLogged) {
+                    storage.setLogged(rec.key, true, user.ifBlank { "WebView" })
+                }
                 rec.copy(
-                    isLoggedIn = storage.isLogged(rec.key),
-                    loggedInUsername = storage.loggedUsername(rec.key),
+                    isLoggedIn = logged,
+                    loggedInUsername = user,
                 )
             }
             if (curList != _sources.value) {
@@ -602,6 +672,9 @@ class VeneraSourceRepository internal constructor(
         }
         val ok = runCatching { runtime.checkWebviewLogin(sourceKey, url, title) }.getOrDefault(false)
         if (ok || (allowCookieFallbackOnManualComplete && savedAnyCookie)) {
+            if (!storage.isLogged(sourceKey)) {
+                storage.setLogged(sourceKey, true, "WebView")
+            }
             updateRecordInList(rec.copy(isLoggedIn = true, loggedInUsername = "WebView"))
             return true
         }
@@ -1127,12 +1200,31 @@ class VeneraSourceRepository internal constructor(
      * - For unscrambled pages or disk-cache hits, returns the disk [File] so Reader's
      *   `ImageDecoder(ALLOCATOR_HARDWARE)` decodes straight to GPU without extra heap copies.
      */
+    private fun isValidDecodableImageBytes(bytes: ByteArray): Boolean {
+        if (bytes.size < 32) return false
+        return runCatching {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            opts.outWidth > 0 && opts.outHeight > 0
+        }.getOrDefault(false)
+    }
+
+    private fun isValidDecodableImageFile(file: File): Boolean {
+        if (!file.exists() || file.length() <= 64L) return false
+        return runCatching {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+            opts.outWidth > 0 && opts.outHeight > 0
+        }.getOrDefault(false)
+    }
+
     internal suspend fun fetchComicPageForDisplay(
         sourceKey: String,
         comicId: String,
         epId: String,
         pageIndex: Int,
         imageUrl: String,
+        forceRefresh: Boolean = false,
     ): ComicPageDisplayResult? = fetchComicPageInternal(
         sourceKey = sourceKey,
         comicId = comicId,
@@ -1140,6 +1232,7 @@ class VeneraSourceRepository internal constructor(
         pageIndex = pageIndex,
         imageUrl = imageUrl,
         allowAsyncDiskPersist = true,
+        forceRefresh = forceRefresh,
     )
 
     private suspend fun fetchComicPageInternal(
@@ -1149,6 +1242,7 @@ class VeneraSourceRepository internal constructor(
         pageIndex: Int,
         imageUrl: String,
         allowAsyncDiskPersist: Boolean,
+        forceRefresh: Boolean = false,
     ): ComicPageDisplayResult? {
         val epDir = File(
             imageCacheRootDir,
@@ -1156,7 +1250,11 @@ class VeneraSourceRepository internal constructor(
         )
         val outFile = File(epDir, "p_${pageIndex}_${sha1Hex(imageUrl).take(10)}.img")
         val dedupKey = outFile.absolutePath
-        if (allowAsyncDiskPersist) {
+        if (forceRefresh) {
+            synchronized(unscrambledHandoffLock) { unscrambledHandoff.remove(dedupKey) }
+            runCatching { if (outFile.exists()) outFile.delete() }
+        }
+        if (!forceRefresh && allowAsyncDiskPersist) {
             getUnscrambledHandoff(dedupKey)?.let { handoff ->
                 return ComicPageDisplayResult(
                     file = outFile,
@@ -1166,14 +1264,19 @@ class VeneraSourceRepository internal constructor(
                 )
             }
         }
-        if (outFile.exists() && outFile.length() > 64L) {
-            val handoff = if (allowAsyncDiskPersist) getUnscrambledHandoff(dedupKey) else null
-            return ComicPageDisplayResult(
-                file = outFile,
-                hardwareBitmap = handoff?.bitmap,
-                rawWidth = handoff?.rawWidth ?: 0,
-                rawHeight = handoff?.rawHeight ?: 0,
-            )
+        if (!forceRefresh && outFile.exists()) {
+            if (isValidDecodableImageFile(outFile)) {
+                val handoff = if (allowAsyncDiskPersist) getUnscrambledHandoff(dedupKey) else null
+                return ComicPageDisplayResult(
+                    file = outFile,
+                    hardwareBitmap = handoff?.bitmap,
+                    rawWidth = handoff?.rawWidth ?: 0,
+                    rawHeight = handoff?.rawHeight ?: 0,
+                )
+            } else {
+                // Purge poisoned / truncated / HTML-error cached file so we re-download cleanly
+                runCatching { outFile.delete() }
+            }
         }
 
         val ownedDeferred = CompletableDeferred<ComicPageDisplayResult?>()
@@ -1184,105 +1287,124 @@ class VeneraSourceRepository internal constructor(
         var result: ComicPageDisplayResult? = null
         try {
             result = withContext(Dispatchers.IO) {
-                if (outFile.exists() && outFile.length() > 64L) {
-                    val handoff = getUnscrambledHandoff(dedupKey)
-                    return@withContext ComicPageDisplayResult(
-                        file = outFile,
-                        hardwareBitmap = handoff?.bitmap,
-                        rawWidth = handoff?.rawWidth ?: 0,
-                        rawHeight = handoff?.rawHeight ?: 0,
-                    )
+                if (!forceRefresh && outFile.exists()) {
+                    if (isValidDecodableImageFile(outFile)) {
+                        val handoff = getUnscrambledHandoff(dedupKey)
+                        return@withContext ComicPageDisplayResult(
+                            file = outFile,
+                            hardwareBitmap = handoff?.bitmap,
+                            rawWidth = handoff?.rawWidth ?: 0,
+                            rawHeight = handoff?.rawHeight ?: 0,
+                        )
+                    } else {
+                        runCatching { outFile.delete() }
+                    }
                 }
                 ensureSourceLoaded(sourceKey)
-                val cfg = runCatching {
-                    runtime.resolveImageLoadConfig(
-                        sourceKey = sourceKey,
-                        url = imageUrl,
-                        comicId = comicId,
-                        epId = epId,
-                        isThumbnail = false,
-                    )
-                }.getOrElse { VeneraImageLoadConfig(url = imageUrl) }
-                val reqBody = cfg.bodyBase64?.let { VeneraCryptoBridge.decodeBase64(it) }
-                val resp = httpClient.execute(cfg.method, cfg.url, cfg.headers, reqBody)
-                if (resp.status !in 200..299 || resp.bodyBytes.isEmpty()) {
-                    return@withContext null
-                }
-                var bytes = resp.bodyBytes
-                val cbId = cfg.onResponseCallbackId
-                if (!cbId.isNullOrBlank()) {
-                    bytes = runtime.invokeOnResponse(cbId, bytes)
-                }
-                val modifyScript = cfg.modifyImageScript
-                if (!modifyScript.isNullOrBlank()) {
-                    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    if (decoded != null) {
-                        val transformed = runtime.applyModifyImageScript(modifyScript, decoded)
-                        if (transformed !== decoded && !decoded.isRecycled) decoded.recycle()
-                        val rawW = transformed.width
-                        val rawH = transformed.height
-                        val (dstW, dstH) = computeBoundedImageTargetSize(rawW, rawH, maxEdgePx = 1600)
-                        val scaledForDisplay = if (dstW != rawW || dstH != rawH) {
-                            runCatching { Bitmap.createScaledBitmap(transformed, dstW, dstH, true) }.getOrNull() ?: transformed
-                        } else {
-                            transformed
-                        }
-                        val hwCopy = scaledForDisplay.toHardwareBitmapOrSelf(recycleOriginal = scaledForDisplay !== transformed)
-                        val independentHw = hwCopy !== transformed && !hwCopy.isRecycled
-                        if (independentHw) {
-                            putUnscrambledHandoff(dedupKey, hwCopy, rawW, rawH)
-                        }
-                        if (allowAsyncDiskPersist && independentHw) {
-                            val persistJob = backgroundDiskScope.launch {
-                                try {
-                                    val encoded = VeneraBitmapImageStore().encodeJpegOrPng(transformed)
-                                    epDir.mkdirs()
-                                    val tmp = File(epDir, "${outFile.name}.tmp")
-                                    tmp.writeBytes(encoded)
-                                    if (!tmp.renameTo(outFile)) {
-                                        outFile.writeBytes(encoded)
-                                        tmp.delete()
-                                    }
-                                } catch (_: Throwable) {
-                                } finally {
-                                    if (!transformed.isRecycled) transformed.recycle()
-                                    pendingComicDiskWrites.remove(dedupKey)
-                                }
+                val maxAttempts = 3
+                for (attempt in 0 until maxAttempts) {
+                    if (attempt > 0) {
+                        delay(if (attempt == 1) 600L else 1400L)
+                    }
+                    val cfg = runCatching {
+                        runtime.resolveImageLoadConfig(
+                            sourceKey = sourceKey,
+                            url = imageUrl,
+                            comicId = comicId,
+                            epId = epId,
+                            isThumbnail = false,
+                        )
+                    }.getOrElse { VeneraImageLoadConfig(url = imageUrl) }
+                    val reqBody = cfg.bodyBase64?.let { VeneraCryptoBridge.decodeBase64(it) }
+                    val resp = withTimeoutOrNull(18_000L) {
+                        runCatching { httpClient.execute(cfg.method, cfg.url, cfg.headers, reqBody) }.getOrNull()
+                    }
+                    if (resp == null || resp.status !in 200..299 || resp.bodyBytes.isEmpty()) {
+                        continue
+                    }
+                    var bytes = resp.bodyBytes
+                    val cbId = cfg.onResponseCallbackId
+                    if (!cbId.isNullOrBlank()) {
+                        bytes = runCatching { runtime.invokeOnResponse(cbId, bytes) }.getOrElse { continue }
+                    }
+                    if (!isValidDecodableImageBytes(bytes)) {
+                        // Reject HTML block pages / truncated streams so bad bytes never poison disk cache
+                        continue
+                    }
+                    val modifyScript = cfg.modifyImageScript
+                    if (!modifyScript.isNullOrBlank()) {
+                        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        if (decoded != null) {
+                            val transformed = runtime.applyModifyImageScript(modifyScript, decoded)
+                            if (transformed !== decoded && !decoded.isRecycled) decoded.recycle()
+                            val rawW = transformed.width
+                            val rawH = transformed.height
+                            val (dstW, dstH) = computeBoundedImageTargetSize(rawW, rawH, maxEdgePx = 1600)
+                            val scaledForDisplay = if (dstW != rawW || dstH != rawH) {
+                                runCatching { Bitmap.createScaledBitmap(transformed, dstW, dstH, true) }.getOrNull() ?: transformed
+                            } else {
+                                transformed
                             }
-                            pendingComicDiskWrites[dedupKey] = persistJob
+                            val hwCopy = scaledForDisplay.toHardwareBitmapOrSelf(recycleOriginal = scaledForDisplay !== transformed)
+                            val independentHw = hwCopy !== transformed && !hwCopy.isRecycled
+                            if (independentHw) {
+                                putUnscrambledHandoff(dedupKey, hwCopy, rawW, rawH)
+                            }
+                            if (allowAsyncDiskPersist && independentHw) {
+                                val persistJob = backgroundDiskScope.launch {
+                                    try {
+                                        val encoded = VeneraBitmapImageStore().encodeJpegOrPng(transformed)
+                                        epDir.mkdirs()
+                                        val tmp = File(epDir, "${outFile.name}.tmp")
+                                        tmp.writeBytes(encoded)
+                                        if (!tmp.renameTo(outFile)) {
+                                            outFile.writeBytes(encoded)
+                                            tmp.delete()
+                                        }
+                                    } catch (_: Throwable) {
+                                    } finally {
+                                        if (!transformed.isRecycled) transformed.recycle()
+                                        pendingComicDiskWrites.remove(dedupKey)
+                                    }
+                                }
+                                pendingComicDiskWrites[dedupKey] = persistJob
+                                return@withContext ComicPageDisplayResult(
+                                    file = outFile,
+                                    hardwareBitmap = hwCopy,
+                                    rawWidth = rawW,
+                                    rawHeight = rawH,
+                                )
+                            }
+                            val store = VeneraBitmapImageStore()
+                            bytes = store.encodeJpegOrPng(transformed)
+                            if (!transformed.isRecycled) transformed.recycle()
+                            epDir.mkdirs()
+                            val tmp = File(epDir, "${outFile.name}.tmp")
+                            tmp.writeBytes(bytes)
+                            if (!tmp.renameTo(outFile)) {
+                                outFile.writeBytes(bytes)
+                                tmp.delete()
+                            }
                             return@withContext ComicPageDisplayResult(
                                 file = outFile,
-                                hardwareBitmap = hwCopy,
+                                hardwareBitmap = if (independentHw) hwCopy else null,
                                 rawWidth = rawW,
                                 rawHeight = rawH,
                             )
+                        } else {
+                            continue
                         }
-                        val store = VeneraBitmapImageStore()
-                        bytes = store.encodeJpegOrPng(transformed)
-                        if (!transformed.isRecycled) transformed.recycle()
-                        epDir.mkdirs()
-                        val tmp = File(epDir, "${outFile.name}.tmp")
-                        tmp.writeBytes(bytes)
-                        if (!tmp.renameTo(outFile)) {
-                            outFile.writeBytes(bytes)
-                            tmp.delete()
-                        }
-                        return@withContext ComicPageDisplayResult(
-                            file = outFile,
-                            hardwareBitmap = if (independentHw) hwCopy else null,
-                            rawWidth = rawW,
-                            rawHeight = rawH,
-                        )
                     }
+                    epDir.mkdirs()
+                    val tmp = File(epDir, "${outFile.name}.tmp")
+                    tmp.writeBytes(bytes)
+                    if (!tmp.renameTo(outFile)) {
+                        outFile.writeBytes(bytes)
+                        tmp.delete()
+                    }
+                    return@withContext ComicPageDisplayResult(file = outFile)
                 }
-                epDir.mkdirs()
-                val tmp = File(epDir, "${outFile.name}.tmp")
-                tmp.writeBytes(bytes)
-                if (!tmp.renameTo(outFile)) {
-                    outFile.writeBytes(bytes)
-                    tmp.delete()
-                }
-                ComicPageDisplayResult(file = outFile)
+                null
             }
             return result
         } finally {

@@ -109,6 +109,7 @@ private fun rememberHeroReaderSessionCallbacks(
     activeReaderBookIdState: MutableState<String?>,
     readerFirstContentReadyState: MutableState<Boolean>,
     launchAnnotationJumpTargetState: MutableState<AnnotationJumpTarget?>? = null,
+    launchedChapterOverrideState: MutableState<Pair<String, Int>?>? = null,
 ): HeroReaderSessionCallbacks {
     val bookId = readerBook.id
     val latestReaderBook by rememberUpdatedState(readerBook)
@@ -141,13 +142,18 @@ private fun rememberHeroReaderSessionCallbacks(
             }
         }
     }
-    return remember(bookId, viewModel, activeReaderBookIdState, readerFirstContentReadyState, launchAnnotationJumpTargetState) {
+    return remember(bookId, viewModel, activeReaderBookIdState, readerFirstContentReadyState, launchAnnotationJumpTargetState, launchedChapterOverrideState) {
         HeroReaderSessionCallbacks(
             loadChapterBlocks = loadChapterBlocks,
             loadImageBytes = loadImageBytes,
             onProgressChanged = { chIdx, page, pageCount, prog ->
                 val isPreview = launchAnnotationJumpTargetState?.value?.bookId == bookId
                 if (!isPreview) {
+                    if (launchedChapterOverrideState?.value?.first == bookId &&
+                        launchedChapterOverrideState.value?.second != chIdx
+                    ) {
+                        launchedChapterOverrideState.value = bookId to chIdx
+                    }
                     viewModel.updateBookProgress(
                         bookId = bookId,
                         chapterIndex = chIdx,
@@ -233,6 +239,7 @@ internal fun MainReaderHeroOverlay(
     launchSlotKindState: State<HeroLandingSlotKind>,
     launchAnnotationSpecState: State<AnnotationHeroCardSpec?>? = null,
     launchAnnotationJumpTargetState: MutableState<AnnotationJumpTarget?>? = null,
+    launchedChapterOverrideState: MutableState<Pair<String, Int>?>? = null,
     launchOriginTabState: IntState,
     tabCoord: TabTransitionCoordinator,
     launchedFromSeriesSheetState: State<Boolean>,
@@ -321,6 +328,7 @@ internal fun MainReaderHeroOverlay(
         activeReaderBookIdState = activeReaderBookIdState,
         readerFirstContentReadyState = readerFirstContentReadyState,
         launchAnnotationJumpTargetState = launchAnnotationJumpTargetState,
+        launchedChapterOverrideState = launchedChapterOverrideState,
     )
     val (screenW, screenH) = resolveRootSizePx()
     val homeFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
@@ -488,11 +496,27 @@ internal fun MainReaderHeroOverlay(
         }
 
         val heroContext = androidx.compose.ui.platform.LocalContext.current
-        val coverThumb = remember(readerBook.id, readerBook.coverPath, launchSlotKindState.value, CoverAssetCache.versionTick) {
+        val coverThumb = remember(
+            readerBook.id,
+            readerBook.coverPath,
+            launchSlotKindState.value,
+            CoverAssetCache.versionTick,
+            palette,
+            style.convertAppTraditionalToSimplified,
+        ) {
             val baseThumb = if (launchSlotKindState.value == HeroLandingSlotKind.StatsPosterTile) {
-                CoverAssetCache.getRawCoverBitmap(readerBook.id)?.takeIf { !it.isRecycled }?.asImageBitmap()
-                    ?: CoverAssetCache.getThumb(readerBook.id)
-                    ?: readerBook.coverPath?.takeIf { it.isNotBlank() }?.let { CoverBitmapCache.get(it) }
+                val realStatsThumb = if (readerBook.format != com.squartor.reader.model.BookFormat.txt) {
+                    CoverAssetCache.getRawCoverBitmap(readerBook.id)?.takeIf { !it.isRecycled }?.asImageBitmap()
+                        ?: CoverAssetCache.getThumb(readerBook.id)
+                        ?: readerBook.coverPath?.takeIf { it.isNotBlank() }?.let { CoverBitmapCache.get(it) }
+                } else {
+                    null
+                }
+                realStatsThumb ?: com.squartor.reader.ui.screens.StatsTypographicCoverCache.getOrCreate(
+                    book = readerBook,
+                    palette = palette,
+                    convertToSimplified = style.convertAppTraditionalToSimplified,
+                )
             } else {
                 CoverAssetCache.getThumb(readerBook.id)
                     ?: readerBook.coverPath?.takeIf { it.isNotBlank() }?.let { CoverBitmapCache.get(it) }
@@ -567,7 +591,7 @@ internal fun MainReaderHeroOverlay(
             // 桌面级分轴直开/收拢 morph：封面保持完整原比例，EPUB 封面页 1:1 像素级直飞页内图框，正文页以纸面托底干净溶出
             val coverAspect = remember(readerBook.id, readerBook.coverPath, coverThumb) {
                 if (coverThumb != null || !readerBook.coverPath.isNullOrBlank()) {
-                    CoverAssetCache.resolveCoverAspect(readerBook, coverThumb)
+                    CoverAssetCache.resolveCoverAspectCachedOnly(readerBook, coverThumb)
                 } else {
                     (startRect.width / startRect.height.coerceAtLeast(1f)).coerceIn(0.55f, 0.85f)
                 }
@@ -1136,7 +1160,7 @@ internal fun MainReaderHeroOverlay(
                         startRect = startRect,
                         startCornerDp = startCornerDp,
                         rootDensity = rootDensity,
-                        targetReaderThemePalette = targetReaderThemePalette,
+                        landingPalette = palette,
                         activeReaderBookIdState = activeReaderBookIdState,
                         heroExpandX = heroExpandX,
                         heroExpandY = heroExpandY,
@@ -1149,10 +1173,11 @@ internal fun MainReaderHeroOverlay(
 
             // [2.5] 落地边框、系列进度条与系列浮球装饰层（置于裁剪卡片之上，仅起落点附近淡出/淡入）
             HeroLandingChromeDecorationLayer(
-                readerBook = readerBook,
                 effectiveLandingBook = effectiveLandingBook,
                 effectiveLandingSlotKind = effectiveLandingSlotKind,
-                targetReaderThemePalette = targetReaderThemePalette,
+                landingPalette = palette,
+                landingProgressProvider = { displayedReaderBookState.value?.progress ?: readerBook.progress },
+                landingFinishedProvider = { displayedReaderBookState.value?.isFinished ?: readerBook.isFinished },
                 isLight = isLight,
                 screenW = screenW,
                 screenH = screenH,

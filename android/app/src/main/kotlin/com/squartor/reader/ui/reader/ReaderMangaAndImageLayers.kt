@@ -27,6 +27,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +43,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -53,6 +55,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -162,6 +165,11 @@ internal object ReaderImageCache {
     fun getBytes(src: String): ByteArray? = bytesCache.get(src)
     fun putBytes(src: String, bytes: ByteArray) {
         bytesCache.put(src, bytes)
+    }
+
+    fun evict(src: String) {
+        bitmapCache.remove(src)
+        bytesCache.remove(src)
     }
 
     fun getOrRegisterInFlight(
@@ -286,14 +294,30 @@ internal fun findSpreadSlotIndexForPage(
 internal suspend fun decodeReaderImageBitmap(
     source: String,
     loadImageBytes: suspend (String) -> ByteArray?,
+): ImageBitmap? = decodeReaderImageBitmap(
+    source = source,
+    forceRefresh = false,
+    loadImageBytes = loadImageBytes,
+)
+
+internal suspend fun decodeReaderImageBitmap(
+    source: String,
+    forceRefresh: Boolean,
+    loadImageBytes: suspend (String) -> ByteArray?,
 ): ImageBitmap? {
-    ReaderImageCache.getBitmap(source)?.let { return it }
+    if (forceRefresh) {
+        ReaderImageCache.evict(source)
+    } else {
+        ReaderImageCache.getBitmap(source)?.let { return it }
+    }
     val ownedDeferred = CompletableDeferred<ImageBitmap?>()
     val existingDeferred = ReaderImageCache.getOrRegisterInFlight(source, ownedDeferred)
     if (existingDeferred != null) {
         val awaited = existingDeferred.await()
         if (awaited != null) return awaited
-        ReaderImageCache.getBitmap(source)?.let { return it }
+        if (!forceRefresh) {
+            ReaderImageCache.getBitmap(source)?.let { return it }
+        }
     }
     var decodedResult: ImageBitmap? = null
     return try {
@@ -302,32 +326,43 @@ internal suspend fun decodeReaderImageBitmap(
             // when `modifyImage` ran, skipping ~135ms JPEG encode+re-decode; otherwise direct File
             // -> ImageDecoder(ALLOCATOR_HARDWARE) with zero intermediate ByteArray heap copies).
             if (source.startsWith("sq-webcomic://", ignoreCase = true)) {
-                val comicDisplay = WebComicStreamEngine.resolveComicPageForDisplay(source)
-                val handoffBmp = comicDisplay?.hardwareBitmap?.takeIf { !it.isRecycled }
-                if (handoffBmp != null) {
-                    val rawW = comicDisplay.rawWidth.takeIf { it > 0 } ?: handoffBmp.width
-                    val rawH = comicDisplay.rawHeight.takeIf { it > 0 } ?: handoffBmp.height
-                    NativeStaticLayoutPager.recordImageDimensions(source, rawW, rawH)
-                    return@withContext handoffBmp.asImageBitmap().also { ReaderImageCache.putBitmap(source, it) }
-                }
-                val comicFile = comicDisplay?.file?.takeIf { it.exists() && it.length() > 0L }
-                if (comicFile != null) {
-                    var recordedIntrinsic = false
-                    val hwBmp = decodeHardwareImageFile(
-                        file = comicFile,
-                        maxEdgePx = 1600,
-                        onIntrinsicSize = { rawW, rawH ->
-                            recordedIntrinsic = true
-                            NativeStaticLayoutPager.recordImageDimensions(source, rawW, rawH)
-                        },
-                    )
-                    if (hwBmp != null) {
-                        if (!recordedIntrinsic) {
-                            NativeStaticLayoutPager.recordImageDimensions(source, hwBmp.width, hwBmp.height)
-                        }
-                        return@withContext hwBmp.asImageBitmap().also { ReaderImageCache.putBitmap(source, it) }
+                suspend fun resolveAndDecodeComic(refresh: Boolean): ImageBitmap? {
+                    val comicDisplay = WebComicStreamEngine.resolveComicPageForDisplay(source, forceRefresh = refresh)
+                    val handoffBmp = comicDisplay?.hardwareBitmap?.takeIf { !it.isRecycled }
+                    if (handoffBmp != null) {
+                        val rawW = comicDisplay.rawWidth.takeIf { it > 0 } ?: handoffBmp.width
+                        val rawH = comicDisplay.rawHeight.takeIf { it > 0 } ?: handoffBmp.height
+                        NativeStaticLayoutPager.recordImageDimensions(source, rawW, rawH)
+                        return handoffBmp.asImageBitmap().also { ReaderImageCache.putBitmap(source, it) }
                     }
+                    val comicFile = comicDisplay?.file?.takeIf { it.exists() && it.length() > 0L }
+                    if (comicFile != null) {
+                        var recordedIntrinsic = false
+                        val hwBmp = decodeHardwareImageFile(
+                            file = comicFile,
+                            maxEdgePx = 1600,
+                            onIntrinsicSize = { rawW, rawH ->
+                                recordedIntrinsic = true
+                                NativeStaticLayoutPager.recordImageDimensions(source, rawW, rawH)
+                            },
+                        )
+                        if (hwBmp != null) {
+                            if (!recordedIntrinsic) {
+                                NativeStaticLayoutPager.recordImageDimensions(source, hwBmp.width, hwBmp.height)
+                            }
+                            return hwBmp.asImageBitmap().also { ReaderImageCache.putBitmap(source, it) }
+                        }
+                    }
+                    return null
                 }
+                val firstPass = resolveAndDecodeComic(forceRefresh)
+                if (firstPass != null) return@withContext firstPass
+                // If cached disk file existed but failed hardware decode, force-refresh once cleanly.
+                if (!forceRefresh) {
+                    val recovered = resolveAndDecodeComic(refresh = true)
+                    if (recovered != null) return@withContext recovered
+                }
+                return@withContext null
             }
             val directFile: File? = when {
                 source.startsWith("sq-webnovel-img://", ignoreCase = true) ->
@@ -515,6 +550,7 @@ internal fun MangaImagePageSlicesLayer(
                 val coordsHolder = remember(el.imageSrc) { arrayOfNulls<LayoutCoordinates>(1) }
                 val imageContentCoordsHolder = remember(el.imageSrc) { arrayOfNulls<LayoutCoordinates>(1) }
 
+                var retryNonce by remember(el.imageSrc) { mutableIntStateOf(0) }
                 val wasInitiallyCached = remember(el.imageSrc) {
                     ReaderImageCache.getBitmap(el.imageSrc) != null
                 }
@@ -527,17 +563,47 @@ internal fun MangaImagePageSlicesLayer(
                 val bmp by produceState<ImageBitmap?>(
                     initialValue = ReaderImageCache.getBitmap(el.imageSrc),
                     el.imageSrc,
+                    retryNonce,
                 ) {
-                    val cached = ReaderImageCache.getBitmap(el.imageSrc)
-                    if (cached != null) {
-                        value = cached
-                        decodeDone = true
-                        return@produceState
+                    val isManualRetry = retryNonce > 0
+                    if (!isManualRetry) {
+                        val cached = ReaderImageCache.getBitmap(el.imageSrc)
+                        if (cached != null) {
+                            value = cached
+                            decodeDone = true
+                            // Even when prefetched into ReaderImageCache in the background, ensure
+                            // scroll-mode Box height matches this image's real aspect ratio so
+                            // shorter strips never leave empty voids and tall strips are never cropped.
+                            if (!isFullWidthCenteredMangaPage && isMangaMode && isScrollPage && contentWidthPx > 0) {
+                                val realAspect = NativeStaticLayoutPager.getCachedImageDimensions(el.imageSrc)
+                                    ?.takeIf { it.first > 0 && it.second > 0 }
+                                    ?.let { (iw, ih) -> (iw.toFloat() / ih.toFloat()).coerceIn(0.06f, 6.0f) }
+                                    ?: cached.takeIf { it.width > 0 && it.height > 0 }?.let {
+                                        (it.width.toFloat() / it.height.toFloat()).coerceIn(0.06f, 6.0f)
+                                    }
+                                if (realAspect != null) {
+                                    val expectedHeightPx = contentWidthPx.toFloat() / realAspect
+                                    if (kotlin.math.abs(el.height - expectedHeightPx) > 4f) {
+                                        onImageDecoded(el.imageSrc)
+                                    }
+                                }
+                            }
+                            return@produceState
+                        }
+                    } else {
+                        value = null
+                        decodeDone = false
                     }
                     val prevRatio = NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
                     val prevDims = NativeStaticLayoutPager.getCachedImageDimensions(el.imageSrc)
-                    val decoded = withContext(Dispatchers.IO) {
-                        decodeReaderImageBitmap(el.imageSrc, loadImageBytes)
+                    val decoded = withTimeoutOrNull(38_000L) {
+                        withContext(Dispatchers.IO) {
+                            decodeReaderImageBitmap(
+                                source = el.imageSrc,
+                                loadImageBytes = loadImageBytes,
+                                forceRefresh = isManualRetry,
+                            )
+                        }
                     }
                     value = decoded
                     decodeDone = true
@@ -549,7 +615,17 @@ internal fun MangaImagePageSlicesLayer(
                         val ratioChanged = prevRatio == null || (newRatio != null && kotlin.math.abs(newRatio - prevRatio) > 0.015f)
                         val smallIntrinsicDiscovered = prevDims == null && newDims != null &&
                             (kotlin.math.min(newDims.first, newDims.second) < 120 || kotlin.math.max(newDims.first, newDims.second) < 360)
-                        if (decoded != null && (ratioChanged || smallIntrinsicDiscovered)) {
+                        val scrollHeightMismatch = if (decoded != null && isMangaMode && isScrollPage && contentWidthPx > 0) {
+                            val realAspect = newDims?.takeIf { it.first > 0 && it.second > 0 }
+                                ?.let { (iw, ih) -> (iw.toFloat() / ih.toFloat()).coerceIn(0.06f, 6.0f) }
+                                ?: decoded.takeIf { it.width > 0 && it.height > 0 }?.let {
+                                    (it.width.toFloat() / it.height.toFloat()).coerceIn(0.06f, 6.0f)
+                                }
+                            realAspect != null && kotlin.math.abs(el.height - (contentWidthPx.toFloat() / realAspect)) > 4f
+                        } else {
+                            false
+                        }
+                        if (decoded != null && (ratioChanged || smallIntrinsicDiscovered || scrollHeightMismatch)) {
                             onImageDecoded(el.imageSrc)
                         }
                     }
@@ -811,21 +887,84 @@ internal fun MangaImagePageSlicesLayer(
                         )
                         val skelBase = mutedColor.copy(alpha = 0.08f + breathPhase * 0.09f)
                         Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(
                                     if (imageCornerRadiusDp > 0.dp) Modifier.clip(imageCornerShape) else Modifier,
                                 )
                                 .background(skelBase),
-                        )
+                        ) {
+                            if (showDelayedLoadingText) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 1.6.dp,
+                                        color = mutedColor.copy(alpha = 0.65f),
+                                    )
+                                    Text(
+                                        text = if (retryNonce > 0) "正在重试加载…" else "正在加载图片…",
+                                        color = mutedColor.copy(alpha = 0.72f),
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
                     } else {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .border(0.6.dp, mutedColor.copy(alpha = 0.25f), imageCornerShape),
+                                .then(
+                                    if (imageCornerRadiusDp > 0.dp) Modifier.clip(imageCornerShape) else Modifier,
+                                )
+                                .background(mutedColor.copy(alpha = 0.07f))
+                                .border(0.6.dp, mutedColor.copy(alpha = 0.22f), imageCornerShape),
                         ) {
-                            Text("图片暂不可用", color = mutedColor.copy(alpha = 0.72f), fontSize = 12.sp)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            ) {
+                                Text(
+                                    text = "图片加载失败",
+                                    color = mutedColor.copy(alpha = 0.78f),
+                                    fontSize = 12.5.sp,
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(highlightAccentColor.copy(alpha = 0.14f))
+                                        .border(0.8.dp, highlightAccentColor.copy(alpha = 0.42f), CircleShape)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                retryNonce += 1
+                                            },
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "重试加载",
+                                        tint = highlightAccentColor,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "点击重试",
+                                        color = highlightAccentColor,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -903,7 +1042,16 @@ private fun Modifier.mangaLoupeOrViewerPointer(
                 ) {
                     val rootOrigin = readerRootCoordsHolder?.get(0)?.takeIf { it.isAttached }?.positionInRoot()
                         ?: Offset.Zero
-                    val imgBoundsOverlay = imgCoords.boundsInRoot().translate(-rootOrigin.x, -rootOrigin.y)
+                    // Use unclipped positionInRoot + size (NOT boundsInRoot) so tall scroll-mode
+                    // comic strips whose top/bottom scrolled off-screen keep exact loupe alignment.
+                    val imgTopLeft = imgCoords.positionInRoot()
+                    val imgSize = imgCoords.size
+                    val imgBoundsOverlay = Rect(
+                        left = imgTopLeft.x - rootOrigin.x,
+                        top = imgTopLeft.y - rootOrigin.y,
+                        right = imgTopLeft.x + imgSize.width - rootOrigin.x,
+                        bottom = imgTopLeft.y + imgSize.height - rootOrigin.y,
+                    )
                     val initialTouchOverlay = outerCoords.localToRoot(startPos) - rootOrigin
                     view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     mangaLoupeState.show(

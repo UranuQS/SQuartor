@@ -237,43 +237,13 @@ class SettingsAndStatsComposeTest {
         composeRule.onNodeWithText("全局主题色").assertIsDisplayed()
         composeRule.onNodeWithText("海报墙外围滤镜").assertIsDisplayed()
         composeRule.onNodeWithText("材质与光学").assertIsDisplayed()
-        composeRule.onNodeWithText("界面材质").assertIsDisplayed()
+        composeRule.onAllNodesWithText("界面材质").assertCountEquals(0)
         composeRule.onNodeWithText("模糊与通透").performScrollTo().assertIsDisplayed()
         composeRule.onAllNodesWithText("导航").assertCountEquals(0)
         composeRule.onAllNodesWithText("预测性返回手势").assertCountEquals(0)
         composeRule.onAllNodesWithText("预测返回幅度").assertCountEquals(0)
         composeRule.onAllNodesWithText("折射度").assertCountEquals(0)
         composeRule.onAllNodesWithText("外观策略").assertCountEquals(0)
-
-        // Switching to Clean Minimal via picker popover collapses the blur slider cleanly and updates ReadingStyle
-        composeRule.onNodeWithText("界面材质").performScrollTo().performClick()
-        composeRule.mainClock.advanceTimeBy(300L)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("纯净质感").performClick()
-        composeRule.mainClock.advanceTimeBy(450L)
-        composeRule.waitForIdle()
-        assertEquals(com.squartor.reader.model.SurfaceMaterialMode.cleanMinimal, currentStyle.surfaceMaterialMode)
-        composeRule.onAllNodesWithText("模糊与通透").assertCountEquals(0)
-
-        // Switching to Frosted Glass restores the blur slider cleanly
-        composeRule.onNodeWithText("界面材质").performScrollTo().performClick()
-        composeRule.mainClock.advanceTimeBy(300L)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("磨砂毛玻璃").performClick()
-        composeRule.mainClock.advanceTimeBy(450L)
-        composeRule.waitForIdle()
-        assertEquals(com.squartor.reader.model.SurfaceMaterialMode.frostedGlass, currentStyle.surfaceMaterialMode)
-        composeRule.onNodeWithText("模糊度").performScrollTo().assertIsDisplayed()
-
-        // Switching back to Liquid Glass keeps the blur slider displayed
-        composeRule.onNodeWithText("界面材质").performScrollTo().performClick()
-        composeRule.mainClock.advanceTimeBy(300L)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("液态玻璃").performClick()
-        composeRule.mainClock.advanceTimeBy(450L)
-        composeRule.waitForIdle()
-        assertEquals(com.squartor.reader.model.SurfaceMaterialMode.liquidGlass, currentStyle.surfaceMaterialMode)
-        composeRule.onNodeWithText("模糊与通透").performScrollTo().assertIsDisplayed()
 
         // Theme color source picker popover
         composeRule.onNodeWithText("全局主题色").performScrollTo().performClick()
@@ -1668,11 +1638,15 @@ class SettingsAndStatsComposeTest {
             null,
             host.dockIsLightOverrideState.value,
         )
-        assertEquals("2 条标注", host.annotationsSummaryBadgeState.value)
+        assertEquals("2 条 · 1 本书", host.annotationsSummaryBadgeState.value)
         assertNotNull("AnnotationsWall must publish onExportAnnotationsMarkdown", host.onExportAnnotationsMarkdown)
 
-        composeRule.onNodeWithText("全部书签与标注").assertIsDisplayed()
-        // KPI card must NOT duplicate TopRight's "导出 MD" pill
+        // Top KPI strip removed: counts live inline on hairline tabs while summary lives in top-left capsule
+        composeRule.onAllNodesWithText("跨越 1 本书").assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("书签").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("划线").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("想法").assertIsDisplayed()
+        // KPI strip must NOT duplicate TopRight's "导出 MD" pill
         composeRule.onAllNodesWithText("导出 MD").assertCountEquals(0)
         composeRule.onNodeWithText("银河车站的清晨静谧而明亮").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
@@ -1914,13 +1888,13 @@ class SettingsAndStatsComposeTest {
         }
         composeRule.waitForIdle()
 
-        // Zero duplicate '导出 MD' button inside KPI card (TopRight capsule is the single entry point)
+        // Zero '导出 MD' pill inside wall; UI exposes 3 tabs only (`书签 / 划线 / 想法`, no `全部`), defaulting to `划线`
         composeRule.onAllNodesWithText("导出 MD").assertCountEquals(0)
-        // Initial '全部' tab shows bookmark, pure highlight, note, and color-dot bar
+        composeRule.onAllNodesWithContentDescription("全部").assertCountEquals(0)
         composeRule.onNodeWithText("全部颜色").assertIsDisplayed()
-        composeRule.onNodeWithText("星光书签摘录").assertIsDisplayed()
         composeRule.onNodeWithText("纯划线句子摘录").assertIsDisplayed()
         composeRule.onNodeWithText("带想法划线摘录").assertIsDisplayed()
+        composeRule.onAllNodesWithText("星光书签摘录").assertCountEquals(0)
 
         // Switch to '书签' -> slides horizontally, hides color dots, renders bookmark card only
         composeRule.onNodeWithContentDescription("书签").performClick()
@@ -1938,14 +1912,237 @@ class SettingsAndStatsComposeTest {
         composeRule.onNodeWithText("带想法划线摘录").assertIsDisplayed()
         composeRule.onAllNodesWithText("星光书签摘录").assertCountEquals(0)
 
-        // Switch to '想法' -> shows note card only & tap jumps cleanly to exact (bookId, chapterIndex, charOffset)
+        // Switch to '想法' -> keeps 5-color dot filter visible, shows note card only & tap jumps cleanly
         composeRule.onNodeWithContentDescription("想法").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("全部颜色").assertIsDisplayed()
         composeRule.onNodeWithText("这是一条深度思考").assertIsDisplayed()
         composeRule.onAllNodesWithText("纯划线句子摘录").assertCountEquals(0)
         composeRule.onNodeWithText("带想法划线摘录").performClick()
         composeRule.waitForIdle()
         assertEquals(Triple(lightNovelWithIllustrations.id, 3, 90), openedJump)
+    }
+
+    @Test
+    fun statsAnnotationsWall_sortOrdersSearchFilterAndSharedTopChromeContract() {
+        val nowMs = System.currentTimeMillis()
+        val bookA = BookEntry(
+            id = "sort-book-a",
+            title = "A 银河铁道之夜",
+            author = "宫泽贤治",
+            format = BookFormat.epub,
+            bookDir = "/tmp/sort_book_a",
+            sourcePath = "/tmp/sort_book_a.epub",
+            importedAtMillis = nowMs - 86_400_000L,
+            chapters = listOf(ReaderChapter(title = "第一章 启程", href = "c1.xhtml", filePath = "c1.xhtml")),
+        )
+        val bookB = BookEntry(
+            id = "sort-book-b",
+            title = "B 魔女之旅",
+            author = "白石定规",
+            format = BookFormat.epub,
+            bookDir = "/tmp/sort_book_b",
+            sourcePath = "/tmp/sort_book_b.epub",
+            importedAtMillis = nowMs - 86_400_000L,
+            chapters = listOf(ReaderChapter(title = "第二章 灰之魔女", href = "c2.xhtml", filePath = "c2.xhtml")),
+        )
+        val anns = mapOf(
+            bookA.id to listOf(
+                ReaderAnnotation(
+                    id = "a_older",
+                    bookId = bookA.id,
+                    chapterIndex = 0,
+                    startCharOffset = 10,
+                    endCharOffset = 30,
+                    quoteText = "铁轨延伸向蓝色银河",
+                    style = AnnotationStyle.highlight,
+                    colorArgb = 0xFFE8B04B.toInt(),
+                    createdAtMillis = nowMs - 6_000_000L,
+                ),
+            ),
+            bookB.id to listOf(
+                ReaderAnnotation(
+                    id = "b_newer",
+                    bookId = bookB.id,
+                    chapterIndex = 0,
+                    startCharOffset = 20,
+                    endCharOffset = 50,
+                    quoteText = "旅途本身就是风景",
+                    style = AnnotationStyle.highlight,
+                    colorArgb = 0xFF6FA8DC.toInt(),
+                    noteText = "旅人独白",
+                    createdAtMillis = nowMs - 1_000_000L,
+                ),
+            ),
+        )
+
+        // 1. Sort orders & fuzzy search query verification
+        val newest = com.squartor.reader.ui.screens.aggregateLibraryAnnotations(
+            books = listOf(bookA, bookB),
+            granularity = StatsGranularity.All,
+            nowMillis = nowMs,
+            filterKind = StatsAnnotationFilterKind.Highlight,
+            annotationsByBook = anns,
+            sortOrder = com.squartor.reader.ui.screens.StatsAnnotationSortOrder.NewestFirst,
+        )
+        assertEquals(listOf("b_newer", "a_older"), newest.items.map { it.id })
+
+        val oldest = com.squartor.reader.ui.screens.aggregateLibraryAnnotations(
+            books = listOf(bookA, bookB),
+            granularity = StatsGranularity.All,
+            nowMillis = nowMs,
+            filterKind = StatsAnnotationFilterKind.Highlight,
+            annotationsByBook = anns,
+            sortOrder = com.squartor.reader.ui.screens.StatsAnnotationSortOrder.OldestFirst,
+        )
+        assertEquals(listOf("a_older", "b_newer"), oldest.items.map { it.id })
+
+        val byBook = com.squartor.reader.ui.screens.aggregateLibraryAnnotations(
+            books = listOf(bookA, bookB),
+            granularity = StatsGranularity.All,
+            nowMillis = nowMs,
+            filterKind = StatsAnnotationFilterKind.Highlight,
+            annotationsByBook = anns,
+            sortOrder = com.squartor.reader.ui.screens.StatsAnnotationSortOrder.ByBook,
+        )
+        assertEquals(listOf("a_older", "b_newer"), byBook.items.map { it.id })
+
+        val searchedByNote = com.squartor.reader.ui.screens.aggregateLibraryAnnotations(
+            books = listOf(bookA, bookB),
+            granularity = StatsGranularity.All,
+            nowMillis = nowMs,
+            filterKind = StatsAnnotationFilterKind.Highlight,
+            annotationsByBook = anns,
+            searchQuery = "旅人独白",
+        )
+        assertEquals(listOf("b_newer"), searchedByNote.items.map { it.id })
+
+        // 2. SharedTopChromeHost publishes 3-icon action capsule & secondary morph capsule slot
+        val sharedHost = com.squartor.reader.SharedTopChromeHost()
+        val lightPalette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = true)
+        composeRule.setContent {
+            Box(modifier = Modifier.size(412.dp, 880.dp)) {
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides true,
+                    LocalReadingStyle provides ReadingStyle(appTheme = AppThemeId.blue),
+                    com.squartor.reader.LocalSharedTopChromeHost provides sharedHost,
+                ) {
+                    StatsAnnotationsWallContent(
+                        books = listOf(bookA, bookB),
+                        annotationsByBook = anns,
+                        granularity = StatsGranularity.All,
+                        periodLabel = "全部",
+                        palette = lightPalette,
+                        onOpenAnnotation = { _, _, _, _ -> },
+                        nowMillis = nowMs,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(sharedHost.tab2AnnotSecondaryBarVisible)
+        assertNotNull(sharedHost.tab2AnnotSecondaryBarContent)
+        assertEquals(
+            listOf("annot_search", "annot_sort", "annot_books"),
+            sharedHost.tab2AnnotationsActionItems.map { it.key },
+        )
+        composeRule.onAllNodesWithText("导出 MD").assertCountEquals(0)
+
+        // Triggering search action expands the glass search bar cleanly
+        composeRule.runOnIdle { sharedHost.tab2AnnotationsActionItems.first().onClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("搜索摘录、想法、书名或章节…").assertIsDisplayed()
+        composeRule.onNodeWithText("收起").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("搜索摘录、想法、书名或章节…").assertCountEquals(0)
+    }
+
+    @Test
+    fun statsAnnotationsWall_emptyPeriodShowsSwitchToAllAndHidesBadgeWhenEmpty() {
+        val nowMs = System.currentTimeMillis()
+        val oldTimestampMs = nowMs - 45L * 86_400_000L
+        val bookWithOldAnnotation = BookEntry(
+            id = "old-ann-book",
+            title = "星之声",
+            author = "新海诚",
+            format = BookFormat.epub,
+            bookDir = "/tmp/old_ann_book",
+            sourcePath = "/tmp/old_ann_book.epub",
+            importedAtMillis = oldTimestampMs,
+            chapters = listOf(
+                ReaderChapter(title = "第一章 银河", href = "c1.xhtml", filePath = "c1.xhtml"),
+            ),
+            progress = 0.5,
+            lastReadAtMillis = oldTimestampMs,
+        )
+        val oldAnnotations = mapOf(
+            bookWithOldAnnotation.id to listOf(
+                ReaderAnnotation(
+                    id = "ann_old_1",
+                    bookId = bookWithOldAnnotation.id,
+                    chapterIndex = 0,
+                    startCharOffset = 12,
+                    endCharOffset = 36,
+                    quoteText = "跨越光年的历史摘录",
+                    style = AnnotationStyle.highlight,
+                    colorArgb = 0xFFE8B04B.toInt(),
+                    createdAtMillis = oldTimestampMs,
+                ),
+            ),
+        )
+        val host = StatsAdaptiveChromeHost().apply {
+            wallFaceState.value = StatsWallFace.AnnotationsWall
+            wallFlipProgressState.floatValue = 1f
+        }
+        val lightPalette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = true)
+        var currentBooks by mutableStateOf(listOf(bookWithOldAnnotation))
+        var currentAnnotations by mutableStateOf(oldAnnotations)
+
+        composeRule.setContent {
+            val backdrop = rememberGlassBackdrop()
+            Box(modifier = Modifier.size(412.dp, 880.dp)) {
+                CompositionLocalProvider(
+                    LocalPowerSaveMode provides true,
+                    LocalReadingStyle provides ReadingStyle(appTheme = AppThemeId.blue),
+                    LocalVitroBackdrop provides backdrop,
+                    LocalStatsAdaptiveChromeHost provides host,
+                ) {
+                    StatsScreen(
+                        books = currentBooks,
+                        dailyTotals = emptyMap(),
+                        bookStats = emptyMap(),
+                        palette = lightPalette,
+                        onOpenBook = {},
+                        onOpenDetail = {},
+                        sharedBackdrop = backdrop,
+                        annotationsByBook = currentAnnotations,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Default Week is empty while All-time has data: badge must be empty and '查看全部时间 ›' must be shown
+        assertEquals("", host.annotationsSummaryBadgeState.value)
+        composeRule.onNodeWithText("“").assertIsDisplayed()
+        composeRule.onNodeWithText("本周暂无标注").assertIsDisplayed()
+        composeRule.onNodeWithText("查看全部时间 ›").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Clicking '查看全部时间 ›' switches granularity to All and reveals historical annotation + updates capsule badge
+        composeRule.onNodeWithText("跨越光年的历史摘录").assertIsDisplayed()
+        assertEquals("1 条 · 1 本书", host.annotationsSummaryBadgeState.value)
+
+        // When all-time is also empty, '查看全部时间 ›' must not be shown
+        composeRule.runOnIdle {
+            currentBooks = emptyList()
+            currentAnnotations = emptyMap()
+        }
+        composeRule.waitForIdle()
+        assertEquals("", host.annotationsSummaryBadgeState.value)
+        composeRule.onNodeWithText("还没有标注或书签").assertIsDisplayed()
+        composeRule.onAllNodesWithText("查看全部时间 ›").assertCountEquals(0)
     }
 
     @Test
@@ -2272,7 +2469,7 @@ class SettingsAndStatsComposeTest {
         composeRule.onNodeWithText("问题反馈").assertIsDisplayed()
         composeRule.onNodeWithText("日志与配置").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("引用库与开源许可").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("SQuartor 樱花景深光幕").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("SQuartor 液态流光氛围").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("SQuartor 应用图标").assertIsDisplayed()
         composeRule.onNodeWithText("至今", substring = true).assertDoesNotExist()
     }

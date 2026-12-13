@@ -125,6 +125,7 @@ class LegadoSourceRepository internal constructor(
     private val sourceVariables = ConcurrentHashMap<String, String>()
     private val savedLoginHeaders = ConcurrentHashMap<String, String>()
     private val savedLoginInfos = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
+    private val savedWebLocalStorage = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
     private val sourceUrlRedirects = ConcurrentHashMap<String, String>()
     private val searchFallbackKeys = ConcurrentHashMap<String, String>()
     private val inFlightCoverLoads = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
@@ -307,6 +308,17 @@ class LegadoSourceRepository internal constructor(
             .orEmpty()
     }
 
+    internal fun findSavedWebLocalStorage(sourceUrl: String): Map<String, String> {
+        savedWebLocalStorage[sourceUrl]?.takeIf { it.isNotEmpty() }?.let { return it.toMap() }
+        val targetCanon = canonicalSourceKey(sourceUrl)
+        if (targetCanon.isBlank()) return emptyMap()
+        return savedWebLocalStorage.entries
+            .firstOrNull { (k, v) -> v.isNotEmpty() && canonicalSourceKey(k) == targetCanon }
+            ?.value
+            ?.toMap()
+            .orEmpty()
+    }
+
     private fun sourceSupportsBearerAuth(src: LegadoBookSource, currentHeaders: Map<String, String>): Boolean {
         if (LegadoSilentWebAuthRefresher.extractBearerToken(currentHeaders) != null) return true
         return src.loginUrl.contains("Bearer", ignoreCase = true) ||
@@ -392,7 +404,11 @@ class LegadoSourceRepository internal constructor(
 
             // Step 3: Headless offscreen WebView refresh for SPA Bearer JWT / WebView-persisted sessions
             val ctx = appContext ?: return@withLock false
-            val canTryWebRefresh = hasSavedLoginState(src.bookSourceUrl) || cmCookies.isNotBlank()
+            val savedWebStorage = findSavedWebLocalStorage(src.bookSourceUrl)
+            val canTryWebRefresh = hasSavedLoginState(src.bookSourceUrl) ||
+                cmCookies.isNotBlank() ||
+                savedWebStorage.isNotEmpty() ||
+                !prevBearer.isNullOrBlank()
             if (!canTryWebRefresh) return@withLock false
             val webTargetUrl = when {
                 rawLogin.startsWith("http://", ignoreCase = true) || rawLogin.startsWith("https://", ignoreCase = true) -> rawLogin
@@ -408,6 +424,8 @@ class LegadoSourceRepository internal constructor(
                 previousBearer = prevBearer,
                 previousCookie = prevCookie,
                 extractBearer = supportsBearer,
+                seedCookieHeader = prevCookie,
+                seedLocalStorage = savedWebStorage,
             ) ?: return@withLock false
 
             val extraHeaders = linkedMapOf<String, String>()
@@ -425,6 +443,7 @@ class LegadoSourceRepository internal constructor(
                 targetUrl = refreshed.resolvedUrl.ifBlank { webTargetUrl },
                 rawCookieHeader = refreshed.cookieHeader,
                 extraHeaders = extraHeaders,
+                webLocalStorage = refreshed.webLocalStorage,
             )
             true
         }
@@ -634,6 +653,22 @@ class LegadoSourceRepository internal constructor(
                         }
                     }
                 }
+                val webStorageObj = root.optJSONObject("webStorage")
+                if (webStorageObj != null) {
+                    val ks = webStorageObj.keys()
+                    while (ks.hasNext()) {
+                        val srcUrl = ks.next()
+                        val mapObj = webStorageObj.optJSONObject(srcUrl) ?: continue
+                        val map = ConcurrentHashMap<String, String>()
+                        val fks = mapObj.keys()
+                        while (fks.hasNext()) {
+                            val fk = fks.next()
+                            val fv = mapObj.optString(fk, "")
+                            if (fk.isNotBlank() && fv.isNotEmpty()) map[fk] = fv
+                        }
+                        if (map.isNotEmpty()) savedWebLocalStorage[srcUrl] = map
+                    }
+                }
             }
         }
         if (sourcesFile.exists()) {
@@ -728,11 +763,20 @@ class LegadoSourceRepository internal constructor(
             }
             val redirectsObj = JSONObject()
             sourceUrlRedirects.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) redirectsObj.put(k, v) }
+            val webStorageObj = JSONObject()
+            savedWebLocalStorage.forEach { (srcUrl, map) ->
+                if (map.isNotEmpty()) {
+                    val mObj = JSONObject()
+                    map.forEach { (fk, fv) -> if (fk.isNotBlank() && fv.isNotEmpty()) mObj.put(fk, fv) }
+                    if (mObj.length() > 0) webStorageObj.put(srcUrl, mObj)
+                }
+            }
             root.put("headers", headersObj)
             root.put("infos", infosObj)
             root.put("vars", varsObj)
             root.put("kvs", kvsObj)
             root.put("redirects", redirectsObj)
+            root.put("webStorage", webStorageObj)
             loginStateFile.writeText(root.toString(), Charsets.UTF_8)
         }
     }
@@ -944,7 +988,19 @@ class LegadoSourceRepository internal constructor(
 
     fun hasSavedLoginState(sourceUrl: String): Boolean {
         val hdr = findSavedLoginHeader(sourceUrl)
-        if (hdr.isNotBlank() && LegadoRuleEngine.parseSourceHeaders(hdr).values.any { it.isNotBlank() }) return true
+        val parsedHeaders = if (hdr.isNotBlank()) LegadoRuleEngine.parseSourceHeaders(hdr) else emptyMap()
+        val bearer = LegadoSilentWebAuthRefresher.extractBearerToken(parsedHeaders)
+        val hasWebStorageSession = findSavedWebLocalStorage(sourceUrl).isNotEmpty()
+        if (!bearer.isNullOrBlank()) {
+            if (!LegadoSilentWebAuthRefresher.isJwtExpiredOrExpiring(bearer)) return true
+            // Expired Bearer JWT is only usable if we have synced webStorage or saved form credentials to silently renew it.
+            return hasWebStorageSession || findSavedLoginInfo(sourceUrl).isNotEmpty()
+        }
+        val hasNonUaHeader = parsedHeaders.entries.any { (k, v) ->
+            v.isNotBlank() && !k.equals("User-Agent", ignoreCase = true)
+        }
+        if (hasNonUaHeader) return true
+        if (hasWebStorageSession) return true
         if (sourceUrl.startsWith("http", ignoreCase = true) && cookieStore.getCookies(sourceUrl).isNotEmpty()) return true
         return false
     }
@@ -1025,6 +1081,7 @@ class LegadoSourceRepository internal constructor(
         targetUrl: String,
         rawCookieHeader: String,
         extraHeaders: Map<String, String> = emptyMap(),
+        webLocalStorage: Map<String, String> = emptyMap(),
     ) {
         val cleanedCookie = rawCookieHeader.trim()
         if (cleanedCookie.isNotEmpty()) {
@@ -1049,6 +1106,7 @@ class LegadoSourceRepository internal constructor(
         extraHeaders.entries
             .filter { it.key.isNotBlank() && it.value.isNotBlank() }
             .forEach { (k, v) -> cleanedExtras[k.trim()] = v.trim() }
+        var stateDirty = false
         if (cleanedExtras.isNotEmpty()) {
             val merged = linkedMapOf<String, String>()
             LegadoRuleEngine.parseSourceHeaders(savedLoginHeaders[sourceUrl].orEmpty()).forEach { (k, v) ->
@@ -1061,6 +1119,16 @@ class LegadoSourceRepository internal constructor(
             val obj = JSONObject()
             merged.forEach { (k, v) -> obj.put(k, v) }
             savedLoginHeaders[sourceUrl] = obj.toString()
+            stateDirty = true
+        }
+        val cleanedStorage = webLocalStorage.entries
+            .filter { (k, v) -> k.isNotBlank() && v.isNotEmpty() && v.length <= 4096 }
+        if (cleanedStorage.isNotEmpty()) {
+            val targetMap = savedWebLocalStorage.getOrPut(sourceUrl) { ConcurrentHashMap() }
+            cleanedStorage.forEach { (k, v) -> targetMap[k] = v }
+            stateDirty = true
+        }
+        if (stateDirty) {
             persistLoginState()
         }
         invalidateCachesForSource(sourceUrl)
@@ -1153,6 +1221,7 @@ class LegadoSourceRepository internal constructor(
             savedLoginHeaders[normalizedNewUrl] = rewriteMirrorHostInText(oldHdr, oldSourceUrl, normalizedNewUrl)
         }
         savedLoginInfos.remove(oldSourceUrl)?.let { savedLoginInfos[normalizedNewUrl] = it }
+        savedWebLocalStorage.remove(oldSourceUrl)?.let { savedWebLocalStorage[normalizedNewUrl] = it }
         sourceVariables.remove(oldSourceUrl)?.let { sourceVariables[normalizedNewUrl] = it }
         sourceKvStores.remove(oldSourceUrl)?.let { sourceKvStores[normalizedNewUrl] = it }
         val oldCanon = canonicalSourceKey(oldSourceUrl)
@@ -1185,9 +1254,28 @@ class LegadoSourceRepository internal constructor(
         return Result.success(updated)
     }
 
+    fun moveSource(sourceUrl: String, delta: Int): Boolean {
+        if (delta == 0) return false
+        val cur = _sources.value
+        val idx = cur.indexOfFirst { it.bookSourceUrl == sourceUrl }
+        if (idx < 0) return false
+        val target = (idx + delta).coerceIn(0, cur.lastIndex)
+        if (target == idx) return false
+        val reordered = cur.toMutableList()
+        val moved = reordered.removeAt(idx)
+        reordered.add(target, moved)
+        val next = reordered.mapIndexed { orderIdx, src ->
+            if (src.customOrder == orderIdx) src else src.copy(customOrder = orderIdx)
+        }
+        _sources.value = next
+        persistSources(next)
+        return true
+    }
+
     fun clearSourceLoginState(sourceUrl: String) {
         savedLoginHeaders.remove(sourceUrl)
         savedLoginInfos.remove(sourceUrl)
+        savedWebLocalStorage.remove(sourceUrl)
         if (sourceUrl.startsWith("http", ignoreCase = true)) {
             cookieStore.deleteCookies(sourceUrl)
         }
@@ -1241,11 +1329,20 @@ class LegadoSourceRepository internal constructor(
         }
         val redirectsObj = JSONObject()
         sourceUrlRedirects.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) redirectsObj.put(k, v) }
+        val webStorageObj = JSONObject()
+        savedWebLocalStorage.forEach { (srcUrl, map) ->
+            if (map.isNotEmpty()) {
+                val mObj = JSONObject()
+                map.forEach { (fk, fv) -> if (fk.isNotBlank() && fv.isNotEmpty()) mObj.put(fk, fv) }
+                if (mObj.length() > 0) webStorageObj.put(srcUrl, mObj)
+            }
+        }
         loginStateObj.put("headers", headersObj)
         loginStateObj.put("infos", infosObj)
         loginStateObj.put("vars", varsObj)
         loginStateObj.put("kvs", kvsObj)
         loginStateObj.put("redirects", redirectsObj)
+        loginStateObj.put("webStorage", webStorageObj)
         root.put("loginState", loginStateObj)
 
         root.put("cookies", cookieStore.exportCookiesJson())
@@ -1371,6 +1468,27 @@ class LegadoSourceRepository internal constructor(
                     }
                 }
             }
+            val webStorageObj = loginObj.optJSONObject("webStorage")
+            if (webStorageObj != null) {
+                val ks = webStorageObj.keys()
+                while (ks.hasNext()) {
+                    val srcUrl = ks.next()
+                    val mapObj = webStorageObj.optJSONObject(srcUrl) ?: continue
+                    val targetMap = savedWebLocalStorage.getOrPut(srcUrl) { ConcurrentHashMap() }
+                    val fks = mapObj.keys()
+                    while (fks.hasNext()) {
+                        val fk = fks.next()
+                        val fv = mapObj.optString(fk, "")
+                        if (fk.isNotBlank() && fv.isNotEmpty() && (overwriteExisting || !targetMap.containsKey(fk))) {
+                            if (targetMap[fk] != fv) {
+                                targetMap[fk] = fv
+                                loginChanged = true
+                                changedCount++
+                            }
+                        }
+                    }
+                }
+            }
         }
         val cookiesChanged = cookieStore.mergeCookiesJson(snapshot.optJSONArray("cookies"), overwriteExisting)
         changedCount += cookiesChanged
@@ -1487,19 +1605,75 @@ class LegadoSourceRepository internal constructor(
         _sources.value.forEach { mergedByCanonical[canonicalSourceKey(it.bookSourceUrl)] = it }
         var changedCount = 0
         val touchedUrls = ArrayList<String>(parsed.size)
+        fun extractHostStem(rawUrl: String): String {
+            val host = runCatching { java.net.URI(rawUrl.trim()).host.orEmpty().lowercase(java.util.Locale.ROOT) }
+                .getOrDefault("")
+                .removePrefix("www.")
+                .removePrefix("m.")
+            if (host.isBlank()) return ""
+            val parts = host.split('.').filter { it.isNotBlank() }
+            return when {
+                parts.size >= 2 -> parts[parts.size - 2]
+                parts.size == 1 -> parts[0]
+                else -> ""
+            }
+        }
         parsed.forEach { incoming ->
             val key = canonicalSourceKey(incoming.bookSourceUrl)
-            val existing = mergedByCanonical[key]
+            val redirectedKey = sourceUrlRedirects[key]?.let { canonicalSourceKey(it) }
+            val incomingNameNorm = incoming.bookSourceName.trim().lowercase(java.util.Locale.ROOT)
+            val incomingStem = extractHostStem(incoming.bookSourceUrl)
+            val matchedKey = when {
+                mergedByCanonical.containsKey(key) -> key
+                !redirectedKey.isNullOrBlank() && mergedByCanonical.containsKey(redirectedKey) -> redirectedKey
+                incomingNameNorm.isNotBlank() && incomingStem.length >= 3 -> {
+                    mergedByCanonical.entries.firstOrNull { (_, cand) ->
+                        cand.bookSourceName.trim().lowercase(java.util.Locale.ROOT) == incomingNameNorm &&
+                            extractHostStem(cand.bookSourceUrl) == incomingStem
+                    }?.key
+                }
+                else -> null
+            }
+            val existing = matchedKey?.let { mergedByCanonical[it] }
             if (existing != null) {
-                val preserveExistingUrl = existing.bookSourceUrl != incoming.bookSourceUrl && (
-                    hasSavedLoginState(existing.bookSourceUrl) ||
-                        (existing.bookSourceUrl.startsWith("https://", ignoreCase = true) &&
-                            incoming.bookSourceUrl.startsWith("http://", ignoreCase = true))
+                val resolvedMatchedKey = matchedKey!!
+                val migratedMirror = resolvedMatchedKey != key
+                val preserveExistingUrl = migratedMirror || (
+                    existing.bookSourceUrl != incoming.bookSourceUrl && (
+                        hasSavedLoginState(existing.bookSourceUrl) ||
+                            (existing.bookSourceUrl.startsWith("https://", ignoreCase = true) &&
+                                incoming.bookSourceUrl.startsWith("http://", ignoreCase = true))
+                        )
                     )
                 val resolvedUrl = if (preserveExistingUrl) existing.bookSourceUrl else incoming.bookSourceUrl
-                val merged = incoming.copy(
+                val merged = if (migratedMirror && incoming.rawJson.isNotBlank()) {
+                    runCatching {
+                        val baseObj = JSONObject(incoming.rawJson)
+                        val hostRewritten = rewriteMirrorHostInSourceJson(
+                            sourceObj = baseObj,
+                            oldSourceUrl = incoming.bookSourceUrl,
+                            newSourceUrl = resolvedUrl,
+                        )
+                        val (siblingRewritten, _) = rewriteSiblingMirrorsInSourceJson(
+                            sourceObj = hostRewritten,
+                            targetSourceUrl = resolvedUrl,
+                        )
+                        siblingRewritten.put("bookSourceUrl", resolvedUrl)
+                        LegadoBookSource.fromJson(siblingRewritten)?.copy(
+                            bookSourceUrl = resolvedUrl,
+                            enabled = existing.enabled,
+                            enabledExplore = existing.enabledExplore,
+                            customOrder = existing.customOrder,
+                            rawJson = siblingRewritten.toString(),
+                        )
+                    }.getOrNull()
+                } else {
+                    null
+                } ?: incoming.copy(
                     bookSourceUrl = resolvedUrl,
                     enabled = existing.enabled,
+                    enabledExplore = existing.enabledExplore,
+                    customOrder = existing.customOrder,
                     rawJson = rewriteRawJsonSourceUrl(incoming, resolvedUrl),
                 )
                 if (normalizeRuleContentForDiff(existing) != normalizeRuleContentForDiff(merged) ||
@@ -1507,7 +1681,7 @@ class LegadoSourceRepository internal constructor(
                 ) {
                     changedCount++
                 }
-                mergedByCanonical[key] = merged
+                mergedByCanonical[resolvedMatchedKey] = merged
                 touchedUrls.add(resolvedUrl)
             } else {
                 mergedByCanonical[key] = incoming
@@ -2342,11 +2516,20 @@ class LegadoSourceRepository internal constructor(
         buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
+                val kind = o.optString("k", "paragraph")
+                val rawText = o.optString("t", "")
+                val text = if (kind == "paragraph") {
+                    LegadoRuleEngine.sanitizeNovelParagraphText(rawText)
+                } else {
+                    rawText
+                }
+                val img = o.optString("img", "").takeIf { it.isNotEmpty() }
+                if (kind == "paragraph" && text.isEmpty() && img == null) continue
                 add(
                     EpubBlock(
-                        kind = o.optString("k", "paragraph"),
-                        text = o.optString("t", ""),
-                        imageSrc = o.optString("img", "").takeIf { it.isNotEmpty() },
+                        kind = kind,
+                        text = text,
+                        imageSrc = img,
                     ),
                 )
             }

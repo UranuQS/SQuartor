@@ -112,6 +112,7 @@ internal fun CompactExtensionToggleRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
+    val accentPalette = rememberSettingsAccentPalette(palette)
     val interactionSource = remember { MutableInteractionSource() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -156,7 +157,7 @@ internal fun CompactExtensionToggleRow(
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onCheckedChange(it)
             },
-            palette = palette,
+            palette = accentPalette,
         )
     }
 }

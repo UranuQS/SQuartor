@@ -16,9 +16,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LibraryAdd
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Text
@@ -2158,7 +2161,7 @@ class GlassDockComposeTest {
             annotationsBadge = "",
         )
         assertEquals("标注", annotFallbackLabels.title)
-        assertEquals("全部标注", annotFallbackLabels.primaryBadge)
+        assertEquals("", annotFallbackLabels.primaryBadge)
         assertEquals("", annotFallbackLabels.secondaryBadge)
 
         // 3. Compose UI verification across both PosterWall <-> AnnotationsWall flip directions
@@ -2167,15 +2170,37 @@ class GlassDockComposeTest {
         val showStatsDetail = mutableStateOf(false)
         val showImportPage = mutableStateOf(false)
         val statsHost = com.squartor.reader.ui.screens.StatsAdaptiveChromeHost()
-        var mdExportClicks = 0
-        statsHost.annotationsSummaryBadgeState.value = "12 条标注"
-        statsHost.onExportAnnotationsMarkdown = { mdExportClicks++ }
+        var searchClicks = 0
+        statsHost.annotationsSummaryBadgeState.value = "12 条 · 2 本书"
+        val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
         val topHost = com.squartor.reader.SharedTopChromeHost().apply {
             tab2PeriodLabel = "本周"
             tab2DurationShort = "48分钟"
             tab2CanExport = true
+            tab2AnnotationsActionItems = listOf(
+                com.squartor.reader.ui.screens.ShelfActionPillItem(
+                    key = "annot_search",
+                    icon = androidx.compose.material.icons.Icons.Rounded.Search,
+                    contentDescription = "搜索标注",
+                    tint = palette.text,
+                    onClick = { searchClicks++ },
+                ),
+                com.squartor.reader.ui.screens.ShelfActionPillItem(
+                    key = "annot_sort",
+                    icon = androidx.compose.material.icons.Icons.AutoMirrored.Rounded.Sort,
+                    contentDescription = "排序方式",
+                    tint = palette.text,
+                    onClick = {},
+                ),
+                com.squartor.reader.ui.screens.ShelfActionPillItem(
+                    key = "annot_books",
+                    icon = androidx.compose.material.icons.Icons.AutoMirrored.Rounded.MenuBook,
+                    contentDescription = "按书籍筛选",
+                    tint = palette.text,
+                    onClick = {},
+                ),
+            )
         }
-        val palette = ReadingStyle(appTheme = AppThemeId.wine).resolvePalette(isLight = true)
 
         composeRule.setContent {
             val backdrop = rememberGlassBackdrop()
@@ -2221,19 +2246,23 @@ class GlassDockComposeTest {
             composeRule.mainClock.advanceTimeBy(120L)
             composeRule.waitForIdle()
             composeRule.onNodeWithText("标注").assertIsDisplayed()
-            composeRule.onNodeWithText("12 条标注").assertIsDisplayed()
+            composeRule.onNodeWithText("12 条 · 2 本书").assertIsDisplayed()
             composeRule.onAllNodesWithText("本周").assertCountEquals(0)
         } finally {
             composeRule.mainClock.autoAdvance = true
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("标注").assertIsDisplayed()
-        composeRule.onNodeWithText("12 条标注").assertIsDisplayed()
+        composeRule.onNodeWithText("12 条 · 2 本书").assertIsDisplayed()
         // AnnotationsWall top-left capsule must NOT show the PosterWall dropdown chevron
         composeRule.onAllNodesWithContentDescription("展开阅读活跃与时间段").assertCountEquals(0)
-        composeRule.onNodeWithText("导出 MD").assertIsDisplayed().performClick()
+        // Top-right capsule is unified 3-icon Shelf-style pill (no legacy '导出 MD' text pill)
+        composeRule.onAllNodesWithText("导出 MD").assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("排序方式").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("按书籍筛选").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("搜索标注").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        assertEquals(1, mdExportClicks)
+        assertEquals(1, searchClicks)
 
         // Flip AnnotationsWall -> PosterWall: verify atomic reverse switch at 120ms mid-transition
         composeRule.mainClock.autoAdvance = false

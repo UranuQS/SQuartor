@@ -106,6 +106,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -338,8 +339,10 @@ class HomeSearchFlipHost(
     val pendingTagSearchIsNovelState = mutableStateOf(false)
     val pendingTagSearchTokenState = mutableIntStateOf(0)
 
-    /** Summary queued from Reader's Book Info sheet (`查看漫画详情`) to reopen Detail directly. */
+    /** Summary queued from Reader/Shelf/ReadingNow to open the unified Online Detail Page. */
     val pendingOpenDetailSummaryState = mutableStateOf<VeneraComicSummary?>(null)
+    /** Optional Legado online novel summary paired with [pendingOpenDetailSummaryState]. */
+    val pendingOpenDetailNovelSummaryState = mutableStateOf<com.squartor.reader.novel.OnlineNovelSummary?>(null)
     /** Original cover bounds for Detail's Hero open flight when Detail is opened from a library card. */
     val pendingOpenDetailOriginRectState = mutableStateOf<Rect?>(null)
     /** Library book id whose resting cover must hide while Detail's Hero cover is airborne. */
@@ -375,14 +378,18 @@ class HomeSearchFlipHost(
     internal var liveComicCoverRectResolver: ((String) -> androidx.compose.ui.geometry.Rect?)? = null
     /** Zero-recomposition check for whether the underlying online comic feed is currently scrolling. */
     internal var isUnderlyingComicFeedScrolling: (() -> Boolean)? = null
+    internal var activeTabIndexProvider: (() -> Int)? = null
+    internal var isTabPagerTransitioningProvider: (() -> Boolean)? = null
 
     /** Optional hook provided by MainAppShell to jump straight to Settings -> 书源与账号. */
     var onOpenComicSourcesSettings: (() -> Unit)? = null
 
-    /** WebDAV cloud sync callbacks & busy state bound from AppViewModel for Tab 0 top-right capsule. */
+    /** WebDAV cloud sync callbacks & busy/failure states bound from AppViewModel for Tab 0 top-right capsule. */
     var onSyncUpload: (() -> Unit)? = null
     var onSyncDownload: (() -> Unit)? = null
     val isSyncingState = mutableStateOf(false)
+    val isSyncFailedState = mutableStateOf(false)
+    val isSyncSuccessState = mutableStateOf(false)
 
     /** Optional hook provided by MainAppShell to save/open a Venera online comic in library & Reader. */
     var onUpsertAndOpenComic: (suspend (details: VeneraComicDetails, chapterIndex: Int, openReader: Boolean) -> BookEntry)? = null
@@ -530,6 +537,13 @@ class HomeSearchFlipHost(
     internal val standaloneDetailLaunchState = mutableStateOf<ActiveOnlineComicLaunch?>(null)
     /** Hides ReaderBookInfoSheet's own cover while standalone Detail Hero cover is in flight (zero double-cover ghosting). */
     internal val standaloneDetailHideCoverState = mutableStateOf(false)
+    /** Hides ReaderBookInfoSheet's top-right Detail orb while orb-to-page morph is opaque (`p > 0.06f`). */
+    internal val standaloneDetailHideOrbState = mutableStateOf(false)
+    /** Incremented at exact orb docking (`p <= 0.012f`) to trigger C¹ elastic arrival recoil on the real orb. */
+    internal val standaloneDetailOrbRecoilTickState = mutableIntStateOf(0)
+    /** Exact RGB-matched pill fill & icon ink from ReaderBookInfoSheet for 0-brightness-snap orb takeoff & landing. */
+    internal var standaloneDetailOrbFillColor: Color = Color.Unspecified
+    internal var standaloneDetailOrbInkColor: Color = Color.Unspecified
 
     /** Sharp full-resolution Tab-0 diagonal cover waterfall GraphicsLayer so 3D flip rotates the waterfall with the card. */
     var sharpWaterfallLayerProvider: (() -> androidx.compose.ui.graphics.layer.GraphicsLayer?)? = null
@@ -797,15 +811,15 @@ internal fun saveComicSourceKey(context: Context?, sourceKey: String) {
 }
 
 internal fun loadSavedOnlineFeedBrowseFlow(context: Context?): OnlineFeedBrowseFlow {
-    if (context == null) return OnlineFeedBrowseFlow.Paged
+    if (context == null) return OnlineFeedBrowseFlow.ContinuousScroll
     val raw = runCatching {
         context.getSharedPreferences(ONLINE_BROWSE_PREFS, Context.MODE_PRIVATE)
             .getString(ONLINE_FEED_BROWSE_FLOW_KEY, null)
     }.getOrNull()
-    return if (raw == OnlineFeedBrowseFlow.ContinuousScroll.name) {
-        OnlineFeedBrowseFlow.ContinuousScroll
-    } else {
+    return if (raw == OnlineFeedBrowseFlow.Paged.name) {
         OnlineFeedBrowseFlow.Paged
+    } else {
+        OnlineFeedBrowseFlow.ContinuousScroll
     }
 }
 
@@ -963,6 +977,6 @@ internal data class ComicFeedTransitionKey(
     val tabIndex: Int,
     val tabId: String,
     val viewMode: OnlineComicViewMode,
-    val browseFlow: OnlineFeedBrowseFlow = OnlineFeedBrowseFlow.Paged,
+    val browseFlow: OnlineFeedBrowseFlow = OnlineFeedBrowseFlow.ContinuousScroll,
 )
 

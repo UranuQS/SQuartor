@@ -18,19 +18,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
@@ -322,6 +318,26 @@ private fun computeLightDirection(angleDegrees: Float): Pair<Float, Float> {
     return cos(rad).toFloat() to sin(rad).toFloat()
 }
 
+private class SingleAgslBakedPostSlotMeta {
+    var valid: Boolean = false
+    var faceKey: Int = Int.MIN_VALUE
+    var layerW: Int = -1
+    var layerH: Int = -1
+    var padPx: Int = -1
+    var visW: Float = Float.NaN
+    var dark: Float = Float.NaN
+    var bright: Float = Float.NaN
+    var tintA: Float = Float.NaN
+    var tintR: Float = Float.NaN
+    var tintG: Float = Float.NaN
+    var tintB: Float = Float.NaN
+
+    fun reset() {
+        valid = false
+        faceKey = Int.MIN_VALUE
+    }
+}
+
 private class SingleAgslGlassDrawCache {
     var lastLayerW: Int = -1
     var lastLayerH: Int = -1
@@ -335,6 +351,8 @@ private class SingleAgslGlassDrawCache {
     var stableFrames: Int = 0
     var geoUniformStableFrames: Int = 0
     var bakedPostValid: Boolean = false
+    val bakedSlot0 = SingleAgslBakedPostSlotMeta()
+    val bakedSlot1 = SingleAgslBakedPostSlotMeta()
     var cachedEffect: ComposeRenderEffect? = null
     var uVisW: Float = Float.NaN
     var uVisH: Float = Float.NaN
@@ -373,6 +391,8 @@ private class SingleAgslGlassDrawCache {
         stableFrames = 0
         geoUniformStableFrames = 0
         bakedPostValid = false
+        bakedSlot0.reset()
+        bakedSlot1.reset()
         cachedEffect = null
     }
 }
@@ -503,8 +523,13 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
     val flipCoordCtx = LocalDualFaceFlipCoordContext.current
 
     val refractLayer = rememberGraphicsLayer()
-    val bakedPostLayer = rememberGraphicsLayer()
-    val drawCache = remember { SingleAgslGlassDrawCache() }
+    val refractLayerAlt = if (flipCoordCtx?.hasDualFaces == true) rememberGraphicsLayer() else null
+    val bakedPostLayer = if (flipCoordCtx != null) rememberGraphicsLayer() else null
+    val bakedPostLayerAlt = if (flipCoordCtx?.hasDualFaces == true) rememberGraphicsLayer() else null
+    val drawCachePrimary = remember { SingleAgslGlassDrawCache() }
+    val drawCacheAlt = remember(flipCoordCtx?.hasDualFaces == true) {
+        if (flipCoordCtx?.hasDualFaces == true) SingleAgslGlassDrawCache() else null
+    }
     val outlineCache = remember(shape) {
         object {
             var size: Size = Size.Unspecified
@@ -512,7 +537,6 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
             var density: Float = -1f
             var cornerPx: Float = -1f
             var outline: Outline? = null
-            val path: Path = Path()
             var rimSize: Size = Size.Unspecified
             var rimDark: Boolean = false
             var rimTintAlpha: Float = -1f
@@ -524,14 +548,15 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
     // Shared singleton RuntimeShader: RenderEffect.createRuntimeShaderEffect() snapshots all uniforms
     // synchronously on the UI thread, so pooling eliminates 4~6ms/card of SkSL parsing on every SubPage open!
     val shader = remember { SharedAgslRuntimeShaderPool.single() }
-    DisposableEffect(refractLayer, bakedPostLayer) {
+    DisposableEffect(refractLayer, refractLayerAlt, bakedPostLayer, bakedPostLayerAlt) {
         onDispose {
             // Reset Kotlin-side draw cache only; do NOT mutate `refractLayer.renderEffect = null`
             // here because a parent `subPageFrozenLayer` (e.g. AboutSubPage closing over the hero
             // canopy) may still hold a native RenderNode ref to `refractLayer` during the close
             // animation—clearing `renderEffect` strips the AGSL circular mask into a dark square!
             // `rememberGraphicsLayer()` releases the layer cleanly once all parent refs drop.
-            drawCache.reset()
+            drawCachePrimary.reset()
+            drawCacheAlt?.reset()
         }
     }
 
@@ -609,7 +634,22 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 } else if (pCoords != null) {
                     val p0 = resolveBackdropSampleOrigin(bCoords, pCoords, flipCoordCtx)
                     if (p0 != null && p0.x.isFinite() && p0.y.isFinite()) {
-                        Rect(left = p0.x, top = p0.y, right = p0.x + size.width, bottom = p0.y + size.height)
+                        val directSz = h?.directImageSize ?: IntSize.Zero
+                        val bW = if (directSz.width > 0) directSz.width.toFloat() else bCoords.size.width.toFloat()
+                        val bH = if (directSz.height > 0) directSz.height.toFloat() else bCoords.size.height.toFloat()
+                        val clamped = if (bW > 1f && bH > 1f) {
+                            computeClampedBackdropSampleOrigin(
+                                rawSampleX = p0.x,
+                                rawSampleY = p0.y,
+                                boxW = ceil(size.width).toInt(),
+                                boxH = ceil(size.height).toInt(),
+                                backdropW = bW,
+                                backdropH = bH,
+                            )
+                        } else {
+                            p0
+                        }
+                        Rect(left = clamped.x, top = clamped.y, right = clamped.x + size.width, bottom = clamped.y + size.height)
                     } else {
                         null
                     }
@@ -652,150 +692,55 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 val bright = g.brightness.coerceIn(-1f, 1f)
                 val darkF = if (latestIsDark) 1f else 0f
 
-                if (flipCoordCtx?.isRotated() == true) {
+                val isRotatedNow = flipCoordCtx?.isRotated() == true
+                val curFaceKey = flipCoordCtx?.faceKey() ?: 0
+                val useAltSlot = flipCoordCtx?.hasDualFaces == true && (curFaceKey and 1) == 1
+                // Keep Front and Back face RenderNodes (`refractLayer` vs `refractLayerAlt`) and
+                // uniform caches strictly isolated: `bakedPostLayer.record { drawLayer(refractLayer) }`
+                // retains a live child RenderNode reference, so mutating a shared `refractLayer.renderEffect`
+                // on the Back face would overwrite the Front face's `uFrame` width inside `bakedPostLayer`
+                // and cause a +60~100px width snap on the exact landing frame of every return flip!
+                val activeRefractLayer = if (useAltSlot && refractLayerAlt != null) refractLayerAlt else refractLayer
+                val drawCache = if (useAltSlot && drawCacheAlt != null) drawCacheAlt else drawCachePrimary
+                val activeBakedSlotMeta = if (useAltSlot) drawCache.bakedSlot1 else drawCache.bakedSlot0
+                val candidateBakedLayer = if (flipCoordCtx != null) {
+                    if (useAltSlot) bakedPostLayerAlt else bakedPostLayer
+                } else {
+                    null
+                }
+                if (isRotatedNow) {
                     // Android 16 Skia/HWUI truncates RenderEffect.createRuntimeShaderEffect's
-                    // "backdrop" input texture under a 3D perspective rotationY matrix, leaving a
-                    // right-edge dark charcoal band.
-                    // 1) Preferred path (100% pixel-identical, 0.0 RGB / 0 bevel-snap on landing):
-                    //    reuse `bakedPostLayer` (Offscreen, renderEffect = null) already rasterized
-                    //    while flat at t=0 / t=1, preserving full 12dp curved refraction & -45deg rim
-                    //    with ZERO RuntimeShader execution during 3D rotationY flight!
-                    val canReuseFlatBakedPost = h != null &&
-                        latestVisibleWidthProvider == null &&
-                        drawCache.bakedPostValid &&
-                        drawCache.lastLayerW == layerW &&
-                        drawCache.lastLayerH == layerH &&
-                        drawCache.lastPadPx == padPx &&
-                        nearEq(drawCache.uDark, darkF) &&
-                        nearEq(drawCache.uBright, bright) &&
-                        nearEq(drawCache.uTintA, tintAlpha) &&
-                        nearEq(drawCache.uTintR, tintR) &&
-                        nearEq(drawCache.uTintG, tintG) &&
-                        nearEq(drawCache.uTintB, tintB)
+                    // "backdrop" input texture when drawn directly under a 3D perspective rotationY
+                    // matrix, leaving a right-edge dark charcoal band.
+                    // 1) Fast hit path (0.01ms GPU blit, ZERO RuntimeShader execution during 3D flight):
+                    //    reuse the flat-baked Offscreen post-AGSL layer for the active face slot.
+                    // 2) Cold first-flip / un-baked face slot: fall through into the real AGSL path
+                    //    below and bake ONCE into `activeBakedPost` (CompositingStrategy.Offscreen,
+                    //    flat 2D local coordinates) so drop shadow, 12dp curved refraction, and -45deg
+                    //    specular rim are 100% pixel-identical from Frame 0 through landing!
+                    val canReuseFlatBakedPost = candidateBakedLayer != null &&
+                        activeBakedSlotMeta.valid &&
+                        activeBakedSlotMeta.faceKey == curFaceKey &&
+                        activeBakedSlotMeta.layerW == layerW &&
+                        activeBakedSlotMeta.layerH == layerH &&
+                        activeBakedSlotMeta.padPx == padPx &&
+                        nearEq(activeBakedSlotMeta.visW, visW, 0.5f) &&
+                        nearEq(activeBakedSlotMeta.dark, darkF) &&
+                        nearEq(activeBakedSlotMeta.bright, bright) &&
+                        nearEq(activeBakedSlotMeta.tintA, tintAlpha) &&
+                        nearEq(activeBakedSlotMeta.tintR, tintR) &&
+                        nearEq(activeBakedSlotMeta.tintG, tintG) &&
+                        nearEq(activeBakedSlotMeta.tintB, tintB)
                     if (canReuseFlatBakedPost) {
                         if (padPx > 0) {
                             translate(left = -padPx.toFloat(), top = -padPx.toFloat()) {
-                                drawLayer(bakedPostLayer)
+                                drawLayer(candidateBakedLayer)
                             }
                         } else {
-                            drawLayer(bakedPostLayer)
+                            drawLayer(candidateBakedLayer)
                         }
                         return@drawBehind
                     }
-                    // 2) Cold first-flip / cross-theme fallback (before flat bake exists for this
-                    //    appearance): blit the pre-blurred backdrop directly with calibrated tone & rim.
-                    if (outlineCache.outline == null ||
-                        outlineCache.size != effSize ||
-                        outlineCache.layoutDirection != layoutDirection ||
-                        outlineCache.density != density ||
-                        abs(outlineCache.cornerPx - rTL) > 0.25f
-                    ) {
-                        val created = shape.createOutline(effSize, layoutDirection, this)
-                        outlineCache.outline = created
-                        outlineCache.path.rewind()
-                        outlineCache.path.addOutline(created)
-                        outlineCache.size = effSize
-                        outlineCache.layoutDirection = layoutDirection
-                        outlineCache.density = density
-                        outlineCache.cornerPx = rTL
-                    }
-                    val clipOutlinePath = outlineCache.path
-                    val outline = outlineCache.outline
-                    clipPath(clipOutlinePath) {
-                        withTransform({
-                            if (abs(sampledInvSx - 1f) > 0.001f || abs(sampledInvSy - 1f) > 0.001f) {
-                                scale(scaleX = sampledInvSx, scaleY = sampledInvSy, pivot = Offset.Zero)
-                            }
-                            translate(left = -sampledRel.x, top = -sampledRel.y)
-                        }) {
-                            val directBmp = h?.directImageBitmap
-                            val directSz = h?.directImageSize ?: IntSize.Zero
-                            if (directBmp != null && directSz.width > 0 && directSz.height > 0) {
-                                drawImage(
-                                    image = directBmp,
-                                    dstSize = directSz,
-                                    filterQuality = FilterQuality.Low,
-                                )
-                            } else {
-                                drawLayer(sourceLayer)
-                            }
-                        }
-                        val brightVal = g.brightness.coerceIn(0f, 1f)
-                        if (!latestIsDark && brightVal > 0.005f) {
-                            // Calibrated against TRUE_REFRACTION_SINGLE_AGSL `pale` tone curve:
-                            // `mix(color, luma, 0.58 * veil) + veil * (1.32 - 1.34 * luma)`
-                            // Combining SrcOver white (1.00 * veil) + additive white (0.25 * veil)
-                            // eliminates the ~19 RGB brightness snap when handing off back to AGSL at t=0.
-                            drawPath(
-                                path = clipOutlinePath,
-                                color = Color.White.copy(alpha = (brightVal * 1.00f).coerceIn(0f, 0.72f)),
-                            )
-                            drawPath(
-                                path = clipOutlinePath,
-                                color = Color.White.copy(alpha = (brightVal * 0.25f).coerceIn(0f, 0.22f)),
-                                blendMode = BlendMode.Plus,
-                            )
-                        } else if (latestIsDark && brightVal > 0.005f) {
-                            // Match TRUE_REFRACTION_SINGLE_AGSL `deep` low-luma shadow lift in Dark Mode.
-                            drawPath(
-                                path = clipOutlinePath,
-                                color = Color.White.copy(alpha = (brightVal * 0.04f).coerceIn(0f, 0.04f)),
-                                blendMode = BlendMode.Plus,
-                            )
-                        }
-                        if (tintColor != Color.Unspecified && tintAlpha > 0.002f) {
-                            drawPath(
-                                path = clipOutlinePath,
-                                color = tintColor.copy(alpha = tintAlpha),
-                            )
-                        }
-                        val dimVal = g.dimming.coerceIn(0f, 1f)
-                        if (dimVal > 0.002f) {
-                            drawPath(
-                                path = clipOutlinePath,
-                                color = Color.Black.copy(alpha = dimVal),
-                            )
-                        }
-                    }
-                    if (outline != null && g.highlightIntensity > 0.01f) {
-                        if (outlineCache.rimBrush == null ||
-                            outlineCache.rimSize != effSize ||
-                            outlineCache.rimDark != latestIsDark ||
-                            abs(outlineCache.rimTintAlpha - tintAlpha) > 0.005f
-                        ) {
-                            // Match TRUE_REFRACTION_SINGLE_AGSL lightAngle = -45 deg diagonal grazing rim
-                            // (bright top-left & bottom-right highlights, subtle opposing corners) so
-                            // landing at t=0 hands off to full AGSL refraction with zero border flash.
-                            val peakA = if (latestIsDark) {
-                                (0.38f + tintAlpha * 0.18f).coerceIn(0.32f, 0.56f)
-                            } else {
-                                (0.64f + tintAlpha * 0.20f).coerceIn(0.56f, 0.84f)
-                            }
-                            val midA = if (latestIsDark) 0.09f else 0.14f
-                            outlineCache.rimBrush = Brush.linearGradient(
-                                0.00f to Color.White.copy(alpha = peakA),
-                                0.26f to Color.White.copy(alpha = peakA * 0.34f),
-                                0.50f to Color.White.copy(alpha = midA),
-                                0.74f to Color.White.copy(alpha = peakA * 0.30f),
-                                1.00f to Color.White.copy(alpha = peakA * 0.88f),
-                                start = Offset.Zero,
-                                end = Offset(effSize.width, effSize.height),
-                            )
-                            outlineCache.rimSize = effSize
-                            outlineCache.rimDark = latestIsDark
-                            outlineCache.rimTintAlpha = tintAlpha
-                        }
-                        val rimPx = 0.85.dp.toPx().coerceAtLeast(1f)
-                        val rimStroke = outlineCache.rimStroke?.takeIf { abs(outlineCache.rimStrokePx - rimPx) < 0.05f }
-                            ?: Stroke(width = rimPx).also {
-                                outlineCache.rimStroke = it
-                                outlineCache.rimStrokePx = rimPx
-                            }
-                        outlineCache.rimBrush?.let { rimBrush ->
-                            drawOutline(outline = outline, brush = rimBrush, style = rimStroke)
-                        }
-                    }
-                    return@drawBehind
                 }
                 val geoChanged = layerW != drawCache.lastLayerW ||
                     layerH != drawCache.lastLayerH ||
@@ -857,30 +802,26 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                 }
                 drawCache.lastBakeVersion = curBakeVersion
 
-                // Persistent post-AGSL Offscreen texture cache:
-                // - Inside 3D dual-face flip hosts (`flipCoordCtx != null`): always keep `bakedPostLayer`
-                //   freshly rasterized while flat (rotationY == 0), so the instant a 3D flip starts we
-                //   blit the exact flat-baked curved-refraction GPU texture with ZERO RuntimeShader
-                //   during rotationY (0 dark bar AND 0.0 RGB / 0 bevel-snap on landing!).
-                // - Outside 3D flip hosts: bake once static for 4+ frames (`stableFrames >= 4`) to skip
-                //   AGSL completely on idle surfaces while avoiding FBO churn during active scroll.
-                val useBakedPost = h != null &&
-                    latestVisibleWidthProvider == null &&
-                    (
-                        flipCoordCtx != null || (
-                            !geoChanged &&
-                                !uniformsChanged &&
-                                !bakeChanged &&
-                                drawCache.stableFrames >= 4
-                            )
-                        )
-                if (refractLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
-                    refractLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                // Keep a post-AGSL Offscreen texture cache STRICTLY inside 3D dual-face flip hosts
+                // (`flipCoordCtx != null` — ReadingNow cards, TopBar capsules & secondary bar) so
+                // 3D rotationY blits the exact flat-baked curved-refraction GPU texture with 0 bevel,
+                // shadow, or brightness flash on takeoff and landing. Skip baking only while a
+                // variable-width capsule is actively sliding horizontally (> 1.5px/frame at rest)
+                // so horizontal tab slides incur 0 extra Offscreen FBO allocations, while the final
+                // resting frame AND any rotated 3D flip frame ALWAYS bake the real AGSL texture!
+                val isWidthActivelySliding = !isRotatedNow &&
+                    latestVisibleWidthProvider != null &&
+                    !drawCache.uVisW.isNaN() &&
+                    abs(visW - drawCache.uVisW) > 1.5f
+                val canBakeNow = flipCoordCtx != null && !isWidthActivelySliding
+                val activeBakedPost = if (canBakeNow) candidateBakedLayer else null
+                if (activeRefractLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
+                    activeRefractLayer.compositingStrategy = LayerCompositingStrategy.Auto
                 }
 
                 if (geoChanged || bakeChanged) {
-                    refractLayer.clip = true
-                    refractLayer.record(size = IntSize(layerW, layerH)) {
+                    activeRefractLayer.clip = true
+                    activeRefractLayer.record(size = IntSize(layerW, layerH)) {
                         withTransform({
                             if (padPx > 0) {
                                 translate(left = padPx.toFloat(), top = padPx.toFloat())
@@ -966,28 +907,58 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
                     drawCache.uShadR = shadowRadPx
                     drawCache.uShadO = shadowOffPx
                     drawCache.uShadOp = shadowOp
-                    refractLayer.renderEffect = eff
+                    activeRefractLayer.renderEffect = eff
                 }
 
-                val drawnLayer = if (useBakedPost) {
-                    if (geoChanged || uniformsChanged || bakeChanged || !drawCache.bakedPostValid) {
-                        if (bakedPostLayer.compositingStrategy != LayerCompositingStrategy.Offscreen) {
-                            bakedPostLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                val drawnLayer = if (activeBakedPost != null) {
+                    val slotMatches = activeBakedSlotMeta.valid &&
+                        activeBakedSlotMeta.faceKey == curFaceKey &&
+                        activeBakedSlotMeta.layerW == layerW &&
+                        activeBakedSlotMeta.layerH == layerH &&
+                        activeBakedSlotMeta.padPx == padPx &&
+                        nearEq(activeBakedSlotMeta.visW, visW, 0.5f) &&
+                        nearEq(activeBakedSlotMeta.dark, darkF) &&
+                        nearEq(activeBakedSlotMeta.bright, bright) &&
+                        nearEq(activeBakedSlotMeta.tintA, tintAlpha) &&
+                        nearEq(activeBakedSlotMeta.tintR, tintR) &&
+                        nearEq(activeBakedSlotMeta.tintG, tintG) &&
+                        nearEq(activeBakedSlotMeta.tintB, tintB)
+                    if (geoChanged || uniformsChanged || bakeChanged || !slotMatches) {
+                        if (activeBakedPost.compositingStrategy != LayerCompositingStrategy.Offscreen) {
+                            activeBakedPost.compositingStrategy = LayerCompositingStrategy.Offscreen
                         }
-                        bakedPostLayer.clip = true
-                        bakedPostLayer.renderEffect = null
-                        bakedPostLayer.record(size = IntSize(layerW, layerH)) {
-                            drawLayer(refractLayer)
+                        activeBakedPost.clip = true
+                        activeBakedPost.renderEffect = null
+                        activeBakedPost.record(size = IntSize(layerW, layerH)) {
+                            drawLayer(activeRefractLayer)
                         }
                         drawCache.bakedPostValid = true
+                        activeBakedSlotMeta.valid = true
+                        activeBakedSlotMeta.faceKey = curFaceKey
+                        activeBakedSlotMeta.layerW = layerW
+                        activeBakedSlotMeta.layerH = layerH
+                        activeBakedSlotMeta.padPx = padPx
+                        activeBakedSlotMeta.visW = visW
+                        activeBakedSlotMeta.dark = darkF
+                        activeBakedSlotMeta.bright = bright
+                        activeBakedSlotMeta.tintA = tintAlpha
+                        activeBakedSlotMeta.tintR = tintR
+                        activeBakedSlotMeta.tintG = tintG
+                        activeBakedSlotMeta.tintB = tintB
                     }
-                    bakedPostLayer
+                    activeBakedPost
                 } else {
-                    if (drawCache.bakedPostValid || bakedPostLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
+                    if (flipCoordCtx == null && (drawCache.bakedPostValid ||
+                            bakedPostLayer?.compositingStrategy == LayerCompositingStrategy.Offscreen ||
+                            bakedPostLayerAlt?.compositingStrategy == LayerCompositingStrategy.Offscreen)
+                    ) {
                         drawCache.bakedPostValid = false
-                        bakedPostLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                        drawCache.bakedSlot0.reset()
+                        drawCache.bakedSlot1.reset()
+                        bakedPostLayer?.compositingStrategy = LayerCompositingStrategy.Auto
+                        bakedPostLayerAlt?.compositingStrategy = LayerCompositingStrategy.Auto
                     }
-                    refractLayer
+                    activeRefractLayer
                 }
 
                 if (padPx > 0) {
@@ -1156,10 +1127,9 @@ internal fun Modifier.trueRefractionFusedDockGlass(
     val latestSuspended by rememberUpdatedState(suspended)
 
     val dockLayer = rememberGraphicsLayer()
-    val dockBakedPostLayer = rememberGraphicsLayer()
     val drawCache = remember { DockFusedAgslDrawCache() }
     val shader = remember { SharedAgslRuntimeShaderPool.fusedDual() }
-    DisposableEffect(dockLayer, dockBakedPostLayer) {
+    DisposableEffect(dockLayer) {
         onDispose {
             drawCache.reset()
         }
@@ -1393,7 +1363,6 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 }
                 drawCache.lastBakeVersion = h.bakeVersion
 
-                val useBakedPost = !geoChanged && !uniformsChanged && !bakeChanged && drawCache.stableFrames >= 4
                 if (dockLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
                     dockLayer.compositingStrategy = LayerCompositingStrategy.Auto
                 }
@@ -1476,29 +1445,8 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                     dockLayer.renderEffect = eff
                 }
 
-                val drawnDockLayer = if (useBakedPost) {
-                    if (geoChanged || uniformsChanged || bakeChanged || !drawCache.bakedPostValid) {
-                        if (dockBakedPostLayer.compositingStrategy != LayerCompositingStrategy.Offscreen) {
-                            dockBakedPostLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
-                        }
-                        dockBakedPostLayer.clip = true
-                        dockBakedPostLayer.renderEffect = null
-                        dockBakedPostLayer.record(size = IntSize(boxW, boxH)) {
-                            drawLayer(dockLayer)
-                        }
-                        drawCache.bakedPostValid = true
-                    }
-                    dockBakedPostLayer
-                } else {
-                    if (drawCache.bakedPostValid || dockBakedPostLayer.compositingStrategy != LayerCompositingStrategy.Auto) {
-                        drawCache.bakedPostValid = false
-                        dockBakedPostLayer.compositingStrategy = LayerCompositingStrategy.Auto
-                    }
-                    dockLayer
-                }
-
                 translate(left = boxLeft.toFloat(), top = boxTop.toFloat()) {
-                    drawLayer(drawnDockLayer)
+                    drawLayer(dockLayer)
                 }
             } else {
                 // Suspended / fallback crisp vector pill + orb

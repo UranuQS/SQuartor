@@ -51,6 +51,7 @@ internal fun extractVeneraSourceKey(scriptText: String): String? {
 internal data class VeneraImportOptions(
     val importSources: Boolean = true,
     val importFavorites: Boolean = true,
+    val importHistory: Boolean = true,
     val importLoginData: Boolean = false,
 )
 
@@ -70,6 +71,7 @@ internal enum class VeneraImportStage {
     Sources,
     LoginData,
     Favorites,
+    History,
     Finished,
 }
 
@@ -97,6 +99,8 @@ internal data class VeneraImportResult(
     val favoritesFallback: Int = 0,
     val favoritesSkipped: Int = 0,
     val favoritesFailed: Int = 0,
+    val historyImported: Int = 0,
+    val historySkipped: Int = 0,
 )
 
 internal data class StagedVeneraSource(
@@ -122,6 +126,18 @@ internal data class VeneraFavoriteComic(
     val folders: LinkedHashSet<String>,
 )
 
+internal data class VeneraHistoryEntry(
+    val id: String,
+    val type: Int,
+    val title: String,
+    val subtitle: String,
+    val cover: String,
+    val timeMillis: Long,
+    val ep: Int,
+    val page: Int,
+    val maxPage: Int,
+)
+
 internal class VeneraImportSession(
     val preview: VeneraImportPreview,
     val sources: List<StagedVeneraSource>,
@@ -130,6 +146,7 @@ internal class VeneraImportSession(
     val favoriteComics: List<VeneraFavoriteComic>,
     val cookies: List<VeneraCookie>,
     private val stagingDir: File,
+    val historyEntries: List<VeneraHistoryEntry> = emptyList(),
 ) : Closeable {
     @Volatile
     private var closed = false
@@ -158,7 +175,8 @@ internal class VeneraBackupImporter(
             val favoritesDb = staged.favoriteDb
             val favoriteData = if (favoritesDb != null) readFavorites(favoritesDb) else FavoriteReadResult()
             val cookies = staged.cookieDb?.let { readCookies(it) }.orEmpty()
-            val historyCount = staged.historyDb?.let { readHistoryCount(it) } ?: 0
+            val historyEntries = staged.historyDb?.let { readHistoryEntries(it) }.orEmpty()
+            val historyCount = historyEntries.size
             val sourceKeys = buildSet {
                 staged.sources.forEach { it.sourceKey?.let(::add) }
                 repo.sources.value.forEach { add(it.key) }
@@ -185,6 +203,7 @@ internal class VeneraBackupImporter(
                 favoriteComics = favoriteData.comics,
                 cookies = cookies,
                 stagingDir = stagingDir,
+                historyEntries = historyEntries,
             )
         } catch (t: Throwable) {
             stagingDir.deleteRecursively()
@@ -200,6 +219,8 @@ internal class VeneraBackupImporter(
         onUpdateBookShelves: (bookId: String, shelfNames: Set<String>) -> Unit,
         onUpsertComic: suspend (details: VeneraComicDetails, shelfNames: Set<String>) -> BookEntry,
         onProgress: (VeneraImportProgress) -> Unit,
+        onApplyHistoryProgress: (suspend (bookId: String, chapterIndex: Int, page: Int, pageCount: Int, lastReadAtMillis: Long) -> Unit)? = null,
+        onRecordTransientHistory: (suspend (sourceKey: String, sourceName: String, comicId: String, title: String, subtitle: String, cover: String, chapterIndex: Int, page: Int, pageCount: Int, lastReadAtMillis: Long) -> Unit)? = null,
     ): VeneraImportResult {
         var result = VeneraImportResult()
 
@@ -332,15 +353,16 @@ internal class VeneraBackupImporter(
             }
         }
 
+        val knownBooks = existingBooks
+            .filter { it.remoteComicMeta != null }
+            .associateByTo(linkedMapOf()) {
+                "${it.remoteComicMeta!!.sourceKey}\u0000${it.remoteComicMeta!!.comicId}"
+            }
+
         if (options.importFavorites) {
             if (session.folderNames.isNotEmpty()) {
                 withContext(Dispatchers.IO) { onEnsureShelves(session.folderNames) }
             }
-            val knownBooks = existingBooks
-                .filter { it.remoteComicMeta != null }
-                .associateByTo(linkedMapOf()) {
-                    "${it.remoteComicMeta!!.sourceKey}\u0000${it.remoteComicMeta!!.comicId}"
-                }
             val sourceByHash = buildMap {
                 session.sources.forEach { staged ->
                     staged.sourceKey?.let { putIfAbsent(VeneraDartStringHash.hash(it), it) }
@@ -420,6 +442,80 @@ internal class VeneraBackupImporter(
                 } else {
                     result = result.copy(favoritesFailed = result.favoritesFailed + 1)
                 }
+            }
+        }
+
+        if (options.importHistory && session.historyEntries.isNotEmpty()) {
+            val sourceByHash = buildMap {
+                session.sources.forEach { staged ->
+                    staged.sourceKey?.let { putIfAbsent(VeneraDartStringHash.hash(it), it) }
+                }
+                repo.sources.value.forEach { putIfAbsent(VeneraDartStringHash.hash(it.key), it.key) }
+            }
+            val sortedHistory = session.historyEntries.sortedByDescending { it.timeMillis }
+            val totalHist = sortedHistory.size
+            sortedHistory.forEachIndexed { index, entry ->
+                currentCoroutineContext().ensureActive()
+                onProgress(
+                    VeneraImportProgress(
+                        stage = VeneraImportStage.History,
+                        current = index + 1,
+                        total = totalHist,
+                        message = "正在同步阅读历史与进度 ${index + 1}/$totalHist",
+                    ),
+                )
+                if (entry.id.isBlank() || entry.type == 0) {
+                    result = result.copy(historySkipped = result.historySkipped + 1)
+                    return@forEachIndexed
+                }
+                val sourceKey = sourceByHash[entry.type]
+                val source = sourceKey?.let { key -> repo.sources.value.firstOrNull { it.key == key } }
+                if (source == null) {
+                    result = result.copy(historySkipped = result.historySkipped + 1)
+                    return@forEachIndexed
+                }
+                val chIdx = (entry.ep - 1).coerceAtLeast(0)
+                val pageIdx = (entry.page - 1).coerceAtLeast(0)
+                val pageCount = entry.maxPage.coerceAtLeast(pageIdx + 1).coerceAtLeast(1)
+                val lastReadMs = if (entry.timeMillis in 1L..9_999_999_999L) {
+                    entry.timeMillis * 1000L
+                } else if (entry.timeMillis > 0L) {
+                    entry.timeMillis
+                } else {
+                    System.currentTimeMillis()
+                }
+                runCatching {
+                    com.squartor.reader.ui.state.OnlineComicHistoryCache.saveProgress(
+                        context = appContext,
+                        sourceKey = source.key,
+                        comicId = entry.id,
+                        chapterIndex = chIdx,
+                        page = pageIdx,
+                    )
+                }
+                val bookKey = "${source.key}\u0000${entry.id}"
+                val shelfBook = knownBooks[bookKey]
+                if (shelfBook != null && onApplyHistoryProgress != null) {
+                    runCatching {
+                        onApplyHistoryProgress(shelfBook.id, chIdx, pageIdx, pageCount, lastReadMs)
+                    }
+                } else if (onRecordTransientHistory != null) {
+                    runCatching {
+                        onRecordTransientHistory(
+                            source.key,
+                            source.name,
+                            entry.id,
+                            entry.title.ifBlank { "未命名漫画" },
+                            entry.subtitle,
+                            entry.cover,
+                            chIdx,
+                            pageIdx,
+                            pageCount,
+                            lastReadMs,
+                        )
+                    }
+                }
+                result = result.copy(historyImported = result.historyImported + 1)
             }
         }
 
@@ -678,11 +774,45 @@ internal class VeneraBackupImporter(
         }
     }
 
-    private fun readHistoryCount(file: File): Int {
+    private fun readHistoryEntries(file: File): List<VeneraHistoryEntry> {
         val db = openReadOnly(file)
         try {
-            if (!queryTableNames(db).any { it.equals("history", ignoreCase = true) }) return 0
-            return queryCount(db, "history").coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            if (!queryTableNames(db).any { it.equals("history", ignoreCase = true) }) return emptyList()
+            val columns = tableColumns(db, "history")
+            if ("id" !in columns) return emptyList()
+            val selectCols = buildList {
+                add("id")
+                if ("type" in columns) add("type")
+                if ("title" in columns) add("title")
+                if ("subtitle" in columns) add("subtitle")
+                if ("cover" in columns) add("cover")
+                if ("time" in columns) add("time")
+                if ("ep" in columns) add("ep")
+                if ("page" in columns) add("page")
+                if ("max_page" in columns) add("max_page")
+            }.joinToString(", ") { quoteIdentifier(it) }
+            val orderBy = if ("time" in columns) " ORDER BY \"time\" DESC" else ""
+            return buildList {
+                db.rawQuery("SELECT $selectCols FROM \"history\"$orderBy LIMIT $MAX_FAVORITES", null).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getStringOrNull("id")?.trim().orEmpty()
+                        if (id.isEmpty()) continue
+                        add(
+                            VeneraHistoryEntry(
+                                id = id,
+                                type = if ("type" in columns) cursor.getLongOrDefault("type", 0L).toInt() else 0,
+                                title = if ("title" in columns) cursor.getStringOrNull("title").orEmpty() else "",
+                                subtitle = if ("subtitle" in columns) cursor.getStringOrNull("subtitle").orEmpty() else "",
+                                cover = if ("cover" in columns) cursor.getStringOrNull("cover").orEmpty() else "",
+                                timeMillis = if ("time" in columns) cursor.getLongOrDefault("time", 0L) else 0L,
+                                ep = if ("ep" in columns) cursor.getLongOrDefault("ep", 1L).toInt() else 1,
+                                page = if ("page" in columns) cursor.getLongOrDefault("page", 1L).toInt() else 1,
+                                maxPage = if ("max_page" in columns) cursor.getLongOrDefault("max_page", 1L).toInt() else 1,
+                            ),
+                        )
+                    }
+                }
+            }
         } finally {
             db.close()
         }

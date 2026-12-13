@@ -552,10 +552,10 @@ internal object OnlineComicBlurredHeaderCache {
         get(key)?.let { return it }
         val (readable, recycleReadable) = source.toSoftwareReadableOrSelf()
         if (readable.isRecycled || readable.width <= 0 || readable.height <= 0) return null
-        val maxDim = 72
+        val maxDim = 144
         val scale = maxDim.toFloat() / maxOf(readable.width, readable.height).coerceAtLeast(1)
-        val w = (readable.width * scale).roundToInt().coerceIn(24, maxDim)
-        val h = (readable.height * scale).roundToInt().coerceIn(24, maxDim)
+        val w = (readable.width * scale).roundToInt().coerceIn(36, maxDim)
+        val h = (readable.height * scale).roundToInt().coerceIn(36, maxDim)
         val mutable = try {
             val scaled = runCatching { Bitmap.createScaledBitmap(readable, w, h, true) }.getOrNull() ?: return null
             if (scaled.config == Bitmap.Config.ARGB_8888 && scaled.isMutable) {
@@ -577,10 +577,10 @@ internal object OnlineComicBlurredHeaderCache {
         val pixels = IntArray(w * h)
         mutable.getPixels(pixels, 0, w, 0, 0, w, h)
         val temp = IntArray(w * h)
-        // 2-pass separable box blur (radius=5 on 72px ≈ 30dp on 1080px, clamped edges = zero seam)
+        // 2-pass separable box blur (radius=4 on 144px ≈ 12-14dp on 1080px, soft frosted cover detail with zero seam)
         repeat(2) {
-            boxBlurHorizontal(pixels, temp, w, h, 5)
-            boxBlurVertical(temp, pixels, w, h, 5)
+            boxBlurHorizontal(pixels, temp, w, h, 4)
+            boxBlurVertical(temp, pixels, w, h, 4)
         }
         mutable.setPixels(pixels, 0, w, 0, 0, w, h)
         synchronized(cache) { cache.put(key, mutable) }
@@ -649,6 +649,21 @@ internal fun BookEntry.toOnlineComicSummary(): VeneraComicSummary? {
     )
 }
 
+internal fun BookEntry.toOnlineNovelSummary(): com.squartor.reader.novel.OnlineNovelSummary? {
+    val meta = remoteNovelMeta ?: return null
+    return com.squartor.reader.novel.OnlineNovelSummary(
+        sourceUrl = meta.sourceUrl,
+        sourceName = meta.sourceName,
+        bookUrl = meta.bookUrl,
+        title = title,
+        author = author,
+        coverUrl = meta.coverUrl,
+        intro = meta.description,
+        tags = meta.tags,
+        lastChapter = meta.lastChapter,
+    )
+}
+
 internal data class ComicChapterGroup(
     val id: String,
     val label: String,
@@ -677,8 +692,8 @@ internal fun partitionComicChapters(chapters: List<VeneraComicChapter>): List<Co
     }
     if (volumes.isNotEmpty() && episodes.isNotEmpty()) {
         return listOf(
-            ComicChapterGroup(id = "volumes", label = "单行本 · ${volumes.size}", chapters = volumes),
-            ComicChapterGroup(id = "episodes", label = "连载话 · ${episodes.size}", chapters = episodes),
+            ComicChapterGroup(id = "volumes", label = "单行本", chapters = volumes),
+            ComicChapterGroup(id = "episodes", label = "连载话", chapters = episodes),
         )
     }
     return listOf(ComicChapterGroup(id = "all", label = "全部", chapters = chapters))

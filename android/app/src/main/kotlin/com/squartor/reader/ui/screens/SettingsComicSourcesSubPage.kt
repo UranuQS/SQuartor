@@ -43,14 +43,19 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.zIndex
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -182,6 +187,7 @@ internal fun ComicSourcesSubPage(
     var veneraImportError by remember { mutableStateOf<String?>(null) }
     var importVeneraSources by remember { mutableStateOf(true) }
     var importVeneraFavorites by remember { mutableStateOf(true) }
+    var importVeneraHistory by remember { mutableStateOf(true) }
     var importVeneraLoginData by remember { mutableStateOf(false) }
     var veneraLoginConsentPending by remember { mutableStateOf(false) }
     var veneraImportJob by remember { mutableStateOf<Job?>(null) }
@@ -198,6 +204,7 @@ internal fun ComicSourcesSubPage(
     fun resetVeneraImportOptions() {
         importVeneraSources = true
         importVeneraFavorites = true
+        importVeneraHistory = true
         importVeneraLoginData = false
         veneraLoginConsentPending = false
     }
@@ -225,9 +232,10 @@ internal fun ComicSourcesSubPage(
         val options = VeneraImportOptions(
             importSources = importVeneraSources,
             importFavorites = importVeneraFavorites,
+            importHistory = importVeneraHistory,
             importLoginData = importVeneraLoginData,
         )
-        if (!options.importSources && !options.importFavorites && !options.importLoginData) return
+        if (!options.importSources && !options.importFavorites && !options.importHistory && !options.importLoginData) return
 
         veneraImportJob?.cancel()
         veneraImporting = true
@@ -245,6 +253,8 @@ internal fun ComicSourcesSubPage(
                     onUpdateBookShelves = bridge.onUpdateBookCustomShelves,
                     onUpsertComic = bridge.onUpsertWebComicBook,
                     onProgress = { progress -> veneraImportProgress = progress },
+                    onApplyHistoryProgress = bridge.onApplyImportedComicProgress,
+                    onRecordTransientHistory = bridge.onRecordImportedTransientComicHistory,
                 )
                 veneraImportResult = imported
                 session.close()
@@ -844,11 +854,20 @@ internal fun ComicSourcesSubPage(
                 if (menuTargetSource != null) menuLastSource = menuTargetSource
                 var menuAnchorRect by remember { mutableStateOf(Rect.Zero) }
                 var menuOrbVisibility by remember { mutableFloatStateOf(1f) }
+                var reorderMode by remember { mutableStateOf(false) }
+                var removingComicKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
                 val activeMenuOwnerKey = (menuTargetSource ?: menuLastSource)?.key
                 val activeBackdrop = resolvedSheetBackdrop ?: LocalVitroBackdrop.current
+                val canReorderCurrentTab = when (selectedSourceTab) {
+                    SettingsSourceKindTab.Comic -> style.onlineComicExtensionEnabled && sources.size >= 2
+                    SettingsSourceKindTab.LightNovel -> style.onlineNovelExtensionEnabled && novelSources.size >= 2
+                }
 
-                LaunchedEffect(selectedSourceTab) {
+                LaunchedEffect(selectedSourceTab, canReorderCurrentTab) {
                     menuTargetSource = null
+                    if (!canReorderCurrentTab && reorderMode) {
+                        reorderMode = false
+                    }
                 }
 
                 SubPageScaffold(
@@ -857,14 +876,35 @@ internal fun ComicSourcesSubPage(
                     onBack = { childMorph.close() },
                     sectionSpacing = 14.dp,
                 ) {
-                    SettingsSourceTypeSegmentedPill(
-                        selectedTab = selectedSourceTab,
-                        comicLabel = "漫画（${sources.size}）",
-                        novelLabel = "轻小说（${novelSources.size}）",
-                        onSelectTab = { selectedSourceTab = it },
-                        palette = palette,
-                        accent = accent,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            SettingsSourceTypeSegmentedPill(
+                                selectedTab = selectedSourceTab,
+                                comicLabel = "漫画（${sources.size}）",
+                                novelLabel = "轻小说（${novelSources.size}）",
+                                onSelectTab = { selectedSourceTab = it },
+                                palette = palette,
+                                accent = accent,
+                            )
+                        }
+                        if (canReorderCurrentTab) {
+                            SourceMiniActionPill(
+                                icon = Icons.Rounded.SwapVert,
+                                label = if (reorderMode) "完成" else "排序",
+                                tint = if (reorderMode) Color.White else accent,
+                                bg = if (reorderMode) accent else accent.copy(alpha = if (isDark) 0.18f else 0.11f),
+                                isDark = isDark,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    reorderMode = !reorderMode
+                                },
+                            )
+                        }
+                    }
 
                     if (busyMessage != null || !statusMessage.isNullOrBlank()) {
                         Row(
@@ -932,6 +972,39 @@ internal fun ComicSourcesSubPage(
                                             )
                                         } else {
                                             sources.forEachIndexed { idx, src ->
+                                                androidx.compose.runtime.key(src.key) {
+                                                var rowHeightPx by remember { mutableFloatStateOf(0f) }
+                                                var prevRowIndex by remember { mutableIntStateOf(idx) }
+                                                val swapOffsetY = remember { Animatable(0f) }
+                                                LaunchedEffect(idx) {
+                                                    val delta = prevRowIndex - idx
+                                                    prevRowIndex = idx
+                                                    if (delta != 0 && rowHeightPx > 1f && !powerSave) {
+                                                        swapOffsetY.snapTo(delta * rowHeightPx)
+                                                        swapOffsetY.animateTo(
+                                                            targetValue = 0f,
+                                                            animationSpec = spring(
+                                                                dampingRatio = 0.78f,
+                                                                stiffness = 460f,
+                                                                visibilityThreshold = 0.5f,
+                                                            ),
+                                                        )
+                                                    } else {
+                                                        swapOffsetY.snapTo(0f)
+                                                    }
+                                                }
+                                                androidx.compose.animation.AnimatedVisibility(
+                                                    visible = src.key !in removingComicKeys,
+                                                    enter = androidx.compose.animation.EnterTransition.None,
+                                                    exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
+                                                    modifier = Modifier
+                                                        .zIndex(if (kotlin.math.abs(swapOffsetY.value) > 1f) 2f else 0f)
+                                                        .graphicsLayer { translationY = swapOffsetY.value }
+                                                        .onSizeChanged { sz ->
+                                                            if (sz.height > 0) rowHeightPx = sz.height.toFloat()
+                                                        },
+                                                ) {
+                                                Column(modifier = Modifier.fillMaxWidth()) {
                                                 if (idx > 0) SettingsRowDivider(palette)
                                                 var rowMoreAnchor by remember(src.key) { mutableStateOf(Rect.Zero) }
                                                 Row(
@@ -941,6 +1014,7 @@ internal fun ComicSourcesSubPage(
                                                         .fillMaxWidth()
                                                         .defaultMinSize(minHeight = 60.dp)
                                                         .glassPressable(
+                                                            enabled = !reorderMode,
                                                             onClick = {
                                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                                 menuAnchorRect = rowMoreAnchor
@@ -1024,46 +1098,122 @@ internal fun ComicSourcesSubPage(
                                                                 }
                                                             }
                                                     }
-                                                    Box(
-                                                        contentAlignment = Alignment.Center,
-                                                        modifier = Modifier
-                                                            .size(30.dp)
-                                                            .onGloballyPositioned { coords ->
-                                                                if (coords.isAttached) rowMoreAnchor = coords.boundsInRoot()
-                                                            }
-                                                            .graphicsLayer {
-                                                                alpha = rowOrbVisibility.coerceIn(0f, 1f)
-                                                                val s = rowOrbLandScale.value
-                                                                scaleX = s
-                                                                scaleY = s
-                                                            }
-                                                            .glassPressable(
-                                                                onClick = {
-                                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                    menuAnchorRect = rowMoreAnchor
-                                                                    menuTargetSource = src
-                                                                },
-                                                                shape = CircleShape,
-                                                                tier = GlassPressTier.Orb,
-                                                                isDarkSurface = isDark,
-                                                            )
-                                                            .clip(CircleShape)
-                                                            .background(palette.text.copy(alpha = if (isDark) 0.07f else 0.055f)),
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.MoreHoriz,
-                                                            contentDescription = "书源操作",
-                                                            tint = palette.muted,
-                                                            modifier = Modifier.size(17.dp),
-                                                        )
-                                                    }
-                                                    Ios27GlassToggle(
-                                                        checked = src.enabled,
-                                                        onCheckedChange = { enabled ->
-                                                            activeComicRepo.setSourceEnabled(src.key, enabled)
+                                                    AnimatedContent(
+                                                        targetState = reorderMode,
+                                                        transitionSpec = {
+                                                            (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                                                slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { if (targetState) it / 4 else -it / 4 })
+                                                                .togetherWith(
+                                                                    fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+                                                                        slideOutHorizontally(tween(120, easing = FastOutSlowInEasing)) { if (targetState) -it / 4 else it / 4 },
+                                                                )
                                                         },
-                                                        palette = palette,
-                                                    )
+                                                        label = "comicSourceReorderTrailing",
+                                                    ) { inReorder ->
+                                                    if (inReorder) {
+                                                        val canMoveUp = idx > 0
+                                                        val canMoveDown = idx < sources.lastIndex
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            Box(
+                                                                contentAlignment = Alignment.Center,
+                                                                modifier = Modifier
+                                                                    .size(30.dp)
+                                                                    .glassPressable(
+                                                                        enabled = canMoveUp,
+                                                                        onClick = {
+                                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                            activeComicRepo.moveSource(src.key, -1)
+                                                                        },
+                                                                        shape = CircleShape,
+                                                                        tier = GlassPressTier.Orb,
+                                                                        isDarkSurface = isDark,
+                                                                    )
+                                                                    .clip(CircleShape)
+                                                                    .background(palette.text.copy(alpha = if (canMoveUp) (if (isDark) 0.10f else 0.07f) else 0.03f)),
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                                                    contentDescription = "上移",
+                                                                    tint = if (canMoveUp) palette.text else palette.muted.copy(alpha = 0.35f),
+                                                                    modifier = Modifier.size(18.dp),
+                                                                )
+                                                            }
+                                                            Box(
+                                                                contentAlignment = Alignment.Center,
+                                                                modifier = Modifier
+                                                                    .size(30.dp)
+                                                                    .glassPressable(
+                                                                        enabled = canMoveDown,
+                                                                        onClick = {
+                                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                            activeComicRepo.moveSource(src.key, 1)
+                                                                        },
+                                                                        shape = CircleShape,
+                                                                        tier = GlassPressTier.Orb,
+                                                                        isDarkSurface = isDark,
+                                                                    )
+                                                                    .clip(CircleShape)
+                                                                    .background(palette.text.copy(alpha = if (canMoveDown) (if (isDark) 0.10f else 0.07f) else 0.03f)),
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                                    contentDescription = "下移",
+                                                                    tint = if (canMoveDown) palette.text else palette.muted.copy(alpha = 0.35f),
+                                                                    modifier = Modifier.size(18.dp),
+                                                                )
+                                                            }
+                                                        }
+                                                    } else {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                        ) {
+                                                            Box(
+                                                                contentAlignment = Alignment.Center,
+                                                                modifier = Modifier
+                                                                    .size(30.dp)
+                                                                    .onGloballyPositioned { coords ->
+                                                                        if (coords.isAttached) rowMoreAnchor = coords.boundsInRoot()
+                                                                    }
+                                                                    .graphicsLayer {
+                                                                        alpha = rowOrbVisibility.coerceIn(0f, 1f)
+                                                                        val s = rowOrbLandScale.value
+                                                                        scaleX = s
+                                                                        scaleY = s
+                                                                    }
+                                                                    .glassPressable(
+                                                                        onClick = {
+                                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                            menuAnchorRect = rowMoreAnchor
+                                                                            menuTargetSource = src
+                                                                        },
+                                                                        shape = CircleShape,
+                                                                        tier = GlassPressTier.Orb,
+                                                                        isDarkSurface = isDark,
+                                                                    )
+                                                                    .clip(CircleShape)
+                                                                    .background(palette.text.copy(alpha = if (isDark) 0.07f else 0.055f)),
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.MoreHoriz,
+                                                                    contentDescription = "书源操作",
+                                                                    tint = palette.muted,
+                                                                    modifier = Modifier.size(17.dp),
+                                                                )
+                                                            }
+                                                            Ios27GlassToggle(
+                                                                checked = src.enabled,
+                                                                onCheckedChange = { enabled ->
+                                                                    activeComicRepo.setSourceEnabled(src.key, enabled)
+                                                                },
+                                                                palette = rememberSettingsAccentPalette(palette),
+                                                            )
+                                                        }
+                                                    }
+                                                    }
+                                                }
+                                                }
+                                                }
                                                 }
                                             }
                                         }
@@ -1088,6 +1238,7 @@ internal fun ComicSourcesSubPage(
                                         repo = activeNovelRepo,
                                         sources = novelSources,
                                         loginStateVersion = novelLoginStateVersion,
+                                        reorderMode = reorderMode,
                                         palette = palette,
                                         backdrop = activeBackdrop,
                                         onOpenLogin = { novelLoginTargetSource = it },
@@ -1105,10 +1256,29 @@ internal fun ComicSourcesSubPage(
                 }
 
                 val popoverSrc = menuTargetSource ?: menuLastSource
-                val popoverItems = remember(popoverSrc, busyMessage, comicRepo) {
+                val popoverItems = remember(popoverSrc, busyMessage, comicRepo, sources) {
                     val s = popoverSrc ?: return@remember emptyList()
                     val activeComicRepo = comicRepo ?: return@remember emptyList()
+                    val sIdx = sources.indexOfFirst { it.key == s.key }
                     buildList {
+                        if (sIdx > 0) {
+                            add(
+                                VitroGlassPopoverItem(
+                                    label = "上移",
+                                    icon = Icons.Rounded.KeyboardArrowUp,
+                                    onClick = { activeComicRepo.moveSource(s.key, -1) },
+                                ),
+                            )
+                        }
+                        if (sIdx in 0 until sources.lastIndex) {
+                            add(
+                                VitroGlassPopoverItem(
+                                    label = "下移",
+                                    icon = Icons.Rounded.KeyboardArrowDown,
+                                    onClick = { activeComicRepo.moveSource(s.key, 1) },
+                                ),
+                            )
+                        }
                         if (s.settingsSchema.isNotEmpty()) {
                             add(
                                 VitroGlassPopoverItem(
@@ -1158,7 +1328,10 @@ internal fun ComicSourcesSubPage(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     scope.launch {
+                                        removingComicKeys = removingComicKeys + s.key
+                                        kotlinx.coroutines.delay(240L)
                                         activeComicRepo.removeSource(s.key)
+                                        removingComicKeys = removingComicKeys - s.key
                                         statusIsError = false
                                         statusMessage = "已移除「${s.name}」"
                                     }
@@ -1685,10 +1858,12 @@ internal fun ComicSourcesSubPage(
         errorMessage = veneraImportError,
         importSources = importVeneraSources,
         importFavorites = importVeneraFavorites,
+        importHistory = importVeneraHistory,
         importLoginData = importVeneraLoginData,
         loginConsentPending = veneraLoginConsentPending,
         onImportSourcesChange = { importVeneraSources = it },
         onImportFavoritesChange = { importVeneraFavorites = it },
+        onImportHistoryChange = { importVeneraHistory = it },
         onImportLoginDataChange = { importVeneraLoginData = it },
         onLoginConsentPendingChange = { veneraLoginConsentPending = it },
         onStartImport = ::startVeneraImport,

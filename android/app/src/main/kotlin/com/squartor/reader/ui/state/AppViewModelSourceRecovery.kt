@@ -199,7 +199,12 @@ internal fun AppViewModel.relinkMovedBookFromPickedUriImpl(
 /** 启动后自动修复已移动的引用原书，并低优先级补记 SHA-256 指纹，用于日后被移动/改名后的精准找回。 */
 internal fun AppViewModel.backfillSourceFingerprintsImpl() {
     viewModelScope.launch(Dispatchers.IO) {
-        delay(350L)
+        delay(4_500L)
+        var waited = 0
+        while (deferredReorderBusy && waited < 2_000) {
+            delay(100L)
+            waited += 100
+        }
         relocateAllMissingLinkedBooksSyncImpl()
         delay(3_500L)
         val pending = _books.value.filter {

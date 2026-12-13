@@ -389,6 +389,17 @@ object WebNovelStreamEngine {
         val resolvedAuthor = details.summary.author.trim()
             .ifBlank { existingBook?.author?.trim().orEmpty() }
             .ifBlank { details.summary.sourceName }
+        val resolvedChapterIndex = if (!forceInitialChapter && existingBook != null && initialChapterIndex == 0) {
+            existingBook.currentChapterIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
+        } else {
+            safeIdx
+        }
+        val (reconciledFinishedAt, reconciledProgress) = existingBook
+            ?.reconcileOnlineChapterExpansion(
+                newChapterCount = chapters.size,
+                nextChapterIndex = resolvedChapterIndex,
+            )
+            ?: (null to 0.0)
         return (existingBook ?: BookEntry(
             id = bookId,
             title = details.summary.title.ifBlank { "未命名轻小说" },
@@ -409,11 +420,9 @@ object WebNovelStreamEngine {
             author = resolvedAuthor,
             chapters = chapters,
             coverPath = resolvedCoverPath ?: existingBook?.coverPath,
-            currentChapterIndex = if (!forceInitialChapter && existingBook != null && initialChapterIndex == 0) {
-                existingBook.currentChapterIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
-            } else {
-                safeIdx
-            },
+            currentChapterIndex = resolvedChapterIndex,
+            progress = reconciledProgress,
+            finishedAtMillis = reconciledFinishedAt,
             synopsis = details.description.takeIf { it.isNotBlank() } ?: existingBook?.synopsis,
             tags = if (details.tags.isNotEmpty()) details.tags else existingBook?.tags.orEmpty(),
             remoteNovelMeta = meta,

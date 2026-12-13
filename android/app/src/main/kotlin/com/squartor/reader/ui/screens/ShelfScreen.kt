@@ -240,6 +240,7 @@ fun ShelfScreen(
     onGridModeChanged: (Boolean) -> Unit = {},
     onPersistViewMode: (String) -> Unit = {},
     onPersistBrowseMode: (String) -> Unit = {},
+    seriesDrawerGridModeState: State<Boolean>? = null,
     onPersistSeriesDrawerGridMode: (Boolean) -> Unit = {},
 ) {
     val latestAccelerateSeriesCloseParam = rememberUpdatedState(accelerateSeriesClose)
@@ -313,7 +314,7 @@ fun ShelfScreen(
         }
     }
     val browseMode = remember(browseModeName) {
-        ShelfBrowseMode.entries.firstOrNull { it.name == browseModeName } ?: ShelfBrowseMode.PagedFlip
+        ShelfBrowseMode.entries.firstOrNull { it.name == browseModeName } ?: ShelfBrowseMode.ContinuousScroll
     }
     var sortMode by rememberSaveable { mutableStateOf(ShelfSortMode.Recent) }
     var searchExpanded by remember { mutableStateOf(false) }
@@ -600,26 +601,34 @@ fun ShelfScreen(
         }
     }
 
-    BackHandler(enabled = resolvedIsActiveState.value && (showShelfMenu || showSortMenu || showMoreMenu)) {
-        showShelfMenu = false
-        showSortMenu = false
-        showMoreMenu = false
-    }
-
-    BackHandler(enabled = resolvedIsActiveState.value && isSelectionMode) {
-        if (batchDeleteArmed) {
-            batchDeleteArmed = false
-        } else {
-            forceSelectionMode = false
-            selectedBookIds = emptySet()
-        }
-    }
-
-    BackHandler(enabled = resolvedIsActiveState.value && searchExpanded && !isSelectionMode) {
-        searchQuery = ""
-        searchExpanded = false
-        focusManager.clearFocus()
-    }
+    // Isolated host so reading `resolvedIsActiveState.value` on Home -> Shelf landing NEVER
+    // recomposes the 2,300-line ShelfScreen body synchronously on the settle frame!
+    ShelfActiveEffectsHost(
+        resolvedIsActiveState = resolvedIsActiveState,
+        hasMenuOpen = showShelfMenu || showSortMenu || showMoreMenu,
+        onDismissMenus = {
+            showShelfMenu = false
+            showSortMenu = false
+            showMoreMenu = false
+        },
+        isSelectionMode = isSelectionMode,
+        onBackSelectionMode = {
+            if (batchDeleteArmed) {
+                batchDeleteArmed = false
+            } else {
+                forceSelectionMode = false
+                selectedBookIds = emptySet()
+            }
+        },
+        searchExpanded = searchExpanded,
+        onBackSearch = {
+            searchQuery = ""
+            searchExpanded = false
+            focusManager.clearFocus()
+        },
+        selectedShelf = selectedShelf,
+        onActiveShelfChanged = onActiveShelfChanged,
+    )
 
     fun launchBook(
         book: BookEntry,
@@ -676,15 +685,8 @@ fun ShelfScreen(
         }
     }
 
-    val currentActiveShelfCallback by rememberUpdatedState(onActiveShelfChanged)
-    LaunchedEffect(resolvedIsActiveState.value, selectedShelf) {
-        val target = if (resolvedIsActiveState.value && selectedShelf != DEFAULT_SHELF_NAME) {
-            selectedShelf
-        } else {
-            null
-        }
-        currentActiveShelfCallback(target)
-    }
+    // Active shelf import-target reporting is handled in ShelfActiveEffectsHost above so
+    // `resolvedIsActiveState.value` changes never recompose ShelfScreen on landing.
 
     val selectedShelfLabel = remember(selectedShelf) {
         if (selectedShelf == DEFAULT_SHELF_NAME) "默认书架" else selectedShelf
@@ -1827,7 +1829,6 @@ fun ShelfScreen(
 
                                 if (sharedTopChromeHost == null) {
                                     Spacer(modifier = Modifier.height(12.dp))
-
                                     ShelfFilterCapsuleTrack(
                                         tabs = tabs,
                                         selectedTab = selectedTab,
@@ -1882,6 +1883,7 @@ fun ShelfScreen(
                             onGroupSeries = mergedGroupSeries,
                             onLaunchBook = { b, r, k -> launchBook(b, r, k) },
                             onEditBook = { editingBook = it },
+                            seriesDrawerGridModeState = seriesDrawerGridModeState,
                             onPersistSeriesDrawerGridMode = onPersistSeriesDrawerGridMode,
                         )
                     }
@@ -2285,6 +2287,7 @@ fun ShelfScreen(
                 onGroupSeries = mergedGroupSeries,
                 onLaunchBook = { b, r, k -> launchBook(b, r, k) },
                 onEditBook = { editingBook = it },
+                seriesDrawerGridModeState = seriesDrawerGridModeState,
                 onPersistSeriesDrawerGridMode = onPersistSeriesDrawerGridMode,
             )
         }
@@ -2374,4 +2377,31 @@ internal fun DitheredDockBottomThemeGlow(
             drawContext.canvas.nativeCanvas.drawRect(0f, 0f, w, h, paint)
         },
     )
+}
+
+@Composable
+private fun ShelfActiveEffectsHost(
+    resolvedIsActiveState: State<Boolean>,
+    hasMenuOpen: Boolean,
+    onDismissMenus: () -> Unit,
+    isSelectionMode: Boolean,
+    onBackSelectionMode: () -> Unit,
+    searchExpanded: Boolean,
+    onBackSearch: () -> Unit,
+    selectedShelf: String,
+    onActiveShelfChanged: (String?) -> Unit,
+) {
+    val isActive = resolvedIsActiveState.value
+    BackHandler(enabled = isActive && hasMenuOpen, onBack = onDismissMenus)
+    BackHandler(enabled = isActive && isSelectionMode, onBack = onBackSelectionMode)
+    BackHandler(enabled = isActive && searchExpanded && !isSelectionMode, onBack = onBackSearch)
+    val currentActiveShelfCallback by rememberUpdatedState(onActiveShelfChanged)
+    LaunchedEffect(isActive, selectedShelf) {
+        val target = if (isActive && selectedShelf != DEFAULT_SHELF_NAME) {
+            selectedShelf
+        } else {
+            null
+        }
+        currentActiveShelfCallback(target)
+    }
 }

@@ -605,6 +605,7 @@ internal fun computeOverallReaderProgress(
     chapterCount: Int,
     isScrollAtBookEnd: Boolean = false,
     chapters: List<ReaderChapter> = emptyList(),
+    scopeByComicTrack: Boolean = false,
 ): Double {
     return computeWeightedReadingProgress(
         chapters = chapters,
@@ -613,6 +614,7 @@ internal fun computeOverallReaderProgress(
         page = currentPageIndex,
         pageCount = pageCount,
         isScrollAtBookEnd = isScrollAtBookEnd,
+        scopeByComicTrack = scopeByComicTrack,
     )
 }
 

@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -418,11 +419,6 @@ internal fun ReaderSettingsFloatingPanel(
     ) {
         // 1. Compact Pinned Header: Home (「阅读版式」/「漫画设置」 + 「独立版式」) or Subpage (‹ Back + Title) + Close orb
         val isSubpage = activeRoute != ReaderSettingsRoute.Home
-        val headerTitle = when (activeRoute) {
-            ReaderSettingsRoute.Home -> if (isMangaMode) "漫画设置" else "阅读版式"
-            ReaderSettingsRoute.Layout -> "版式精调"
-            ReaderSettingsRoute.Prefs -> if (isMangaMode) "纸张与操控偏好" else "文本与交互"
-        }
         val headerOrbFill = if (glass.dark) {
             Color.White.copy(alpha = 0.09f)
         } else {
@@ -440,123 +436,159 @@ internal fun ReaderSettingsFloatingPanel(
                     .heightIn(min = 38.dp),
             ) {
                 AnimatedContent(
-                    targetState = isSubpage to headerTitle,
+                    targetState = activeRoute,
                     transitionSpec = {
-                        val dur = if (powerSave) 80 else 160
-                        fadeIn(tween(dur, easing = FastOutSlowInEasing))
-                            .togetherWith(fadeOut(tween(90, easing = FastOutSlowInEasing)))
+                        val isPush = targetState != ReaderSettingsRoute.Home && initialState == ReaderSettingsRoute.Home
+                        val enterDur = if (powerSave) 90 else 210
+                        val exitDur = if (powerSave) 70 else 135
+                        if (isPush) {
+                            (fadeIn(tween(enterDur, easing = FastOutSlowInEasing)) +
+                                slideInHorizontally(tween(enterDur, easing = FastOutSlowInEasing)) { w ->
+                                    (w * 0.14f).roundToInt()
+                                })
+                                .togetherWith(
+                                    fadeOut(tween(exitDur, easing = FastOutSlowInEasing)) +
+                                        slideOutHorizontally(tween(exitDur, easing = FastOutSlowInEasing)) { w ->
+                                            -(w * 0.08f).roundToInt()
+                                        },
+                                )
+                        } else {
+                            (fadeIn(tween(enterDur, easing = FastOutSlowInEasing)) +
+                                slideInHorizontally(tween(enterDur, easing = FastOutSlowInEasing)) { w ->
+                                    -(w * 0.10f).roundToInt()
+                                })
+                                .togetherWith(
+                                    fadeOut(tween(exitDur, easing = FastOutSlowInEasing)) +
+                                        slideOutHorizontally(tween(exitDur, easing = FastOutSlowInEasing)) { w ->
+                                            (w * 0.14f).roundToInt()
+                                        },
+                                )
+                        }
                     },
-                    label = "readerSettingsHeaderLeft",
+                    label = "readerSettingsHeaderUnified",
                     modifier = Modifier.weight(1f),
-                ) { (showBack, title) ->
+                ) { route ->
+                    val routeIsSubpage = route != ReaderSettingsRoute.Home
+                    val routeTitle = when (route) {
+                        ReaderSettingsRoute.Home -> if (isMangaMode) "漫画设置" else "阅读版式"
+                        ReaderSettingsRoute.Layout -> "版式精调"
+                        ReaderSettingsRoute.Prefs -> if (isMangaMode) "纸张与操控偏好" else "文本与交互"
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 38.dp),
                     ) {
-                        if (showBack) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .glassPressable(
-                                        onClick = {
-                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                            activeRoute = ReaderSettingsRoute.Home
-                                        },
-                                        shape = CircleShape,
-                                        tier = GlassPressTier.Orb,
-                                        enabled = isInteractive,
-                                        haptic = null,
-                                        isDarkSurface = glass.dark,
-                                        contentDescription = "返回阅读版式主页",
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            if (routeIsSubpage) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .glassPressable(
+                                            onClick = {
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                activeRoute = ReaderSettingsRoute.Home
+                                            },
+                                            shape = CircleShape,
+                                            tier = GlassPressTier.Orb,
+                                            enabled = isInteractive,
+                                            haptic = null,
+                                            isDarkSurface = glass.dark,
+                                            contentDescription = "返回阅读版式主页",
+                                        )
+                                        .vitroFingerSpotlight(
+                                            shape = CircleShape,
+                                            accentColor = palette.accentText,
+                                            isDarkSurface = glass.dark,
+                                            maxRadiusDp = 36.dp,
+                                            intensity = 0.95f,
+                                        )
+                                        .clip(CircleShape)
+                                        .background(headerOrbFill),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronLeft,
+                                        contentDescription = null,
+                                        tint = glass.text,
+                                        modifier = Modifier.size(19.dp),
                                     )
-                                    .vitroFingerSpotlight(
-                                        shape = CircleShape,
-                                        accentColor = palette.accentText,
-                                        isDarkSurface = glass.dark,
-                                        maxRadiusDp = 36.dp,
-                                        intensity = 0.95f,
-                                    )
-                                    .clip(CircleShape)
-                                    .background(headerOrbFill),
+                                }
+                            }
+                            Text(
+                                text = routeTitle,
+                                color = glass.text,
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+
+                        if (!routeIsSubpage) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ChevronLeft,
-                                    contentDescription = null,
-                                    tint = glass.text,
-                                    modifier = Modifier.size(19.dp),
+                                Text(
+                                    text = "独立版式",
+                                    color = if (hasBookOverride) accentTint else glass.muted,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (hasBookOverride) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .then(
+                                            if (hasBookOverride && optimisticDismissed && isInteractive) {
+                                                Modifier.glassPressable(
+                                                    onClick = {
+                                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                        optimisticDismissed = false
+                                                        latestOnUpdateBookOverride?.invoke {
+                                                            it.copy(scopeBannerDismissed = false)
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    tier = GlassPressTier.CapsuleItem,
+                                                    enabled = true,
+                                                    haptic = null,
+                                                    isDarkSurface = glass.dark,
+                                                    contentDescription = "展开独立版式提示",
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .padding(horizontal = 2.dp, vertical = 2.dp),
+                                )
+                                Ios27GlassToggle(
+                                    checked = hasBookOverride,
+                                    onCheckedChange = { enable ->
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        clearTransientTypographyState()
+                                        if (enable) {
+                                            optimisticDismissed = false
+                                            onEnableBookOverride?.invoke()
+                                        } else {
+                                            optimisticDismissed = false
+                                            onResetBookOverride?.invoke()
+                                        }
+                                    },
+                                    palette = palette,
+                                    enabled = isInteractive && (onEnableBookOverride != null || onResetBookOverride != null),
+                                    isDarkOverride = glass.dark,
                                 )
                             }
                         }
-                        Text(
-                            text = title,
-                            color = glass.text,
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
                     }
                 }
 
-                if (!isSubpage) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "独立版式",
-                            color = if (hasBookOverride) accentTint else glass.muted,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (hasBookOverride) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier
-                                .then(
-                                    if (hasBookOverride && optimisticDismissed && isInteractive) {
-                                        Modifier.glassPressable(
-                                            onClick = {
-                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                optimisticDismissed = false
-                                                latestOnUpdateBookOverride?.invoke {
-                                                    it.copy(scopeBannerDismissed = false)
-                                                }
-                                            },
-                                            shape = RoundedCornerShape(8.dp),
-                                            tier = GlassPressTier.CapsuleItem,
-                                            enabled = true,
-                                            haptic = null,
-                                            isDarkSurface = glass.dark,
-                                            contentDescription = "展开独立版式提示",
-                                        )
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .padding(horizontal = 2.dp, vertical = 2.dp),
-                        )
-                        Ios27GlassToggle(
-                            checked = hasBookOverride,
-                            onCheckedChange = { enable ->
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                clearTransientTypographyState()
-                                if (enable) {
-                                    optimisticDismissed = false
-                                    onEnableBookOverride?.invoke()
-                                } else {
-                                    optimisticDismissed = false
-                                    onResetBookOverride?.invoke()
-                                }
-                            },
-                            palette = palette,
-                            enabled = isInteractive && (onEnableBookOverride != null || onResetBookOverride != null),
-                            isDarkOverride = glass.dark,
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
+                Spacer(modifier = Modifier.width(8.dp))
 
                 Box(
                     contentAlignment = Alignment.Center,
@@ -621,12 +653,13 @@ internal fun ReaderSettingsFloatingPanel(
         }
 
         // 2. Apple-Books style no-tab Home quick-controls + horizontal push/pop drill-down subpages
+        val canScrollSettingsBody by remember { derivedStateOf { scrollState.maxValue > 0 } }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = true)
                 .then(scrollFadeMaskModifier)
-                .verticalScroll(scrollState, enabled = isInteractive && !isDraggingSlider),
+                .verticalScroll(scrollState, enabled = isInteractive && !isDraggingSlider && canScrollSettingsBody),
             contentAlignment = Alignment.TopCenter,
         ) {
             AnimatedContent(

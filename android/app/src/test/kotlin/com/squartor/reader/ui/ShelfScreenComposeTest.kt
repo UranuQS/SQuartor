@@ -1150,7 +1150,10 @@ class ShelfScreenComposeTest {
             Box(modifier = Modifier.size(412.dp, 900.dp)) {
                 CompositionLocalProvider(
                     LocalPowerSaveMode provides true,
-                    LocalReadingStyle provides ReadingStyle(shelfViewMode = "ListView"),
+                    LocalReadingStyle provides ReadingStyle(
+                        shelfViewMode = "ListView",
+                        shelfBrowseMode = "PagedFlip",
+                    ),
                     LocalVitroBackdrop provides backdrop,
                     LocalVitroPopoverHost provides popoverHost,
                     LocalReadingNowRecentCoverBoundsPxState provides sharedRecentBounds,
@@ -1909,4 +1912,5 @@ class ShelfScreenComposeTest {
             ),
         )
     }
+
 }

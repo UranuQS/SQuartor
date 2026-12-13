@@ -420,7 +420,7 @@ internal fun ReaderDockMiniCover(
     book: BookEntry,
     bookTitle: String,
     palette: AppPalette,
-    activeTint: Color,
+    @Suppress("UNUSED_PARAMETER") activeTint: Color,
     isLight: Boolean,
 ) {
     val hasCoverPath = !book.coverPath.isNullOrBlank()
@@ -470,29 +470,11 @@ internal fun ReaderDockMiniCover(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            val spineColor = CoverAssetCache.getAmbientColor(book, 0, palette).let {
-                if (it.alpha <= 0.01f) activeTint else it
-            }
-            Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .width(3.dp)
-                        .fillMaxHeight()
-                        .background(spineColor.copy(alpha = 0.72f)),
-                )
-                Text(
-                    text = bookTitle.take(1).ifEmpty { "书" },
-                    color = if (isLight) Color(0xFF333743) else Color(0xFFE4E7F2),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(start = 2.dp),
-                )
-            }
+            com.squartor.reader.ui.screens.UnifiedTypographicBookThumb(
+                palette = palette,
+                isDarkOverride = !isLight,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }

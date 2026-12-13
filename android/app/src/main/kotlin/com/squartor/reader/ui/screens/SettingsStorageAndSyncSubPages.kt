@@ -1271,6 +1271,7 @@ internal fun CloudSyncSubPage(
     onDismissSyncFeedback: () -> Unit,
     onSaveCloudSync: (CloudSyncSettings) -> Unit = {},
     onOpenWebDavConfig: () -> Unit,
+    onSyncSmart: (() -> Unit)? = null,
     onSyncUpload: () -> Unit,
     onSyncDownload: () -> Unit,
     onBack: () -> Unit,
@@ -1382,88 +1383,165 @@ internal fun CloudSyncSubPage(
         } else {
             val topRowShape = remember { RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp) }
             val bottomRowShape = remember { RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp) }
-            var lastSyncFeedback by remember { mutableStateOf("") }
-            if (!syncFeedbackMessage.isNullOrBlank()) {
-                lastSyncFeedback = syncFeedbackMessage
-            }
-            // Wrap section + feedback pill in a 0dp-spaced Column so AnimatedVisibility never inserts/removes
-            // a parent `SubPageScaffold` sectionSpacing gap (prevents 16dp vertical teleport of "强制覆盖"!).
-            Column(modifier = Modifier.fillMaxWidth()) {
-                IosSettingsSection(
-                    header = "连接状态",
-                    footer = WEBDAV_SYNC_SCOPE_FOOTER,
-                    palette = palette,
-                ) {
-                    SettingsActionRow(
-                        title = "已连接 WebDAV",
-                        subtitle = cloudSync.endpoint,
-                        value = "编辑",
-                        palette = palette,
-                        enabled = !isSyncing,
-                        rowShape = topRowShape,
-                        onClick = onOpenWebDavConfig,
-                        leadingContent = {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF10B981)),
-                            )
-                        },
-                    )
-                    SettingsRowDivider(palette)
-                    SettingsActionRow(
-                        title = if (isSyncing) "正在同步…" else "立即同步",
-                        palette = palette,
-                        accentTitle = true,
-                        enabled = !isSyncing,
-                        showChevron = !isSyncing,
-                        onClick = onSyncUpload,
-                    )
-                    SettingsRowDivider(palette)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        StorageMetricRow(
-                            label = "上次上传",
-                            value = formatSyncTimestamp(cloudSync.lastUploadAtMillis),
-                            palette = palette,
-                        )
-                        StorageMetricRow(
-                            label = "上次下载",
-                            value = formatSyncTimestamp(cloudSync.lastDownloadAtMillis),
-                            palette = palette,
-                        )
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = !isSyncing && !syncFeedbackMessage.isNullOrBlank(),
-                    enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
-                    exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        SyncFeedbackStatusPill(
-                            message = lastSyncFeedback,
-                            palette = accentPalette,
-                            onDismiss = onDismissSyncFeedback,
-                        )
-                    }
-                }
-            }
-
-            // Dangerous overwrite controls with two-step confirmation
+            val resolvedSmartSync = onSyncSmart ?: onSyncUpload
             IosSettingsSection(
-                header = "强制覆盖",
-                footer = "强制覆盖会替换对应端的阅读进度与书签数据，请确认后执行。",
+                header = "连接状态",
+                footer = WEBDAV_SYNC_SCOPE_FOOTER,
                 palette = palette,
             ) {
                 SettingsActionRow(
-                    title = "上传覆盖云端",
+                    title = "已连接 WebDAV",
+                    subtitle = cloudSync.endpoint,
+                    value = "编辑",
+                    palette = palette,
+                    enabled = !isSyncing,
+                    rowShape = topRowShape,
+                    onClick = onOpenWebDavConfig,
+                    leadingContent = {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF10B981)),
+                        )
+                    },
+                )
+                SettingsRowDivider(palette)
+                val syncTitle = if (isSyncing) "正在双向同步…" else "立即同步"
+                val syncSubtitle = when {
+                    isSyncing -> "正在拉取合并云端并推送最新状态…"
+                    !syncFeedbackMessage.isNullOrBlank() -> syncFeedbackMessage
+                    else -> "自动合并云端与本机最新数据"
+                }
+                val syncTitleColor by androidx.compose.animation.animateColorAsState(
+                    targetValue = if (isSyncing) palette.muted else accentPalette.accentText,
+                    animationSpec = androidx.compose.animation.core.tween(220),
+                    label = "webDavSyncTitleColor",
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 64.dp)
+                        .clickable(
+                            enabled = !isSyncing,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            resolvedSmartSync()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = syncTitle to syncSubtitle,
+                        transitionSpec = {
+                            (androidx.compose.animation.fadeIn(
+                                androidx.compose.animation.core.tween(210, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                            ) + androidx.compose.animation.slideInVertically(
+                                androidx.compose.animation.core.tween(210, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                            ) { it / 5 })
+                                .togetherWith(
+                                    androidx.compose.animation.fadeOut(
+                                        androidx.compose.animation.core.tween(140, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                                    ) + androidx.compose.animation.slideOutVertically(
+                                        androidx.compose.animation.core.tween(140, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                                    ) { -it / 5 },
+                                )
+                        },
+                        label = "webDavSyncStatusCrossfade",
+                        modifier = Modifier.weight(1f),
+                    ) { (animatedTitle, animatedSub) ->
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = animatedTitle,
+                                color = syncTitleColor,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = animatedSub,
+                                color = palette.muted,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = isSyncing,
+                        transitionSpec = {
+                            (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
+                                androidx.compose.animation.scaleIn(initialScale = 0.8f, animationSpec = androidx.compose.animation.core.tween(200)))
+                                .togetherWith(
+                                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
+                                        androidx.compose.animation.scaleOut(targetScale = 0.8f, animationSpec = androidx.compose.animation.core.tween(140)),
+                                )
+                        },
+                        label = "webDavSyncTrailingIndicator",
+                    ) { syncingNow ->
+                        if (syncingNow) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                color = accentPalette.accentText,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = palette.muted.copy(alpha = 0.55f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+                SettingsRowDivider(palette)
+                SettingsToggleRow(
+                    title = "冷启动自动下载",
+                    subtitle = "每次冷启动静默拉取并合并云端进度与配置",
+                    checked = cloudSync.autoDownloadOnStartup,
+                    palette = palette,
+                    onCheckedChange = { enabled ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSaveCloudSync(cloudSync.copy(autoDownloadOnStartup = enabled))
+                    },
+                )
+                SettingsRowDivider(palette)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    StorageMetricRow(
+                        label = "上次上传",
+                        value = formatSyncTimestamp(cloudSync.lastUploadAtMillis),
+                        palette = palette,
+                    )
+                    StorageMetricRow(
+                        label = "上次下载",
+                        value = formatSyncTimestamp(cloudSync.lastDownloadAtMillis),
+                        palette = palette,
+                    )
+                }
+            }
+
+            // Dangerous one-way overwrite controls with two-step confirmation
+            IosSettingsSection(
+                header = "单向强制覆盖",
+                footer = "「立即同步」会自动双向合并；仅当需要用单端数据彻底覆盖另一端时再使用以下操作。",
+                palette = palette,
+            ) {
+                SettingsActionRow(
+                    title = "仅上传覆盖云端",
                     palette = palette,
                     enabled = !isSyncing,
                     rowShape = topRowShape,
@@ -1471,7 +1549,7 @@ internal fun CloudSyncSubPage(
                 )
                 SettingsRowDivider(palette)
                 SettingsActionRow(
-                    title = "下载覆盖本机",
+                    title = "仅下载覆盖本机",
                     palette = palette,
                     enabled = !isSyncing,
                     rowShape = bottomRowShape,

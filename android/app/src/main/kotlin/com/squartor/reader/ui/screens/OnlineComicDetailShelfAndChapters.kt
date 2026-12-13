@@ -128,6 +128,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -240,7 +241,7 @@ internal fun OnlineComicChapterTile(
     onTileClick: (Int, Rect?, com.squartor.reader.ui.glass.AnnotationHeroCardSpec) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tileHeroKey = "comic_chapter_${summaryKey}_${ch.index}"
+    val tileHeroKey = "comic_chapter_${summaryKey}_${resolvedChIdx}"
     val rawLabel = ch.title.ifBlank { "第 ${ch.index + 1} 话" }
     val tileLabel = rawLabel.displayAppZh()
     val tileBoundsRef = remember(tileHeroKey) { arrayOf<Rect?>(null) }
@@ -256,7 +257,7 @@ internal fun OnlineComicChapterTile(
                 if (heroSettled && coords.isAttached) {
                     val bounds = coords.boundsInRoot()
                     tileBoundsRef[0] = bounds
-                    onMeasuredBounds(ch.index, bounds)
+                    onMeasuredBounds(resolvedChIdx, bounds)
                 }
             }
             .graphicsLayer {
@@ -281,6 +282,7 @@ internal fun OnlineComicChapterTile(
                     cardBgColor = tileActiveBg,
                     cardBorderColor = tileActiveBorder,
                     showBorder = true,
+                    borderWidthDp = 0.9.dp,
                     cornerDp = 13.dp,
                     centerContentVertically = true,
                     renderContent = {
@@ -333,16 +335,20 @@ internal fun OnlineComicDetailChapterCloseRetargetRegistration(
     summaryKey: String,
     deterministicHeroBookId: String,
     visibleChapters: List<VeneraComicChapter>,
+    chapterIndexLookup: Map<Pair<String, String>, Int>,
     chapterTileBoundsMap: Map<Int, Rect>,
     topVisibleThresholdPx: Float,
     windowHeightPx: Float,
     accent: Color,
     accentOnGlass: Color,
+    canvasBg: Color,
     isDark: Boolean,
 ) {
     val latestVisibleChapters by rememberUpdatedState(visibleChapters)
+    val latestChapterIndexLookup by rememberUpdatedState(chapterIndexLookup)
     val latestAccent by rememberUpdatedState(accent)
     val latestAccentOnGlass by rememberUpdatedState(accentOnGlass)
+    val latestCanvasBg by rememberUpdatedState(canvasBg)
     val latestIsDark by rememberUpdatedState(isDark)
 
     if (flipHost == null || launchedOverReader) return
@@ -353,7 +359,9 @@ internal fun OnlineComicDetailChapterCloseRetargetRegistration(
                 if (closingBookId != deterministicHeroBookId || closingChIdx < 0) {
                     null
                 } else {
-                    val chapter = latestVisibleChapters.firstOrNull { it.index == closingChIdx }
+                    val chapter = latestVisibleChapters.firstOrNull { ch ->
+                        (latestChapterIndexLookup[ch.id to ch.title] ?: ch.index) == closingChIdx
+                    }
                     val rect = chapter?.let { chapterTileBoundsMap[closingChIdx] }
                     val isOnScreen = rect != null &&
                         rect.width >= 16f &&
@@ -361,22 +369,21 @@ internal fun OnlineComicDetailChapterCloseRetargetRegistration(
                         rect.bottom > topVisibleThresholdPx &&
                         rect.top < windowHeightPx - 8f
                     if (chapter != null && isOnScreen && rect != null) {
-                        val tileHeroKey = "comic_chapter_${summaryKey}_${chapter.index}"
+                        val tileHeroKey = "comic_chapter_${summaryKey}_${closingChIdx}"
                         val rawTileLabel = chapter.title.ifBlank { "第 ${chapter.index + 1} 话" }
                         val darkNow = latestIsDark
                         val accentNow = latestAccent
                         val accentOnGlassNow = latestAccentOnGlass
-                        val tileActiveBg = lerpColor(
-                            if (darkNow) Color(0xFF0B0C10) else Color(0xFFF0F2F7),
-                            accentNow,
-                            if (darkNow) 0.24f else 0.14f,
-                        )
+                        val tileActiveBg = accentNow
+                            .copy(alpha = if (darkNow) 0.24f else 0.14f)
+                            .compositeOver(latestCanvasBg)
                         val tileActiveBorder = accentNow.copy(alpha = if (darkNow) 0.56f else 0.42f)
                         val spec = com.squartor.reader.ui.glass.AnnotationHeroCardSpec(
                             key = tileHeroKey,
                             cardBgColor = tileActiveBg,
                             cardBorderColor = tileActiveBorder,
                             showBorder = true,
+                            borderWidthDp = 0.9.dp,
                             cornerDp = 13.dp,
                             centerContentVertically = true,
                             renderContent = {

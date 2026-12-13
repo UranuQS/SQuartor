@@ -533,7 +533,11 @@ internal fun LegadoSourceLoginDialog(
             }
         }
 
-        fun finishSaveWebCredentials(mergedCookie: String, bearerToken: String?) {
+        fun finishSaveWebCredentials(
+            mergedCookie: String,
+            bearerToken: String?,
+            webLocalStorage: Map<String, String> = emptyMap(),
+        ) {
             val targetUrl = currentWebUrl.ifBlank { initialWebUrl.ifBlank { target.bookSourceUrl } }
             val extraHeaders = linkedMapOf<String, String>()
             if (webViewUserAgent.isNotBlank()) {
@@ -573,6 +577,7 @@ internal fun LegadoSourceLoginDialog(
                     targetUrl = targetUrl,
                     rawCookieHeader = mergedCookie,
                     extraHeaders = extraHeaders,
+                    webLocalStorage = webLocalStorage,
                 )
             }.onSuccess {
                 submitting = false
@@ -607,13 +612,20 @@ internal fun LegadoSourceLoginDialog(
                 target.header.contains("Authorization", ignoreCase = true) ||
                 target.rawJson.contains("Bearer", ignoreCase = true)
             val wv = webViewRef
-            if (supportsBearer && wv != null) {
-                wv.evaluateJavascript(com.squartor.reader.novel.LegadoSilentWebAuthRefresher.EXTRACT_JWT_JS) { rawJsOut ->
-                    val jwt = rawJsOut
-                        ?.trim()
-                        ?.removeSurrounding("\"")
-                        ?.takeIf { it.startsWith("eyJ") && it.count { ch -> ch == '.' } == 2 }
-                    finishSaveWebCredentials(merged, jwt)
+            if (wv != null) {
+                wv.evaluateJavascript(com.squartor.reader.novel.LegadoSilentWebAuthRefresher.EXTRACT_AUTH_STORAGE_JS) { rawStorage ->
+                    val storageMap = com.squartor.reader.novel.LegadoSilentWebAuthRefresher.parseWebStorageJson(rawStorage)
+                    if (supportsBearer) {
+                        wv.evaluateJavascript(com.squartor.reader.novel.LegadoSilentWebAuthRefresher.EXTRACT_JWT_JS) { rawJsOut ->
+                            val jwt = rawJsOut
+                                ?.trim()
+                                ?.removeSurrounding("\"")
+                                ?.takeIf { it.startsWith("eyJ") && it.count { ch -> ch == '.' } == 2 }
+                            finishSaveWebCredentials(merged, jwt, storageMap)
+                        }
+                    } else {
+                        finishSaveWebCredentials(merged, null, storageMap)
+                    }
                 }
             } else {
                 finishSaveWebCredentials(merged, null)

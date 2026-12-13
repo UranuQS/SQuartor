@@ -659,9 +659,10 @@ internal fun UnifiedTypographicBookCover(
     lineHeight: androidx.compose.ui.unit.TextUnit? = null,
     maxLines: Int = if (isCompact) 2 else 3,
     contentPadding: Dp? = null,
+    isDarkOverride: Boolean? = null,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = !palette.isLight
+    val isDark = isDarkOverride ?: !palette.isLight
     val displayTitle = remember(title) { cleanBookTitle(title).ifBlank { "未命名作品" } }.displayAppZh()
     val displayAuthor = remember(author) {
         val clean = author.trim()
@@ -749,6 +750,48 @@ internal fun UnifiedTypographicBookCover(
             )
         }
     }
+}
+
+@Composable
+internal fun UnifiedTypographicBookThumb(
+    palette: AppPalette,
+    isDarkOverride: Boolean? = null,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = isDarkOverride ?: !palette.isLight
+    val topColor = remember(palette.primary, isDark) {
+        if (isDark) {
+            lerpColor(Color(0xFF20232C), palette.primary, 0.24f)
+        } else {
+            lerpColor(Color(0xFFF6F7FA), palette.primary, 0.14f)
+        }
+    }
+    val bottomColor = remember(palette.primary, isDark) {
+        if (isDark) {
+            lerpColor(Color(0xFF13151C), palette.primary, 0.15f)
+        } else {
+            lerpColor(Color(0xFFECEFF4), palette.primary, 0.23f)
+        }
+    }
+    val spineLineColor = if (isDark) {
+        Color.White.copy(alpha = 0.095f)
+    } else {
+        palette.primary.copy(alpha = 0.16f)
+    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Brush.linearGradient(colors = listOf(topColor, bottomColor)))
+            .drawBehind {
+                val creaseX = (size.width * 0.12f).coerceIn(2.5.dp.toPx(), 5.dp.toPx())
+                drawLine(
+                    color = spineLineColor,
+                    start = Offset(creaseX, 0f),
+                    end = Offset(creaseX, size.height),
+                    strokeWidth = 0.85.dp.toPx(),
+                )
+            },
+    )
 }
 
 @Composable

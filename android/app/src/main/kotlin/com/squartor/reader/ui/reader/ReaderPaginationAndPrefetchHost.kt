@@ -292,7 +292,9 @@ internal fun rememberReaderPaginationPipeline(
         }
 
         if (currentBlocksLoaded && chapterPaginatedSigMap[currentChapterIndex] != currentTargetSignature) {
-            val hadPagesBefore = chapterPagesMap.containsKey(currentChapterIndex)
+            val prevPagesForChapter = chapterPagesMap[currentChapterIndex]
+            val hadPagesBefore = prevPagesForChapter != null
+            val prevPagesSize = prevPagesForChapter?.size ?: 0
             val liveAnchor = liveActivePageAnchorRef[0]?.takeIf { it.chapterIndex == currentChapterIndex }
             val liveAnchorOffset = liveAnchor?.startCharOffset?.takeIf { it >= 0 }
             val effectiveAnchorOffset = liveAnchorOffset
@@ -343,9 +345,9 @@ internal fun rememberReaderPaginationPipeline(
                     ?: effectiveAnchorOffset
                 val isPureImageChapter = pages.isNotEmpty() &&
                     pages.all { p -> p.elements.isNotEmpty() && p.elements.all { it is PageElement.ImageSlice } }
-                val skipScrollModeImageReflow = !style.readingFlow.isPaged &&
-                    (isPureImageChapter || freshLiveAnchor?.isImageOnlyPage == true)
-                if (!skipScrollModeImageReflow) {
+                val skipImageReflow = (isPureImageChapter && prevPagesSize == pages.size) ||
+                    (!style.readingFlow.isPaged && (isPureImageChapter || freshLiveAnchor?.isImageOnlyPage == true))
+                if (!skipImageReflow) {
                     val anchoredPage = resolveReflowTargetPageIndex(
                         pages = pages,
                         liveAnchor = freshLiveAnchor,
@@ -1281,16 +1283,23 @@ internal fun rememberReaderPaginationPipeline(
                 directStream = false,
                 spreadSlots = spreadSlots,
             )
-            if (!candidateWindow.hasSameWindowTopology(pagerWindowState) ||
-                candidateWindow.slots !== pagerWindowState.slots &&
-                candidateWindow.slots.getOrNull(candidateWindow.initialWindowIndex)?.page !==
-                pagerWindowState.slots.getOrNull(slotIdx)?.page
-            ) {
+            val sameTopology = candidateWindow.hasSameWindowTopology(pagerWindowState)
+            if (!sameTopology) {
                 applyWindowAndSnap(candidateWindow)
                 val resolvedSlot = candidateWindow.slots.getOrNull(candidateWindow.initialWindowIndex)
                 if (resolvedSlot != null && !resolvedSlot.isPlaceholder) {
                     contentState.pendingTargetPage = resolvedSlot.pageIndexInChapter
                 }
+            } else if (
+                candidateWindow.slots !== pagerWindowState.slots &&
+                candidateWindow.slots.getOrNull(candidateWindow.initialWindowIndex)?.page !==
+                pagerWindowState.slots.getOrNull(slotIdx)?.page
+            ) {
+                // Identical slot topology (only page instances refreshed after async image decode):
+                // swap window in-place WITHOUT calling snapPagedSlot/scrollToPage so rapid manga flips
+                // are never interrupted or teleported back!
+                pagerWindowState = candidateWindow
+                windowStateRef.value = candidateWindow
             } else if (currentSlot != null && !currentSlot.isPlaceholder) {
                 contentState.pendingTargetPage = currentSlot.pageIndexInChapter
             }
@@ -1749,6 +1758,7 @@ internal fun rememberReaderPaginationPipeline(
         chapterCount,
         isScrollAtBookEnd,
         book.chapters,
+        book.format,
     ) {
         computeOverallReaderProgress(
             displayChapterIndex = displayChapterIndex,
@@ -1757,6 +1767,7 @@ internal fun rememberReaderPaginationPipeline(
             chapterCount = chapterCount,
             isScrollAtBookEnd = isScrollAtBookEnd,
             chapters = book.chapters,
+            scopeByComicTrack = book.format == com.squartor.reader.model.BookFormat.webComic,
         )
     }
 
@@ -1816,9 +1827,11 @@ internal fun rememberReaderPaginationPipeline(
     // Report reading progress once scroll/curl settles (eliminates mid-swipe ViewModel StateFlow recomposition churn
     // and avoids bogus intermediate chapter/page reports while an external jump, style reflow, or source recovery is pending)
     val latestSuspendLoadingForEffects = rememberUpdatedState(suspendLoading)
+    val latestIsClosingForEffects = rememberUpdatedState(isClosing)
     val latestCurrentBlocksEmptyForEffects = rememberUpdatedState(currentBlocks.isEmpty() && !detectedImageBook)
     LaunchedEffect(book.id, style.readingFlow, useCurlStage) {
         snapshotFlow {
+            if (latestIsClosingForEffects.value) return@snapshotFlow null
             if (latestSuspendLoadingForEffects.value) return@snapshotFlow null
             if (latestCurrentBlocksEmptyForEffects.value) return@snapshotFlow null
             if (latestComposedPagesForEffects.value.isEmpty()) return@snapshotFlow null
@@ -2109,13 +2122,30 @@ internal fun rememberReaderPaginationPipeline(
             }
             coroutineScope {
                 val jobs = ArrayList<Deferred<Unit>>(nearIndices.size + farIndices.size)
+                val targetChapter = currentChapterIndex
                 for (idx in nearIndices) {
                     val src = allSrcs[idx]
                     if (ReaderImageCache.getBitmap(src) != null) continue
                     jobs.add(
                         async(Dispatchers.IO) {
                             concurrency.withPermit {
-                                decodeReaderImageBitmap(src, latestLoadImageBytes)
+                                val prevDims = NativeStaticLayoutPager.getCachedImageDimensions(src)
+                                val decoded = decodeReaderImageBitmap(src, latestLoadImageBytes)
+                                if (decoded != null) {
+                                    // Only bump chapterImageVersions in Scroll mode (where item height
+                                    // depends on discovered aspect ratio); in Paged mode each page fits its
+                                    // viewport directly, so re-paginating on every decoded image only causes
+                                    // unnecessary chapter reloads during fast manga page flipping.
+                                    if (!style.readingFlow.isPaged) {
+                                        val newDims = NativeStaticLayoutPager.getCachedImageDimensions(src)
+                                        if (prevDims == null || newDims != prevDims) {
+                                            withContext(Dispatchers.Main.immediate) {
+                                                chapterImageVersions[targetChapter] =
+                                                    (chapterImageVersions[targetChapter] ?: 0) + 1
+                                            }
+                                        }
+                                    }
+                                }
                                 Unit
                             }
                         },

@@ -1366,7 +1366,7 @@ internal object LegadoRuleEngine {
             cleaned.contains("<img", ignoreCase = true)
         if (!looksLikeHtml) {
             return cleaned.lines()
-                .map { it.replace('\u3000', ' ').trim() }
+                .map { sanitizeNovelParagraphText(it) }
                 .filter { it.isNotEmpty() }
                 .map { EpubBlock(kind = "paragraph", text = it) }
         }
@@ -1379,7 +1379,7 @@ internal object LegadoRuleEngine {
             val raw = textBuffer.toString()
             textBuffer.setLength(0)
             for (line in raw.lines()) {
-                val t = line.replace('\u00A0', ' ').replace('\u3000', ' ').trim()
+                val t = sanitizeNovelParagraphText(line)
                 if (t.isNotEmpty()) {
                     blocks.add(EpubBlock(kind = "paragraph", text = t))
                 }
@@ -1395,6 +1395,16 @@ internal object LegadoRuleEngine {
                     val tag = node.tagName().lowercase(Locale.ROOT)
                     when (tag) {
                         "br" -> textBuffer.append('\n')
+                        "sup" -> {
+                            val supText = node.text().replace('\u00A0', ' ').replace('\u3000', ' ').trim()
+                            val isParagraphStart = textBuffer.isEmpty() || textBuffer.all { it.isWhitespace() || it == '\u3000' }
+                            val isLeadingEngineBadge = isParagraphStart &&
+                                supText.length in 1..4 &&
+                                supText.all { it in 'a'..'z' || it in 'A'..'Z' }
+                            if (!isLeadingEngineBadge) {
+                                for (child in node.childNodes()) walk(child)
+                            }
+                        }
                         "img" -> {
                             flushParagraph()
                             val rawSrc = node.attr("data-src").trim()
@@ -1443,5 +1453,31 @@ internal object LegadoRuleEngine {
             out = runCatching { Regex(pattern).replace(out, replacement) }.getOrDefault(out)
         }
         return out
+    }
+
+    /**
+     * Generic paragraph normalization for web-novel chapters:
+     * normalizes non-breaking / full-width spaces and strips leading Unicode superscript/modifier
+     * translation-engine markers (e.g. `ˢ`, `ᴳ`, `ʸ`, `ᴮ`, `ᴰ`) when followed by body text.
+     */
+    internal fun sanitizeNovelParagraphText(raw: String): String {
+        val trimmed = raw.replace('\u00A0', ' ').replace('\u3000', ' ').trim()
+        if (trimmed.isEmpty()) return ""
+        var i = 0
+        while (i < trimmed.length && isLeadingSuperscriptMarkerChar(trimmed[i])) {
+            i++
+        }
+        if (i == 0) return trimmed
+        val rest = trimmed.substring(i).trimStart()
+        return if (rest.isNotEmpty()) rest else trimmed
+    }
+
+    private fun isLeadingSuperscriptMarkerChar(ch: Char): Boolean {
+        val code = ch.code
+        return code in 0x02B0..0x02FF ||
+            code in 0x1D2C..0x1D6A ||
+            code in 0x1D9B..0x1DBF ||
+            code == 0x2071 ||
+            code == 0x207F
     }
 }

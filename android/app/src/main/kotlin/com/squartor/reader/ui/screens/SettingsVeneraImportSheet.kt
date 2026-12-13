@@ -62,10 +62,12 @@ internal fun VeneraImportSheet(
     errorMessage: String?,
     importSources: Boolean,
     importFavorites: Boolean,
+    importHistory: Boolean = true,
     importLoginData: Boolean,
     loginConsentPending: Boolean,
     onImportSourcesChange: (Boolean) -> Unit,
     onImportFavoritesChange: (Boolean) -> Unit,
+    onImportHistoryChange: (Boolean) -> Unit = {},
     onImportLoginDataChange: (Boolean) -> Unit,
     onLoginConsentPendingChange: (Boolean) -> Unit,
     onStartImport: () -> Unit,
@@ -82,7 +84,7 @@ internal fun VeneraImportSheet(
         !importing &&
         result == null &&
         !loginConsentPending &&
-        (importSources || importFavorites || importLoginData)
+        (importSources || importFavorites || importHistory || importLoginData)
     val headerActionLabel = when {
         result != null -> "完成"
         importing -> "取消"
@@ -227,15 +229,6 @@ internal fun VeneraImportSheet(
                             lineHeight = 18.sp,
                             modifier = Modifier.padding(horizontal = 4.dp),
                         )
-                        if (preview.historyCount > 0) {
-                            Text(
-                                text = "历史记录 ${preview.historyCount} 条仅供预览，本次不会导入。",
-                                color = palette.muted,
-                                fontSize = 12.5.sp,
-                                lineHeight = 18.sp,
-                                modifier = Modifier.padding(horizontal = 4.dp),
-                            )
-                        }
                         if (preview.localComicCount > 0) {
                             Text(
                                 text = "本地漫画 ${preview.localComicCount} 本不在导入范围。",
@@ -272,6 +265,15 @@ internal fun VeneraImportSheet(
                             enabled = !importing,
                             palette = palette,
                             onCheckedChange = onImportFavoritesChange,
+                        )
+                        SettingsRowDivider(palette)
+                        VeneraImportOptionRow(
+                            title = "阅读历史与进度",
+                            detail = "同步备份中的章节进度与最近阅读记录（不覆盖本机更新的进度）",
+                            checked = importHistory,
+                            enabled = !importing && preview.historyCount > 0,
+                            palette = palette,
+                            onCheckedChange = onImportHistoryChange,
                         )
                         SettingsRowDivider(palette)
                         VeneraImportOptionRow(
@@ -451,8 +453,8 @@ private fun VeneraImportPreviewStats(
             )
             ComicSourceHubStatCell(
                 value = preview.historyCount.toString(),
-                label = "历史·不导入",
-                valueColor = palette.muted,
+                label = "阅读历史",
+                valueColor = palette.text,
                 mutedColor = palette.muted,
                 modifier = Modifier.weight(1f),
             )
@@ -497,7 +499,7 @@ private fun VeneraImportOptionRow(
         Ios27GlassToggle(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            palette = palette,
+            palette = rememberSettingsAccentPalette(palette),
             enabled = enabled,
         )
     }
@@ -580,9 +582,10 @@ private fun VeneraImportResultSummary(
         result.sourceDataImported +
         result.cookiesImported +
         result.loginValidated +
-        result.favoritesImported
+        result.favoritesImported +
+        result.historyImported
     val existing = result.sourcesSkipped + result.cookiesSkipped + result.favoritesExisting
-    val skipped = result.sourceDataSkipped + result.favoritesSkipped + result.cookiesExpired
+    val skipped = result.sourceDataSkipped + result.favoritesSkipped + result.cookiesExpired + result.historySkipped
     val failed = result.sourcesFailed +
         result.sourceDataFailed +
         result.loginFailed +
@@ -657,6 +660,11 @@ private fun VeneraImportResultSummary(
         palette = palette,
     )
     VeneraImportSummaryLine(
+        title = "阅读历史与进度",
+        detail = "已同步 ${result.historyImported} · 跳过 ${result.historySkipped}",
+        palette = palette,
+    )
+    VeneraImportSummaryLine(
         title = "登录数据",
         detail = buildString {
             append("Cookie ${result.cookiesImported} · 书源数据 ${result.sourceDataImported}")
@@ -667,7 +675,7 @@ private fun VeneraImportResultSummary(
         palette = palette,
     )
     Text(
-        text = "历史记录未导入；已有阅读进度、Cookie 与登录状态均未覆盖。",
+        text = "本机更新的阅读进度、已有 Cookie 与登录状态均已保留未覆盖。",
         color = palette.muted,
         fontSize = 12.5.sp,
         lineHeight = 18.sp,

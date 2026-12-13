@@ -659,7 +659,6 @@ internal fun OnlineComicListRow(
     }
     val hasReadingProgress = existingBook != null && progressPct > 0
     val progressFraction = (existingBook?.progress ?: 0.0).toFloat().coerceIn(0f, 1f)
-    val mediaTypeLabel = if (isLightNovel) "在线轻小说" else "在线漫画"
     val novelFooterMeta = remember(isLightNovel, novelSummary?.wordCount, novelSummary?.updateDate) {
         if (!isLightNovel || novelSummary == null) {
             ""
@@ -670,16 +669,16 @@ internal fun OnlineComicListRow(
             ).joinToString(" · ")
         }
     }
-    val statusLabel = remember(existingBook, progressPct, comic.stars, mediaTypeLabel, novelFooterMeta) {
+    val statusLabel = remember(existingBook, progressPct, comic.stars, novelFooterMeta) {
         when {
             existingBook != null && (existingBook.isFinished || progressPct >= 100) -> "已读完"
             existingBook != null && progressPct > 0 -> relativeTimeAgoLabel(existingBook.lastReadAtMillis)
             existingBook != null && existingBook.lastReadAtMillis != null ->
                 "${relativeTimeAgoLabel(existingBook.lastReadAtMillis)} · 未开始"
             existingBook != null -> "已加入书架"
-            comic.stars != null && comic.stars > 0.0 -> String.format("%.1f ★ · %s", comic.stars, mediaTypeLabel)
+            comic.stars != null && comic.stars > 0.0 -> String.format("%.1f ★", comic.stars)
             novelFooterMeta.isNotEmpty() -> novelFooterMeta
-            else -> mediaTypeLabel
+            else -> ""
         }
     }
 
@@ -903,9 +902,8 @@ internal fun OnlineComicListRow(
                             Spacer(modifier = Modifier.width(8.dp))
                             if (showSourceBadge) {
                                 val pillTint = chromaticCoverAccent
-                                val pillBg = pillTint?.copy(alpha = if (isLight) 0.10f else 0.15f)
-                                    ?: palette.text.copy(alpha = if (isLight) 0.06f else 0.08f)
-                                val pillFg = pillTint ?: mutedText
+                                val pillBg = pillTint.copy(alpha = if (isLight) 0.10f else 0.15f)
+                                val pillFg = pillTint
                                 Box(
                                     modifier = Modifier
                                         .clip(CircleShape)
@@ -964,49 +962,50 @@ internal fun OnlineComicListRow(
                         )
                     }
                 } else {
-                    // Unread / Explore comic: ZERO fake progress bar & ZERO duplicate source badge in single-source Explore!
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = statusLabel,
-                            color = mutedText,
-                            fontSize = 11.5.sp,
-                            lineHeight = 14.sp,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        val trailingBadgeText = when {
-                            showSourceBadge -> comic.sourceName
-                            existingBook != null -> "在架"
-                            else -> null
-                        }
-                        if (trailingBadgeText != null) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            val pillTint = chromaticCoverAccent
-                            val pillBg = pillTint?.copy(alpha = if (isLight) 0.10f else 0.14f)
-                                ?: palette.text.copy(alpha = if (isLight) 0.06f else 0.08f)
-                            val pillFg = pillTint ?: mutedText
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(pillBg)
-                                    .padding(horizontal = 8.dp, vertical = 2.5.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = trailingBadgeText,
-                                    color = pillFg,
-                                    fontSize = 10.sp,
-                                    lineHeight = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                    maxLines = 1,
-                                )
+                    // Unread / Explore comic: ZERO fake progress bar, ZERO redundant "在线漫画" filler, & ZERO duplicate source badge!
+                    val trailingBadgeText = when {
+                        showSourceBadge -> comic.sourceName
+                        existingBook != null -> "在架"
+                        else -> null
+                    }
+                    if (statusLabel.isNotEmpty() || trailingBadgeText != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = statusLabel,
+                                color = mutedText,
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (trailingBadgeText != null) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                val pillTint = chromaticCoverAccent
+                                val pillBg = pillTint.copy(alpha = if (isLight) 0.10f else 0.14f)
+                                val pillFg = pillTint
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(pillBg)
+                                        .padding(horizontal = 8.dp, vertical = 2.5.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = trailingBadgeText,
+                                        color = pillFg,
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     }

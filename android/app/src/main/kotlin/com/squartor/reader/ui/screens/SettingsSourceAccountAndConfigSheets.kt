@@ -189,7 +189,7 @@ internal fun VeneraSourceSettingsSheet(
                                     savedValues[item.key] = next
                                     repo.saveSourceSetting(target.key, item.key, next)
                                 },
-                                palette = palette,
+                                palette = rememberSettingsAccentPalette(palette),
                             )
                         }
                     }

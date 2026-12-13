@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp as lerpColor
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
@@ -593,23 +594,31 @@ internal object UncroppedPosterCanvasLayout {
             StatsGranularity.All -> 0.42f
         }
         val isCenterFocus = layoutMode == com.squartor.reader.model.StatsPosterLayoutMode.centerFocus
-        val heroShareOfMacroW = if (isCenterFocus && weighted.size >= 3) {
-            0.54
-        } else {
-            estimateHeroWidthShareInCore(weighted).coerceIn(0.35, 1.0)
-        }
-        val rawMacroW = (viewportWidth.toDouble() * heroWidthFrac.toDouble()) / heroShareOfMacroW
-        val bestMacroW = ((rawMacroW / 2.0).roundToInt().coerceAtLeast(120)) * 2
-        val (bestMacroTiles, bestMacroH) = if (isCenterFocus) {
-            buildCenterFocusedCore(
+        val bestMacroTiles: List<UncroppedPosterTile>
+        val bestMacroW: Int
+        val bestMacroH: Int
+        if (isCenterFocus) {
+            val heroTargetW = (viewportWidth.toDouble() * heroWidthFrac.toDouble())
+                .roundToInt()
+                .coerceAtLeast(96)
+            val (cfTiles, cfW, cfH) = buildCenterFocusedCore(
                 weighted = weighted,
-                macroW = bestMacroW,
+                heroTargetW = heroTargetW,
             )
+            bestMacroTiles = cfTiles
+            bestMacroW = cfW
+            bestMacroH = cfH
         } else {
-            buildUncroppedWeightedCore(
+            val heroShareOfMacroW = estimateHeroWidthShareInCore(weighted).coerceIn(0.35, 1.0)
+            val rawMacroW = (viewportWidth.toDouble() * heroWidthFrac.toDouble()) / heroShareOfMacroW
+            val resolvedMacroW = ((rawMacroW / 2.0).roundToInt().coerceAtLeast(120)) * 2
+            val (coreTiles, coreH) = buildUncroppedWeightedCore(
                 weighted = weighted,
-                macroW = bestMacroW,
+                macroW = resolvedMacroW,
             )
+            bestMacroTiles = coreTiles
+            bestMacroW = resolvedMacroW
+            bestMacroH = coreH
         }
 
         val resolvedAmbientPool = if (ambientPoolIds.isNotEmpty()) {
@@ -1113,243 +1122,311 @@ internal object UncroppedPosterCanvasLayout {
     }
 
     /**
-     * Center-Focused Radial Core (`StatsPosterLayoutMode.centerFocus`):
-     * Places the #1 longest-read book dead-center horizontally & vertically inside `[0..macroW]`,
-     * flanked on left & right by next-highest books and bracketed symmetrically above & below by
-     * outward-radiating editorial rows (larger closer to center, smaller toward top/bottom edges).
-     * Guarantees 0px gaps, 0 overlaps, and an even integer `macroH` for seamless infinite tiling.
+     * Center-Focused 2D Radial Cluster (`StatsPosterLayoutMode.centerFocus`):
+     * Places the #1 longest-read book at dead center with width `heroTargetW`, then expands
+     * outward symmetrically on ALL 4 sides (left/right columns alternating with top/bottom rows)
+     * unconstrained by screen width so large collections (e.g. 26-volume series) pack into a
+     * compact, balanced square/circular (~1:1) island instead of a narrow vertical ribbon.
+     * Guarantees 0px internal gaps, 0 overlaps, uncropped portrait aspect ratios, Hero #0 strictly
+     * largest, and even integer `(macroW, macroH)` for seamless infinite B&W echo tiling.
      */
     private fun buildCenterFocusedCore(
         weighted: List<WeightedEntry>,
-        macroW: Int,
-    ): Pair<List<UncroppedPosterTile>, Int> {
+        heroTargetW: Int,
+    ): Triple<List<UncroppedPosterTile>, Int, Int> {
         val n = weighted.size
-        if (n <= 2) return buildUncroppedWeightedCore(weighted, macroW)
+        if (n <= 2) {
+            val heroShare = estimateHeroWidthShareInCore(weighted).coerceIn(0.35, 1.0)
+            val fallbackW = (((heroTargetW.toDouble() / heroShare) / 2.0).roundToInt().coerceAtLeast(120)) * 2
+            val (tiles, h) = buildUncroppedWeightedCore(weighted, fallbackW)
+            return Triple(tiles, fallbackW, h)
+        }
 
-        // Helper: emit a single full-width uncropped editorial row at `startY` -> returns (tiles, rowH)
-        fun layoutFullWidthRow(rowEntries: List<WeightedEntry>, startY: Int): Pair<List<UncroppedPosterTile>, Int> {
-            val c = rowEntries.size
-            val aspects = DoubleArray(c) { rowEntries[it].naturalAspect.toDouble() }
+        val hero = weighted[0]
+        val heroW = heroTargetW.coerceAtLeast(96)
+        val heroH = (heroW.toDouble() / hero.naturalAspect.toDouble()).roundToInt().coerceAtLeast(64)
+        val heroArea = heroW.toDouble() * heroH.toDouble()
+
+        val placed = ArrayList<UncroppedPosterTile>(n)
+        placed.add(
+            UncroppedPosterTile(
+                id = hero.input.id,
+                sourceId = hero.input.id,
+                seconds = hero.input.seconds,
+                aspectRatio = hero.naturalAspect,
+                x = 0f,
+                y = 0f,
+                width = heroW.toFloat(),
+                height = heroH.toFloat(),
+                share = hero.share,
+                rank = hero.rank,
+                isEcho = false,
+            ),
+        )
+
+        var minX = 0
+        var maxX = heroW
+        var minY = 0
+        var maxY = heroH
+
+        fun emitRowBand(
+            entries: List<WeightedEntry>,
+            isTop: Boolean,
+            areaCap: Double,
+        ): Double {
+            val c = entries.size
+            val spanW = (maxX - minX).coerceAtLeast(c * 16)
+            val aspects = DoubleArray(c) { entries[it].naturalAspect.toDouble() }
             val sumA = aspects.sum().coerceAtLeast(0.2)
-            val rowH = (macroW.toDouble() / sumA).roundToInt().coerceAtLeast(36)
-            val rowTiles = ArrayList<UncroppedPosterTile>(c)
-            var curX = 0
+            val naturalH = (spanW.toDouble() / sumA).roundToInt().coerceAtLeast(32)
+            val maxAspect = aspects.maxOrNull()?.coerceAtLeast(0.2) ?: 0.72
+            val maxTileW = (spanW.toDouble() * (maxAspect / sumA)).coerceAtLeast(16.0)
+            val cappedH = if (areaCap.isFinite()) {
+                (areaCap / maxTileW).toInt().coerceAtLeast(32)
+            } else {
+                naturalH
+            }
+            val rowH = min(naturalH, cappedH)
+            val y = if (isTop) minY - rowH else maxY
+            var curX = minX
+            var areaSum = 0.0
             for (i in 0 until c) {
-                val e = rowEntries[i]
+                val e = entries[i]
                 val nextX = if (i == c - 1) {
-                    macroW
+                    maxX
                 } else {
-                    val rawW = (rowH.toDouble() * aspects[i]).roundToInt().coerceAtLeast(16)
-                    (curX + rawW).coerceAtMost(macroW - (c - 1 - i) * 16)
+                    val rawW = (spanW.toDouble() * (aspects[i] / sumA)).roundToInt().coerceAtLeast(16)
+                    (curX + rawW).coerceAtMost(maxX - (c - 1 - i) * 16)
                 }
-                rowTiles.add(
+                val tileW = (nextX - curX).coerceAtLeast(1)
+                placed.add(
                     UncroppedPosterTile(
                         id = e.input.id,
                         sourceId = e.input.id,
                         seconds = e.input.seconds,
                         aspectRatio = e.naturalAspect,
                         x = curX.toFloat(),
-                        y = startY.toFloat(),
-                        width = (nextX - curX).coerceAtLeast(1).toFloat(),
+                        y = y.toFloat(),
+                        width = tileW.toFloat(),
                         height = rowH.toFloat(),
                         share = e.share,
                         rank = e.rank,
                         isEcho = false,
                     ),
                 )
+                areaSum += tileW.toDouble() * rowH.toDouble()
                 curX = nextX
             }
-            return rowTiles to rowH
+            if (isTop) minY -= rowH else maxY += rowH
+            return areaSum / c.coerceAtLeast(1)
         }
 
-        // Partition entries into:
-        // - Hero #0 (dead center)
-        // - Left & Right flanks beside Hero #0
-        // - Upper & Lower bands radiating outward from center (closer to hero = higher rank & larger!)
-        val hero = weighted[0]
-        val leftFlank: List<WeightedEntry>
-        val rightFlank: List<WeightedEntry>
-        val upperRowsEntries = ArrayList<List<WeightedEntry>>() // ordered inner -> outer
-        val lowerRowsEntries = ArrayList<List<WeightedEntry>>() // ordered inner -> outer
-
-        if (n == 3) {
-            leftFlank = listOf(weighted[1])
-            rightFlank = listOf(weighted[2])
-        } else if (n == 4) {
-            leftFlank = listOf(weighted[1])
-            rightFlank = listOf(weighted[2])
-            lowerRowsEntries.add(listOf(weighted[3]))
-        } else if (n == 5) {
-            leftFlank = listOf(weighted[1], weighted[3])
-            rightFlank = listOf(weighted[2], weighted[4])
-        } else if (n == 6) {
-            // #1, #2 sit right above Hero in a 2-book band; #3, #4 flank Hero; #5 below
-            upperRowsEntries.add(listOf(weighted[1], weighted[2]))
-            leftFlank = listOf(weighted[3])
-            rightFlank = listOf(weighted[4])
-            lowerRowsEntries.add(listOf(weighted[5]))
-        } else {
-            // n >= 7:
-            // - #0 = Dead-center Hero (54% width)
-            // - #1, #2 = Inner-top 2-book row right above Hero (or #1, #2, #3 if n >= 12 -> 2-book keeps #1/#2 big!)
-            // - #3, #5 = Left vertical flank stack (2 tiles beside Hero)
-            // - #4, #6 = Right vertical flank stack (2 tiles beside Hero)
-            // - Remaining #7..n-1 = alternating lower/upper outward rows (3 -> 4 -> 5 books/row)
-            upperRowsEntries.add(listOf(weighted[1], weighted[2]))
-            leftFlank = listOf(weighted[3], weighted[5])
-            rightFlank = listOf(weighted[4], weighted[6])
-
-            val rem = weighted.subList(7, n)
-            var idx = 0
-            var ring = 0
-            while (idx < rem.size) {
-                val left = rem.size - idx
-                val cols = when {
-                    ring == 0 -> min(3, left)
-                    ring <= 2 -> min(4, left)
-                    else -> min(5, left)
-                }
-                val slice = if (left - cols == 1 && cols < 5) {
-                    rem.subList(idx, rem.size)
-                } else {
-                    rem.subList(idx, (idx + cols).coerceAtMost(rem.size))
-                }
-                // Alternate: first remaining row goes directly BELOW Hero (balancing upper #1/#2),
-                // then alternate upper, lower, upper, lower so Hero stays vertically centered!
-                if (ring % 2 == 0) {
-                    lowerRowsEntries.add(slice)
-                } else {
-                    upperRowsEntries.add(slice)
-                }
-                idx += slice.size
-                ring++
+        fun emitColBand(
+            entries: List<WeightedEntry>,
+            isLeft: Boolean,
+            areaCap: Double,
+        ): Double {
+            val c = entries.size
+            val spanH = (maxY - minY).coerceAtLeast(c * 16)
+            val invAspects = DoubleArray(c) { 1.0 / entries[it].naturalAspect.toDouble().coerceAtLeast(0.2) }
+            val sumInvA = invAspects.sum().coerceAtLeast(0.2)
+            val naturalW = (spanH.toDouble() / sumInvA).roundToInt().coerceAtLeast(28)
+            val maxInvA = invAspects.maxOrNull()?.coerceAtLeast(0.2) ?: (1.0 / 0.72)
+            val maxTileH = (spanH.toDouble() * (maxInvA / sumInvA)).coerceAtLeast(16.0)
+            val cappedW = if (areaCap.isFinite()) {
+                (areaCap / maxTileH).toInt().coerceAtLeast(28)
+            } else {
+                naturalW
             }
-        }
-
-        // Compute Center Hero Band geometry (0px gaps, horizontally centered!)
-        val a0 = hero.naturalAspect.toDouble()
-        val flankShare = if (leftFlank.size >= 2) 0.23 else 0.24
-        val leftW = (macroW * flankShare).roundToInt().coerceIn(24, macroW / 3)
-        val rightW = leftW
-        val heroX0 = leftW
-        val heroX1 = macroW - rightW
-        val heroW = (heroX1 - heroX0).coerceAtLeast(32)
-        val heroBandH = (heroW.toDouble() / a0).roundToInt().coerceAtLeast(64)
-
-        val out = ArrayList<UncroppedPosterTile>(n)
-        var curY = 0
-
-        // 1. Emit upper rows from OUTERMOST (smallest) at top -> INNERMOST (#1, #2) right above Hero
-        for (rowEntries in upperRowsEntries.asReversed()) {
-            val (rowTiles, rowH) = layoutFullWidthRow(rowEntries, curY)
-            out.addAll(rowTiles)
-            curY += rowH
-        }
-
-        // 2. Emit Center Hero Band: [Left Flank] | [DEAD CENTER HERO #0] | [Right Flank]
-        val heroTopY = curY
-        val heroBottomY = heroTopY + heroBandH
-
-        // Emit left flank tiles stacked vertically to fill [0..heroX0] × [heroTopY..heroBottomY]
-        fun emitFlankColumn(flank: List<WeightedEntry>, x0: Int, x1: Int) {
-            if (flank.isEmpty()) return
-            if (flank.size == 1) {
-                val e = flank[0]
-                out.add(
+            val colW = min(naturalW, cappedW)
+            val x = if (isLeft) minX - colW else maxX
+            var curY = minY
+            var areaSum = 0.0
+            for (i in 0 until c) {
+                val e = entries[i]
+                val nextY = if (i == c - 1) {
+                    maxY
+                } else {
+                    val rawH = (spanH.toDouble() * (invAspects[i] / sumInvA)).roundToInt().coerceAtLeast(16)
+                    (curY + rawH).coerceAtMost(maxY - (c - 1 - i) * 16)
+                }
+                val tileH = (nextY - curY).coerceAtLeast(1)
+                placed.add(
                     UncroppedPosterTile(
                         id = e.input.id,
                         sourceId = e.input.id,
                         seconds = e.input.seconds,
                         aspectRatio = e.naturalAspect,
-                        x = x0.toFloat(),
-                        y = heroTopY.toFloat(),
-                        width = (x1 - x0).toFloat(),
-                        height = heroBandH.toFloat(),
+                        x = x.toFloat(),
+                        y = curY.toFloat(),
+                        width = colW.toFloat(),
+                        height = tileH.toFloat(),
                         share = e.share,
                         rank = e.rank,
                         isEcho = false,
                     ),
                 )
-            } else {
-                val f0 = flank[0]
-                val f1 = flank[1]
-                val w = (x1 - x0).toDouble()
-                val h0Nat = (w / f0.naturalAspect.toDouble()).roundToInt()
-                val h0 = h0Nat.coerceIn((heroBandH * 0.42).roundToInt(), (heroBandH * 0.58).roundToInt())
-                out.add(
-                    UncroppedPosterTile(
-                        id = f0.input.id,
-                        sourceId = f0.input.id,
-                        seconds = f0.input.seconds,
-                        aspectRatio = f0.naturalAspect,
-                        x = x0.toFloat(),
-                        y = heroTopY.toFloat(),
-                        width = (x1 - x0).toFloat(),
-                        height = h0.toFloat(),
-                        share = f0.share,
-                        rank = f0.rank,
-                        isEcho = false,
-                    ),
-                )
-                out.add(
-                    UncroppedPosterTile(
-                        id = f1.input.id,
-                        sourceId = f1.input.id,
-                        seconds = f1.input.seconds,
-                        aspectRatio = f1.naturalAspect,
-                        x = x0.toFloat(),
-                        y = (heroTopY + h0).toFloat(),
-                        width = (x1 - x0).toFloat(),
-                        height = (heroBandH - h0).toFloat(),
-                        share = f1.share,
-                        rank = f1.rank,
-                        isEcho = false,
-                    ),
-                )
+                areaSum += colW.toDouble() * tileH.toDouble()
+                curY = nextY
             }
+            if (isLeft) minX -= colW else maxX += colW
+            return areaSum / c.coerceAtLeast(1)
         }
 
-        emitFlankColumn(leftFlank, 0, heroX0)
-        // Center Hero #0
-        out.add(
-            UncroppedPosterTile(
-                id = hero.input.id,
-                sourceId = hero.input.id,
-                seconds = hero.input.seconds,
-                aspectRatio = hero.naturalAspect,
-                x = heroX0.toFloat(),
-                y = heroTopY.toFloat(),
-                width = heroW.toFloat(),
-                height = heroBandH.toFloat(),
-                share = hero.share,
-                rank = hero.rank,
-                isEcho = false,
-            ),
-        )
-        emitFlankColumn(rightFlank, heroX1, macroW)
-        curY = heroBottomY
+        val maxNonHeroArea = heroArea * 0.56
+        val rem = weighted.subList(1, n)
 
-        // 3. Emit lower rows from INNERMOST right below Hero -> OUTERMOST at bottom
-        for (rowEntries in lowerRowsEntries) {
-            val (rowTiles, rowH) = layoutFullWidthRow(rowEntries, curY)
-            out.addAll(rowTiles)
-            curY += rowH
-        }
+        if (n == 3) {
+            emitColBand(listOf(rem[0]), isLeft = true, areaCap = maxNonHeroArea)
+            emitColBand(listOf(rem[1]), isLeft = false, areaCap = maxNonHeroArea)
+        } else if (n == 4) {
+            emitColBand(listOf(rem[0]), isLeft = true, areaCap = maxNonHeroArea)
+            emitColBand(listOf(rem[1], rem[2]), isLeft = false, areaCap = maxNonHeroArea)
+        } else if (n == 5) {
+            emitColBand(listOf(rem[0], rem[2]), isLeft = true, areaCap = maxNonHeroArea)
+            emitColBand(listOf(rem[1], rem[3]), isLeft = false, areaCap = maxNonHeroArea)
+        } else {
+            val avgA = rem.map { it.naturalAspect.toDouble() }.average().coerceIn(0.58, 0.90)
+            var cursor = 0
+            var ringTargetArea = heroArea * 0.42
 
-        // Enforce even integer `macroH` for pixel-exact half-brick infinite tiling
-        val finalH = if ((curY and 1) != 0) {
-            val targetH = curY + 1
-            for (i in out.indices) {
-                val t = out[i]
-                if (t.y + t.height >= curY - 0.5f) {
-                    out[i] = t.copy(height = t.height + 1f)
+            fun minCountForRow(spanW: Int, capArea: Double): Int {
+                val safeCap = capArea.coerceAtLeast(heroArea * 0.04)
+                return ceil(spanW.toDouble() / sqrt(safeCap * avgA)).toInt().coerceAtLeast(2)
+            }
+
+            fun minCountForCol(spanH: Int, capArea: Double): Int {
+                val safeCap = capArea.coerceAtLeast(heroArea * 0.04)
+                return ceil(spanH.toDouble() * sqrt(avgA / safeCap)).toInt().coerceAtLeast(2)
+            }
+
+            while (cursor < rem.size) {
+                val leftCount = rem.size - cursor
+                val curW = (maxX - minX).coerceAtLeast(1)
+                val curH = (maxY - minY).coerceAtLeast(1)
+                val curAspect = curW.toDouble() / curH.toDouble()
+                val addCols = curAspect < 0.96
+
+                val safeTarget = ringTargetArea.coerceIn(heroArea * 0.05, maxNonHeroArea)
+                val bandCap = min(maxNonHeroArea, safeTarget * 1.45)
+
+                val minK: Int
+                val idealK: Int
+                if (addCols) {
+                    minK = minCountForCol(curH, maxNonHeroArea)
+                    idealK = maxOf(
+                        minK,
+                        (curH.toDouble() * sqrt(avgA / safeTarget)).roundToInt().coerceAtLeast(2),
+                    )
+                } else {
+                    minK = minCountForRow(curW, maxNonHeroArea)
+                    idealK = maxOf(
+                        minK,
+                        (curW.toDouble() / sqrt(safeTarget * avgA)).roundToInt().coerceAtLeast(2),
+                    )
+                }
+
+                // Estimate how many items a single perpendicular band would need next, so we absorb
+                // tiny 1..nextMinK-1 remainders into the current symmetric ring rather than stranding them!
+                val estSideThick = if (addCols) {
+                    (curH.toDouble() * avgA / idealK.coerceAtLeast(1)).roundToInt()
+                } else {
+                    (curW.toDouble() / (idealK.coerceAtLeast(1) * avgA)).roundToInt()
+                }
+                val nextPerpMinK = if (addCols) {
+                    minCountForRow(curW + estSideThick * 2, maxNonHeroArea)
+                } else {
+                    minCountForCol(curH + estSideThick * 2, maxNonHeroArea)
+                }
+
+                val usePair = leftCount >= 2 * minK
+                if (usePair) {
+                    var k1 = idealK
+                    var k2 = idealK
+                    if (k1 + k2 > leftCount) {
+                        k1 = leftCount / 2
+                        k2 = leftCount - k1
+                    } else {
+                        val afterPair = leftCount - (k1 + k2)
+                        if (afterPair in 1 until nextPerpMinK) {
+                            k1 = leftCount / 2
+                            k2 = leftCount - k1
+                        }
+                    }
+                    val totalTake = (k1 + k2).coerceAtMost(leftCount)
+                    val slice = rem.subList(cursor, cursor + totalTake)
+                    val sideA = ArrayList<WeightedEntry>(k1)
+                    val sideB = ArrayList<WeightedEntry>(k2)
+                    for (i in slice.indices) {
+                        if (sideA.size < k1 && (i % 2 == 0 || sideB.size >= k2)) {
+                            sideA.add(slice[i])
+                        } else {
+                            sideB.add(slice[i])
+                        }
+                    }
+                    val avgEmitted = if (addCols) {
+                        val a1 = emitColBand(sideA, isLeft = true, areaCap = bandCap)
+                        val a2 = emitColBand(sideB, isLeft = false, areaCap = bandCap)
+                        (a1 + a2) * 0.5
+                    } else {
+                        val a1 = emitRowBand(sideA, isTop = true, areaCap = bandCap)
+                        val a2 = emitRowBand(sideB, isTop = false, areaCap = bandCap)
+                        (a1 + a2) * 0.5
+                    }
+                    cursor += totalTake
+                    ringTargetArea = min(ringTargetArea, avgEmitted * 0.88)
+                } else {
+                    val slice = rem.subList(cursor, rem.size)
+                    // Pick the side closer to Hero #0 so Hero remains centered in the cluster
+                    val avgEmitted = if (addCols) {
+                        val heroDistLeft = -minX
+                        val heroDistRight = maxX - heroW
+                        emitColBand(slice, isLeft = heroDistLeft <= heroDistRight, areaCap = maxNonHeroArea)
+                    } else {
+                        val heroDistTop = -minY
+                        val heroDistBottom = maxY - heroH
+                        emitRowBand(slice, isTop = heroDistTop <= heroDistBottom, areaCap = maxNonHeroArea)
+                    }
+                    cursor = rem.size
+                    ringTargetArea = min(ringTargetArea, avgEmitted * 0.88)
                 }
             }
-            targetH
-        } else {
-            curY.coerceAtLeast(48)
         }
-        return out to finalH
+
+        // Shift all tiles so the cluster origin sits at (0, 0)
+        val rawW = (maxX - minX).coerceAtLeast(48)
+        val rawH = (maxY - minY).coerceAtLeast(48)
+        val shiftX = -minX.toFloat()
+        val shiftY = -minY.toFloat()
+        for (i in placed.indices) {
+            val t = placed[i]
+            placed[i] = t.copy(x = t.x + shiftX, y = t.y + shiftY)
+        }
+
+        // Enforce even integer `(macroW, macroH)` for pixel-exact half-brick infinite tiling
+        val finalW = if ((rawW and 1) != 0) {
+            for (i in placed.indices) {
+                val t = placed[i]
+                if (t.x + t.width >= rawW - 0.5f) {
+                    placed[i] = t.copy(width = t.width + 1f)
+                }
+            }
+            rawW + 1
+        } else {
+            rawW
+        }
+        val finalH = if ((rawH and 1) != 0) {
+            for (i in placed.indices) {
+                val t = placed[i]
+                if (t.y + t.height >= rawH - 0.5f) {
+                    placed[i] = t.copy(height = t.height + 1f)
+                }
+            }
+            rawH + 1
+        } else {
+            rawH
+        }
+        return Triple(placed, finalW, finalH)
     }
 
     /**

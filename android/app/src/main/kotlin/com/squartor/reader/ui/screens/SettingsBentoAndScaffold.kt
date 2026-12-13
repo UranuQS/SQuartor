@@ -4,12 +4,14 @@ import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -84,6 +87,8 @@ import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
+import com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
@@ -94,6 +99,8 @@ import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import com.squartor.reader.ui.glass.vitroInteractiveCard
+import io.github.itshedimisawi.vitro.glassBackdrop
+import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -616,22 +623,21 @@ internal fun SubPageScaffold(
     catalogGlassEnv: SettingsCatalogGlassEnv? = null,
     content: @Composable () -> Unit,
 ) {
-    val topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val statusTopInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val cutoutTopInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val topInset = maxOf(statusTopInset, cutoutTopInset)
     val bottomInset = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
     val density = LocalDensity.current
+    val topGlowHeightPx = with(density) { (topInset + 166.dp).toPx().roundToInt() }
     val style = LocalReadingStyle.current
+    val powerSave = LocalPowerSaveMode.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
     val canvasBg = iosSettingsCanvasBackground(palette)
     val scrollState = rememberScrollState()
     val headerScrollThresholdPx = with(density) { 42.dp.toPx().roundToInt() }
-    val scrimRampPx = with(density) { 28.dp.toPx() }.coerceAtLeast(1f)
     val isScrolled by remember {
         derivedStateOf {
             scrollState.value >= headerScrollThresholdPx
-        }
-    }
-    val topScrimAlphaState = remember {
-        derivedStateOf {
-            (scrollState.value / scrimRampPx).coerceIn(0f, 1f)
         }
     }
     val largeTitleAlphaState = animateFloatAsState(
@@ -641,6 +647,8 @@ internal fun SubPageScaffold(
     )
 
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
+    val useTopChromeLiveBackdrop = !powerSave && !isRobolectric && surfaceMaterial.usesRealtimeBackdrop
+    val subPageContentBackdrop = rememberGlassBackdrop()
     val canScroll by remember {
         derivedStateOf {
             scrollState.maxValue > 0
@@ -652,7 +660,7 @@ internal fun SubPageScaffold(
     val subPageGlowPrimary = SettingsHeroTheme.primary
 
     // 二级页接入与全应用 100% 同源的 SettingsUnifiedGlassBackdropHost：单次预烘静态背景 + 真实单趟 AGSL 液态玻璃 /
-    // 原生磨砂 / 纯净模式，同时阻断祖先 rootKyantBackdrop 环路，保留根级 VitroPopoverOverlayHost 实时折射弹出菜单。
+    // 同时在顶栏为「←」与滚动收起的标题胶囊提供实时滚动内容折射背景（与详情页顶部胶囊 1:1 统一）。
     CompositionLocalProvider(
         LocalVitroPopoverHost provides effectivePopoverHost,
         LocalSubPageCanScroll provides canScroll,
@@ -661,113 +669,150 @@ internal fun SubPageScaffold(
             palette = palette,
             heroPrimaryColor = subPageGlowPrimary,
             useSharedSubPagePreBlur = true,
+            drawAtmosphereBackground = !useTopChromeLiveBackdrop,
             catalogGlassEnv = catalogGlassEnv,
             modifier = Modifier.background(canvasBg),
         ) {
-            // Plain verticalScroll Column instead of 2-item LazyColumn: eliminates SubcomposeLayout
-            // dispatchDraw overhead on Frame 0 while keeping identical scroll lock & performScrollTo semantics!
-            Column(
+            val hostBackdrop = LocalVitroBackdrop.current
+            val topChromeBackdrop = if (useTopChromeLiveBackdrop) subPageContentBackdrop else hostBackdrop
+            val topChromeTint = if (palette.isLight) {
+                Color.White.copy(alpha = 0.24f)
+            } else {
+                Color(0xFF1A1D26).copy(alpha = 0.42f)
+            }
+
+            // Wrap unified SettingsThemeAtmosphereGlow + transparent scroll column inside subPageContentBackdrop
+            // so the floating top chrome refracts both the unified ambient glow and scrolling content without
+            // painting an opaque canvasBg over the ambient layer.
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(scrollState, enabled = canScroll || isRobolectric)
-                    .padding(
-                        start = 20.dp,
-                        top = topInset + 66.dp,
-                        end = 20.dp,
-                        bottom = bottomInset + bottomPadding,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(headerGap),
+                    .then(if (useTopChromeLiveBackdrop) Modifier.glassBackdrop(subPageContentBackdrop) else Modifier),
             ) {
-                Text(
-                    text = title,
-                    color = palette.text,
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp,
-                    modifier = Modifier
-                        .padding(start = 4.dp, top = 2.dp, bottom = 0.dp)
-                        .graphicsLayer { alpha = largeTitleAlphaState.value },
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(sectionSpacing)) {
-                    content()
-                }
-            }
-
-            // Draw-phase-only feathered top veil: ZERO recompositions during scroll!
-            val topVeilBrush = remember(canvasBg) {
-                Brush.verticalGradient(
-                    0.00f to canvasBg.copy(alpha = 0.97f),
-                    0.58f to canvasBg.copy(alpha = 0.88f),
-                    0.82f to canvasBg.copy(alpha = 0.42f),
-                    1.00f to Color.Transparent,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(topInset + 78.dp)
-                    .drawBehind {
-                        val a = topScrimAlphaState.value
-                        if (a > 0.004f) {
-                            drawRect(brush = topVeilBrush, alpha = a)
-                        }
-                    },
-            )
-
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, top = topInset + 10.dp, end = 20.dp)
-                    .height(44.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .size(44.dp)
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = "返回"
-                        }
-                        .vitroInteractiveCard(
-                            shape = CircleShape,
-                            variant = Ios27GlassVariant.Chrome,
-                            palette = palette,
-                            style = style,
-                            backdrop = LocalVitroBackdrop.current,
-                            disableVitroBackdrop = LocalVitroBackdrop.current == null,
-                            showFloatingCapsuleChrome = true,
-                            verticalOnly = false,
-                            maxPullDp = 14.dp,
-                            pressScaleTarget = 1.12f,
-                            showFingerHighlight = true,
-                            onClick = onBack,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = null,
-                        tint = palette.text,
-                        modifier = Modifier.size(20.dp),
+                if (useTopChromeLiveBackdrop) {
+                    SettingsThemeAtmosphereGlow(
+                        palette = palette,
+                        accentColor = subPageGlowPrimary,
+                        topGlowHeightPx = topGlowHeightPx,
                     )
                 }
 
-                AnimatedVisibility(
-                    visible = isScrolled,
-                    enter = fadeIn(tween(170)),
-                    exit = fadeOut(tween(130)),
-                    modifier = Modifier.align(Alignment.Center),
+                // Plain verticalScroll Column instead of 2-item LazyColumn: eliminates SubcomposeLayout
+                // dispatchDraw overhead on Frame 0 while keeping identical scroll lock & performScrollTo semantics!
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState, enabled = canScroll || isRobolectric)
+                        .padding(
+                            start = 20.dp,
+                            top = topInset + 66.dp,
+                            end = 20.dp,
+                            bottom = bottomInset + bottomPadding,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(headerGap),
                 ) {
                     Text(
                         text = title,
                         color = palette.text,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp,
+                        modifier = Modifier
+                            .padding(start = 0.dp, top = 2.dp, bottom = 0.dp)
+                            .graphicsLayer { alpha = largeTitleAlphaState.value },
                     )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(sectionSpacing)) {
+                        content()
+                    }
+                }
+            }
+
+            // Floating top chrome: 1:1 OnlineDetailFloatingChromeOverlay (`←` orb + centered Liquid Glass title capsule)
+            CompositionLocalProvider(
+                LocalPreBlurredVitroBackdrops provides emptyList(),
+                LocalPreBlurredVitroLayers provides emptyList(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, top = topInset + 10.dp, end = 20.dp)
+                        .height(44.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = "返回"
+                            }
+                            .vitroInteractiveCard(
+                                shape = CircleShape,
+                                variant = Ios27GlassVariant.Chrome,
+                                palette = palette,
+                                style = style,
+                                backdrop = topChromeBackdrop,
+                                disableVitroBackdrop = topChromeBackdrop == null,
+                                tintOverride = topChromeTint,
+                                showFloatingCapsuleChrome = true,
+                                verticalOnly = false,
+                                maxPullDp = 14.dp,
+                                pressScaleTarget = 1.12f,
+                                showFingerHighlight = true,
+                                onClick = onBack,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = null,
+                            tint = palette.text,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = isScrolled,
+                            enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                            exit = fadeOut(tween(140)),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .ios27GlassSurface(
+                                        shape = CircleShape,
+                                        palette = palette,
+                                        style = style,
+                                        variant = Ios27GlassVariant.Chrome,
+                                        backdrop = topChromeBackdrop,
+                                        isInteractive = false,
+                                        showContrastBorder = false,
+                                        showFingerHighlight = false,
+                                        tintOverride = topChromeTint,
+                                    )
+                                    .padding(horizontal = 18.dp),
+                            ) {
+                                Text(
+                                    text = title,
+                                    color = palette.text,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    // Right balance spacer keeps the floating title pill dead-center (1:1 detail page chrome)
+                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.size(44.dp))
                 }
             }
 
@@ -787,7 +832,7 @@ internal fun IosSettingsSection(
     header: String? = null,
     footer: String? = null,
     contentPadding: PaddingValues = PaddingValues(vertical = 0.dp),
-    interactiveDrag: Boolean = !LocalSubPageCanScroll.current,
+    interactiveDrag: Boolean = false,
     showFingerHighlight: Boolean = true,
     sheetModifier: Modifier = Modifier,
     sheetContentDrawModifier: Modifier = Modifier,
@@ -826,6 +871,125 @@ internal fun IosSettingsSection(
                 fontSize = 12.sp,
                 lineHeight = 16.5.sp,
                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 7.dp),
+            )
+        }
+    }
+}
+
+/**
+ * L1 Tonal 实体面底色（UI_DESIGN_SPEC §5.1）：浅色纯白，深色 `White 6%` 叠在画布上。
+ * 严禁掺入强调色 / MD3 surface tint，严禁替换为实时液态玻璃（纯画布上无可折射内容）。
+ */
+internal fun settingsTonalSurfaceColor(palette: AppPalette): Color =
+    if (palette.isLight) Color(0xFFFFFFFF) else Color.White.copy(alpha = 0.06f)
+
+/** L1 Tonal 实体面 `0.5.dp` 发丝描边色：浅色墨色 5.5%，深色白 6.5%。 */
+internal fun settingsTonalBorderColor(palette: AppPalette): Color =
+    if (palette.isLight) Color(0xFF10131C).copy(alpha = 0.055f) else Color.White.copy(alpha = 0.065f)
+
+/**
+ * 全站 L1 Tonal 分组容器（「无形内容装盒」）：承载纯文字 / 开关 / 选项等没有自身形状的设置行。
+ * - `22.dp` 圆角，浅色纯白 / 深色 `White 6%` + `0.5.dp` 发丝描边；
+ * - 内容高度由行自然撑开，严禁外部 `weight()` 纵向拉伸出空心大砖；
+ * - 容器内部严禁再嵌套第二层圆角底框（大框套小框）。
+ */
+@Composable
+internal fun SettingsTonalGroupCard(
+    palette: AppPalette,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 22.dp,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(settingsTonalSurfaceColor(palette), shape)
+            .border(0.5.dp, settingsTonalBorderColor(palette), shape)
+            .padding(contentPadding),
+        content = content,
+    )
+}
+
+/**
+ * L1 Tonal 分组区块：组名 `13.sp` SemiBold 次级色放在容器外上方，下方接 [SettingsTonalGroupCard]，
+ * 可选脚注置于容器外下方。
+ */
+@Composable
+internal fun SettingsTonalSection(
+    palette: AppPalette,
+    header: String? = null,
+    footer: String? = null,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (!header.isNullOrBlank()) {
+            Text(
+                text = header,
+                color = palette.muted,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
+            )
+        }
+        SettingsTonalGroupCard(
+            palette = palette,
+            contentPadding = contentPadding,
+            content = content,
+        )
+        if (!footer.isNullOrBlank()) {
+            Text(
+                text = footer,
+                color = palette.muted.copy(alpha = 0.84f),
+                fontSize = 12.sp,
+                lineHeight = 16.5.sp,
+                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 开放画布设置分组（与在线详情页 20dp 外墙基准线完全对齐）：
+ * 取消外层厚白底圆角盒，直接以克制分区眉标 + 细发丝线在统一画布上排版。
+ */
+@Composable
+internal fun OpenCanvasSettingsSection(
+    palette: AppPalette,
+    header: String? = null,
+    footer: String? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (!header.isNullOrBlank()) {
+            Text(
+                text = header,
+                color = palette.muted,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.15.sp,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            content = content,
+        )
+        if (!footer.isNullOrBlank()) {
+            Text(
+                text = footer,
+                color = palette.muted.copy(alpha = 0.84f),
+                fontSize = 12.sp,
+                lineHeight = 16.5.sp,
+                modifier = Modifier.padding(top = 6.dp),
             )
         }
     }

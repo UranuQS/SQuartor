@@ -259,6 +259,12 @@ internal class SharedTopChromeHost {
     var tab2OnToggleSeries by mutableStateOf<(() -> Unit)?>(null)
     var tab2OnClickExport by mutableStateOf<(() -> Unit)?>(null)
     var tab2OnExportAnchorBounds by mutableStateOf<((Rect) -> Unit)?>(null)
+    var tab2AnnotationsActionItems by mutableStateOf<List<ShelfActionPillItem>>(emptyList())
+    var tab2AnnotationsActionPillHidden by mutableStateOf(false)
+    var tab2AnnotationsActionPillVisibilityProvider by mutableStateOf<(() -> Float)?>(null)
+    var tab2OnAnnotationsActionPillPlaced by mutableStateOf<((LayoutCoordinates) -> Unit)?>(null)
+    var tab2AnnotSecondaryBarContent by mutableStateOf<(@Composable (AppPalette, GlassBackdrop?, Boolean) -> Unit)?>(null)
+    var tab2AnnotSecondaryBarVisible by mutableStateOf(false)
 
     // Tab 2 底部周月年小 Dock 状态（由 MainSubpagesAndDockLayer 托管于主 Dock 正后方 Z 轴，零闪现平滑升起）
     var tab2Granularity by mutableStateOf(StatsGranularity.Week)
@@ -816,10 +822,52 @@ internal fun BoxScope.SharedTopChromeBar(
         h
     }
 
-    val isTopBarFadeFrozenState = remember(isRobolectricTopBar, powerSave) {
+    val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    val topBarTopPxState = remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
+    val topBarRootHeightPxState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val fallbackTopBarTopPx = with(LocalDensity.current) { (topInset + 10.dp).toPx() }
+    val isTopBar3DFlipState = remember(
+        powerSave,
+        isTabPagerTransitioningState,
+        activeChromeTabState,
+        homeSearchFlipHost,
+        statsAdaptiveChrome,
+    ) {
+        derivedStateOf {
+            if (powerSave || isTabPagerTransitioningState.value) {
+                false
+            } else {
+                val t = when (activeChromeTabState.value) {
+                    0 -> homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
+                    2 -> statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
+                    else -> 0f
+                }
+                t in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
+            }
+        }
+    }
+    val topBarFlipCoordCtx = remember(isTopBar3DFlipState, activeChromeTabState, homeSearchFlipHost, statsAdaptiveChrome) {
+        com.squartor.reader.ui.glass.DualFaceFlipCoordContext(
+            isRotatedProvider = { isTopBar3DFlipState.value },
+            faceKeyProvider = {
+                val tab = activeChromeTabState.value
+                val t = when (tab) {
+                    0 -> homeSearchFlipHost?.flipProgressState?.floatValue
+                        ?: if (homeSearchFlipHost?.isSearchFaceState?.value == true) 1f else 0f
+                    2 -> statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                        ?: if (statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall) 1f else 0f
+                    else -> 0f
+                }
+                (tab shl 1) or (if (t >= 0.5f) 1 else 0)
+            },
+            hasDualFaces = true,
+        )
+    }
+
+    val isTopBarFadeFrozenState = remember(isRobolectricTopBar, powerSave, isTopBar3DFlipState) {
         derivedStateOf {
             val a = barAlphaState.value
-            !isRobolectricTopBar && !powerSave && a > 0.005f && a < 0.995f
+            !isRobolectricTopBar && !powerSave && !isTopBar3DFlipState.value && a > 0.005f && a < 0.995f
         }
     }
 
@@ -899,65 +947,127 @@ internal fun BoxScope.SharedTopChromeBar(
             },
     ) {
     val tab0FrontVisibleWidthPxState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    // Outer flat Box (strictly un-rotated!) measures flatTargetCoords + root-Y pivot so 3D rotationY
+    // on the inner Box NEVER feeds projected coordinates back into pivotY or glass backdrop sampling.
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp)
-            .height(topPillHeight),
+            .height(topPillHeight)
+            .onGloballyPositioned { coords ->
+                topBarFlipCoordCtx.flatTargetCoords = coords
+                val y = coords.positionInRoot().y
+                if (kotlin.math.abs(topBarTopPxState.floatValue - y) > 0.5f) {
+                    topBarTopPxState.floatValue = y
+                }
+                val rootH = coords.findRootCoordinates().size.height.toFloat()
+                if (rootH > 1f && kotlin.math.abs(topBarRootHeightPxState.floatValue - rootH) > 0.5f) {
+                    topBarRootHeightPxState.floatValue = rootH
+                }
+            },
     ) {
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (isTopBar3DFlipState.value) {
+                        val t = when (activeChromeTabState.value) {
+                            0 -> homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
+                            2 -> statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
+                            else -> 0f
+                        }.coerceIn(0f, 1f)
+                        val lift = kotlin.math.sin(t * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
+                        val s = 1f - com.squartor.reader.ui.glass.DUAL_FACE_FLIP_MIN_SCALE_DROP * lift
+                        val barTop = topBarTopPxState.floatValue.takeIf { it >= 0f } ?: fallbackTopBarTopPx
+                        val rootH = topBarRootHeightPxState.floatValue
+                        val pivotY = if (size.height > 1f && rootH > 1f) {
+                            (rootH * 0.5f - barTop) / size.height
+                        } else {
+                            0.5f
+                        }
+                        if (t < 0.5f) {
+                            rotationY = -180f * t
+                            rotationX = com.squartor.reader.ui.glass.DUAL_FACE_FLIP_TILT_X_DEG * lift
+                        } else {
+                            rotationY = 180f * (1f - t)
+                            rotationX = -com.squartor.reader.ui.glass.DUAL_FACE_FLIP_TILT_X_DEG * lift
+                        }
+                        scaleX = s
+                        scaleY = s
+                        cameraDistance = com.squartor.reader.ui.glass.DUAL_FACE_FLIP_CAMERA_DISTANCE_DP * density
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, pivotY)
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
+                    } else {
+                        rotationY = 0f
+                        rotationX = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
+                    }
+                },
         ) {
-            // 左侧常驻形变标题胶囊（覆盖 在读 / 书架 / 多选 / 统计 / 系列钻取；多选退出统一由右下角 Dock `[×]` 承接）：
-            Row(
-                modifier = Modifier
-                    .weight(1f, fill = false),
-                verticalAlignment = Alignment.CenterVertically,
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.squartor.reader.ui.glass.LocalDualFaceFlipCoordContext provides topBarFlipCoordCtx,
             ) {
-                SharedTopLeftTitlePill(
-                    host = host,
-                    activeChromeTabState = activeChromeTabState,
-                    visibleState = visibleState,
-                    suspended = suspended,
-                    isTabPagerTransitioningState = isTabPagerTransitioningState,
-                    transitionFromTabState = transitionFromTabState,
-                    transitionToTabState = transitionToTabState,
-                    transitionProgressState = transitionProgressState,
-                    isLight = isLight,
-                    powerSave = powerSave,
-                    palette = palette,
-                    readingStyle = readingStyle,
-                    chromeBackdrop = chromeBackdrop,
-                    topPillHeight = topPillHeight,
-                    springDriver = springDriver,
-                    tab0FrontVisibleWidthPxState = tab0FrontVisibleWidthPxState,
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onPlaced { coords ->
+                            topBarFlipCoordCtx.faceCoords = coords
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    // 左侧常驻形变标题胶囊（覆盖 在读 / 书架 / 多选 / 统计 / 系列钻取；多选退出统一由右下角 Dock `[×]` 承接）：
+                    Row(
+                        modifier = Modifier
+                            .weight(1f, fill = false),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SharedTopLeftTitlePill(
+                            host = host,
+                            activeChromeTabState = activeChromeTabState,
+                            visibleState = visibleState,
+                            suspended = suspended,
+                            isTabPagerTransitioningState = isTabPagerTransitioningState,
+                            transitionFromTabState = transitionFromTabState,
+                            transitionToTabState = transitionToTabState,
+                            transitionProgressState = transitionProgressState,
+                            isLight = isLight,
+                            powerSave = powerSave,
+                            palette = palette,
+                            readingStyle = readingStyle,
+                            chromeBackdrop = chromeBackdrop,
+                            topPillHeight = topPillHeight,
+                            springDriver = springDriver,
+                            tab0FrontVisibleWidthPxState = tab0FrontVisibleWidthPxState,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    // 右侧常驻形变功能胶囊：[☀/🌙/◐] 44dp 圆球 ↔ [🔍 ≡ ⋯] 132dp 合并胶囊 ↔ [按单本/按系列 | 🖼] 统计合并胶囊
+                    SharedTopRightActionCapsule(
+                        host = host,
+                        activeChromeTabState = activeChromeTabState,
+                        visibleState = visibleState,
+                        suspended = suspended,
+                        isTabPagerTransitioningState = isTabPagerTransitioningState,
+                        transitionFromTabState = transitionFromTabState,
+                        transitionToTabState = transitionToTabState,
+                        transitionProgressState = transitionProgressState,
+                        isLight = isLight,
+                        powerSave = powerSave,
+                        palette = palette,
+                        readingStyle = readingStyle,
+                        chromeBackdrop = chromeBackdrop,
+                        topPillHeight = topPillHeight,
+                        springDriver = springDriver,
+                    )
+                }
             }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            // 右侧常驻形变功能胶囊：[☀/🌙/◐] 44dp 圆球 ↔ [🔍 ≡ ⋯] 132dp 合并胶囊 ↔ [按单本/按系列 | 🖼] 统计合并胶囊
-            SharedTopRightActionCapsule(
-                host = host,
-                activeChromeTabState = activeChromeTabState,
-                visibleState = visibleState,
-                suspended = suspended,
-                isTabPagerTransitioningState = isTabPagerTransitioningState,
-                transitionFromTabState = transitionFromTabState,
-                transitionToTabState = transitionToTabState,
-                transitionProgressState = transitionProgressState,
-                isLight = isLight,
-                powerSave = powerSave,
-                palette = palette,
-                readingStyle = readingStyle,
-                chromeBackdrop = chromeBackdrop,
-                topPillHeight = topPillHeight,
-                springDriver = springDriver,
-            )
         }
-
     }
 
     // 在读足迹卡 ↔ 书架筛选条一镜到底形变大卡片
@@ -1001,6 +1111,13 @@ internal fun BoxScope.SharedTopChromeBar(
     }
 }
 
+private data class SecondaryMorphWeights(
+    val tab0ComicW: Float,
+    val tab1ShelfW: Float,
+    val tab2AnnotW: Float,
+    val dir: Float,
+)
+
 @Composable
 private fun SharedSecondaryMorphCapsule(
     host: SharedTopChromeHost,
@@ -1019,9 +1136,10 @@ private fun SharedSecondaryMorphCapsule(
     chromeBackdrop: GlassBackdrop?,
 ) {
     val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
+    val statsAdaptiveChrome = com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost.current
     val isolatedSecondaryBackdrop = com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop(chromeBackdrop)
 
-    fun resolveWeights(): Triple<Float, Float, Float> {
+    fun resolveWeights(): SecondaryMorphWeights {
         val activeTab = activeChromeTabState.value
         val transitioning = isTabPagerTransitioningState.value && transitionProgressState != null
         val fromTab = transitionFromTabState.value
@@ -1048,6 +1166,16 @@ private fun SharedSecondaryMorphCapsule(
         } else {
             if (activeTab == 1) 1f else 0f
         }
+        val tab2Base = if (transitioning) {
+            when {
+                fromTab == 2 && toTab == 2 -> 1f
+                fromTab == 2 -> 1f - rawP
+                toTab == 2 -> rawP
+                else -> 0f
+            }
+        } else {
+            if (activeTab == 2) 1f else 0f
+        }
 
         val flipT = homeSearchFlipHost?.flipProgressState?.floatValue
             ?: if (homeSearchFlipHost?.isSearchFaceState?.value == true) 1f else 0f
@@ -1059,33 +1187,42 @@ private fun SharedSecondaryMorphCapsule(
         }
         val tab0ComicW = tab0Base * comicFaceReveal * comicBarAlpha
         val tab1ShelfW = tab1Base * (if (host.tab1ShelfSecondaryBarVisible) 1f else 0f)
+        val annotFlipT = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+            ?: if (statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall) 1f else 0f
+        val annotFaceReveal = ((annotFlipT - 0.50f) / 0.50f).coerceIn(0f, 1f)
+        val tab2AnnotW = tab2Base * annotFaceReveal * (if (host.tab2AnnotSecondaryBarVisible) 1f else 0f)
         val dir = if (transitioning) {
             if (toTab >= fromTab) 1f else -1f
         } else {
             1f
         }
-        return Triple(tab0ComicW, tab1ShelfW, dir)
+        return SecondaryMorphWeights(tab0ComicW, tab1ShelfW, tab2AnnotW, dir)
     }
 
-    val shouldMountCapsule by remember(host, activeChromeTabState, isHomeShelfMorph, homeSearchFlipHost) {
+    val shouldMountCapsule by remember(host, activeChromeTabState, isHomeShelfMorph, homeSearchFlipHost, statsAdaptiveChrome) {
         derivedStateOf {
             if (isHomeShelfMorph) {
                 false
             } else {
-                val (w0, w1, _) = resolveWeights()
-                // Pre-mount the Comic pagination capsule at flip takeoff (t = 0) and keep it
-                // mounted until settled (t <= 0.0015f) while alpha stays 0f below t=0.50f,
-                // eliminating the heavy t=0.50f mid-flight layout + AGSL RenderEffect creation spike!
+                val (w0, w1, w2, _) = resolveWeights()
+                // Pre-mount the Comic pagination capsule & Annotations category capsule at flip takeoff
+                // (t > 0.0015f) while alpha stays 0f below t=0.50f, eliminating mid-flight layout/AGSL spikes!
                 val flipInvolvingComic = activeChromeTabState.value == 0 &&
                     homeSearchFlipHost != null &&
                     host.tab0ComicSecondaryBarVisible &&
                     host.tab0ComicSecondaryBarContent != null &&
                     (homeSearchFlipHost.isSearchFaceState.value || homeSearchFlipHost.flipProgressState.floatValue > 0.0015f)
-                (w0 + w1) > 0.005f || flipInvolvingComic
+                val flipInvolvingAnnot = activeChromeTabState.value == 2 &&
+                    statsAdaptiveChrome != null &&
+                    host.tab2AnnotSecondaryBarVisible &&
+                    host.tab2AnnotSecondaryBarContent != null &&
+                    (statsAdaptiveChrome.wallFaceState.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall ||
+                        statsAdaptiveChrome.wallFlipProgressState.floatValue > 0.0015f)
+                (w0 + w1 + w2) > 0.005f || flipInvolvingComic || flipInvolvingAnnot
             }
         }
     }
-    val mountTab0Layer by remember(host, activeChromeTabState, isHomeShelfMorph, homeSearchFlipHost) {
+    val mountTab0Layer by remember(host, activeChromeTabState, isHomeShelfMorph, homeSearchFlipHost, statsAdaptiveChrome) {
         derivedStateOf {
             if (isHomeShelfMorph || host.tab0ComicSecondaryBarContent == null) {
                 false
@@ -1094,13 +1231,27 @@ private fun SharedSecondaryMorphCapsule(
                     homeSearchFlipHost != null &&
                     host.tab0ComicSecondaryBarVisible &&
                     (homeSearchFlipHost.isSearchFaceState.value || homeSearchFlipHost.flipProgressState.floatValue > 0.0015f)
-                resolveWeights().first > 0.005f || flipInvolvingComic
+                resolveWeights().tab0ComicW > 0.005f || flipInvolvingComic
             }
         }
     }
-    val mountTab1Layer by remember(host, activeChromeTabState, isHomeShelfMorph, homeSearchFlipHost) {
+    val mountTab1Layer by remember(host, activeChromeTabState, isHomeShelfMorph, homeSearchFlipHost, statsAdaptiveChrome) {
         derivedStateOf {
-            !isHomeShelfMorph && resolveWeights().second > 0.005f && host.tab1ShelfSecondaryBarContent != null
+            !isHomeShelfMorph && resolveWeights().tab1ShelfW > 0.005f && host.tab1ShelfSecondaryBarContent != null
+        }
+    }
+    val mountTab2Layer by remember(host, activeChromeTabState, isHomeShelfMorph, homeSearchFlipHost, statsAdaptiveChrome) {
+        derivedStateOf {
+            if (isHomeShelfMorph || host.tab2AnnotSecondaryBarContent == null) {
+                false
+            } else {
+                val flipInvolvingAnnot = activeChromeTabState.value == 2 &&
+                    statsAdaptiveChrome != null &&
+                    host.tab2AnnotSecondaryBarVisible &&
+                    (statsAdaptiveChrome.wallFaceState.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall ||
+                        statsAdaptiveChrome.wallFlipProgressState.floatValue > 0.0015f)
+                resolveWeights().tab2AnnotW > 0.005f || flipInvolvingAnnot
+            }
         }
     }
     val secondaryBarTopPxState = remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
@@ -1170,7 +1321,7 @@ private fun SharedSecondaryMorphCapsule(
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
                     } else {
                         val lift = kotlin.math.sin(flipT * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
-                        val s = 1f - 0.125f * lift
+                        val s = 1f - com.squartor.reader.ui.glass.DUAL_FACE_FLIP_MIN_SCALE_DROP * lift
                         val barTop = secondaryBarTopPxState.floatValue.takeIf { it >= 0f } ?: fallbackStatusTopPx
                         val rootH = rootHeightPxState.floatValue
                         val pivotY = if (size.height > 1f && rootH > 1f) {
@@ -1180,16 +1331,16 @@ private fun SharedSecondaryMorphCapsule(
                         }
                         alpha = comicAlpha
                         rotationY = 180f * (1f - flipT)
-                        rotationX = -2.5f * lift
+                        rotationX = -com.squartor.reader.ui.glass.DUAL_FACE_FLIP_TILT_X_DEG * lift
                         scaleX = s
                         scaleY = s
-                        cameraDistance = 15f * density
+                        cameraDistance = com.squartor.reader.ui.glass.DUAL_FACE_FLIP_CAMERA_DISTANCE_DP * density
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, pivotY)
                     }
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
                 } else {
-                    val (w0, w1, _) = resolveWeights()
-                    val combined = (w0 + w1).coerceIn(0f, 1f)
+                    val (w0, w1, w2, _) = resolveWeights()
+                    val combined = (w0 + w1 + w2).coerceIn(0f, 1f)
                     val smoothCombined = combined * combined * (3f - 2f * combined)
                     alpha = if (isHomeShelfMorph) 0f else smoothCombined
                     val s = lerp(0.955f, 1f, smoothCombined)
@@ -1210,7 +1361,7 @@ private fun SharedSecondaryMorphCapsule(
                 }
             },
     ) {
-        // Persistent single 44dp Vitro Liquid Glass outer capsule — stays stationary during Tab 0 (Comic) <-> Tab 1 (Shelf)!
+        // Persistent single 44dp Vitro Liquid Glass outer capsule — stays stationary during Tab 0 (Comic) <-> Tab 1 (Shelf) <-> Tab 2 (Annotations)!
         // Provide secondaryBarFlipCoordCtx so Tab 0 3D rotationY flips bypass RuntimeShader RenderEffect
         // (eliminating Android 16 HWUI's right/bottom dark charcoal clipping on the pagination capsule).
         androidx.compose.runtime.CompositionLocalProvider(
@@ -1252,8 +1403,8 @@ private fun SharedSecondaryMorphCapsule(
                             alpha = 1f
                             translationX = 0f
                         } else {
-                            val (w0, w1, dir) = resolveWeights()
-                            val inMorph = w0 > 0.005f && w1 > 0.005f
+                            val (w0, w1, w2, dir) = resolveWeights()
+                            val inMorph = w0 > 0.005f && (w1 > 0.005f || w2 > 0.005f)
                             val remapped = if (inMorph) ((w0 - 0.52f) / 0.48f).coerceIn(0f, 1f) else w0
                             val smooth = remapped * remapped * (3f - 2f * remapped)
                             alpha = smooth
@@ -1271,15 +1422,42 @@ private fun SharedSecondaryMorphCapsule(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val (w0, w1, dir) = resolveWeights()
-                        val inMorph = w0 > 0.005f && w1 > 0.005f
+                        val (w0, w1, w2, dir) = resolveWeights()
+                        val inMorph = w1 > 0.005f && (w0 > 0.005f || w2 > 0.005f)
                         val remapped = if (inMorph) ((w1 - 0.52f) / 0.48f).coerceIn(0f, 1f) else w1
                         val smooth = remapped * remapped * (3f - 2f * remapped)
                         alpha = smooth
-                        translationX = 14.dp.toPx() * dir * (1f - smooth)
+                        val slideSign = if (w2 > w0) -1f else 1f
+                        translationX = 14.dp.toPx() * slideSign * dir * (1f - smooth)
                     },
             ) {
                 host.tab1ShelfSecondaryBarContent?.invoke(palette, chromeBackdrop, suspended)
+            }
+        }
+
+        // Layer C: Tab 2 Annotations Wall Category Capsule Track inner content (`书签 N | 划线 N | 想法 N`)
+        if (mountTab2Layer) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val isTrans = isTabPagerTransitioningState.value
+                        val annotFlipT = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                            ?: if (statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall) 1f else 0f
+                        if (!isTrans && activeChromeTabState.value == 2) {
+                            alpha = if (annotFlipT > 0.50f && host.tab2AnnotSecondaryBarVisible) 1f else 0f
+                            translationX = 0f
+                        } else {
+                            val (w0, w1, w2, dir) = resolveWeights()
+                            val inMorph = w2 > 0.005f && (w0 > 0.005f || w1 > 0.005f)
+                            val remapped = if (inMorph) ((w2 - 0.52f) / 0.48f).coerceIn(0f, 1f) else w2
+                            val smooth = remapped * remapped * (3f - 2f * remapped)
+                            alpha = smooth
+                            translationX = 14.dp.toPx() * dir * (1f - smooth)
+                        }
+                    },
+            ) {
+                host.tab2AnnotSecondaryBarContent?.invoke(palette, chromeBackdrop, suspended)
             }
         }
     }

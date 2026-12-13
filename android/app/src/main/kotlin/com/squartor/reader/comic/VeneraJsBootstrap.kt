@@ -1033,10 +1033,12 @@ internal object VeneraJsBootstrap {
                 score: cm.score != null ? Number(cm.score) : (cm.likes != null ? Number(cm.likes) : null),
             };
         }).filter(c => c && c.content.length > 0);
+        const rawMax = res && res.maxPage != null ? Number(res.maxPage) : null;
+        const resolvedMaxPage = rawMax != null && Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : null;
         return JSON.stringify({
             supported: true,
             comments,
-            maxPage: res && res.maxPage != null ? Number(res.maxPage) : 1,
+            maxPage: resolvedMaxPage,
         });
     };
 

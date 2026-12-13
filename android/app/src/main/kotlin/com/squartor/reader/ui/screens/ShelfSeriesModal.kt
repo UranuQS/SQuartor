@@ -111,6 +111,7 @@ internal fun ShelfSeriesModalOverlay(
     onGroupSeries: (Set<String>, String) -> Unit,
     onLaunchBook: (BookEntry, Rect?, HeroLandingSlotKind) -> Unit,
     onEditBook: (BookEntry) -> Unit,
+    seriesDrawerGridModeState: State<Boolean>? = null,
     onPersistSeriesDrawerGridMode: (Boolean) -> Unit = {},
 ) {
     val subModalUiState = rememberSeriesSubModalUiState()
@@ -144,7 +145,8 @@ internal fun ShelfSeriesModalOverlay(
                 seriesActionTargetBookState.value = null
             }
         }
-        val persistedSeriesGridMode = LocalReadingStyle.current.seriesDrawerGridMode
+        val persistedSeriesGridMode = seriesDrawerGridModeState?.value
+            ?: LocalReadingStyle.current.seriesDrawerGridMode
         var seriesDrawerGridMode by rememberSaveable { mutableStateOf(persistedSeriesGridMode) }
         LaunchedEffect(persistedSeriesGridMode) {
             if (seriesDrawerGridMode != persistedSeriesGridMode) {

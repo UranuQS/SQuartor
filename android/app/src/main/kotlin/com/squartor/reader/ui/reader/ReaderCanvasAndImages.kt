@@ -184,16 +184,16 @@ internal fun resolveReaderTapAction(
 }
 
 /**
- * Pure JVM-testable volume-key turn resolver respecting both user reverse preference and manga RTL.
+ * Pure JVM-testable volume-key turn resolver.
+ * Volume Down always advances to the logical next page (including Japanese manga RTL mode,
+ * where next-page itself flips right-to-left) unless the user explicitly enables [reverseVolumeKeyPageTurn].
  */
+@Suppress("UNUSED_PARAMETER")
 internal fun resolveVolumeKeyAdvancesNext(
     isVolumeUp: Boolean,
     reverseVolumeKeyPageTurn: Boolean,
     isMangaRtl: Boolean,
-): Boolean {
-    val flipDirection = reverseVolumeKeyPageTurn xor isMangaRtl
-    return if (flipDirection) isVolumeUp else !isVolumeUp
-}
+): Boolean = if (reverseVolumeKeyPageTurn) isVolumeUp else !isVolumeUp
 
 internal data class ReaderSearchHighlightState(
     val chapterIndex: Int,

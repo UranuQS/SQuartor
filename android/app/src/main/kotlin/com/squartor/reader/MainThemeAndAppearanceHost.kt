@@ -243,6 +243,7 @@ internal fun rememberMainFrozenTabSnapshot(
 @Stable
 internal data class MainStartupPreloadBundle(
     val homeCoverBurstGen: Int,
+    val homeCoverRefreshGen: Int,
     val shelfCoverBurstGen: Int,
     val coldStartSplashDismissedState: State<Boolean>,
     val readyForInitialPrewarm: Boolean,
@@ -259,10 +260,12 @@ internal fun rememberMainStartupPreload(
     useNativeSplashOnly: Boolean,
     onStartupFirstFrameReady: () -> Unit,
     isTabPagerTransitioningState: State<Boolean>? = null,
+    isAnyInteractionBusyState: State<Boolean>? = null,
 ): MainStartupPreloadBundle {
     val context = LocalContext.current
-    // 异步预热阅读器正文/标题可变字体 + 设置页封面图/取色/氛围光贴图，防止首次切至设置页或开书在主线程同步解码引起掉帧
+    // 异步预热阅读器正文/标题可变字体 + 设置页氛围资源（延迟至首屏稳定后，避免抢占冷启动首次点击 CPU）
     LaunchedEffect(context, style.fontPath, style.fontWeightValue, style.brightnessMode, style.surfaceMaterialMode, isRobolectric) {
+        if (!isRobolectric) delay(650L)
         withContext(Dispatchers.IO) {
             runCatching {
                 NativeStaticLayoutPager.resolveTypeface(context, style.fontPath, style.fontWeightValue)
@@ -305,6 +308,7 @@ internal fun rememberMainStartupPreload(
     // 预热首页与书架全量高频书籍封面至全局 CoverAssetCache：
     // 冷启动阶段优先一次合并解码瀑布流所需的 24 张封面，待首屏稳定后再延迟解码其余书架缩略图，避免抢占瀑布流首帧
     var homeCoverBurstGen by remember { mutableIntStateOf(0) }
+    var homeCoverRefreshGen by remember { mutableIntStateOf(0) }
     var shelfCoverBurstGen by remember { mutableIntStateOf(0) }
     val displayBooksCoverKey = remember(displayTabBooks, style.hideR18InWaterfall) {
         val waterfallIds = selectWaterfallBookIds(displayTabBooks, maxCount = 48, hideR18 = style.hideR18InWaterfall).toSet()
@@ -340,15 +344,19 @@ internal fun rememberMainStartupPreload(
         if (missingWaterfallTiles.isNotEmpty()) {
             CoverAssetCache.preloadWaterfallTiles(missingWaterfallTiles)
         }
-        // 2) Only hero + top 8 recent books need immediate sharp thumbs + extracted colors;
-        //    the other 40 waterfall-only books already have waterfallSharpTile cached from Stage 1
-        //    and load their shelf thumbs lazily in the idle queue below without flashing Home!
-        val homePriorityTargets = byRecency.take(8)
-        val homePriorityIds = homePriorityTargets.mapTo(HashSet(16)) { it.id }
-        val thumbOnlyTargets = byRecency.filter { it.id !in homePriorityIds }
+        // 2) Top 6 Home books get sharp thumbs + extracted colors immediately; books #7..#12
+        //    get fast thumb-only preload off-thread so the ENTIRE first screen of Shelf (`在读`)
+        //    is already cache-warm on an immediate cold-start tap (zero mid-slide texture upload stalls!).
+        val homePriorityTargets = byRecency.take(6)
+        val firstScreenShelfExtraTargets = byRecency.drop(6).take(6)
+        val priorityIds = (homePriorityTargets + firstScreenShelfExtraTargets).mapTo(HashSet(24)) { it.id }
+        val thumbOnlyTargets = byRecency.filter { it.id !in priorityIds }
         val missingHomeExtended = homePriorityTargets.filter { book ->
             CoverAssetCache.getThumb(book.id) == null ||
                 CoverAssetCache.getExtractedCoverColor(book) == null
+        }
+        val missingFirstScreenShelfThumbs = firstScreenShelfExtraTargets.filter { book ->
+            CoverAssetCache.getThumb(book.id) == null
         }
         if (missingHomeExtended.isNotEmpty()) {
             CoverAssetCache.preloadBooks(
@@ -358,22 +366,36 @@ internal fun rememberMainStartupPreload(
                 isHomeRelevant = true,
             )
             homeCoverBurstGen++
-        } else if (missingWaterfallTiles.isNotEmpty() || homeCoverBurstGen == 0) {
+            homeCoverRefreshGen++
+        } else if (missingWaterfallTiles.isNotEmpty()) {
             homeCoverBurstGen = maxOf(homeCoverBurstGen + 1, 1)
+            homeCoverRefreshGen++
+        } else if (homeCoverBurstGen == 0) {
+            homeCoverBurstGen = 1
+        }
+        if (missingFirstScreenShelfThumbs.isNotEmpty()) {
+            CoverAssetCache.preloadBooks(
+                missingFirstScreenShelfThumbs,
+                includeExtendedAssets = false,
+                coalesceBatchUpdates = true,
+                isHomeRelevant = false,
+            )
         }
         if (thumbOnlyTargets.isNotEmpty()) {
-            delay(560L)
+            delay(1_800L)
             val missingThumbs = thumbOnlyTargets.filter { book ->
                 CoverAssetCache.getThumb(book.id) == null
             }
             if (missingThumbs.isNotEmpty()) {
-                // Decode off-screen shelf thumbnails in small idle-only chunks so cold-start
-                // Tab 0 -> Tab 3 / Tab 1 switches never contend with a 100-cover decode storm.
+                // Decode off-screen shelf thumbnails in small idle-only chunks, yielding immediately
+                // to ANY active tab slide, Detail open, Reader open, or Home flip!
                 var decodedAny = false
-                for (chunk in missingThumbs.chunked(16)) {
-                    if (isTabPagerTransitioningState?.value == true) {
-                        snapshotFlow { !isTabPagerTransitioningState.value }.first { it }
-                        delay(180L)
+                for (chunk in missingThumbs.chunked(4)) {
+                    if (isTabPagerTransitioningState?.value == true || isAnyInteractionBusyState?.value == true) {
+                        snapshotFlow {
+                            isTabPagerTransitioningState?.value != true && isAnyInteractionBusyState?.value != true
+                        }.first { it }
+                        delay(260L)
                     }
                     CoverAssetCache.preloadBooks(
                         chunk,
@@ -382,12 +404,14 @@ internal fun rememberMainStartupPreload(
                         isHomeRelevant = false,
                     )
                     decodedAny = true
-                    delay(140L)
+                    delay(260L)
                 }
                 if (decodedAny) {
-                    if (isTabPagerTransitioningState?.value == true) {
-                        snapshotFlow { !isTabPagerTransitioningState.value }.first { it }
-                        delay(160L)
+                    if (isTabPagerTransitioningState?.value == true || isAnyInteractionBusyState?.value == true) {
+                        snapshotFlow {
+                            isTabPagerTransitioningState?.value != true && isAnyInteractionBusyState?.value != true
+                        }.first { it }
+                        delay(220L)
                     }
                     shelfCoverBurstGen++
                 }
@@ -424,6 +448,7 @@ internal fun rememberMainStartupPreload(
 
     return MainStartupPreloadBundle(
         homeCoverBurstGen = homeCoverBurstGen,
+        homeCoverRefreshGen = homeCoverRefreshGen,
         shelfCoverBurstGen = shelfCoverBurstGen,
         coldStartSplashDismissedState = coldStartSplashDismissedState,
         readyForInitialPrewarm = readyForInitialPrewarm,
@@ -1054,6 +1079,23 @@ internal fun rememberMainThemeAndAppearance(
                     mergeWithExistingCustomShelves = true,
                 )
             },
+            onApplyImportedComicProgress = { bookId, chIdx, page, pageCount, lastReadMs ->
+                viewModel.applyImportedComicReadingProgress(bookId, chIdx, page, pageCount, lastReadMs)
+            },
+            onRecordImportedTransientComicHistory = { sourceKey, sourceName, comicId, title, subtitle, cover, chIdx, page, pageCount, lastReadMs ->
+                viewModel.recordImportedTransientComicHistory(
+                    sourceKey = sourceKey,
+                    sourceName = sourceName,
+                    comicId = comicId,
+                    title = title,
+                    subtitle = subtitle,
+                    cover = cover,
+                    chapterIndex = chIdx,
+                    page = page,
+                    pageCount = pageCount,
+                    lastReadAtMillis = lastReadMs,
+                )
+            },
         )
     }
 
@@ -1423,10 +1465,7 @@ internal fun MainSystemBarsSyncEffects(
                     ((homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f) in 0.005f..0.995f)
             }
             if (isAnimBusyNow()) {
-                delay(180L)
-                if (isAnimBusyNow()) {
-                    snapshotFlow { isAnimBusyNow() }.first { !it }
-                }
+                snapshotFlow { isAnimBusyNow() }.first { !it }
             }
             val window = (view.context as? Activity)?.window
             if (window != null) {

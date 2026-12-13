@@ -1,7 +1,10 @@
 package com.squartor.reader.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -62,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -86,9 +90,11 @@ import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalPagerTransitioningState
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.ScrollEdgeSpec
+import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.scrollEdgeVeil
+import com.squartor.reader.ui.glass.unifiedScrollEdgeBlurFade
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.state.BookImportArrival
 import io.github.itshedimisawi.vitro.GlassBackdrop
@@ -520,21 +526,7 @@ internal fun ShelfListContinuousScroll(
     topInset: Dp = 0.dp,
 ) {
     val listState = rememberLazyListState()
-    val isListScrolled by remember(listState) {
-        derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
-        }
-    }
     val topVeilSpec = remember(topInset) { shelfTopScrollEdgeSpec(topInset) }
-    val shelfCanvasBg = palette.unifiedCanvasBackground
-    val topFadeOverlayBrush = remember(shelfCanvasBg) {
-        Brush.verticalGradient(
-            0.00f to shelfCanvasBg,
-            0.42f to shelfCanvasBg.copy(alpha = 0.92f),
-            0.76f to shelfCanvasBg.copy(alpha = 0.48f),
-            1.00f to Color.Transparent,
-        )
-    }
     val topDividerDp = topEdgeClearance + 2.dp
     val dockTopDp = containerHeightDp - dockPillTopFromBottom
     val availStageHeightDp = (dockTopDp - topDividerDp).coerceAtLeast(420.dp)
@@ -549,9 +541,32 @@ internal fun ShelfListContinuousScroll(
         Color.White.copy(alpha = 0.11f)
     }
 
+    // Prevent promoted rows (e.g. recently read book jumping to index 0) from flying vertically
+    // THROUGH transparent neighbor rows and smearing overlapping text/covers together.
+    val prevListIndexByKey = remember { HashMap<String, Int>() }
+    val jumpedUpListKeys = remember { androidx.compose.runtime.mutableStateMapOf<String, Long>() }
+    val currentListKeys = remember(blocks) { blocks.map { it.key } }
+    if (prevListIndexByKey.isNotEmpty()) {
+        val hasDownwardShift = currentListKeys.indices.any { i ->
+            val oldIdx = prevListIndexByKey[currentListKeys[i]]
+            oldIdx != null && oldIdx < i
+        }
+        if (hasDownwardShift) {
+            val stamp = android.os.SystemClock.uptimeMillis()
+            currentListKeys.forEachIndexed { idx, key ->
+                val oldIdx = prevListIndexByKey[key]
+                if (oldIdx != null && oldIdx > idx) {
+                    jumpedUpListKeys[key] = stamp
+                }
+            }
+        }
+    }
+    androidx.compose.runtime.SideEffect {
+        prevListIndexByKey.clear()
+        currentListKeys.forEachIndexed { idx, key -> prevListIndexByKey[key] = idx }
+    }
     val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
     val listOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
-    Box(modifier = Modifier.fillMaxSize()) {
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.foundation.LocalOverscrollFactory provides null,
     ) {
@@ -565,6 +580,12 @@ internal fun ShelfListContinuousScroll(
         ),
         modifier = Modifier
             .fillMaxSize()
+            .scrollEdgeVeil(
+                spec = topVeilSpec,
+                enableTop = listState.canScrollBackward,
+                enableBottom = false,
+                enabled = true,
+            )
             .then(listOverscrollMod),
     ) {
         itemsIndexed(
@@ -586,11 +607,48 @@ internal fun ShelfListContinuousScroll(
             val onLongClickItem = remember(block) {
                 { onBlockLongClick(block) }
             }
+            val jumpStamp = jumpedUpListKeys[block.key]
+            val jumpRevealAlpha = remember(block.key) { Animatable(1f) }
+            LaunchedEffect(jumpStamp) {
+                if (jumpStamp != null) {
+                    jumpRevealAlpha.snapTo(0f)
+                    kotlinx.coroutines.delay(110L)
+                    jumpRevealAlpha.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                    )
+                    if (jumpedUpListKeys[block.key] == jumpStamp) {
+                        jumpedUpListKeys.remove(block.key)
+                    }
+                }
+            }
+            val rowPlacementMod = if (jumpStamp != null) {
+                Modifier.animateItem(
+                    fadeInSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    fadeOutSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                    placementSpec = null,
+                )
+            } else {
+                Modifier.animateItem(
+                    fadeInSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    fadeOutSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                    placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(rowSlotHeightDp)
-                    .animateItem(),
+                    .then(rowPlacementMod)
+                    .graphicsLayer {
+                        val a = jumpRevealAlpha.value
+                        if (a < 0.999f) {
+                            alpha = a
+                            val s = 0.97f + 0.03f * a
+                            scaleX = s
+                            scaleY = s
+                        }
+                    },
             ) {
                 ShelfListRowItem(
                     block = block,
@@ -619,16 +677,6 @@ internal fun ShelfListContinuousScroll(
                 }
             }
         }
-    }
-    }
-    if (isListScrolled) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(topVeilSpec.topFadeEnd)
-                .background(topFadeOverlayBrush),
-        )
     }
     }
 }
@@ -667,21 +715,7 @@ internal fun ShelfGridContinuousScroll(
             ),
         )
     }
-    val isGridScrolled by remember(gridState) {
-        derivedStateOf {
-            gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
-        }
-    }
     val topVeilSpec = remember(topInset) { shelfTopScrollEdgeSpec(topInset) }
-    val shelfCanvasBg = palette.unifiedCanvasBackground
-    val topFadeOverlayBrush = remember(shelfCanvasBg) {
-        Brush.verticalGradient(
-            0.00f to shelfCanvasBg,
-            0.42f to shelfCanvasBg.copy(alpha = 0.92f),
-            0.76f to shelfCanvasBg.copy(alpha = 0.48f),
-            1.00f to Color.Transparent,
-        )
-    }
     val colGapDp = 13.dp
     val rowGapDp = 12.dp
     val stackHeadroomDp = 5.dp
@@ -723,9 +757,30 @@ internal fun ShelfGridContinuousScroll(
         }
     }
 
+    val prevGridIndexByKey = remember { HashMap<String, Int>() }
+    val jumpedUpGridKeys = remember { androidx.compose.runtime.mutableStateMapOf<String, Long>() }
+    val currentGridKeys = remember(blocks) { blocks.map { it.key } }
+    if (prevGridIndexByKey.isNotEmpty()) {
+        val hasDownwardShift = currentGridKeys.indices.any { i ->
+            val oldIdx = prevGridIndexByKey[currentGridKeys[i]]
+            oldIdx != null && oldIdx < i
+        }
+        if (hasDownwardShift) {
+            val stamp = android.os.SystemClock.uptimeMillis()
+            currentGridKeys.forEachIndexed { idx, key ->
+                val oldIdx = prevGridIndexByKey[key]
+                if (oldIdx != null && oldIdx > idx && (oldIdx - idx) >= 2) {
+                    jumpedUpGridKeys[key] = stamp
+                }
+            }
+        }
+    }
+    androidx.compose.runtime.SideEffect {
+        prevGridIndexByKey.clear()
+        currentGridKeys.forEachIndexed { idx, key -> prevGridIndexByKey[key] = idx }
+    }
     val powerSave = com.squartor.reader.ui.glass.LocalPowerSaveMode.current
     val gridOverscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
-    Box(modifier = Modifier.fillMaxSize()) {
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.foundation.LocalOverscrollFactory provides null,
     ) {
@@ -742,6 +797,12 @@ internal fun ShelfGridContinuousScroll(
         ),
         modifier = Modifier
             .fillMaxSize()
+            .scrollEdgeVeil(
+                spec = topVeilSpec,
+                enableTop = gridState.canScrollBackward,
+                enableBottom = false,
+                enabled = true,
+            )
             .then(gridOverscrollMod),
     ) {
         items(
@@ -789,6 +850,34 @@ internal fun ShelfGridContinuousScroll(
             val onLongClickItem = remember(block) {
                 { onBlockLongClick(block) }
             }
+            val gridJumpStamp = jumpedUpGridKeys[block.key]
+            val gridJumpAlpha = remember(block.key) { Animatable(1f) }
+            LaunchedEffect(gridJumpStamp) {
+                if (gridJumpStamp != null) {
+                    gridJumpAlpha.snapTo(0f)
+                    kotlinx.coroutines.delay(100L)
+                    gridJumpAlpha.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    )
+                    if (jumpedUpGridKeys[block.key] == gridJumpStamp) {
+                        jumpedUpGridKeys.remove(block.key)
+                    }
+                }
+            }
+            val gridPlacementMod = if (gridJumpStamp != null) {
+                Modifier.animateItem(
+                    fadeInSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    fadeOutSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                    placementSpec = null,
+                )
+            } else {
+                Modifier.animateItem(
+                    fadeInSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    fadeOutSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                    placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                )
+            }
             ShelfUnifiedTrayBookCell(
                 block = block,
                 palette = palette,
@@ -803,19 +892,18 @@ internal fun ShelfGridContinuousScroll(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(rowCellHeightDp)
-                    .animateItem(),
+                    .then(gridPlacementMod)
+                    .graphicsLayer {
+                        val a = gridJumpAlpha.value
+                        if (a < 0.999f) {
+                            alpha = a
+                            val s = 0.96f + 0.04f * a
+                            scaleX = s
+                            scaleY = s
+                        }
+                    },
             )
         }
-    }
-    }
-    if (isGridScrolled) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(topVeilSpec.topFadeEnd)
-                .background(topFadeOverlayBrush),
-        )
     }
     }
 }
@@ -825,7 +913,7 @@ internal data class ShelfTabSwitchKey(
     val tabIndex: Int,
     val selectedTab: String,
     val viewMode: ShelfViewMode,
-    val browseMode: ShelfBrowseMode = ShelfBrowseMode.PagedFlip,
+    val browseMode: ShelfBrowseMode = ShelfBrowseMode.ContinuousScroll,
     val selectedShelf: String = DEFAULT_SHELF_NAME,
 )
 

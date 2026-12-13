@@ -1198,11 +1198,18 @@ fun Ios27PrecisionSlider(
                 }
             },
     ) {
-        // Layer 0: 轨道层（透明供 Kyant 镜头透射导轨高亮与刻度微点）
+        val isSliderLensActive by remember {
+            androidx.compose.runtime.derivedStateOf {
+                isActive || liveDragFraction != null || dragLiftState.value > 0.008f || pulseAnim.value > 0.008f
+            }
+        }
+        val activeKyantGlass = useKyantGlass && isSliderLensActive
+
+        // Layer 0: 轨道层（仅交互/弹性期挂入 trackBackdrop 供上层 Kyant 水滴实时采样折射，静止态零离屏 FBO）
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (useKyantGlass) Modifier.layerBackdrop(trackBackdrop) else Modifier)
+                .then(if (activeKyantGlass) Modifier.layerBackdrop(trackBackdrop) else Modifier)
                 .drawBehind {
                     val rawLift = maxOf(dragLiftState.value, pulseAnim.value)
                     val lift = rawLift.coerceIn(0f, 1f)
@@ -1251,7 +1258,7 @@ fun Ios27PrecisionSlider(
                         )
                     }
 
-                    if (!useKyantGlass) {
+                    if (!activeKyantGlass) {
                         val restScaleX = restThumbW.toPx() / activeThumbW.toPx()
                         val restScaleY = restThumbH.toPx() / activeThumbH.toPx()
                         val thumbW = activeThumbW.toPx() * (lerpFloat(restScaleX, 1f, rawLift) + dragStretchState.value) * (1f - 0.14f * squeezeMag)
@@ -1300,8 +1307,8 @@ fun Ios27PrecisionSlider(
                 },
         )
 
-        // Layer 1: Kyant0/AndroidLiquidGlass 真实液泡水滴（允许弹性过冲 + 微幅拖动张力 + 透亮镜面高光）
-        if (useKyantGlass && sliderWidthPx > 1f) {
+        // Layer 1: Kyant0/AndroidLiquidGlass 真实液泡水滴（仅按下/拖拽/弹性期激活，静止态零离屏 FBO）
+        if (activeKyantGlass && sliderWidthPx > 1f) {
             val thumbBackdrop = if (parentKyantBackdrop != null) {
                 rememberCombinedBackdrop(parentKyantBackdrop, trackBackdrop)
             } else {

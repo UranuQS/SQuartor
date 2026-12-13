@@ -160,6 +160,7 @@ internal fun OnlineDetailHeroCoverSection(
         Box(
             modifier = Modifier
                 .matchParentSize()
+                .padding(bottom = 18.dp)
                 .clipToBounds(),
         ) {
             val headerBackdropBmp = preBlurredHeaderBmp?.takeIf { !it.isRecycled }
@@ -169,14 +170,14 @@ internal fun OnlineDetailHeroCoverSection(
                     bitmap = headerBackdropImg,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.Low,
+                    filterQuality = FilterQuality.Medium,
                     modifier = Modifier
                         .fillMaxSize()
                         .align(Alignment.TopCenter)
                         .graphicsLayer {
-                            scaleX = 1.18f
-                            scaleY = 1.18f
-                            alpha = if (isDark) 0.72f else 0.78f
+                            scaleX = 1.10f
+                            scaleY = 1.10f
+                            alpha = if (isDark) 0.78f else 0.84f
                         },
                 )
                 Box(
@@ -185,21 +186,14 @@ internal fun OnlineDetailHeroCoverSection(
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to canvasBg.copy(alpha = if (isDark) 0.28f else 0.36f),
-                                    0.38f to canvasBg.copy(alpha = if (isDark) 0.60f else 0.58f),
-                                    0.70f to canvasBg.copy(alpha = 0.96f),
-                                    0.84f to canvasBg,
+                                    0.0f to canvasBg.copy(alpha = if (isDark) 0.18f else 0.24f),
+                                    0.38f to canvasBg.copy(alpha = if (isDark) 0.48f else 0.46f),
+                                    0.72f to canvasBg.copy(alpha = 0.96f),
+                                    0.86f to canvasBg,
                                     1.0f to canvasBg,
                                 ),
                             ),
                         ),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(16.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(canvasBg),
                 )
             } else {
                 // Subtle ambient fallback while cover loads or when coverless,
@@ -233,6 +227,15 @@ internal fun OnlineDetailHeroCoverSection(
                 )
             }
         }
+        // Solid canvasBg overlap band sitting OUTSIDE the clipped backdrop box so 1/3-res
+        // close-freeze scaling can never leak a 1px subpixel clip seam below the header.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .align(Alignment.BottomCenter)
+                .background(canvasBg),
+        )
 
         // Centered Editorial Cover + Title + Meta (unified vertical rhythm with bottom breathing room)
         Column(

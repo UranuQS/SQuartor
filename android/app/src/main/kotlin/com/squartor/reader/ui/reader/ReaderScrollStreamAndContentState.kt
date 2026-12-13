@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
@@ -166,9 +167,12 @@ internal fun buildDirectMangaScrollStreamItems(
             for (p in pages) {
                 for (el in p.elements) {
                     if (el is PageElement.ImageSlice) {
-                        val cached = NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
+                        val cached = NativeStaticLayoutPager.getCachedImageDimensions(el.imageSrc)
+                            ?.takeIf { it.first > 0 && it.second > 0 }
+                            ?.let { (iw, ih) -> (iw.toFloat() / ih.toFloat()).coerceIn(0.06f, 6.0f) }
+                            ?: NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
                             ?: ReaderImageCache.getBitmap(el.imageSrc)?.takeIf { it.width > 0 && it.height > 0 }?.let {
-                                (it.width.toFloat() / it.height.toFloat()).coerceIn(0.25f, 4.0f)
+                                (it.width.toFloat() / it.height.toFloat()).coerceIn(0.06f, 6.0f)
                             }
                         if (cached != null) {
                             learnedAspect = cached
@@ -179,14 +183,17 @@ internal fun buildDirectMangaScrollStreamItems(
             }
         }
     }
-    val defaultAspect = (learnedAspect ?: 0.72f).coerceIn(0.25f, 4.0f)
+    val defaultAspect = (learnedAspect ?: 0.72f).coerceIn(0.06f, 6.0f)
     val defaultPlaceholderHeightPx = (contentWidthPx.toFloat() / defaultAspect)
         .roundToInt()
         .coerceAtLeast(minHeightPx)
     val resolveAspect: (String) -> Float = aspectRatioProvider ?: { src ->
-        NativeStaticLayoutPager.getCachedAspectRatio(src)
+        NativeStaticLayoutPager.getCachedImageDimensions(src)
+            ?.takeIf { it.first > 0 && it.second > 0 }
+            ?.let { (iw, ih) -> (iw.toFloat() / ih.toFloat()).coerceIn(0.06f, 6.0f) }
+            ?: NativeStaticLayoutPager.getCachedAspectRatio(src)
             ?: ReaderImageCache.getBitmap(src)?.takeIf { it.width > 0 && it.height > 0 }?.let {
-                (it.width.toFloat() / it.height.toFloat()).coerceIn(0.25f, 4.0f)
+                (it.width.toFloat() / it.height.toFloat()).coerceIn(0.06f, 6.0f)
             }
             ?: defaultAspect
     }
@@ -214,7 +221,7 @@ internal fun buildDirectMangaScrollStreamItems(
             val stitchedElements = ArrayList<PageElement>(p.elements.size)
             for (el in p.elements) {
                 if (el is PageElement.ImageSlice) {
-                    val aspect = resolveAspect(el.imageSrc).coerceIn(0.25f, 4.0f)
+                    val aspect = resolveAspect(el.imageSrc).coerceIn(0.06f, 6.0f)
                     val imgHeightPx = (contentWidthPx.toFloat() / aspect)
                         .roundToInt()
                         .coerceAtLeast(minHeightPx)
@@ -337,9 +344,12 @@ internal fun buildReaderScrollStreamItems(
             for (p in pages) {
                 for (el in p.elements) {
                     if (el is PageElement.ImageSlice) {
-                        val cached = NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
+                        val cached = NativeStaticLayoutPager.getCachedImageDimensions(el.imageSrc)
+                            ?.takeIf { it.first > 0 && it.second > 0 }
+                            ?.let { (iw, ih) -> (iw.toFloat() / ih.toFloat()).coerceIn(0.06f, 6.0f) }
+                            ?: NativeStaticLayoutPager.getCachedAspectRatio(el.imageSrc)
                             ?: ReaderImageCache.getBitmap(el.imageSrc)?.takeIf { it.width > 0 && it.height > 0 }?.let {
-                                (it.width.toFloat() / it.height.toFloat()).coerceIn(0.25f, 4.0f)
+                                (it.width.toFloat() / it.height.toFloat()).coerceIn(0.06f, 6.0f)
                             }
                         if (cached != null) {
                             found = cached
@@ -354,9 +364,12 @@ internal fun buildReaderScrollStreamItems(
         0.75f
     }
     val resolveAspect: (String) -> Float = aspectRatioProvider ?: { src ->
-        NativeStaticLayoutPager.getCachedAspectRatio(src)
+        NativeStaticLayoutPager.getCachedImageDimensions(src)
+            ?.takeIf { it.first > 0 && it.second > 0 }
+            ?.let { (iw, ih) -> (iw.toFloat() / ih.toFloat()).coerceIn(0.06f, 6.0f) }
+            ?: NativeStaticLayoutPager.getCachedAspectRatio(src)
             ?: ReaderImageCache.getBitmap(src)?.takeIf { it.width > 0 && it.height > 0 }?.let {
-                (it.width.toFloat() / it.height.toFloat()).coerceIn(0.25f, 4.0f)
+                (it.width.toFloat() / it.height.toFloat()).coerceIn(0.06f, 6.0f)
             }
             ?: learnedMangaAspect
     }
@@ -380,7 +393,7 @@ internal fun buildReaderScrollStreamItems(
                 val stitchedElements = ArrayList<PageElement>(p.elements.size)
                 for (el in p.elements) {
                     if (el is PageElement.ImageSlice) {
-                        val aspect = resolveAspect(el.imageSrc).coerceIn(0.25f, 4.0f)
+                        val aspect = resolveAspect(el.imageSrc).coerceIn(0.06f, 6.0f)
                         val imgHeightPx = (contentWidthPx.toFloat() / aspect)
                             .roundToInt()
                             .coerceAtLeast(minHeightPx)
@@ -450,6 +463,7 @@ internal data class ReaderBookContentState(
     val activeChineseScriptMode: ChineseScriptConversionMode,
     val currentBlocks: List<ReaderBlockItem>,
     val currentChapterTitle: String,
+    val isPagedModeProvider: () -> Boolean = { false },
 ) {
     var currentChapterIndex: Int
         get() = currentChapterIndexState.intValue
@@ -534,12 +548,20 @@ internal data class ReaderBookContentState(
     }
 
     fun notifyImageDecoded(src: String) {
+        val pagedNow = isPagedModeProvider()
         chapterBlocksMap.forEach { (chIdx, blocks) ->
             val hasImg = blocks.any { b ->
                 b.imageSrc == src || (b.kind.equals("image", ignoreCase = true) && b.text == src)
             }
             if (hasImg) {
-                chapterImageVersions[chIdx] = (chapterImageVersions[chIdx] ?: 0) + 1
+                // In Paged mode, pure-image chapters (manga/webcomic) render each image directly inside
+                // its viewport slot; skipping redundant chapter re-pagination prevents mid-flip reloads.
+                val isPureImageChapter = blocks.isNotEmpty() && blocks.all { b ->
+                    b.kind.equals("image", ignoreCase = true) || !b.imageSrc.isNullOrBlank()
+                }
+                if (!(pagedNow && isPureImageChapter)) {
+                    chapterImageVersions[chIdx] = (chapterImageVersions[chIdx] ?: 0) + 1
+                }
             }
         }
     }
@@ -658,6 +680,7 @@ internal fun rememberReaderBookContentState(
         TraditionalSimplifiedConverter.convert(rawCurrentChapterTitle, activeChineseScriptMode)
     }
 
+    val latestIsPagedMode = rememberUpdatedState(style.readingFlow.isPaged)
     val contentState = ReaderBookContentState(
         chapterCount = chapterCount,
         currentChapterIndexState = currentChapterIndexState,
@@ -679,6 +702,7 @@ internal fun rememberReaderBookContentState(
         activeChineseScriptMode = activeChineseScriptMode,
         currentBlocks = currentBlocks,
         currentChapterTitle = currentChapterTitle,
+        isPagedModeProvider = { latestIsPagedMode.value },
     )
 
     // Load current chapter blocks immediately and prune only far-away entries;

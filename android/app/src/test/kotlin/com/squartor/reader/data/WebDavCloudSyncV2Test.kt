@@ -5,6 +5,7 @@ import com.squartor.reader.comic.RemoteComicMeta
 import com.squartor.reader.comic.VeneraCookie
 import com.squartor.reader.comic.VeneraSourceRecord
 import com.squartor.reader.comic.VeneraSourceRepository
+import com.squartor.reader.model.AppBrightnessMode
 import com.squartor.reader.model.BookBookmark
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
@@ -450,5 +451,355 @@ class WebDavCloudSyncV2Test {
         assertEquals(0.45, merged.books.single().progress, 0.0001)
         assertEquals(4, merged.books.single().currentChapterIndex)
         assertEquals(mapOf("2026-12-08" to 1200), merged.readingStats["local-novel-1"])
+    }
+
+    @Test
+    fun bidirectionalSync_preservesNewerLocalBrightnessModeOverOlderRemoteSnapshot() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        val repo = BookRepository(app)
+
+        val oldRemoteStyle = ReadingStyle(brightnessMode = AppBrightnessMode.light, fontSize = 18f)
+        val newerLocalStyle = ReadingStyle(brightnessMode = AppBrightnessMode.system, fontSize = 20f)
+        val t1Remote = 1_760_000_000_000L
+        val t2Local = 1_760_000_600_000L
+        val t3NewerRemote = 1_760_001_200_000L
+
+        val oldPayload = repo.buildCloudSyncPayload(
+            books = emptyList(),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = t1Remote,
+            style = oldRemoteStyle,
+            styleUpdatedAtMillis = t1Remote,
+        )
+
+        // Bidirectional sync with newer local style must keep local `system` mode instead of reverting to `light`.
+        val keptLocal = repo.mergeCloudSyncPayload(
+            payload = oldPayload,
+            localBooks = emptyList(),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localStyle = newerLocalStyle,
+            localStyleUpdatedAtMillis = t2Local,
+            preferRemoteSettings = false,
+        )
+        assertFalse(keptLocal.styleChanged)
+        assertEquals(AppBrightnessMode.system, keptLocal.style?.brightnessMode)
+        assertFalse(keptLocal.shouldApplyOnlineBrowsePrefs)
+
+        // Fresh install (localStyleUpdatedAtMillis == 0L) restores remote style cleanly.
+        val freshRestore = repo.mergeCloudSyncPayload(
+            payload = oldPayload,
+            localBooks = emptyList(),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localStyle = newerLocalStyle,
+            localStyleUpdatedAtMillis = 0L,
+            preferRemoteSettings = false,
+        )
+        assertTrue(freshRestore.styleChanged)
+        assertEquals(AppBrightnessMode.light, freshRestore.style?.brightnessMode)
+
+        // Explicit forced download (`preferRemoteSettings = true`) overrides newer local style.
+        val forcedPull = repo.mergeCloudSyncPayload(
+            payload = oldPayload,
+            localBooks = emptyList(),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localStyle = newerLocalStyle,
+            localStyleUpdatedAtMillis = t2Local,
+            preferRemoteSettings = true,
+        )
+        assertTrue(forcedPull.styleChanged)
+        assertEquals(AppBrightnessMode.light, forcedPull.style?.brightnessMode)
+
+        // Newer remote snapshot (t3 > t2) updates older local device during bidirectional sync.
+        val newerRemotePayload = repo.buildCloudSyncPayload(
+            books = emptyList(),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = t3NewerRemote,
+            style = ReadingStyle(brightnessMode = AppBrightnessMode.dark, fontSize = 22f),
+            styleUpdatedAtMillis = t3NewerRemote,
+        )
+        val pulledNewer = repo.mergeCloudSyncPayload(
+            payload = newerRemotePayload,
+            localBooks = emptyList(),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localStyle = newerLocalStyle,
+            localStyleUpdatedAtMillis = t2Local,
+            preferRemoteSettings = false,
+        )
+        assertTrue(pulledNewer.styleChanged)
+        assertEquals(AppBrightnessMode.dark, pulledNewer.style?.brightnessMode)
+        assertEquals(t3NewerRemote, pulledNewer.styleUpdatedAtMillis)
+    }
+
+    @Test
+    fun reconcileOnlineChapterExpansion_unmarksFinishedOnlyWhenNewChaptersArrive() {
+        val chapters45 = (1..45).map { idx ->
+            ReaderChapter(title = "第 $idx 话", href = "ep-$idx", filePath = "sq-webcomic-ep://demo/1/ep-$idx")
+        }
+        val finishedComic = BookEntry(
+            id = "webcomic_demo_1",
+            title = "连载漫画",
+            author = "作者",
+            format = BookFormat.webComic,
+            bookDir = "/books/webcomic_demo_1",
+            sourcePath = "sq-webcomic-book://demo/1",
+            importedAtMillis = 1_750_000_000_000L,
+            chapters = chapters45,
+            currentChapterIndex = 44,
+            progress = 1.0,
+            finishedAtMillis = 1_755_000_000_000L,
+        )
+        assertTrue(finishedComic.isFinished)
+
+        // Two new chapters published (45 -> 47): unmark finished, rescale progress to 45/47, keep position at Ch. 45.
+        val (expandedFinishedAt, expandedProgress) = finishedComic.reconcileOnlineChapterExpansion(
+            newChapterCount = 47,
+            nextChapterIndex = 44,
+        )
+        assertNull(expandedFinishedAt)
+        assertEquals(45.0 / 47.0, expandedProgress, 0.0001)
+        val updatedComic = finishedComic.copy(
+            chapters = chapters45 + listOf(
+                ReaderChapter("第 46 话", "ep-46", "sq-webcomic-ep://demo/1/ep-46"),
+                ReaderChapter("第 47 话", "ep-47", "sq-webcomic-ep://demo/1/ep-47"),
+            ),
+            finishedAtMillis = expandedFinishedAt,
+            progress = expandedProgress,
+        )
+        assertFalse(updatedComic.isFinished)
+        assertEquals(44, updatedComic.currentChapterIndex)
+
+        // Source glitch returning fewer chapters must NOT clear finished state.
+        val (glitchedFinishedAt, glitchedProgress) = finishedComic.reconcileOnlineChapterExpansion(
+            newChapterCount = 40,
+            nextChapterIndex = 39,
+        )
+        assertEquals(1_755_000_000_000L, glitchedFinishedAt)
+        assertEquals(1.0, glitchedProgress, 0.0001)
+
+        // Local EPUB book stays finished regardless of chapter count checks.
+        val localEpub = finishedComic.copy(id = "local_epub_1", format = BookFormat.epub)
+        val (localFinishedAt, localProgress) = localEpub.reconcileOnlineChapterExpansion(
+            newChapterCount = 50,
+            nextChapterIndex = 44,
+        )
+        assertEquals(1_755_000_000_000L, localFinishedAt)
+        assertEquals(1.0, localProgress, 0.0001)
+    }
+
+    @Test
+    fun veneraBidirectionalCloudMerge_neverWipesLocalLoginStatusWithStaleCloudFalseFlag() {
+        val tmpRoot = Files.createTempDirectory("squartor_venera_login_preserve").toFile()
+        try {
+            val dir = File(tmpRoot, "venera")
+            val cacheDir = File(tmpRoot, "cache")
+            val scriptsDir = File(dir, "scripts").apply { mkdirs() }
+            File(scriptsDir, "demo.js").writeText("class Demo extends ComicSource { key = 'demo'; }", Charsets.UTF_8)
+            val rec = VeneraSourceRecord(
+                key = "demo",
+                name = "Demo",
+                version = "1.0.0",
+                scriptFileName = "demo.js",
+                enabled = true,
+                isLoggedIn = true,
+                loggedInUsername = "WebView",
+            )
+            File(dir, "sources_manifest.json").writeText(JSONArray().put(rec.toJson()).toString(), Charsets.UTF_8)
+
+            // Simulate a source logged in via manual WebView fallback (manifest had isLoggedIn=true,
+            // while disk data JSON did not yet contain __sq_logged_in).
+            val repo = VeneraSourceRepository(dir, cacheDir)
+            assertTrue("Reload must self-heal manifest login status", repo.sources.value.single().isLoggedIn)
+            assertTrue("Storage flag must be self-healed to true", repo.storage.isLogged("demo"))
+
+            // Simulate an older cloud snapshot uploaded before login containing __sq_logged_in=false
+            val staleCloudSnapshot = JSONObject().apply {
+                put(
+                    "sources",
+                    JSONArray().put(
+                        JSONObject().apply {
+                            put("record", rec.copy(isLoggedIn = false, loggedInUsername = "").toJson())
+                            put("scriptContent", "class Demo extends ComicSource { key = 'demo'; }")
+                        },
+                    ),
+                )
+                put(
+                    "sourceData",
+                    JSONObject().put(
+                        "demo",
+                        JSONObject().apply {
+                            put("__sq_logged_in", false)
+                            put("__sq_logged_user", "")
+                        },
+                    ),
+                )
+            }
+
+            kotlinx.coroutines.runBlocking {
+                repo.importCloudSyncSnapshot(staleCloudSnapshot, overwriteExisting = false)
+            }
+            assertTrue("Bidirectional merge must NOT wipe local login status", repo.sources.value.single().isLoggedIn)
+            assertEquals("WebView", repo.sources.value.single().loggedInUsername)
+            assertTrue(repo.storage.isLogged("demo"))
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cloudSyncSettings_autoDownloadOnStartupDefaultsTrueAndRoundTrips() {
+        val legacyJson = JSONObject().apply {
+            put("enabled", true)
+            put("endpoint", "https://dav.example.org/sync/")
+            put("username", "demo")
+            put("password", "secret")
+        }
+        val legacyParsed = com.squartor.reader.model.CloudSyncSettings.fromJson(legacyJson)
+        assertTrue(legacyParsed.autoDownloadOnStartup)
+
+        val disabled = legacyParsed.copy(autoDownloadOnStartup = false)
+        val roundTripped = com.squartor.reader.model.CloudSyncSettings.fromJson(disabled.toJson())
+        assertFalse(roundTripped.autoDownloadOnStartup)
+    }
+
+    @Test
+    fun editedLocalBookMetadataAndCustomCover_roundTripOnMergeAndPendingBackfill() {
+        val tmpRoot = Files.createTempDirectory("squartor-meta-sync").toFile()
+        try {
+            val oldDir = File(tmpRoot, "books/old_id").apply { mkdirs() }
+            val customCover = File(oldDir, "custom_cover_12345.jpg").apply {
+                writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x01, 0x02, 0x03, 0x04))
+            }
+            val editedLocalBook = BookEntry(
+                id = "old_id",
+                title = "用户精修书名",
+                author = "用户精修作者",
+                format = BookFormat.epub,
+                bookDir = oldDir.absolutePath,
+                sourcePath = "/storage/emulated/0/Download/raw_book.epub",
+                importedAtMillis = 1_710_000_000_000L,
+                chapters = emptyList(),
+                coverPath = customCover.absolutePath,
+                fileSizeBytes = 20480L,
+                sourceSha256 = "feedface1234567890abcdef",
+                synopsis = "自定义简介内容",
+                tags = listOf("精校", "收藏"),
+                metaUpdatedAtMillis = 1_710_005_000_000L,
+            )
+
+            val payload = BookRepositoryPersistence.buildCloudSyncPayload(
+                books = listOf(editedLocalBook),
+                shelves = listOf("默认书架"),
+                readingStats = emptyMap(),
+            )
+
+            // Case 1: Fresh install re-imports raw epub with unedited metadata, then runs WebDAV download
+            val newDir = File(tmpRoot, "books/new_id").apply { mkdirs() }
+            val reimportedRawBook = BookEntry(
+                id = "new_id",
+                title = "raw_book",
+                author = "未知作者",
+                format = BookFormat.epub,
+                bookDir = newDir.absolutePath,
+                sourcePath = "/storage/emulated/0/Download/raw_book.epub",
+                importedAtMillis = 1_720_000_000_000L,
+                chapters = emptyList(),
+                coverPath = null,
+                fileSizeBytes = 20480L,
+                sourceSha256 = "feedface1234567890abcdef",
+            )
+
+            val merged = BookRepositoryPersistence.mergeCloudSyncPayload(
+                payload = payload,
+                localBooks = listOf(reimportedRawBook),
+                localShelves = listOf("默认书架"),
+                localReadingStats = emptyMap(),
+                booksRootDirForOnline = File(tmpRoot, "books"),
+                preferRemoteSettings = false,
+            )
+            assertTrue(merged.booksChanged)
+            val restored = merged.books.single()
+            assertEquals("用户精修书名", restored.title)
+            assertEquals("用户精修作者", restored.author)
+            assertEquals("自定义简介内容", restored.synopsis)
+            assertEquals(listOf("精校", "收藏"), restored.tags)
+            val restoredCoverPath = restored.coverPath
+            assertNotNull(restoredCoverPath)
+            assertTrue(File(restoredCoverPath!!).isFile)
+            assertTrue(File(restoredCoverPath).name.startsWith("custom_cover"))
+
+            // Case 2: Legacy cloud payload WITHOUT metaUpdatedAt still restores edited title/author on manual download
+            val legacyBooks = payload.getJSONArray("books")
+            legacyBooks.getJSONObject(0).remove("metaUpdatedAt")
+            val legacyMerged = BookRepositoryPersistence.mergeCloudSyncPayload(
+                payload = payload,
+                localBooks = listOf(reimportedRawBook),
+                localShelves = listOf("默认书架"),
+                localReadingStats = emptyMap(),
+                booksRootDirForOnline = File(tmpRoot, "books"),
+                preferRemoteSettings = true,
+            )
+            assertEquals("用户精修书名", legacyMerged.books.single().title)
+            assertEquals("用户精修作者", legacyMerged.books.single().author)
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun legadoWebStorageSnapshot_roundTripsAndRejectsUnrefreshableExpiredBearerJwt() {
+        val tmpRoot = Files.createTempDirectory("squartor-legado-webstorage").toFile()
+        try {
+            val expiredPayload = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("""{"sub":"u1","exp":1700000000}""".toByteArray(Charsets.UTF_8))
+            val expiredJwt = "eyJhbGciOiJIUzI1NiJ9.$expiredPayload.sig123"
+            val sourceUrl = "https://spa-novel.example.com"
+
+            val srcRepo = com.squartor.reader.novel.LegadoSourceRepository(
+                sourcesRootDir = File(tmpRoot, "src_a"),
+                cacheRootDir = File(tmpRoot, "cache_a"),
+                customHttpExecutor = { _, _, _, _ ->
+                    com.squartor.reader.comic.VeneraHttpResponse(200, emptyMap(), ByteArray(0), sourceUrl)
+                },
+            )
+            // Only expired Bearer JWT, NO webLocalStorage -> must NOT report logged in
+            srcRepo.importSourceCookies(
+                sourceUrl = sourceUrl,
+                targetUrl = sourceUrl,
+                rawCookieHeader = "",
+                extraHeaders = mapOf("Authorization" to "Bearer $expiredJwt"),
+            )
+            assertFalse(srcRepo.hasSavedLoginState(sourceUrl))
+
+            // Once webLocalStorage refresh token is captured -> reports logged in & round-trips through cloud sync
+            srcRepo.importSourceCookies(
+                sourceUrl = sourceUrl,
+                targetUrl = sourceUrl,
+                rawCookieHeader = "",
+                extraHeaders = mapOf("Authorization" to "Bearer $expiredJwt"),
+                webLocalStorage = mapOf("auth_refresh_token" to "rt_demo_999", "user_profile" to """{"id":1}"""),
+            )
+            assertTrue(srcRepo.hasSavedLoginState(sourceUrl))
+
+            val snapshot = srcRepo.exportCloudSyncSnapshot()
+            val dstRepo = com.squartor.reader.novel.LegadoSourceRepository(
+                sourcesRootDir = File(tmpRoot, "src_b"),
+                cacheRootDir = File(tmpRoot, "cache_b"),
+                customHttpExecutor = { _, _, _, _ ->
+                    com.squartor.reader.comic.VeneraHttpResponse(200, emptyMap(), ByteArray(0), sourceUrl)
+                },
+            )
+            val changed = dstRepo.importCloudSyncSnapshot(snapshot, overwriteExisting = true)
+            assertTrue(changed > 0)
+            assertTrue(dstRepo.hasSavedLoginState(sourceUrl))
+            assertEquals("rt_demo_999", dstRepo.findSavedWebLocalStorage(sourceUrl)["auth_refresh_token"])
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
     }
 }

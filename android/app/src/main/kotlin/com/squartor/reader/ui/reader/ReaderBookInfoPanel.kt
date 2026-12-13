@@ -1,6 +1,7 @@
 package com.squartor.reader.ui.reader
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -30,7 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Edit
@@ -42,6 +42,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -53,6 +54,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -80,6 +82,8 @@ import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StorageStats
 import com.squartor.reader.ui.glass.CoverAssetCache
+import com.squartor.reader.ui.screens.UnifiedTypographicBookCover
+import com.squartor.reader.ui.screens.UnifiedTypographicBookThumb
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
@@ -129,6 +133,7 @@ private fun formatChineseCharCount(count: Int): String {
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReaderBookInfoSheet(
@@ -232,6 +237,9 @@ internal fun ReaderBookInfoSheet(
     }
     val isWebNovelBook = book.format == com.squartor.reader.model.BookFormat.webNovel ||
         book.remoteNovelMeta != null
+    val isOnlineBook = book.format == com.squartor.reader.model.BookFormat.webComic ||
+        isWebNovelBook ||
+        book.remoteComicMeta != null
     val isImageDominantBook = isImageDominantBookForInfoPanel(
         format = book.format,
         hasRemoteNovelMeta = book.remoteNovelMeta != null,
@@ -313,14 +321,8 @@ internal fun ReaderBookInfoSheet(
         }
     }
 
-    var sheetBoundsInRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-    var coverBoundsInRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-
     Box(
         modifier = modifier
-            .onGloballyPositioned { coords ->
-                if (coords.isAttached) sheetBoundsInRoot = coords.boundsInRoot()
-            }
             .then(
                 if (backdrop != null) {
                     Modifier.ios27GlassSurface(
@@ -398,9 +400,6 @@ internal fun ReaderBookInfoSheet(
                             modifier = Modifier
                                 .width(coverWidth)
                                 .aspectRatio(coverAspect)
-                                .onGloballyPositioned { coords ->
-                                    if (coords.isAttached) coverBoundsInRoot = coords.boundsInRoot()
-                                }
                                 .graphicsLayer {
                                     scaleX = heroScale
                                     scaleY = heroScale
@@ -424,27 +423,18 @@ internal fun ReaderBookInfoSheet(
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             } else {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(16.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoStories,
-                                        contentDescription = null,
-                                        tint = glass.text.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(34.dp),
-                                    )
-                                    Text(
-                                        text = book.title,
-                                        color = glass.text,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                                UnifiedTypographicBookCover(
+                                    title = book.title,
+                                    author = book.author,
+                                    palette = palette,
+                                    isCompact = false,
+                                    fontSize = 14.5.sp,
+                                    lineHeight = 20.sp,
+                                    maxLines = 4,
+                                    contentPadding = 14.dp,
+                                    isDarkOverride = glass.dark,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
                         }
                     }
@@ -906,11 +896,10 @@ internal fun ReaderBookInfoSheet(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoStories,
-                                contentDescription = null,
-                                tint = glass.text,
-                                modifier = Modifier.size(16.dp),
+                            UnifiedTypographicBookThumb(
+                                palette = palette,
+                                isDarkOverride = glass.dark,
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
                     }
@@ -930,46 +919,11 @@ internal fun ReaderBookInfoSheet(
                     )
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (onOpenComicDetail != null) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(glass.pill)
-                                .glassPressable(
-                                    onClick = {
-                                        // Only run shared Hero cover flight when the big cover is resting
-                                        // unscaled & 100% opaque at the top of the sheet (`collapseT <= 0.02f`);
-                                        // if scrolled under the sticky header, skip the flying cover so nothing
-                                        // pops above the header on return while the card still morphs smoothly.
-                                        val effectiveCoverRect = if (collapseT <= 0.02f) {
-                                            coverBoundsInRoot
-                                        } else {
-                                            androidx.compose.ui.geometry.Rect.Zero
-                                        }
-                                        onOpenComicDetail(effectiveCoverRect, sheetBoundsInRoot)
-                                    },
-                                    shape = CircleShape,
-                                    tier = GlassPressTier.Orb,
-                                    haptic = HapticFeedbackType.TextHandleMove,
-                                    isDarkSurface = glass.dark,
-                                    contentDescription = if (isWebNovelBook) "查看轻小说详情" else "查看漫画详情",
-                                ),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoStories,
-                                contentDescription = null,
-                                tint = glass.text,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                    }
-                    if (onEditBookInfo != null) {
+                if (!isOnlineBook && onEditBookInfo != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -992,28 +946,6 @@ internal fun ReaderBookInfoSheet(
                                 modifier = Modifier.size(17.dp),
                             )
                         }
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(glass.pill)
-                            .glassPressable(
-                                onClick = onClose,
-                                shape = CircleShape,
-                                tier = GlassPressTier.Orb,
-                                haptic = HapticFeedbackType.TextHandleMove,
-                                isDarkSurface = glass.dark,
-                                contentDescription = "关闭书籍信息",
-                            ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = null,
-                            tint = glass.text,
-                            modifier = Modifier.size(18.dp),
-                        )
                     }
                 }
             }

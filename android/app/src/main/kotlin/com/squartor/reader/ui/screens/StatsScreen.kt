@@ -396,8 +396,10 @@ fun StatsScreen(
         }
     }
 
-    val coverTick = CoverAssetCache.versionTick
-    val periodSnapshotCache = remember(today, books, dailyTotals, bookStats, palette, coverTick) {
+    // Keep heavy 165-book period snapshot bucketing & top-level StatsScreen completely decoupled from
+    // global `CoverAssetCache.versionTick` so cold-start Home/Shelf thumbnail completions NEVER
+    // recompose the 1,700-line StatsScreen or rebuild snapshots on the UI thread!
+    val periodSnapshotCache = remember(today, books, dailyTotals, bookStats, palette) {
         HashMap<Long, PosterWallPeriodSnapshot>(8)
     }
     val snapshot = remember(granularity, periodOffset, periodSnapshotCache) {
@@ -442,14 +444,50 @@ fun StatsScreen(
             snapshot.rankedSingleBooks.take(24).forEach { add(it.leadBook) }
         }.filter { !it.coverPath.isNullOrBlank() }.distinctBy { it.id }
     }
-    LaunchedEffect(wallWarmBooks) {
-        if (wallWarmBooks.isNotEmpty()) {
-            CoverAssetCache.preloadBooks(
-                books = wallWarmBooks,
-                includeExtendedAssets = true,
-                coalesceBatchUpdates = true,
-                isHomeRelevant = false,
-            )
+    val primaryVisibleWarmBooks = remember(activeUnits) {
+        activeUnits.take(18)
+            .map { it.leadBook }
+            .filter { !it.coverPath.isNullOrBlank() }
+            .distinctBy { it.id }
+    }
+    LaunchedEffect(wallWarmBooks, primaryVisibleWarmBooks, resolvedIsVisibleState) {
+        if (wallWarmBooks.isEmpty()) return@LaunchedEffect
+        snapshotFlow { resolvedIsVisibleState.value }.distinctUntilChanged().collectLatest { visible ->
+            if (visible) {
+                // Phase 1 (immediate): decode ONLY missing visible wall thumbs without extended assets
+                // so the first frame of tapping Stats avoids fighting heavy raw-cover/luma decodes!
+                val missingFast = primaryVisibleWarmBooks.filter { CoverAssetCache.getThumb(it.id) == null }
+                if (missingFast.isNotEmpty()) {
+                    CoverAssetCache.preloadBooks(
+                        books = missingFast,
+                        includeExtendedAssets = false,
+                        coalesceBatchUpdates = true,
+                        isHomeRelevant = false,
+                    )
+                }
+                // Phase 2 (after tab-slide settles): upgrade extended luminance/series assets quietly.
+                delay(380L)
+                if (!resolvedIsVisibleState.value) return@collectLatest
+                CoverAssetCache.preloadBooks(
+                    books = wallWarmBooks,
+                    includeExtendedAssets = true,
+                    coalesceBatchUpdates = true,
+                    isHomeRelevant = false,
+                )
+            } else {
+                // While hidden on Tab 0 cold start, NEVER fight Home Stage 1/2 at t=0;
+                // gently prewarm top 12 weekly thumbs only after Home settles.
+                delay(480L)
+                val missingIdle = primaryVisibleWarmBooks.take(12).filter { CoverAssetCache.getThumb(it.id) == null }
+                if (missingIdle.isNotEmpty()) {
+                    CoverAssetCache.preloadBooks(
+                        books = missingIdle,
+                        includeExtendedAssets = false,
+                        coalesceBatchUpdates = true,
+                        isHomeRelevant = false,
+                    )
+                }
+            }
         }
     }
 
@@ -480,17 +518,8 @@ fun StatsScreen(
         performSeriesFlip(targetSeriesId, originPx, playHaptic = true)
     }
 
-    // System back exits camera focus first, then series drill-down, then flips AnnotationsWall back to PosterWall
-    BackHandler(enabled = resolvedIsVisibleState.value && isCameraFocused && !isAnnotationsWall) {
-        dismissCameraFocusNonce++
-    }
-    BackHandler(enabled = resolvedIsVisibleState.value && !isCameraFocused && activeSeriesDrillDownId != null && !isAnnotationsWall) {
-        // System edge-back gesture already provides its own crisp haptic; skip redundant CLOCK_TICK!
-        performSeriesFlip(null, Offset(view.width * 0.5f, view.height * 0.45f), playHaptic = false)
-    }
-    BackHandler(enabled = resolvedIsVisibleState.value && isAnnotationsWall) {
-        toggleWallFaceLocal()
-    }
+    // System BackHandlers are isolated in `StatsBackHandlersHost` below so toggling
+    // `resolvedIsVisibleState` on Frame 0 of tapping Tab 2 NEVER recomposes the 1,700-line StatsScreen!
 
     // Dismiss poster-wall transient sheets whenever flipping into AnnotationsWall
     LaunchedEffect(isAnnotationsWall) {
@@ -600,12 +629,12 @@ fun StatsScreen(
     var activeWallExportItems by remember(granularity, periodOffset) {
         mutableStateOf<List<StatsAnnotationWallItem>?>(null)
     }
-    val annotationsSummaryBadgeNow = remember(periodAnnotationsAgg.summary, granularity, snapshot.periodLabel) {
-        val total = periodAnnotationsAgg.summary.totalItemCount
-        when {
-            total > 0 -> "$total 条标注"
-            granularity == StatsGranularity.All -> "全部标注"
-            else -> "${snapshot.periodLabel}标注"
+    val annotationsSummaryBadgeNow = remember(periodAnnotationsAgg.summary) {
+        val summary = periodAnnotationsAgg.summary
+        if (summary.totalItemCount > 0) {
+            "${summary.totalItemCount} 条 · ${summary.bookCount} 本书"
+        } else {
+            ""
         }
     }
     val exportAnnotationsMarkdownAction = {
@@ -686,8 +715,8 @@ fun StatsScreen(
             val backFace = adaptiveChromeHost?.wallFlipProgressState?.floatValue?.let { it >= 0.5f } ?: isAnnotationsWall
             vis to backFace
         }.distinctUntilChanged().collect { (vis, backFace) ->
-            if (adaptiveChromeHost != null && vis) {
-                if (!backFace && activeUnits.isNotEmpty() && surfaceMaterial.usesRealtimeBackdrop) {
+            if (adaptiveChromeHost != null) {
+                if (vis && !backFace && activeUnits.isNotEmpty() && surfaceMaterial.usesRealtimeBackdrop) {
                     adaptiveChromeHost.statusBarIsLightOverrideState.value = false
                     adaptiveChromeHost.dockIsLightOverrideState.value = false
                     if (adaptiveChromeHost.dockZoneLuminanceState.floatValue < 0f) {
@@ -760,10 +789,10 @@ fun StatsScreen(
         }
     }
     val rootHandlesBottomAmbient = LocalRootHandlesBottomAmbient.current
-    val needStatsBackdrop = if (rootHandlesBottomAmbient) {
+    val needStatsBackdrop = if (rootHandlesBottomAmbient || sharedBackdrop != null) {
         true
     } else {
-        resolvedIsVisibleState.value || sharedBackdrop != null
+        resolvedIsVisibleState.value
     }
 
     val activeSpine = selectedSpineIndex?.let { snapshot.spines.getOrNull(it) }
@@ -806,12 +835,20 @@ fun StatsScreen(
         }
     }
 
-    // Pure-All showcase lowers the Main Dock and exposes only the Mini-Dock. Keep system Back
-    // deterministic as a second escape route so the user can never be trapped in this mode even
-    // if a future layout change overlaps another touch layer.
-    BackHandler(enabled = resolvedIsVisibleState.value && isPureAllShowcase && !isCameraFocused) {
-        selectGranularity(StatsGranularity.entries[lastNonAllGranularityOrdinal])
-    }
+    // Isolated BackHandlers scope (reads `resolvedIsVisibleState.value` without recomposing StatsScreen on Frame 0!)
+    StatsBackHandlersHost(
+        resolvedIsVisibleState = resolvedIsVisibleState,
+        isCameraFocused = isCameraFocused,
+        isAnnotationsWall = isAnnotationsWall,
+        hasActiveSeriesDrillDown = activeSeriesDrillDownId != null,
+        isPureAllShowcase = isPureAllShowcase,
+        onDismissCameraFocus = { dismissCameraFocusNonce++ },
+        onExitSeriesDrillDown = {
+            performSeriesFlip(null, Offset(view.width * 0.5f, view.height * 0.45f), playHaptic = false)
+        },
+        onToggleWallFace = toggleWallFaceLocal,
+        onExitPureAllShowcase = { selectGranularity(StatsGranularity.entries[lastNonAllGranularityOrdinal]) },
+    )
 
     val triggerPosterExport: (Boolean) -> Unit = { hideTitles ->
         showExportMenu = false
@@ -870,7 +907,47 @@ fun StatsScreen(
         }
     }
 
-    val effectiveTopIsLight = if (isAnnotationsWall || activeUnits.isEmpty() || !surfaceMaterial.usesRealtimeBackdrop) {
+    // Share ONE MutableFloatState (`adaptiveChromeHost.wallFlipProgressState`) synchronously across
+    // StatsScreen's 3D card and MainSharedTopBar's floating capsules (matching ReadingNowScreen 1:1!)
+    // so both rotate with the exact same angle on every single 144Hz frame — ZERO 1-2 frame lag,
+    // ZERO detached "floating wing" capsules, and ZERO vanished frames at the 90deg midpoint!
+    val fallbackWallFlipProgressState = remember {
+        mutableFloatStateOf(
+            androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+                if (isAnnotationsWall) 1f else 0f
+            },
+        )
+    }
+    val wallFlipProgressState = adaptiveChromeHost?.wallFlipProgressState ?: fallbackWallFlipProgressState
+    val wallFlipAnim = remember(wallFlipProgressState) {
+        Animatable(
+            androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+                wallFlipProgressState.floatValue
+            },
+        )
+    }
+    LaunchedEffect(wallFlipProgressState, isAnnotationsWall, powerSave) {
+        val target = if (isAnnotationsWall) 1f else 0f
+        if (powerSave || abs(wallFlipAnim.value - target) <= 0.0005f) {
+            wallFlipAnim.snapTo(target)
+            if (wallFlipProgressState.floatValue != target) {
+                wallFlipProgressState.floatValue = target
+            }
+            return@LaunchedEffect
+        }
+        wallFlipAnim.animateTo(
+            targetValue = target,
+            animationSpec = dualFace3DFlipAnimationSpec(powerSave = false),
+        ) {
+            wallFlipProgressState.floatValue = value
+        }
+        wallFlipProgressState.floatValue = target
+    }
+    val isStatsBackVisualActive by remember(wallFlipProgressState) {
+        derivedStateOf { wallFlipProgressState.floatValue >= 0.50f }
+    }
+
+    val effectiveTopIsLight = if (isStatsBackVisualActive || activeUnits.isEmpty() || !surfaceMaterial.usesRealtimeBackdrop) {
         palette.isLight
     } else {
         false
@@ -1043,7 +1120,7 @@ fun StatsScreen(
             if (sharedTopChromeHost.tab2BotGlassPalette != miniDockGlassPalette) {
                 sharedTopChromeHost.tab2BotGlassPalette = miniDockGlassPalette
             }
-            val useAppSurfaceLum = isAnnotationsWall || activeUnits.isEmpty()
+            val useAppSurfaceLum = isStatsBackVisualActive || activeUnits.isEmpty()
             val topLumToPublish = if (useAppSurfaceLum) (if (palette.isLight) 0.94f else 0.08f) else topZoneLumState.floatValue
             if (abs(sharedTopChromeHost.tab2TopLumState.floatValue - topLumToPublish) > 0.005f) {
                 sharedTopChromeHost.tab2TopLumState.floatValue = topLumToPublish
@@ -1058,24 +1135,6 @@ fun StatsScreen(
         }
     }
 
-    // Sleek iOS-Craft 3D Card Flip (`0f` = PosterWall, `1f` = AnnotationsWall):
-    // Pure GPU graphicsLayer perspective card rotation (0° <-> 180°) with dynamic rounded card corners,
-    // natural Lambertian cosine light shading & hairline specular rim (0 Offscreen freeze FBOs,
-    // 0 heavy 4-layer shadow Canvas, 0 clunky thick side-slab bezel, 0 per-frame recomposition/relayout!).
-    val wallFlipProgressState = animateFloatAsState(
-        targetValue = if (isAnnotationsWall) 1f else 0f,
-        animationSpec = dualFace3DFlipAnimationSpec(powerSave = powerSave),
-        label = "statsDualWall3DCardFlip",
-    )
-    LaunchedEffect(adaptiveChromeHost) {
-        if (adaptiveChromeHost != null) {
-            snapshotFlow { wallFlipProgressState.value }.collect { p ->
-                if (adaptiveChromeHost.wallFlipProgressState.floatValue != p) {
-                    adaptiveChromeHost.wallFlipProgressState.floatValue = p
-                }
-            }
-        }
-    }
     // Pre-warm AnnotationsWall lazily after 420ms idle on Tab 2 so even the very first tap of `⇄`
     // incurs ZERO mount/recomposition/measureAndLayout spike!
     var hasEverMountedBackFace by remember { mutableStateOf(isAnnotationsWall) }
@@ -1086,7 +1145,7 @@ fun StatsScreen(
         if (hasEverMountedBackFace) return@LaunchedEffect
         snapshotFlow { resolvedIsVisibleState.value }.collect { vis ->
             if (vis && !hasEverMountedBackFace) {
-                kotlinx.coroutines.delay(420L)
+                kotlinx.coroutines.delay(850L)
                 if (resolvedIsVisibleState.value) {
                     hasEverMountedBackFace = true
                 }
@@ -1094,8 +1153,8 @@ fun StatsScreen(
         }
     }
     val latestOnTransitionRunningChanged by rememberUpdatedState(onTransitionRunningChanged)
-    val isDualFaceFlipRunning by remember {
-        derivedStateOf { wallFlipProgressState.value in 0.0015f..0.9985f }
+    val isDualFaceFlipRunning by remember(wallFlipProgressState) {
+        derivedStateOf { wallFlipProgressState.floatValue in 0.0015f..0.9985f }
     }
     LaunchedEffect(isDualFaceFlipRunning) {
         latestOnTransitionRunningChanged(isPosterWallTransitionRunning || isDualFaceFlipRunning)
@@ -1130,17 +1189,17 @@ fun StatsScreen(
             if (!vis) flipCache.releaseAll()
         }
     }
-    val frontFaceInLayoutState = remember { derivedStateOf { wallFlipProgressState.value < 0.9985f } }
-    val backFaceInLayoutState = remember { derivedStateOf { wallFlipProgressState.value > 0.0015f } }
-    val frontFaceSemanticsClearedState = remember {
+    val frontFaceInLayoutState = remember(wallFlipProgressState) { derivedStateOf { wallFlipProgressState.floatValue < 0.9985f } }
+    val backFaceInLayoutState = remember(wallFlipProgressState) { derivedStateOf { wallFlipProgressState.floatValue > 0.0015f } }
+    val frontFaceSemanticsClearedState = remember(wallFlipProgressState) {
         derivedStateOf {
-            val t = wallFlipProgressState.value
+            val t = wallFlipProgressState.floatValue
             (t > 0.005f && t < 0.995f) || t >= 0.5f
         }
     }
-    val backFaceSemanticsClearedState = remember {
+    val backFaceSemanticsClearedState = remember(wallFlipProgressState) {
         derivedStateOf {
-            val t = wallFlipProgressState.value
+            val t = wallFlipProgressState.floatValue
             (t > 0.005f && t < 0.995f) || t < 0.5f
         }
     }
@@ -1450,7 +1509,6 @@ fun StatsScreen(
                                         miniDockTopClearanceDp = activeMiniDockTopClearanceDp,
                                         isTopBarHidden = isPureAllShowcase,
                                         palette = palette,
-                                        coverTick = coverTick,
                                         onRequestSeriesFlip = stableOnRequestSeriesFlip,
                                         onOpenBookFromFocusedTile = stableOnOpenBookFromFocusedTile,
                                         onZoneLuminanceEvaluated = stableOnZoneLuminanceEvaluated,
@@ -1540,6 +1598,11 @@ fun StatsScreen(
                                     backFaceCache.periodOffset = periodOffset
                                     backFaceCache.nowMillis = annotationsNowMillis
                                 }
+                                val annotationsPopoverBackdrop = if (com.squartor.reader.ui.glass.LocalVitroPopoverHost.current != null) {
+                                    effectiveBackdrop
+                                } else {
+                                    null
+                                }
                                 StatsAnnotationsWallContent(
                                     books = effectiveBooksForAnnotations,
                                     annotationsByBook = effectiveAnnotationsByBook,
@@ -1550,9 +1613,9 @@ fun StatsScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     periodOffset = backFaceCache.periodOffset,
                                     nowMillis = backFaceCache.nowMillis,
-                                    topBarPadding = topInset + 58.dp,
+                                    topBarPadding = if (sharedTopChromeHost != null) topInset + 110.dp else topInset + 58.dp,
                                     bottomDockPadding = miniDockVisibleTopFromBottom + dockGapDp,
-                                    backdrop = null,
+                                    backdrop = annotationsPopoverBackdrop,
                                     colorSemantics = loadedColorSemantics,
                                     resolveMangaBookmarkThumb = stableResolveMangaThumb,
                                     onCopySnippet = stableOnCopySnippet,
@@ -1560,7 +1623,10 @@ fun StatsScreen(
                                     onDeleteBookmark = stableOnDeleteBookmark,
                                     onDeleteAnnotation = stableOnDeleteAnnotation,
                                     onExportAllMarkdown = stableOnExportAllMarkdown,
+                                    onExportCurrentMarkdown = stableExportAnnotationsAction,
                                     onFilteredItemsChanged = stableOnFilteredItemsChanged,
+                                    onSwitchToAllGranularity = stableOnSwitchToAll,
+                                    isAnnotationsWallActive = isAnnotationsWall,
                                 )
                             }
                             Spacer(
@@ -1935,6 +2001,25 @@ fun StatsDetailScreen(
             )
         }
     }
+}
+
+@Composable
+private fun StatsBackHandlersHost(
+    resolvedIsVisibleState: State<Boolean>,
+    isCameraFocused: Boolean,
+    isAnnotationsWall: Boolean,
+    hasActiveSeriesDrillDown: Boolean,
+    isPureAllShowcase: Boolean,
+    onDismissCameraFocus: () -> Unit,
+    onExitSeriesDrillDown: () -> Unit,
+    onToggleWallFace: () -> Unit,
+    onExitPureAllShowcase: () -> Unit,
+) {
+    val visible = resolvedIsVisibleState.value
+    BackHandler(enabled = visible && isCameraFocused && !isAnnotationsWall, onBack = onDismissCameraFocus)
+    BackHandler(enabled = visible && !isCameraFocused && hasActiveSeriesDrillDown && !isAnnotationsWall, onBack = onExitSeriesDrillDown)
+    BackHandler(enabled = visible && isAnnotationsWall, onBack = onToggleWallFace)
+    BackHandler(enabled = visible && isPureAllShowcase && !isCameraFocused, onBack = onExitPureAllShowcase)
 }
 
 /**

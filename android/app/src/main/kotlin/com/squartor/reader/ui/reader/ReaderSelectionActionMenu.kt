@@ -1,8 +1,17 @@
 package com.squartor.reader.ui.reader
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -52,6 +61,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -459,10 +470,13 @@ internal fun NoteEditorPanel(
     quoteText: String,
     noteDraft: String,
     accentColor: Color,
+    chosenColorArgb: Int,
+    colorSemantics: Map<Int, String>,
     hasExisting: Boolean,
     bookFontFamily: FontFamily,
     glass: ReaderGlassColors,
     selectedAccent: Color,
+    onSelectColor: (Int) -> Unit,
     onDraftChange: (String) -> Unit,
     onDelete: () -> Unit,
     onCancel: () -> Unit,
@@ -473,6 +487,11 @@ internal fun NoteEditorPanel(
         delay(80L)
         runCatching { focusRequester.requestFocus() }
     }
+    val animatedStripColor by animateColorAsState(
+        targetValue = accentColor,
+        animationSpec = tween(durationMillis = 160),
+        label = "noteEditorStripColor",
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -490,7 +509,7 @@ internal fun NoteEditorPanel(
                     .width(3.dp)
                     .height(18.dp)
                     .clip(CircleShape)
-                    .background(accentColor),
+                    .background(animatedStripColor),
             )
             val cleanedQuote = quoteText.replace('\n', ' ').trim()
             var quoteOverflow by remember(cleanedQuote) { mutableStateOf(false) }
@@ -507,6 +526,86 @@ internal fun NoteEditorPanel(
                     .weight(1f)
                     .selectionCardRightEdgeFadeMask(enabled = quoteOverflow, fadeWidthDp = 24.dp),
             )
+        }
+
+        // Compact 5-color Morandi highlight bead selector + active semantic label
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SquartorHighlightPalette.forEach { swatch ->
+                    val selected = swatch.argb == chosenColorArgb
+                    val beadColor = Color(swatch.argb)
+                    val beadLabel = resolveSemanticLabel(swatch.argb, colorSemantics)
+                    val innerSize by animateDpAsState(
+                        targetValue = if (selected) 18.dp else 20.dp,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+                        label = "noteColorBeadInnerSize",
+                    )
+                    val ringColor by animateColorAsState(
+                        targetValue = if (selected) beadColor else Color.Transparent,
+                        animationSpec = tween(durationMillis = 150),
+                        label = "noteColorBeadRingColor",
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .semantics { contentDescription = beadLabel }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onSelectColor(swatch.argb) },
+                            ),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .border(width = 1.5.dp, color = ringColor, shape = CircleShape),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(innerSize)
+                                    .clip(CircleShape)
+                                    .background(beadColor),
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            AnimatedContent(
+                targetState = resolveSemanticLabel(chosenColorArgb, colorSemantics),
+                transitionSpec = {
+                    fadeIn(tween(150)).togetherWith(fadeOut(tween(110)))
+                },
+                label = "noteEditorColorSemanticLabel",
+            ) { label ->
+                Text(
+                    text = label,
+                    color = animatedStripColor,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                )
+            }
         }
 
         // Borderless translucent note input

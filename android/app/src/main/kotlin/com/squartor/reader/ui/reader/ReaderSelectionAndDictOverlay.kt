@@ -130,7 +130,7 @@ internal fun estimateSelectionPanelMaxHeightDp(
     SelectionPanelMode.CompactBar -> 48f
     SelectionPanelMode.StyleAndColor -> 224f
     SelectionPanelMode.MoreMenu -> 168f
-    SelectionPanelMode.NoteEditor -> 228f
+    SelectionPanelMode.NoteEditor -> 266f
     SelectionPanelMode.Dictionary -> if (hasExistingCharacterNote) 268f else 288f
     SelectionPanelMode.CharacterEditor -> 236f
 }
@@ -755,10 +755,16 @@ internal fun ReaderSelectionToolbarOverlay(
                                             quoteText = selectedText,
                                             noteDraft = noteDraft,
                                             accentColor = Color(chosenColorArgb),
+                                            chosenColorArgb = chosenColorArgb,
+                                            colorSemantics = colorSemantics,
                                             hasExisting = existingAnnotation != null,
                                             bookFontFamily = bookFontFamily,
                                             glass = glass,
                                             selectedAccent = selectedAccent,
+                                            onSelectColor = { nextArgb ->
+                                                chosenColorArgb = nextArgb
+                                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            },
                                             onDraftChange = { noteDraft = it },
                                             onDelete = {
                                                 existingAnnotation?.id?.let { onDeleteAnnotation(it) }

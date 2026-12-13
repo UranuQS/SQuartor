@@ -176,6 +176,7 @@ object WebComicStreamEngine {
     internal suspend fun resolveComicPageForDisplay(
         imageUri: String,
         context: Context? = null,
+        forceRefresh: Boolean = false,
     ): VeneraSourceRepository.ComicPageDisplayResult? {
         val parsed = parseImageUri(imageUri) ?: return null
         val repo = resolveRepo(context) ?: return null
@@ -186,6 +187,7 @@ object WebComicStreamEngine {
                 epId = parsed.epId,
                 pageIndex = parsed.pageIndex,
                 imageUrl = parsed.imageUrl,
+                forceRefresh = forceRefresh,
             )
         }.getOrNull()
     }
@@ -317,6 +319,18 @@ object WebComicStreamEngine {
                     .orEmpty()
             }
             .ifBlank { details.sourceName }
+        val resolvedChapterIndex = if (!forceInitialChapter && existingBook != null && initialChapterIndex == 0) {
+            existingBook.currentChapterIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
+        } else {
+            safeIdx
+        }
+        val (reconciledFinishedAt, reconciledProgress) = existingBook
+            ?.reconcileOnlineChapterExpansion(
+                newChapterCount = chapters.size,
+                nextChapterIndex = resolvedChapterIndex,
+                newChapters = chapters,
+            )
+            ?: (null to 0.0)
         return (existingBook ?: BookEntry(
             id = bookId,
             title = details.title.ifBlank { "未命名漫画" },
@@ -337,11 +351,9 @@ object WebComicStreamEngine {
             author = resolvedAuthor,
             chapters = chapters,
             coverPath = resolvedCoverPath ?: existingBook?.coverPath,
-            currentChapterIndex = if (!forceInitialChapter && existingBook != null && initialChapterIndex == 0) {
-                existingBook.currentChapterIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
-            } else {
-                safeIdx
-            },
+            currentChapterIndex = resolvedChapterIndex,
+            progress = reconciledProgress,
+            finishedAtMillis = reconciledFinishedAt,
             synopsis = details.description.takeIf { it.isNotBlank() } ?: existingBook?.synopsis,
             tags = if (flatTags.isNotEmpty()) flatTags else existingBook?.tags.orEmpty(),
             remoteComicMeta = meta,

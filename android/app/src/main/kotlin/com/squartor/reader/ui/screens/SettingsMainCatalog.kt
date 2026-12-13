@@ -2,29 +2,34 @@ package com.squartor.reader.ui.screens
 
 import android.graphics.BitmapFactory
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,9 +45,7 @@ import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FormatPaint
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,10 +53,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -61,21 +65,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -93,6 +104,7 @@ import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.StorageStats
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.trueRefractionAgslLiquidGlass
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import io.github.itshedimisawi.vitro.Glass
 import io.github.itshedimisawi.vitro.GlassAppearance
@@ -100,9 +112,14 @@ import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.glassEffect
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.tanh
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -117,7 +134,7 @@ internal fun MainSettingsCatalog(
     isSyncing: Boolean,
     scrollState: ScrollState,
     showFloatingChrome: Boolean,
-    sharedBackdrop: GlassBackdrop?,
+    @Suppress("UNUSED_PARAMETER") sharedBackdrop: GlassBackdrop?,
     catalogGlassEnv: SettingsCatalogGlassEnv? = null,
     isVisible: Boolean,
     isVisibleState: State<Boolean>? = null,
@@ -127,24 +144,22 @@ internal fun MainSettingsCatalog(
     onOpenSubPage: (SettingsSubPage) -> Unit,
     onCatalogCoordsChanged: (LayoutCoordinates) -> Unit = {},
     onCardBoundsChanged: (SettingsCardSlot, LayoutCoordinates) -> Unit = { _, _ -> },
-    onOpenWebDavConfig: () -> Unit,
-    onSyncNow: () -> Unit,
-    onSetKeepScreenOn: (Boolean) -> Unit,
-    onSetTrackReadingStats: (Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onOpenWebDavConfig: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSyncNow: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSetKeepScreenOn: (Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSetTrackReadingStats: (Boolean) -> Unit,
 ) {
     val latestIsVisibleParam = rememberUpdatedState(isVisible)
     val resolvedIsVisibleState = remember(isVisibleState) {
         isVisibleState ?: latestIsVisibleParam
     }
-    val appearanceValue = style.surfaceMaterialMode.displayName
-    val blurPercent = (style.glassBlurLevel * 100f).roundToInt()
     val monoIconTint = settingsMonochromeIconTint(palette)
     val subtleChevronTint = palette.text.copy(alpha = 0.34f)
     val formattedStorage = StorageStats.formatBytes(storageStats.totalBytes)
-    val storageParts = remember(formattedStorage) { formattedStorage.trim().split(" ", limit = 2) }
-    val storageAmountText = storageParts.getOrElse(0) { formattedStorage }
-    val storageUnitText = storageParts.getOrElse(1) { "" }
     val audiobookSummary = "${formatSettingsSpeedRate(ttsSettings.defaultSpeechRate)} · ${ttsSettings.engineKind.badge}"
+    val appearanceSummary = "${style.brightnessMode.label} · ${style.themeColorSource.label}"
+    val storageSummary = "$formattedStorage · $bookCount 本"
+    val haptics = LocalHapticFeedback.current
 
     val statusTopInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     val cutoutTopInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
@@ -157,7 +172,9 @@ internal fun MainSettingsCatalog(
     val bottomContentPad = dockBottom + 62.dp + uniformGapDp
 
     val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val touchSlop = LocalViewConfiguration.current.touchSlop
+    val heroScope = rememberCoroutineScope()
     val powerSave = LocalPowerSaveMode.current
     val surfaceMaterial = LocalSurfaceMaterialMode.current
     val useRealtimeBackdrop = !powerSave && surfaceMaterial.usesRealtimeBackdrop
@@ -216,13 +233,112 @@ internal fun MainSettingsCatalog(
 
     val heroCardShape = RoundedCornerShape(22.dp)
     val heroArtBackdrop = rememberGlassBackdrop()
-    val heroInteractionSource = remember { MutableInteractionSource() }
-    val heroPressed by heroInteractionSource.collectIsPressedAsState()
+    val heroMaxPullPx = with(density) { 12.dp.toPx().coerceAtLeast(1f) }
+    var heroPressed by remember { mutableStateOf(false) }
+    val heroDragOffsetX = remember { mutableFloatStateOf(0f) }
+    val heroDragOffsetY = remember { mutableFloatStateOf(0f) }
+    var heroSnapBackJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(powerSave, resolvedIsVisibleState.value) {
+        if (powerSave || !resolvedIsVisibleState.value) {
+            heroSnapBackJob?.cancel()
+            heroPressed = false
+            heroDragOffsetX.floatValue = 0f
+            heroDragOffsetY.floatValue = 0f
+        }
+    }
     val heroPressScaleState = animateFloatAsState(
-        targetValue = if (heroPressed && !powerSave) 1.022f else 1f,
-        animationSpec = spring(dampingRatio = 0.50f, stiffness = 460f),
+        targetValue = if (heroPressed && !powerSave) 1.024f else 1f,
+        animationSpec = spring(dampingRatio = 0.48f, stiffness = 460f),
         label = "settingsHeroPressScale",
     )
+    fun triggerHeroSnapBack(vx: Float = 0f, vy: Float = 0f) {
+        val sx = heroDragOffsetX.floatValue
+        val sy = heroDragOffsetY.floatValue
+        if (abs(sx) < 0.25f && abs(sy) < 0.25f && abs(vx) < 20f && abs(vy) < 20f) {
+            heroDragOffsetX.floatValue = 0f
+            heroDragOffsetY.floatValue = 0f
+            return
+        }
+        heroSnapBackJob?.cancel()
+        heroSnapBackJob = heroScope.launch {
+            val spec = spring<Float>(dampingRatio = 0.62f, stiffness = 400f, visibilityThreshold = 0.25f)
+            val jx = launch {
+                Animatable(sx).animateTo(0f, spec, initialVelocity = vx) {
+                    heroDragOffsetX.floatValue = value
+                }
+            }
+            val jy = launch {
+                Animatable(sy).animateTo(0f, spec, initialVelocity = vy) {
+                    heroDragOffsetY.floatValue = value
+                }
+            }
+            jx.join()
+            jy.join()
+            heroDragOffsetX.floatValue = 0f
+            heroDragOffsetY.floatValue = 0f
+        }
+    }
+    val heroDragModifier = if (!powerSave) {
+        Modifier.pointerInput(heroMaxPullPx, touchSlop) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                heroSnapBackJob?.cancel()
+                heroPressed = true
+                val startPos = down.position
+                var pointerId = down.id
+                var dragLocked = false
+                var handedOff = false
+                var slopX = 0f
+                var slopY = 0f
+                val velocityTracker = VelocityTracker().apply {
+                    addPosition(down.uptimeMillis, down.position)
+                }
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        if (event.changes.count { it.pressed } > 1) {
+                            handedOff = true
+                            break
+                        }
+                        val change = event.changes.firstOrNull { it.id == pointerId }
+                            ?: event.changes.firstOrNull()
+                        if (change == null || !change.pressed) break
+                        pointerId = change.id
+                        if (change.isConsumed) {
+                            handedOff = true
+                            break
+                        }
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        val dx = change.position.x - startPos.x
+                        val dy = change.position.y - startPos.y
+                        val dist = hypot(dx, dy)
+                        if (!dragLocked && dist > touchSlop) {
+                            dragLocked = true
+                            val s = (minOf(dist, touchSlop) / dist).coerceIn(0f, 1f)
+                            slopX = dx * s
+                            slopY = dy * s
+                        }
+                        if (dragLocked) {
+                            val effDx = dx - slopX
+                            val effDy = dy - slopY
+                            heroDragOffsetX.floatValue = heroMaxPullPx * tanh(effDx * 0.36f / heroMaxPullPx)
+                            heroDragOffsetY.floatValue = heroMaxPullPx * tanh(effDy * 0.36f / heroMaxPullPx)
+                            change.consume()
+                        }
+                    }
+                } finally {
+                    heroPressed = false
+                    val vel = if (!handedOff && dragLocked) velocityTracker.calculateVelocity() else androidx.compose.ui.unit.Velocity.Zero
+                    triggerHeroSnapBack(
+                        vx = (vel.x * 0.30f).coerceIn(-1200f, 1200f),
+                        vy = (vel.y * 0.30f).coerceIn(-1200f, 1200f),
+                    )
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
     val heroGlassGlintBrush = remember(palette.isLight) {
         if (palette.isLight) {
             Brush.linearGradient(
@@ -284,10 +400,10 @@ internal fun MainSettingsCatalog(
             isInteractive = false,
         )
     }
-    // 方案 1A：SQ 直接与全页强调色同源，uartor 与版本号均由同一封面主题色相派生深暖墨色，0 阴影、0 蒙版。
+    // 方案 1A：SQ 直接与全页强调色同源，uartor 由同一封面主题色相派生深暖墨色，0 阴影、0 蒙版。
+    // 头图只承载品牌字标（艺术封面），版本号全页唯一保留在顶栏左胶囊 `• 设置 | vX.Y.Z`。
     val brandSqColor = SettingsHeroTheme.accent(true, extractedHeroColors.first)
     val brandInkColor = SettingsHeroTheme.heroBrandInk(extractedHeroColors.first)
-    val brandVersionColor = SettingsHeroTheme.heroVersionInk(extractedHeroColors.first)
     val brandTitle = remember(brandSqColor, brandInkColor) {
         buildAnnotatedString {
             withStyle(SpanStyle(color = brandSqColor)) {
@@ -299,11 +415,7 @@ internal fun MainSettingsCatalog(
         }
     }
 
-    // 零冗余全屏 Backdrop FBO：Settings Home 不再录制无人读取的 settingsTabBackdrop / bentoGlassBackdrop /
-    // bentoKyantBackdrop（直接省掉 3 张 1080×2400 GPU FBO）；Hero 真实 Vitro 晶透折射玻璃离屏烘焙为静态位图！
-    val isBentoGlassHidden by remember(resolvedIsVisibleState) {
-        derivedStateOf { !resolvedIsVisibleState.value }
-    }
+    // 零冗余全屏 Backdrop FBO：Hero 真实 Vitro 晶透折射玻璃离屏烘焙为静态位图！
     val heroCrystalLayer = rememberGraphicsLayer()
     var heroCardSizePx by remember { mutableStateOf(IntSize.Zero) }
     val heroRecordedKeyRef = remember { IntArray(2) } // [0] = key, [1] = recordedPasses for this key
@@ -365,7 +477,8 @@ internal fun MainSettingsCatalog(
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val availableHeight = (maxHeight - topContentPad - bottomContentPad).coerceAtLeast(0.dp)
-                    val useCompactScroll = availableHeight < 560.dp
+                    // 头图 184 + 两组 L1 分组容器（5 × 56dp 行）+ 页脚 ≈ 620dp；不足时切换紧凑头图并允许滚动。
+                    val useCompactScroll = availableHeight < 640.dp
 
                     val useHeroCrystalRefraction = useRealtimeBackdrop &&
                         surfaceMaterial.usesOpticalRefraction
@@ -386,14 +499,13 @@ internal fun MainSettingsCatalog(
                                 end = 20.dp,
                                 bottom = bottomContentPad,
                             ),
-                        verticalArrangement = Arrangement.spacedBy(uniformGapDp),
                     ) {
-                        // 1. Crystal Liquid Glass Hero Card (real Vitro crystal refraction baked once into ImageBitmap -> 0.03ms GPU!)
+                        // 1. Crystal Liquid Glass Hero Card — sole visual centerpiece (sleek editorial ratio, zero hollow tile clash!)
                         val heroPainter = rememberSettingsHeroPainter(heroRes)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(if (useCompactScroll) Modifier.height(172.dp) else Modifier.weight(1.42f))
+                                .height(if (useCompactScroll) 152.dp else 184.dp)
                                 .onGloballyPositioned { coords ->
                                     onCardBoundsChanged(SettingsCardSlot.TopHeroBanner, coords)
                                 }
@@ -407,9 +519,12 @@ internal fun MainSettingsCatalog(
                                     val s = heroPressScaleState.value
                                     scaleX = s
                                     scaleY = s
+                                    translationX = heroDragOffsetX.floatValue
+                                    translationY = heroDragOffsetY.floatValue
                                     alpha = if (hiddenCardSlot == SettingsCardSlot.TopHeroBanner) 0f else 1f
                                 }
                                 .clip(heroCardShape)
+                                .then(heroDragModifier)
                                 .then(
                                     if (captureCardSlot == SettingsCardSlot.TopHeroBanner && onCaptureCardContent != null) {
                                         Modifier.drawWithContent {
@@ -486,15 +601,34 @@ internal fun MainSettingsCatalog(
                                     }
 
                                     if (useHeroCrystalRefraction) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .glassEffect(
-                                                    backdrop = heroArtBackdrop,
-                                                    glass = heroCrystalGlass,
-                                                    shape = heroCardShape,
-                                                ),
-                                        )
+                                        if (palette.isLight && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            // Light mode uses the already-warm single-pass AGSL crystal
+                                            // refraction shader instead of Vitro's multi-loop GlassNode,
+                                            // eliminating the 22ms+17ms FillRRectOp shader_compile stall.
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .trueRefractionAgslLiquidGlass(
+                                                        shape = heroCardShape,
+                                                        holder = null,
+                                                        directBackdrop = heroArtBackdrop,
+                                                        glass = heroCrystalGlass,
+                                                        isDarkSurface = false,
+                                                        shadowScale = 0f,
+                                                        fallbackColorProvider = { Color.Transparent },
+                                                    ),
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .glassEffect(
+                                                        backdrop = heroArtBackdrop,
+                                                        glass = heroCrystalGlass,
+                                                        shape = heroCardShape,
+                                                    ),
+                                            )
+                                        }
                                         if (palette.isLight) {
                                             // Keep the complete Hero artwork visible above the light
                                             // crystal plate while retaining its refracted rim/glint.
@@ -523,458 +657,160 @@ internal fun MainSettingsCatalog(
                                 }
                             }
 
-                                Column(
+                                Text(
+                                    text = brandTitle,
+                                    fontSize = 34.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.9).sp,
+                                    maxLines = 1,
                                     modifier = Modifier
                                         .align(Alignment.CenterStart)
                                         .padding(start = 22.dp, end = 128.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Text(
-                                        text = brandTitle,
-                                        fontSize = 34.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = (-0.9).sp,
-                                        maxLines = 1,
-                                    )
-                                    val heroVersionContext = LocalContext.current
-                                    val heroVersionName = remember(heroVersionContext) {
-                                        com.squartor.reader.resolveAppVersionName(heroVersionContext)
-                                    }
-                                    Text(
-                                        text = "Version $heroVersionName",
-                                        color = brandVersionColor.copy(alpha = 0.92f),
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        style = TabularNumStyle,
-                                        maxLines = 1,
-                                    )
-                                }
+                                )
                             }
 
-                            // 2. Plan A (HyperOS 1+2+1 Flagship) — 2 Equal Core Hero Liquid Glass Tiles (外观与材质 + 存储空间)
-                            val settingsTogglePalette = remember(palette, extractedHeroColors.first) {
-                                val accent = SettingsHeroTheme.accent(palette.isLight, extractedHeroColors.first)
-                                palette.copy(primary = accent)
+                            // 2. 头图下方两组 L1 Tonal 分组容器（「无形内容装盒」，UI_DESIGN_SPEC §5.2）：
+                            //    行高由内容自然撑开，绝不 weight() 纵向拉伸，剩余空间自然留白在底部。
+                            val comicSourcesCtx = LocalContext.current
+                            val comicSourcesSummary = when {
+                                style.onlineComicExtensionEnabled && style.onlineNovelExtensionEnabled -> "漫画 · 轻小说"
+                                style.onlineComicExtensionEnabled -> {
+                                    val comicSourcesRepo = remember(comicSourcesCtx) {
+                                        com.squartor.reader.comic.VeneraSourceRepository.getInstance(comicSourcesCtx)
+                                    }
+                                    val installedComicSources by comicSourcesRepo.sources.collectAsState()
+                                    val enabledCount = installedComicSources.count { it.enabled }
+                                    if (installedComicSources.isEmpty()) "已开启" else "$enabledCount/${installedComicSources.size} 个源"
+                                }
+                                style.onlineNovelExtensionEnabled -> {
+                                    val novelSourcesRepo = remember(comicSourcesCtx) {
+                                        com.squartor.reader.novel.LegadoSourceRepository.getInstance(comicSourcesCtx)
+                                    }
+                                    val installedNovelSources by novelSourcesRepo.sources.collectAsState()
+                                    val enabledCount = installedNovelSources.count { it.enabled }
+                                    if (installedNovelSources.isEmpty()) "已开启" else "$enabledCount/${installedNovelSources.size} 个源"
+                                }
+                                else -> "未开启"
                             }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(if (useCompactScroll) Modifier.height(138.dp) else Modifier.weight(1.16f)),
-                                horizontalArrangement = Arrangement.spacedBy(uniformGapDp),
+                            Spacer(modifier = Modifier.height(20.dp))
+
+                            SettingsTonalSection(
+                                palette = palette,
+                                header = "阅读与体验",
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .onGloballyPositioned { coords ->
-                                            onCardBoundsChanged(SettingsCardSlot.BentoAppearance, coords)
-                                        },
-                                ) {
-                                    HyperOsBentoTile(
-                                        palette = palette,
-                                        heroAccentColor = extractedHeroColors.first,
-                                        isGlassHidden = false,
-                                        showRim = false,
-                                        useHeroSurfaceTint = false,
-                                        contentPadding = PaddingValues(horizontal = 15.dp, vertical = 14.dp),
-                                        contentDrawModifier = if (captureCardSlot == SettingsCardSlot.BentoAppearance && onCaptureCardContent != null) {
-                                            Modifier.drawWithContent {
-                                                onCaptureCardContent(SettingsCardSlot.BentoAppearance, this)
-                                                drawContent()
-                                            }
-                                        } else {
-                                            Modifier
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .graphicsLayer {
-                                                alpha = if (hiddenCardSlot == SettingsCardSlot.BentoAppearance) 0f else 1f
-                                            },
-                                        onClick = { onOpenSubPage(SettingsSubPage.Appearance) },
-                                    ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.FormatPaint,
-                                                contentDescription = null,
-                                                tint = monoIconTint,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                            Text(
-                                                text = "外观与材质",
-                                                color = palette.muted,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                            contentDescription = null,
-                                            tint = subtleChevronTint,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-
-                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        if (style.surfaceMaterialMode.usesRealtimeBackdrop) {
-                                            Row(
-                                                verticalAlignment = Alignment.Bottom,
-                                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                            ) {
-                                                Text(
-                                                    text = "$blurPercent",
-                                                    color = palette.text,
-                                                    fontSize = 27.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    letterSpacing = (-0.8).sp,
-                                                    style = TabularNumStyle,
-                                                    maxLines = 1,
-                                                )
-                                                Text(
-                                                    text = "%",
-                                                    color = palette.muted,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    modifier = Modifier.padding(bottom = 3.dp),
-                                                    maxLines = 1,
-                                                )
-                                            }
-                                            Text(
-                                                text = "$appearanceValue · 模糊强度",
-                                                color = palette.muted,
-                                                fontSize = 11.5.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        } else {
-                                            Text(
-                                                text = appearanceValue,
-                                                color = palette.text,
-                                                fontSize = 22.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                letterSpacing = (-0.5).sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = "零模糊 · 极简表面",
-                                                color = palette.muted,
-                                                fontSize = 11.5.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                    }
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .onGloballyPositioned { coords ->
-                                            onCardBoundsChanged(SettingsCardSlot.BentoStorage, coords)
-                                        },
-                                ) {
-                                    HyperOsBentoTile(
-                                        palette = palette,
-                                        heroAccentColor = extractedHeroColors.first,
-                                        isGlassHidden = false,
-                                        showRim = false,
-                                        useHeroSurfaceTint = false,
-                                        contentPadding = PaddingValues(horizontal = 15.dp, vertical = 14.dp),
-                                        contentDrawModifier = if (captureCardSlot == SettingsCardSlot.BentoStorage && onCaptureCardContent != null) {
-                                            Modifier.drawWithContent {
-                                                onCaptureCardContent(SettingsCardSlot.BentoStorage, this)
-                                                drawContent()
-                                            }
-                                        } else {
-                                            Modifier
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .graphicsLayer {
-                                                alpha = if (hiddenCardSlot == SettingsCardSlot.BentoStorage) 0f else 1f
-                                            },
-                                        onClick = { onOpenSubPage(SettingsSubPage.Storage) },
-                                    ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Storage,
-                                                contentDescription = null,
-                                                tint = monoIconTint,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                            Text(
-                                                text = "存储空间",
-                                                color = palette.muted,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                            contentDescription = null,
-                                            tint = subtleChevronTint,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-
-                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.Bottom,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                        ) {
-                                            Text(
-                                                text = storageAmountText,
-                                                color = palette.text,
-                                                fontSize = 26.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                letterSpacing = (-0.7).sp,
-                                                style = TabularNumStyle,
-                                                maxLines = 1,
-                                            )
-                                            if (storageUnitText.isNotEmpty()) {
-                                                Text(
-                                                    text = storageUnitText,
-                                                    color = palette.muted,
-                                                    fontSize = 13.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    modifier = Modifier.padding(bottom = 3.dp),
-                                                    maxLines = 1,
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = "$bookCount 本藏书 · 3D 分布",
-                                            color = palette.muted,
-                                            fontSize = 11.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = TabularNumStyle,
-                                        )
-                                        Spacer(modifier = Modifier.height(5.dp))
-                                        StorageSegmentedBar(
-                                            storageStats = storageStats,
-                                            palette = palette,
-                                            height = 5.dp,
-                                            monochrome = true,
-                                        )
-                                    }
-                                    }
-                                }
-                            }
-
-                            // 3. Plan A (HyperOS 1+2+1 Flagship) — Single Unified Liquid Glass Panel (Draggable + Continuous Spotlight)
-                            val sheetTopRowShape = remember { RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp) }
-                            val sheetBottomRowShape = remember { RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp) }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(if (useCompactScroll) Modifier.height(236.dp) else Modifier.weight(2.02f))
-                                    .onGloballyPositioned { coords ->
-                                        onCardBoundsChanged(SettingsCardSlot.UnifiedLowerSheet, coords)
+                                SettingsHomeTonalRow(
+                                    slot = SettingsCardSlot.BentoAppearance,
+                                    icon = Icons.Rounded.FormatPaint,
+                                    title = "外观与材质",
+                                    summary = appearanceSummary,
+                                    palette = palette,
+                                    monoIconTint = monoIconTint,
+                                    chevronTint = subtleChevronTint,
+                                    hiddenCardSlot = hiddenCardSlot,
+                                    captureCardSlot = captureCardSlot,
+                                    onCaptureCardContent = onCaptureCardContent,
+                                    onCardBoundsChanged = onCardBoundsChanged,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenSubPage(SettingsSubPage.Appearance)
                                     },
-                            ) {
-                                HyperOsUnifiedGlassSheet(
-                                    palette = palette,
-                                    heroAccentColor = extractedHeroColors.first,
-                                    isGlassHidden = false,
-                                    showRim = false,
-                                    useHeroSurfaceTint = false,
-                                    interactiveDrag = true,
-                                    contentDrawModifier = if (captureCardSlot == SettingsCardSlot.UnifiedLowerSheet && onCaptureCardContent != null) {
-                                        Modifier.drawWithContent {
-                                            onCaptureCardContent(SettingsCardSlot.UnifiedLowerSheet, this)
-                                            drawContent()
-                                        }
-                                    } else {
-                                        Modifier
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            alpha = if (hiddenCardSlot == SettingsCardSlot.UnifiedLowerSheet) 0f else 1f
-                                        },
-                                ) {
-                                HyperOsUnifiedSheetRow(
-                                    icon = Icons.Rounded.CloudSync,
-                                    title = "WebDAV 同步",
-                                    palette = palette,
-                                    showTopDivider = false,
-                                    rowShape = sheetTopRowShape,
-                                    heroAccentColor = extractedHeroColors.first,
-                                    isGlassHidden = isBentoGlassHidden,
-                                    onClick = { onOpenSubPage(SettingsSubPage.CloudSync) },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(webDavDotColor),
-                                        )
-                                        Text(
-                                            text = webDavValue,
-                                            color = palette.muted,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Normal,
-                                            maxLines = 1,
-                                        )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                            contentDescription = null,
-                                            tint = subtleChevronTint,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-
-                                HyperOsUnifiedSheetRow(
-                                    icon = Icons.Rounded.Headphones,
-                                    title = "听书与语音",
-                                    palette = palette,
-                                    showTopDivider = true,
-                                    heroAccentColor = extractedHeroColors.first,
-                                    isGlassHidden = isBentoGlassHidden,
-                                    onClick = { onOpenSubPage(SettingsSubPage.Audiobook) },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        Text(
-                                            text = audiobookSummary,
-                                            color = palette.muted,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Normal,
-                                            style = TabularNumStyle,
-                                            maxLines = 1,
-                                        )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                            contentDescription = null,
-                                            tint = subtleChevronTint,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-
-                                val comicSourcesCtx = LocalContext.current
-                                val comicSourcesSummary = when {
-                                    style.onlineComicExtensionEnabled && style.onlineNovelExtensionEnabled -> "漫画 · 轻小说"
-                                    style.onlineComicExtensionEnabled -> {
-                                        val comicSourcesRepo = remember(comicSourcesCtx) {
-                                            com.squartor.reader.comic.VeneraSourceRepository.getInstance(comicSourcesCtx)
-                                        }
-                                        val installedComicSources by comicSourcesRepo.sources.collectAsState()
-                                        val enabledCount = installedComicSources.count { it.enabled }
-                                        if (installedComicSources.isEmpty()) "已开启" else "$enabledCount/${installedComicSources.size} 个源"
-                                    }
-                                    style.onlineNovelExtensionEnabled -> {
-                                        val novelSourcesRepo = remember(comicSourcesCtx) {
-                                            com.squartor.reader.novel.LegadoSourceRepository.getInstance(comicSourcesCtx)
-                                        }
-                                        val installedNovelSources by novelSourcesRepo.sources.collectAsState()
-                                        val enabledCount = installedNovelSources.count { it.enabled }
-                                        if (installedNovelSources.isEmpty()) "已开启" else "$enabledCount/${installedNovelSources.size} 个源"
-                                    }
-                                    else -> "未开启"
-                                }
-                                HyperOsUnifiedSheetRow(
+                                )
+                                SettingsRowDivider(palette = palette, startIndent = 58.dp, endIndent = 16.dp)
+                                SettingsHomeTonalRow(
+                                    slot = SettingsCardSlot.BentoSources,
                                     icon = Icons.Rounded.Extension,
                                     title = "扩展与书源",
+                                    summary = comicSourcesSummary,
                                     palette = palette,
-                                    showTopDivider = true,
-                                    heroAccentColor = extractedHeroColors.first,
-                                    isGlassHidden = isBentoGlassHidden,
-                                    onClick = { onOpenSubPage(SettingsSubPage.ComicSources) },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        Text(
-                                            text = comicSourcesSummary,
-                                            color = palette.muted,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Normal,
-                                            style = TabularNumStyle,
-                                            maxLines = 1,
-                                        )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                            contentDescription = null,
-                                            tint = subtleChevronTint,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-
-                                val aboutRowContext = LocalContext.current
-                                val aboutRowVersion = remember(aboutRowContext) {
-                                    com.squartor.reader.resolveAppVersionName(aboutRowContext)
-                                }
-                                HyperOsUnifiedSheetRow(
-                                    icon = Icons.Rounded.Info,
-                                    title = "关于 SQuartor",
+                                    monoIconTint = monoIconTint,
+                                    chevronTint = subtleChevronTint,
+                                    hiddenCardSlot = hiddenCardSlot,
+                                    captureCardSlot = captureCardSlot,
+                                    onCaptureCardContent = onCaptureCardContent,
+                                    onCardBoundsChanged = onCardBoundsChanged,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenSubPage(SettingsSubPage.ComicSources)
+                                    },
+                                )
+                                SettingsRowDivider(palette = palette, startIndent = 58.dp, endIndent = 16.dp)
+                                SettingsHomeTonalRow(
+                                    slot = SettingsCardSlot.RowAudiobook,
+                                    icon = Icons.Rounded.Headphones,
+                                    title = "听书与语音",
+                                    summary = audiobookSummary,
                                     palette = palette,
-                                    showTopDivider = true,
-                                    rowShape = sheetBottomRowShape,
-                                    heroAccentColor = extractedHeroColors.first,
-                                    isGlassHidden = isBentoGlassHidden,
-                                    onClick = { onOpenSubPage(SettingsSubPage.About) },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Text(
-                                            text = "v$aboutRowVersion",
-                                            color = palette.muted,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Normal,
-                                            style = TabularNumStyle,
-                                            maxLines = 1,
-                                        )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                            contentDescription = null,
-                                            tint = subtleChevronTint,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                                }
+                                    monoIconTint = monoIconTint,
+                                    chevronTint = subtleChevronTint,
+                                    hiddenCardSlot = hiddenCardSlot,
+                                    captureCardSlot = captureCardSlot,
+                                    onCaptureCardContent = onCaptureCardContent,
+                                    onCardBoundsChanged = onCardBoundsChanged,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenSubPage(SettingsSubPage.Audiobook)
+                                    },
+                                )
                             }
+
+                            Spacer(modifier = Modifier.height(24.dp))
+
+                            SettingsTonalSection(
+                                palette = palette,
+                                header = "数据",
+                            ) {
+                                SettingsHomeTonalRow(
+                                    slot = SettingsCardSlot.BentoCloudSync,
+                                    icon = Icons.Rounded.CloudSync,
+                                    title = "WebDAV 同步",
+                                    summary = webDavValue,
+                                    statusDotColor = webDavDotColor,
+                                    palette = palette,
+                                    monoIconTint = monoIconTint,
+                                    chevronTint = subtleChevronTint,
+                                    hiddenCardSlot = hiddenCardSlot,
+                                    captureCardSlot = captureCardSlot,
+                                    onCaptureCardContent = onCaptureCardContent,
+                                    onCardBoundsChanged = onCardBoundsChanged,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenSubPage(SettingsSubPage.CloudSync)
+                                    },
+                                )
+                                SettingsRowDivider(palette = palette, startIndent = 58.dp, endIndent = 16.dp)
+                                SettingsHomeTonalRow(
+                                    slot = SettingsCardSlot.BentoStorage,
+                                    icon = Icons.Rounded.Storage,
+                                    title = "存储空间",
+                                    summary = storageSummary,
+                                    palette = palette,
+                                    monoIconTint = monoIconTint,
+                                    chevronTint = subtleChevronTint,
+                                    hiddenCardSlot = hiddenCardSlot,
+                                    captureCardSlot = captureCardSlot,
+                                    onCaptureCardContent = onCaptureCardContent,
+                                    onCardBoundsChanged = onCardBoundsChanged,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenSubPage(SettingsSubPage.Storage)
+                                    },
+                                )
+                            }
+
+                            // 3. 页脚：关于入口降级为居中轻文字收尾（版本号不在此重复，唯一保留在顶栏左胶囊）。
+                            Spacer(modifier = Modifier.height(14.dp))
+                            SettingsHomeAboutFooter(
+                                palette = palette,
+                                chevronTint = subtleChevronTint,
+                                hiddenCardSlot = hiddenCardSlot,
+                                captureCardSlot = captureCardSlot,
+                                onCaptureCardContent = onCaptureCardContent,
+                                onCardBoundsChanged = onCardBoundsChanged,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenSubPage(SettingsSubPage.About)
+                                },
+                            )
                         }
                     }
                 }
@@ -1039,3 +875,201 @@ internal fun MainSettingsCatalog(
     }
 }
 
+/** 行按压态：容器内整行柔和点亮（不缩放、无 Material 水波纹），浅色墨 4% / 深色白 5%。 */
+@Composable
+private fun rememberSettingsHomePressTint(
+    palette: AppPalette,
+    interactionSource: MutableInteractionSource,
+): State<Color> {
+    val pressed by interactionSource.collectIsPressedAsState()
+    return animateColorAsState(
+        targetValue = when {
+            !pressed -> Color.Transparent
+            palette.isLight -> Color(0xFF10131C).copy(alpha = 0.04f)
+            else -> Color.White.copy(alpha = 0.05f)
+        },
+        animationSpec = tween(durationMillis = 120),
+        label = "settingsHomeRowPressTint",
+    )
+}
+
+/**
+ * 设置主页 L1 分组容器内的入口行（UI_DESIGN_SPEC §5.2）：
+ * `56.dp` 行高 + `16.dp` 水平内边距；`30.dp` 中性图标底（深色 White 8% / 浅色 Black 5%，严禁强调色孤例）；
+ * 标题列起点 `58.dp` 与行间发丝分隔线严格对齐；行尾仅承载差异化读数 + 克制 `›`。
+ */
+@Composable
+private fun SettingsHomeTonalRow(
+    slot: SettingsCardSlot,
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    palette: AppPalette,
+    monoIconTint: Color,
+    chevronTint: Color,
+    hiddenCardSlot: SettingsCardSlot?,
+    captureCardSlot: SettingsCardSlot?,
+    onCaptureCardContent: ((SettingsCardSlot, androidx.compose.ui.graphics.drawscope.ContentDrawScope) -> Unit)?,
+    onCardBoundsChanged: (SettingsCardSlot, LayoutCoordinates) -> Unit,
+    onClick: () -> Unit,
+    statusDotColor: Color? = null,
+) {
+    val iconBg = if (palette.isLight) {
+        Color(0xFF10131C).copy(alpha = 0.05f)
+    } else {
+        Color.White.copy(alpha = 0.08f)
+    }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressTint = rememberSettingsHomePressTint(palette, interactionSource)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .onGloballyPositioned { coords ->
+                onCardBoundsChanged(slot, coords)
+            }
+            .graphicsLayer {
+                alpha = if (hiddenCardSlot == slot) 0f else 1f
+            }
+            .then(
+                if (captureCardSlot == slot && onCaptureCardContent != null) {
+                    Modifier.drawWithContent {
+                        onCaptureCardContent(slot, this)
+                        drawContent()
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .drawBehind { drawRect(pressTint.value) }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(iconBg),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = monoIconTint,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        Text(
+            text = title,
+            color = palette.text,
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (statusDotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(statusDotColor),
+                )
+            }
+            Text(
+                text = summary,
+                color = palette.muted,
+                fontSize = 13.sp,
+                style = TabularNumStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = chevronTint,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 设置主页页脚：居中轻文字 `关于 SQuartor · 检查更新 ›`（最小点击高度 `44.dp`），作为页面收尾；
+ * 继续上报 [SettingsCardSlot.UnifiedLowerSheet] 坐标，保证进入关于页的形变起点准确。
+ */
+@Composable
+private fun SettingsHomeAboutFooter(
+    palette: AppPalette,
+    chevronTint: Color,
+    hiddenCardSlot: SettingsCardSlot?,
+    captureCardSlot: SettingsCardSlot?,
+    onCaptureCardContent: ((SettingsCardSlot, androidx.compose.ui.graphics.drawscope.ContentDrawScope) -> Unit)?,
+    onCardBoundsChanged: (SettingsCardSlot, LayoutCoordinates) -> Unit,
+    onClick: () -> Unit,
+) {
+    val slot = SettingsCardSlot.UnifiedLowerSheet
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressTint = rememberSettingsHomePressTint(palette, interactionSource)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+                .defaultMinSize(minHeight = 44.dp)
+                .onGloballyPositioned { coords ->
+                    onCardBoundsChanged(slot, coords)
+                }
+                .graphicsLayer {
+                    alpha = if (hiddenCardSlot == slot) 0f else 1f
+                }
+                .then(
+                    if (captureCardSlot == slot && onCaptureCardContent != null) {
+                        Modifier.drawWithContent {
+                            onCaptureCardContent(slot, this)
+                            drawContent()
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                )
+                .drawBehind { drawRect(pressTint.value) }
+                .padding(start = 16.dp, end = 12.dp),
+        ) {
+            Text(
+                text = "关于 SQuartor · 检查更新",
+                color = palette.muted,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = chevronTint,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+    }
+}

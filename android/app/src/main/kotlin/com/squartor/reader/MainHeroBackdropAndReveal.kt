@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
@@ -334,7 +335,7 @@ internal fun rememberThemeCircularRevealState(
             !isPowerSave &&
             !state.revealShaderPrewarmed
         ) {
-            delay(900L)
+            delay(2_400L)
             if (!state.revealShaderPrewarmed) {
                 state.runRevealShaderPrewarm = true
                 withFrameNanos { }
@@ -485,7 +486,23 @@ internal fun MainReaderPrewarmEffects(
         palette,
     ) {
         if (isRobolectric || !readyForInitialPrewarm || activeReaderBookIdState.value != null) return@LaunchedEffect
-        delay(220L)
+        // First: cheaply pre-blur the top Hero online comic's Detail header off-thread (~3ms)
+        // right after launch settles so tapping the center Hero card immediately hits a warm blurred header!
+        val topOnlineMeta = ambientHeroBook?.remoteComicMeta
+        if (ambientHeroBook != null && topOnlineMeta != null) {
+            delay(24L)
+            val prewarmKey = "${topOnlineMeta.sourceKey}::${topOnlineMeta.comicId}"
+            if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
+                val bmp = CoverAssetCache.getThumb(ambientHeroBook.id)?.asAndroidBitmap()
+                    ?: CoverAssetCache.getRawCoverBitmap(ambientHeroBook.id)
+                if (bmp != null && !bmp.isRecycled) {
+                    withContext(Dispatchers.Default) {
+                        com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.getOrCreate(prewarmKey, bmp)
+                    }
+                }
+            }
+        }
+        delay(900L)
         if (isThemeRevealingState.value || isTabPagerTransitioningState.value || activeReaderBookIdState.value != null) return@LaunchedEffect
         val recentCandidates = buildList {
             if (ambientHeroBook != null) add(ambientHeroBook)
@@ -919,10 +936,11 @@ internal fun HeroBackdropPaperFillLeaf(
  */
 @Composable
 internal fun HeroLandingChromeDecorationLayer(
-    readerBook: BookEntry,
     effectiveLandingBook: BookEntry,
     effectiveLandingSlotKind: HeroLandingSlotKind,
-    targetReaderThemePalette: AppPalette,
+    landingPalette: AppPalette,
+    landingProgressProvider: () -> Double,
+    landingFinishedProvider: () -> Boolean,
     isLight: Boolean,
     screenW: Float,
     screenH: Float,
@@ -968,9 +986,10 @@ internal fun HeroLandingChromeDecorationLayer(
                     launchedFromSeriesSheetState.value &&
                     shelfSeriesSheetOpenState.value
                 val isShelfListLanding = slotKind == HeroLandingSlotKind.ShelfList
+                val isShelfGrid3Landing = slotKind == HeroLandingSlotKind.ShelfGrid3
                 val isReadingNowRecentLanding = slotKind == HeroLandingSlotKind.ReadingNowRecent
                 val isStatsPosterLanding = slotKind == HeroLandingSlotKind.StatsPosterTile
-                if (!isSeriesGridLanding && !isShelfListLanding && !isReadingNowRecentLanding && !isStatsPosterLanding) {
+                if (!isSeriesGridLanding && !isShelfListLanding && !isShelfGrid3Landing && !isReadingNowRecentLanding && !isStatsPosterLanding) {
                     return@drawBehind
                 }
                 // 描边/进度条跟随“有效封面框”：seamless 取封面框，否则取 card（二者均来自 HeroFrameGeometry 同一帧结果，无重算）。
@@ -1050,7 +1069,9 @@ internal fun HeroLandingChromeDecorationLayer(
                         )
                         return
                     }
-                    if (isSeriesGridLanding && readerBook.progress > 0.0) {
+                    val landingProgress = landingProgressProvider()
+                    val landingFinished = landingFinishedProvider()
+                    if (isSeriesGridLanding && (landingProgress > 0.0 || landingFinished)) {
                         heroProgressClipPath.rewind()
                         heroProgressClipPath.addRoundRect(
                             RoundRect(
@@ -1061,7 +1082,7 @@ internal fun HeroLandingChromeDecorationLayer(
                                 cornerRadius = CornerRadius(curCornerPx, curCornerPx),
                             ),
                         )
-                        val progFrac = readerBook.progress.toFloat().coerceIn(0.06f, 1f)
+                        val progFrac = if (landingFinished) 1f else landingProgress.toFloat().coerceIn(0.06f, 1f)
                         val barTop = curTop + curH - heroSeriesProgressHPx
                         clipPath(heroProgressClipPath) {
                             drawRect(
@@ -1070,7 +1091,7 @@ internal fun HeroLandingChromeDecorationLayer(
                                 size = Size(curW, heroSeriesProgressHPx),
                             )
                             drawRect(
-                                color = targetReaderThemePalette.primary.copy(alpha = chromeReveal),
+                                color = landingPalette.primary.copy(alpha = chromeReveal),
                                 topLeft = Offset(curLeft, barTop),
                                 size = Size(curW * progFrac, heroSeriesProgressHPx),
                             )

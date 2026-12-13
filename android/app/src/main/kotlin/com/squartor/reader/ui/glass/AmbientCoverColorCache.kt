@@ -215,6 +215,19 @@ object CoverAssetCache {
         }
     }
 
+    /**
+     * Zero-disk-I/O aspect ratio lookup safe for UI-thread Compose composition.
+     * Uses already-cached original bounds (`rawCoverAspectByBookId`) or the in-memory `fallbackThumb`
+     * without ever calling `BitmapFactory.decodeFile` on the main thread.
+     */
+    fun resolveCoverAspectCachedOnly(book: BookEntry, fallbackThumb: ImageBitmap?): Float {
+        rawCoverAspectByBookId[book.id]?.let { return it }
+        if (fallbackThumb != null && fallbackThumb.width > 0 && fallbackThumb.height > 0) {
+            return (fallbackThumb.width.toFloat() / fallbackThumb.height.toFloat()).coerceIn(0.42f, 1.6f)
+        }
+        return 0.706f
+    }
+
     fun resolveCoverAspect(book: BookEntry, fallbackThumb: ImageBitmap?): Float {
         rawCoverAspectByBookId[book.id]?.let { return it }
         val path = book.coverPath?.trim()?.takeIf { it.isNotEmpty() }
@@ -919,14 +932,15 @@ object CoverAssetCache {
         val waterfallLoadedFlag = java.util.concurrent.atomic.AtomicBoolean(anyWaterfallLoaded)
         coroutineScope {
             val tasks = buildList {
-                visibleRecentBooks.forEach { book ->
+                visibleRecentBooks.forEachIndexed { index, book ->
                     if (!book.coverPath.isNullOrBlank() && book.id != heroBook?.id) {
+                        val loadExtended = index < 6
                         add(
                             async(Dispatchers.IO) {
                                 gate.withPermit {
                                     val thumbChanged = loadInternal(
                                         book = book,
-                                        includeExtendedAssets = false,
+                                        includeExtendedAssets = loadExtended,
                                         bumpTick = false,
                                         isHomeRelevant = true,
                                     )
@@ -1013,12 +1027,41 @@ object CoverAssetCache {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     bmp.gainmap = null
                 }
+                var retainedAsThumb = false
                 try {
                     cachedCoverPathByBookId[book.id] = path
                     bakeWaterfallSharpTile(book.id, bmp)
+                    // Keep the already-decoded rectangular RGB_565 cover in thumbCache if absent so
+                    // Stats surrounding echo covers & Shelf tiles hit 100% RAM cache on Frame 0 with
+                    // zero extra disk I/O and zero rounded-corner artifacts!
+                    if (thumbCache.get(book.id) == null && !bmp.isRecycled) {
+                        val thumbBmp = if (bmp.width <= 380 && bmp.height <= 560) {
+                            retainedAsThumb = true
+                            bmp
+                        } else {
+                            val scale = minOf(
+                                380f / bmp.width.coerceAtLeast(1),
+                                560f / bmp.height.coerceAtLeast(1),
+                                1f,
+                            )
+                            val tw = (bmp.width * scale).roundToInt().coerceAtLeast(1)
+                            val th = (bmp.height * scale).roundToInt().coerceAtLeast(1)
+                            if (tw < bmp.width || th < bmp.height) {
+                                Bitmap.createScaledBitmap(bmp, tw, th, true)
+                            } else {
+                                retainedAsThumb = true
+                                bmp
+                            }
+                        }
+                        if (!thumbBmp.isRecycled) {
+                            thumbBmp.setHasMipMap(true)
+                            thumbCache.put(book.id, thumbBmp.asImageBitmap())
+                            thumbIsExtendedByBookId[book.id] = false
+                        }
+                    }
                     true
                 } finally {
-                    if (!bmp.isRecycled) {
+                    if (!retainedAsThumb && !bmp.isRecycled) {
                         bmp.recycle()
                     }
                 }

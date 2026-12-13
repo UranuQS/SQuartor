@@ -82,6 +82,8 @@ internal data class SettingsHostBridge(
     val onUpsertWebComicBook: suspend (VeneraComicDetails, Set<String>) -> BookEntry = { _, _ ->
         error("onUpsertWebComicBook is not configured")
     },
+    val onApplyImportedComicProgress: suspend (String, Int, Int, Int, Long) -> Unit = { _, _, _, _, _ -> },
+    val onRecordImportedTransientComicHistory: suspend (String, String, String, String, String, String, Int, Int, Int, Long) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
 )
 
 // Use compositionLocalOf (NOT staticCompositionLocalOf!) because SettingsHostBridge holds `books`
@@ -102,17 +104,20 @@ internal enum class SettingsSubPage(val title: String) {
 internal enum class SettingsCardSlot {
     TopHeroBanner,
     BentoAppearance,
+    BentoSources,
+    RowAudiobook,
+    BentoCloudSync,
     BentoStorage,
     UnifiedLowerSheet,
 }
 
 internal fun SettingsSubPage.originCardSlot(): SettingsCardSlot = when (this) {
     SettingsSubPage.Appearance -> SettingsCardSlot.BentoAppearance
+    SettingsSubPage.ComicSources -> SettingsCardSlot.BentoSources
+    SettingsSubPage.Audiobook -> SettingsCardSlot.RowAudiobook
+    SettingsSubPage.CloudSync -> SettingsCardSlot.BentoCloudSync
     SettingsSubPage.Storage -> SettingsCardSlot.BentoStorage
     SettingsSubPage.About,
-    SettingsSubPage.CloudSync,
-    SettingsSubPage.Audiobook,
-    SettingsSubPage.ComicSources,
     SettingsSubPage.RenderPerfLab -> SettingsCardSlot.UnifiedLowerSheet
 }
 
@@ -437,7 +442,7 @@ internal object SettingsAtmosphereGlowBitmapCache {
         isLight: Boolean,
         topGlowHeightPx: Int,
         bottomGlowColor: Color = accentColor,
-        bottomGlowHeightPx: Int = (fullH * 0.22f).roundToInt(),
+        bottomGlowHeightPx: Int = 0,
     ): ImageBitmap {
         val dsW = (fullW / 4).coerceIn(64, 360)
         val dsH = (fullH / 4).coerceIn(64, 720)

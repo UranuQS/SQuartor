@@ -319,6 +319,8 @@ internal object OnlineComicUpdateStore {
         shelfBooks: List<BookEntry>,
         comicEnabled: Boolean = true,
         novelEnabled: Boolean = true,
+        onComicDetailsFetched: (suspend (com.squartor.reader.comic.VeneraComicDetails) -> Unit)? = null,
+        onNovelDetailsFetched: (suspend (com.squartor.reader.novel.OnlineNovelDetails) -> Unit)? = null,
         onProgress: (suspend (checked: Int, total: Int, records: Map<String, OnlineComicUpdateRecord>) -> Unit)? = null,
     ): Map<String, OnlineComicUpdateRecord> {
         val targets = shelfBooks.filter { book ->
@@ -344,8 +346,13 @@ internal object OnlineComicUpdateStore {
                     }
                     if (details != null && details.chapters.isNotEmpty()) {
                         val remoteCount = details.chapters.size
-                        val prevSynced = nextMap[book.id]?.syncedChapterCount ?: 0
-                        val baselineCount = maxOf(book.chapters.size, prevSynced)
+                        val prevRec = nextMap[book.id]
+                        val prevSynced = prevRec?.syncedChapterCount ?: 0
+                        val baselineCount = if (prevRec != null && prevRec.newChapters > 0 && prevSynced > 0) {
+                            prevSynced
+                        } else {
+                            maxOf(book.chapters.size, prevSynced)
+                        }
                         val delta = (remoteCount - baselineCount).coerceAtLeast(0)
                         val latestTitle = details.chapters.lastOrNull()?.title.orEmpty()
                         val rec = OnlineComicUpdateRecord(
@@ -354,10 +361,13 @@ internal object OnlineComicUpdateStore {
                             remoteChapterCount = remoteCount,
                             latestChapterTitle = latestTitle,
                             checkedAtMillis = System.currentTimeMillis(),
-                            syncedChapterCount = prevSynced,
+                            syncedChapterCount = if (delta > 0) baselineCount else prevSynced,
                         )
                         saveRecord(context, rec)
                         nextMap[book.id] = rec
+                        if (remoteCount > book.chapters.size) {
+                            runCatching { onComicDetailsFetched?.invoke(details) }
+                        }
                     }
                 }
                 book.format == BookFormat.webNovel && book.remoteNovelMeta != null -> {
@@ -388,8 +398,13 @@ internal object OnlineComicUpdateStore {
                     if (details != null) {
                         val remoteCount = details.chapters.count { !it.isVolume }
                         if (remoteCount > 0) {
-                            val prevSynced = nextMap[book.id]?.syncedChapterCount ?: 0
-                            val baselineCount = maxOf(book.chapters.size, prevSynced)
+                            val prevRec = nextMap[book.id]
+                            val prevSynced = prevRec?.syncedChapterCount ?: 0
+                            val baselineCount = if (prevRec != null && prevRec.newChapters > 0 && prevSynced > 0) {
+                                prevSynced
+                            } else {
+                                maxOf(book.chapters.size, prevSynced)
+                            }
                             val delta = (remoteCount - baselineCount).coerceAtLeast(0)
                             val latestTitle = details.chapters.lastOrNull { !it.isVolume }?.title
                                 ?.takeIf { it.isNotBlank() }
@@ -400,10 +415,13 @@ internal object OnlineComicUpdateStore {
                                 remoteChapterCount = remoteCount,
                                 latestChapterTitle = latestTitle,
                                 checkedAtMillis = System.currentTimeMillis(),
-                                syncedChapterCount = prevSynced,
+                                syncedChapterCount = if (delta > 0) baselineCount else prevSynced,
                             )
                             saveRecord(context, rec)
                             nextMap[book.id] = rec
+                            if (remoteCount > book.chapters.size) {
+                                runCatching { onNovelDetailsFetched?.invoke(details) }
+                            }
                         }
                     }
                 }
@@ -533,6 +551,8 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     shelfBooks = targets,
                     comicEnabled = comicEnabled,
                     novelEnabled = novelEnabled,
+                    onComicDetailsFetched = flipHost.onSyncLoadedComicDetails,
+                    onNovelDetailsFetched = flipHost.onSyncLoadedNovelDetails,
                     onProgress = { checked, _, updatedMap ->
                         checkedProgress = checked
                         records = updatedMap

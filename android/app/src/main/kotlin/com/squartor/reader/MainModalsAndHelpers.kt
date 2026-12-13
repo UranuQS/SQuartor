@@ -408,6 +408,12 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 onCommitPendingReorder = {
                     viewModel.flushPendingBookProgress(bookId = null)
                 },
+                onPersistListView = { listMode ->
+                    val cur = viewModel.style.value
+                    if (cur.recentReadingListView != listMode) {
+                        viewModel.updateStyle(cur.copy(recentReadingListView = listMode))
+                    }
+                },
             )
         }
 
@@ -470,7 +476,15 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             ) {
                 return@LaunchedEffect
             }
-            delay(1_500L)
+            // Defer QuickJS + network auto-update polling well past cold-start interaction
+            // so the user's first taps never contend with QuickJS VM init and bulk JSON updates!
+            delay(5_500L)
+            if (activeReaderBookIdState.value != null ||
+                recentFlipHost.detailPageOverlayContentState.value != null ||
+                recentFlipHost.standaloneDetailLaunchState.value != null
+            ) {
+                kotlinx.coroutines.delay(2_500L)
+            }
             val cEnabled = latestComicEnabledForAutoCheck
             val nEnabled = latestNovelEnabledForAutoCheck
             val snapshotBooks = latestDisplayBooksForAutoCheck
@@ -482,6 +496,8 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                     shelfBooks = snapshotBooks,
                     comicEnabled = cEnabled,
                     novelEnabled = nEnabled,
+                    onComicDetailsFetched = recentFlipHost.onSyncLoadedComicDetails,
+                    onNovelDetailsFetched = recentFlipHost.onSyncLoadedNovelDetails,
                     onProgress = { _, _, _ ->
                         val count = com.squartor.reader.ui.screens.OnlineComicUpdateStore.countPendingUpdates(
                             context = updatesContext,
@@ -1646,14 +1662,10 @@ internal fun MainReaderComicDetailOverlaySlot(
             pendingChapterIndexByBookId = homeSearchFlipHost.pendingChapterIndexByBookIdState.value,
             availableShelves = availableShelves,
             onHeroSlotStateChanged = { hiddenKey, slotAlpha ->
-                val hasDistinctCover = standaloneLaunch.originContainerRect == null ||
-                    (
-                        standaloneLaunch.originRect.width >= 16f &&
-                            standaloneLaunch.originRect.height >= 16f &&
-                            standaloneLaunch.originRect != standaloneLaunch.originContainerRect
-                        )
-                homeSearchFlipHost.standaloneDetailHideCoverState.value =
-                    hasDistinctCover && hiddenKey != null && slotAlpha < 0.5f
+                // Orb-to-page container transform owns the top-right Detail orb slot while airborne;
+                // flipping true -> false at close-landing (p <= 0.045f) triggers UI_DESIGN_SPEC §4 recoil.
+                homeSearchFlipHost.standaloneDetailHideOrbState.value = hiddenKey != null && slotAlpha < 0.5f
+                homeSearchFlipHost.standaloneDetailHideCoverState.value = false
             },
             onOpenChapterInReader = { _, chIdx, _ ->
                 homeSearchFlipHost.onJumpOpenReaderToChapter?.invoke(chIdx)
@@ -1683,6 +1695,7 @@ internal fun MainReaderComicDetailOverlaySlot(
             },
             renderInline = true,
             onDismissFinished = {
+                homeSearchFlipHost.standaloneDetailHideOrbState.value = false
                 homeSearchFlipHost.standaloneDetailHideCoverState.value = false
                 homeSearchFlipHost.standaloneDetailLaunchState.value = null
             },

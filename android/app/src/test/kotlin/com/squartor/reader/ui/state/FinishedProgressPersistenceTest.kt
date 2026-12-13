@@ -213,4 +213,79 @@ class FinishedProgressPersistenceTest {
         assertEquals(1.0, finalPageProgress, 0.000001)
         assertEquals(100, com.squartor.reader.model.formatReadingProgressPercent(finalPageProgress, isFinished = false))
     }
+
+    @Test
+    fun sparseWebComicCachedPageCountAndMixedVolumes_computesAccurateTrackProgress() {
+        // 35 serial episodes + 2 appended tankobon volumes, only episode 32 has cachedPageCount = 26
+        val episodes = List(35) { idx ->
+            com.squartor.reader.model.ReaderChapter(
+                title = String.format("%02d", idx + 1),
+                href = "ep_${idx + 1}",
+                filePath = "",
+                cachedPageCount = if (idx == 31) 26 else null,
+            )
+        }
+        val volumes = listOf(
+            com.squartor.reader.model.ReaderChapter(title = "第1卷", href = "vol_1", filePath = ""),
+            com.squartor.reader.model.ReaderChapter(title = "第2卷", href = "vol_2", filePath = ""),
+        )
+        val mixed = episodes + volumes
+
+        // Reading chapter 32 (index 31) page 4/26 must be ~89%, NOT distorted down to ~57%
+        val ch32Prog = com.squartor.reader.model.computeWeightedReadingProgress(
+            chapters = mixed,
+            chapterCountFallback = mixed.size,
+            chapterIndex = 31,
+            page = 4,
+            pageCount = 26,
+            scopeByComicTrack = true,
+        )
+        val ch32Pct = com.squartor.reader.model.formatReadingProgressPercent(ch32Prog, isFinished = false)
+        assertTrue("Expected ~89% at episode 32/35, got $ch32Pct% ($ch32Prog)", ch32Pct in 88..91)
+
+        // Finishing the last serial episode 35 (index 34, final page) cleanly reaches 100% even with volumes appended
+        val ch35EndProg = com.squartor.reader.model.computeWeightedReadingProgress(
+            chapters = mixed,
+            chapterCountFallback = mixed.size,
+            chapterIndex = 34,
+            page = 25,
+            pageCount = 26,
+            scopeByComicTrack = true,
+        )
+        assertEquals(1.0, ch35EndProg, 0.000001)
+
+        // Adding a reprint volume (vol_3) does NOT un-finish a completed serial track; adding episode 36 DOES!
+        val finishedBook = BookEntry(
+            id = "comic_mixed_1",
+            title = "Mixed Comic",
+            author = "Author",
+            format = BookFormat.webComic,
+            bookDir = "",
+            sourcePath = "sq-webcomic-book://src/1",
+            importedAtMillis = 1L,
+            chapters = mixed,
+            currentChapterIndex = 34,
+            currentPage = 25,
+            pageCount = 26,
+            progress = 1.0,
+            finishedAtMillis = 999L,
+        )
+        val withExtraVol = mixed + com.squartor.reader.model.ReaderChapter(title = "第3卷", href = "vol_3", filePath = "")
+        val (volFinishedAt, volProg) = finishedBook.reconcileOnlineChapterExpansion(
+            newChapterCount = withExtraVol.size,
+            nextChapterIndex = 34,
+            newChapters = withExtraVol,
+        )
+        assertEquals(999L, volFinishedAt)
+        assertEquals(1.0, volProg, 0.000001)
+
+        val withNewEp = episodes + com.squartor.reader.model.ReaderChapter(title = "36", href = "ep_36", filePath = "") + volumes
+        val (epFinishedAt, epProg) = finishedBook.reconcileOnlineChapterExpansion(
+            newChapterCount = withNewEp.size,
+            nextChapterIndex = 34,
+            newChapters = withNewEp,
+        )
+        assertEquals(null, epFinishedAt)
+        assertTrue("Expected rescaled progress ~97%, got $epProg", epProg in 0.95..0.985)
+    }
 }

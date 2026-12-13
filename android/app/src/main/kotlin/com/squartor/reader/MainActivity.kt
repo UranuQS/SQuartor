@@ -334,11 +334,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val createUptimeMs = SystemClock.uptimeMillis()
+        // App always cold-starts on Tab 0 (Home), whose top Color-Wash waterfall uses crisp
+        // white status-bar icons in both Light and Dark themes — match from Frame 0 to prevent
+        // a 500ms black -> white status-bar flash right after the Native Splash lifts.
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT,
-            ),
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
                 android.graphics.Color.TRANSPARENT,

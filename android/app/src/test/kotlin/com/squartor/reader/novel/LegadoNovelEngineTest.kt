@@ -2086,4 +2086,97 @@ class LegadoNovelEngineTest {
             tmpCache.deleteRecursively()
         }
     }
+
+    @Test
+    fun `parseChapterHtmlToBlocks strips leading superscript translation markers while keeping inline text`() {
+        val html = """
+            <p>ˢ完美的『坂原楪』，绝对不能为了一个路人而流泪。</p>
+            <p>ˢ 「咦，楪……？等等，你怎么了？」</p>
+            <p><sup>s</sup>但是，我越是拼命咬紧牙关。</p>
+            <p><sup>gpt</sup>奈津美注意到我明显不对劲的声音。</p>
+            <p>普通正文与脚注<sup>1</sup>以及公式x<sup>2</sup>不受影响。</p>
+        """.trimIndent()
+        val blocks = LegadoRuleEngine.parseChapterHtmlToBlocks(
+            rawHtmlOrText = html,
+            sourceUrl = "https://novel.example.test",
+            chapterUrl = "https://novel.example.test/ch/1",
+        )
+        assertEquals(
+            listOf(
+                "完美的『坂原楪』，绝对不能为了一个路人而流泪。",
+                "「咦，楪……？等等，你怎么了？」",
+                "但是，我越是拼命咬紧牙关。",
+                "奈津美注意到我明显不对劲的声音。",
+                "普通正文与脚注1以及公式x2不受影响。",
+            ),
+            blocks.map { it.text },
+        )
+
+        val plain = "ˢ第一段正文\nᴳ 第二段正文\n正常第三段"
+        val plainBlocks = LegadoRuleEngine.parseChapterHtmlToBlocks(
+            rawHtmlOrText = plain,
+            sourceUrl = "https://novel.example.test",
+            chapterUrl = "https://novel.example.test/ch/2",
+        )
+        assertEquals(
+            listOf("第一段正文", "第二段正文", "正常第三段"),
+            plainBlocks.map { it.text },
+        )
+    }
+
+    @Test
+    fun `resyncing subscribed json preserves user edited mirror domain without duplicating and moveSource persists order`() = runBlocking {
+        val tmpRoot = Files.createTempDirectory("squartor-legado-mirror-resync-").toFile()
+        val tmpCache = Files.createTempDirectory("squartor-legado-mirror-resync-cache-").toFile()
+        try {
+            val initialJson = """
+                [
+                  {
+                    "bookSourceUrl": "https://www.mirror-novel.one",
+                    "bookSourceName": "镜像测试站",
+                    "bookSourceType": 0,
+                    "ruleSearch": { "bookList": "@css:.item", "name": "@css:a@text", "bookUrl": "@css:a@href" }
+                  },
+                  {
+                    "bookSourceUrl": "https://www.second-novel.test",
+                    "bookSourceName": "第二测试站",
+                    "bookSourceType": 0,
+                    "ruleSearch": { "bookList": "@css:.item", "name": "@css:a@text", "bookUrl": "@css:a@href" }
+                  }
+                ]
+            """.trimIndent()
+            val repo = LegadoSourceRepository(tmpRoot, tmpCache)
+            assertEquals(2, repo.importSourcesFromJsonText(initialJson))
+
+            // User switches domain from .one to .cc and logs in
+            val edited = repo.updateSourceUrl("https://www.mirror-novel.one", "https://www.mirror-novel.cc").getOrThrow()
+            assertEquals("https://www.mirror-novel.cc", edited.bookSourceUrl)
+            repo.importSourceCookies(
+                sourceUrl = "https://www.mirror-novel.cc",
+                targetUrl = "https://www.mirror-novel.cc/login",
+                rawCookieHeader = "sid=alive123",
+            )
+
+            // Re-sync upstream JSON still containing .one: must NOT duplicate .one and must preserve .cc + login!
+            assertEquals(2, repo.importSourcesFromJsonText(initialJson))
+            assertEquals(2, repo.sources.value.size)
+            assertEquals("https://www.mirror-novel.cc", repo.sources.value[0].bookSourceUrl)
+            assertTrue(repo.hasSavedLoginState("https://www.mirror-novel.cc"))
+
+            // Move second source up and verify persistence across restart
+            assertTrue(repo.moveSource("https://www.second-novel.test", -1))
+            assertEquals(
+                listOf("https://www.second-novel.test", "https://www.mirror-novel.cc"),
+                repo.sources.value.map { it.bookSourceUrl },
+            )
+            val restarted = LegadoSourceRepository(tmpRoot, tmpCache)
+            assertEquals(
+                listOf("https://www.second-novel.test", "https://www.mirror-novel.cc"),
+                restarted.sources.value.map { it.bookSourceUrl },
+            )
+        } finally {
+            tmpRoot.deleteRecursively()
+            tmpCache.deleteRecursively()
+        }
+    }
 }

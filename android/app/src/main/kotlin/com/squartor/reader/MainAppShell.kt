@@ -5,7 +5,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -81,7 +85,12 @@ import com.squartor.reader.ui.reader.LocalAudiobookHost
 import com.squartor.reader.ui.screens.LocalSettingsHostBridge
 import com.squartor.reader.ui.screens.LocalSharedPagerChevronHost
 import com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost
+import com.squartor.reader.ui.screens.SettingsAtmosphereGlowBitmapCache
+import com.squartor.reader.ui.screens.SettingsHeroTheme
+import com.squartor.reader.ui.screens.iosSettingsCanvasBackground
+import com.squartor.reader.ui.screens.settingsAtmosphereGlowSignature
 import com.squartor.reader.ui.screens.toOnlineComicSummary
+import com.squartor.reader.ui.screens.toOnlineNovelSummary
 import com.squartor.reader.ui.screens.toUnifiedFeedSummary
 import com.squartor.reader.ui.state.AppViewModel
 import com.squartor.reader.ui.state.FolderScanCandidate
@@ -277,12 +286,16 @@ internal fun SQuartorRootApp(
     val overlayCoveringRootState = remember {
         derivedStateOf {
             heroState.readerActiveState.value ||
+                heroState.retiringHeroFlights.isNotEmpty() ||
                 chromeState.showStatsDetailState.value ||
                 chromeState.showImportPageState.value ||
                 chromeState.homeSearchFlipHost.showRecentReadingPageState.value ||
                 chromeState.homeSearchFlipHost.showComicUpdatesPageState.value ||
                 chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
                 chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value != null ||
+                chromeState.homeSearchFlipHost.pendingOpenDetailSummaryState.value != null ||
+                chromeState.homeSearchFlipHost.retiringDetailFlights.isNotEmpty() ||
+                chromeState.homeSearchFlipHost.flipProgressState.floatValue > 0.0015f ||
                 (selectedTabState.intValue == 1 &&
                     (chromeState.shelfSeriesSheetOpenState.value || chromeState.shelfSeriesSheetRenderedState.value))
         }
@@ -352,6 +365,7 @@ internal fun SQuartorRootApp(
         useNativeSplashOnly = useNativeSplashOnly,
         onStartupFirstFrameReady = onStartupFirstFrameReady,
         isTabPagerTransitioningState = isTabPagerTransitioningState,
+        isAnyInteractionBusyState = overlayCoveringRootState,
     )
 
     // 6. Unified Root & Waterfall Backdrops + SharedPreBlurredVitroBackdrop Pipeline
@@ -557,14 +571,38 @@ internal fun SQuartorRootApp(
     val onlineComicDetailFirstLaunchTracker = remember(heroState, chromeState, context) {
         { book: com.squartor.reader.model.BookEntry, sourceRect: androidx.compose.ui.geometry.Rect?, slotKind: com.squartor.reader.ui.glass.HeroLandingSlotKind ->
             if (book.remoteNovelMeta != null) {
-                if (!latestOnlineNovelEnabledState.value) {
+                val novelSummary = book.toOnlineNovelSummary()
+                if (novelSummary == null) {
+                    heroState.stableOpenBookFromTracker(book, sourceRect, slotKind)
+                } else if (!latestOnlineNovelEnabledState.value) {
                     android.widget.Toast.makeText(
                         context,
                         "已关闭在线轻小说扩展，请在「设置 → 扩展与书源」中开启",
                         android.widget.Toast.LENGTH_SHORT,
                     ).show()
                 } else {
-                    heroState.stableOpenBookFromTracker(book, sourceRect, slotKind)
+                    val host = chromeState.homeSearchFlipHost
+                    val unifiedSummary = novelSummary.toUnifiedFeedSummary()
+                    host.pendingOpenDetailSummaryState.value = unifiedSummary
+                    host.pendingOpenDetailNovelSummaryState.value = novelSummary
+                    host.pendingOpenDetailOriginRectState.value = sourceRect
+                    host.pendingOpenDetailSourceBookIdState.value = book.id
+                    host.pendingOpenDetailSlotKindState.value = slotKind
+                    val initialBmp = CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
+                        ?: CoverAssetCache.getRawCoverBitmap(book.id)
+                        ?: com.squartor.reader.novel.LegadoSourceRepository.getInstance(context)
+                            .getCachedCoverBitmap(novelSummary.sourceUrl, novelSummary.coverUrl)
+                    if (initialBmp != null && !initialBmp.isRecycled) {
+                        val prewarmKey = "${unifiedSummary.sourceKey}::${unifiedSummary.id}"
+                        if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
+                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+                                com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.getOrCreate(prewarmKey, initialBmp)
+                            }
+                        }
+                    }
+                    host.pendingOpenDetailInitialCoverState.value = initialBmp
+                    host.pendingOpenDetailInstantState.value = false
+                    host.pendingOpenDetailTokenState.intValue += 1
                 }
             } else {
                 val onlineSummary = book
@@ -581,14 +619,23 @@ internal fun SQuartorRootApp(
                 } else {
                     val host = chromeState.homeSearchFlipHost
                     host.pendingOpenDetailSummaryState.value = onlineSummary
+                    host.pendingOpenDetailNovelSummaryState.value = null
                     host.pendingOpenDetailOriginRectState.value = sourceRect
                     host.pendingOpenDetailSourceBookIdState.value = book.id
                     host.pendingOpenDetailSlotKindState.value = slotKind
                     // Let OnlineComicDetailFullScreenContent arm detailHeroBookIdState once its
                     // Hero flight layer actually mounts at p=0f, avoiding a 1-2 frame blank cover flash on tap.
-                    host.pendingOpenDetailInitialCoverState.value =
-                        CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
-                            ?: CoverAssetCache.getRawCoverBitmap(book.id)
+                    val initialBmp = CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
+                        ?: CoverAssetCache.getRawCoverBitmap(book.id)
+                    if (initialBmp != null && !initialBmp.isRecycled) {
+                        val prewarmKey = "${onlineSummary.sourceKey}::${onlineSummary.id}"
+                        if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
+                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+                                com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.getOrCreate(prewarmKey, initialBmp)
+                            }
+                        }
+                    }
+                    host.pendingOpenDetailInitialCoverState.value = initialBmp
                     host.pendingOpenDetailInstantState.value = false
                     host.pendingOpenDetailTokenState.intValue += 1
                 }
@@ -619,6 +666,23 @@ internal fun SQuartorRootApp(
             chromeState.homeSearchFlipHost.isSyncingState.value = syncing
         }
     }
+    LaunchedEffect(viewModel, chromeState.homeSearchFlipHost) {
+        viewModel.cloudSyncFailed.collect { failed ->
+            chromeState.homeSearchFlipHost.isSyncFailedState.value = failed
+            if (failed) chromeState.homeSearchFlipHost.isSyncSuccessState.value = false
+        }
+    }
+    LaunchedEffect(viewModel, chromeState.homeSearchFlipHost) {
+        viewModel.cloudSyncSuccessToken.collect { token ->
+            if (token > 0L) {
+                chromeState.homeSearchFlipHost.isSyncSuccessState.value = true
+                kotlinx.coroutines.delay(4_000L)
+                if (viewModel.cloudSyncSuccessToken.value == token) {
+                    chromeState.homeSearchFlipHost.isSyncSuccessState.value = false
+                }
+            }
+        }
+    }
     val detailPrewarmScope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.compose.runtime.SideEffect {
         chromeState.homeSearchFlipHost.liveLibraryBooksState.value = books
@@ -630,7 +694,9 @@ internal fun SQuartorRootApp(
         chromeState.homeSearchFlipHost.activeTransientOnlineBookState.value = transientOnlineBook
         chromeState.homeSearchFlipHost.isReaderOpenState.value =
             heroState.activeReaderBookIdState.value != null
-        chromeState.homeSearchFlipHost.onSyncUpload = viewModel::syncToCloud
+        chromeState.homeSearchFlipHost.activeTabIndexProvider = { selectedTabState.intValue }
+        chromeState.homeSearchFlipHost.isTabPagerTransitioningProvider = { isTabPagerTransitioningState.value }
+        chromeState.homeSearchFlipHost.onSyncUpload = viewModel::syncBidirectional
         chromeState.homeSearchFlipHost.onSyncDownload = viewModel::syncFromCloud
         chromeState.homeSearchFlipHost.onOpenComicSourcesSettings = {
             selectedTabState.intValue = 3
@@ -1024,9 +1090,10 @@ internal fun SQuartorRootApp(
                             }
                         }
 
-                        // Refresh Tab layer caches when cold-start cover bursts complete
-                        LaunchedEffect(startupPreload.homeCoverBurstGen) {
-                            if (startupPreload.homeCoverBurstGen <= 0) return@LaunchedEffect
+                        // Refresh Tab layer caches ONLY when new post-Stage-1 cover bitmaps actually loaded
+                        // (so Frame-0 Splash pre-baked pageLayers[0..2] are never falsely invalidated!).
+                        LaunchedEffect(startupPreload.homeCoverRefreshGen) {
+                            if (startupPreload.homeCoverRefreshGen <= 0) return@LaunchedEffect
                             if (isTabPagerTransitioningState.value) return@LaunchedEffect
                             for (t in listOf(0, 1, 2)) {
                                 val cache = tabLayerCaches[t]
@@ -1109,6 +1176,9 @@ internal fun SQuartorRootApp(
                                 var wasSeriesRendered = false
                                 var wasFolderImportPresenting = false
                                 var lastRootModalCount = 0
+                                var lastPopoverCount = 0
+                                var lastPanelCount = 0
+                                var wasAddMenuOpen = false
                                 var openGen = 0L
                                 var wasHomeFlipping = false
                                 var wasHomeFlipPastMidpoint = false
@@ -1117,6 +1187,33 @@ internal fun SQuartorRootApp(
                                 var wasAnyMiddleOverlayOpen = false
                             }
                         }
+                        val tab3TopInset = maxOf(
+                            WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(),
+                            WindowInsets.displayCutout.asPaddingValues().calculateTopPadding(),
+                        )
+                        val tab3TopGlowHeightPx = with(rootDensity) { (tab3TopInset + 166.dp).toPx().roundToInt() }
+                        val tab3HeroPrimary = SettingsHeroTheme.primary
+                        val tab3StaticGlowSig = remember(
+                            isLight,
+                            tab3HeroPrimary.toArgb(),
+                            tab3TopGlowHeightPx,
+                            effectiveSurfaceMaterial.ordinal,
+                            (sharedPreBlurFullResDp * 100f).roundToInt(),
+                        ) {
+                            settingsAtmosphereGlowSignature(
+                                isLight = isLight,
+                                accentColor = tab3HeroPrimary,
+                                topGlowHeightPx = tab3TopGlowHeightPx,
+                                surfaceMaterial = effectiveSurfaceMaterial,
+                                glassBlurLevel = glassReadingStyle.glassBlurLevel,
+                            )
+                        }
+                        val commonRootPreBlurSig = (((((if (isLight) 1L else 0L) * 31L +
+                            palette.primary.toArgb().toLong()) * 31L +
+                            effectiveSurfaceMaterial.ordinal.toLong()) * 31L +
+                            (sharedPreBlurFullResDp * 100f).roundToInt().toLong()) * 31L +
+                            System.identityHashCode(displayTabBooks).toLong()) * 31L +
+                            startupPreload.homeCoverBurstGen.toLong()
                         CompositionLocalProvider(
                             LocalDockOffscreenHiddenState provides chromeState.dockOffscreenHiddenState,
                             LocalRootHandlesBottomAmbient provides true,
@@ -1144,9 +1241,12 @@ internal fun SQuartorRootApp(
                                         renderAmbientBackground = true,
                                         recordBackdropProvider = {
                                             val isTabTransitioning = isTabPagerTransitioningState.value && !isThemeRevealingState.value
-                                            val isSettledTab2 = !isTabTransitioning &&
-                                                settledDisplayTabState.intValue == 2 &&
-                                                !isThemeRevealingState.value
+                                            val isHomeSearchActiveOrFlipping =
+                                                chromeState.homeSearchFlipHost.flipProgressState.floatValue > 0.0015f
+                                            val isSettledTab0 = !isTabTransitioning &&
+                                                settledDisplayTabState.intValue == 0 &&
+                                                !isThemeRevealingState.value &&
+                                                !isHomeSearchActiveOrFlipping
                                             val isSettledTab3 = !isTabTransitioning &&
                                                 settledDisplayTabState.intValue == 3 &&
                                                 !isThemeRevealingState.value
@@ -1165,7 +1265,38 @@ internal fun SQuartorRootApp(
                                                 rootPreBlur.hasBaked &&
                                                 !anyMiddleOverlayOpen &&
                                                 (settingsTransitionRunningState.value || chromeState.settingsSubPageOpenState.value)
-                                            !skipForSettingsSub
+                                            // Settled Tab 3 uses self-contained SettingsAtmosphereGlowBitmapCache
+                                            // directly via `bakeImageBitmap` -> zero live rootBackdrop recording!
+                                            val skipForTab3StaticGlow = isSettledTab3 &&
+                                                useSharedPreBlur &&
+                                                !anyMiddleOverlayOpen &&
+                                                rootPreBlur.hasBaked &&
+                                                rootPreBlur.directImageBitmap != null
+                                            // Settled Tab 0 reuses `waterfallPreBlur` (top 68%) + signature-cached
+                                            // bottom Dock strip: skipping redundant `rootBackdrop` recording once
+                                            // bottom strip is cached prevents HWUI from dirty-cascading and
+                                            // re-blurring the bottom Dock strip on every 36Hz waterfall tick!
+                                            val tab0BottomSig = commonRootPreBlurSig * 31L +
+                                                stageVisualInteractionTickState.intValue.toLong()
+                                            val skipForTab0CachedBottom = isSettledTab0 &&
+                                                useSharedPreBlur &&
+                                                !anyMiddleOverlayOpen &&
+                                                !chromeState.isRecentRowInteractingState.value &&
+                                                rootPreBlur.isTab0BottomCached(tab0BottomSig)
+                                            val isDoubleBackSeriesClosingNow = heroState.retainedReaderBookIdState.value != null &&
+                                                heroState.activeReaderBookIdState.value == null &&
+                                                heroState.launchedFromSeriesSheetState.value &&
+                                                !chromeState.shelfSeriesSheetOpenState.value
+                                            val skipForHeroFreeze = (
+                                                heroState.retainedReaderBookIdState.value != null ||
+                                                    chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
+                                                    chromeState.homeSearchFlipHost.retiringDetailFlights.isNotEmpty()
+                                                ) &&
+                                                !isTabPagerTransitioningState.value &&
+                                                !isDoubleBackSeriesClosingNow &&
+                                                useSharedPreBlur &&
+                                                rootPreBlur.hasBaked
+                                            !skipForSettingsSub && !skipForTab3StaticGlow && !skipForTab0CachedBottom && !skipForHeroFreeze
                                         },
                                         modifier = Modifier
                                             .onGloballyPositioned { coords ->
@@ -1248,19 +1379,21 @@ internal fun SQuartorRootApp(
                                                         }
                                                     }
                                                     val rootCoords = rootBackdropCoordsState.value
-                                                    val commonSig = (((((if (isLight) 1L else 0L) * 31L +
-                                                        palette.primary.toArgb().toLong()) * 31L +
-                                                        effectiveSurfaceMaterial.ordinal.toLong()) * 31L +
-                                                        (sharedPreBlurFullResDp * 100f).roundToInt().toLong()) * 31L +
-                                                        System.identityHashCode(displayTabBooks).toLong()) * 31L +
-                                                        startupPreload.homeCoverBurstGen.toLong()
+                                                    val commonSig = commonRootPreBlurSig
                                                     val curSeriesOpen = chromeState.shelfSeriesSheetOpenState.value
                                                     val curSeriesRendered = chromeState.shelfSeriesSheetRenderedState.value
                                                     val curRootModalCount = rootModalHostState.entries.size
+                                                    val curPopoverCount = chromeState.popoverHostState.entries.size
+                                                    val curPanelCount = chromeState.popoverHostState.panelEntries.size
+                                                    val curAddMenuOpen = chromeState.showAddBookMenuState.value ||
+                                                        chromeState.addPopoverPresentingState.value
                                                     if ((curSeriesOpen && !modalOverlayBakeTracker.wasSeriesOpen) ||
                                                         (curSeriesRendered && !modalOverlayBakeTracker.wasSeriesRendered) ||
                                                         (curFolderImportPresenting && !modalOverlayBakeTracker.wasFolderImportPresenting) ||
-                                                        curRootModalCount != modalOverlayBakeTracker.lastRootModalCount
+                                                        curRootModalCount != modalOverlayBakeTracker.lastRootModalCount ||
+                                                        curPopoverCount != modalOverlayBakeTracker.lastPopoverCount ||
+                                                        curPanelCount != modalOverlayBakeTracker.lastPanelCount ||
+                                                        (curAddMenuOpen && !modalOverlayBakeTracker.wasAddMenuOpen)
                                                     ) {
                                                         modalOverlayBakeTracker.openGen++
                                                     }
@@ -1268,16 +1401,22 @@ internal fun SQuartorRootApp(
                                                     modalOverlayBakeTracker.wasSeriesRendered = curSeriesRendered
                                                     modalOverlayBakeTracker.wasFolderImportPresenting = curFolderImportPresenting
                                                     modalOverlayBakeTracker.lastRootModalCount = curRootModalCount
+                                                    modalOverlayBakeTracker.lastPopoverCount = curPopoverCount
+                                                    modalOverlayBakeTracker.lastPanelCount = curPanelCount
+                                                    modalOverlayBakeTracker.wasAddMenuOpen = curAddMenuOpen
                                                     when {
                                                         anyMiddleOverlayOpen -> {
-                                                            // Freeze static background blur once while SeriesSheet or middle modal is open
-                                                            // (0 re-bakes across all 60~100 expand/collapse spring frames; modalOverlaySig
-                                                            // includes `openGen` so every new modal open bakes a fresh Frame-0 blur
-                                                            // matching the latest scroll/viewMode, never reusing a stale pre-scroll bake).
+                                                            // Freeze static background blur once while SeriesSheet or scrimmed
+                                                            // modal/dropdown popover is open (0 re-bakes across spring frames;
+                                                            // modalOverlaySig includes `openGen` + `commonSig` so every new
+                                                            // open/filter/theme change bakes a fresh Frame-0 blur immediately).
+                                                            val isNonFlowingModalPopover = !isSettledTab0 &&
+                                                                (curRootModalCount > 0 || curPopoverCount > 0 || curAddMenuOpen)
                                                             val freezeStaticModalBg =
                                                                 curSeriesRendered ||
                                                                     curFolderImportPresenting ||
-                                                                    chromeState.showCreateShelfFromDockState.value
+                                                                    chromeState.showCreateShelfFromDockState.value ||
+                                                                    isNonFlowingModalPopover
                                                             val modalOverlaySig = ((commonSig * 31L +
                                                                 settledDisplayTabState.intValue.toLong() * 131L +
                                                                 shelfVisualVersionState.intValue.toLong()) * 31L) +
@@ -1288,7 +1427,11 @@ internal fun SQuartorRootApp(
                                                                 fullResBlurPx = fullBlurPx,
                                                                 downsampleScale = sharedPreBlurDownsampleScale,
                                                                 sourceCoords = rootCoords,
-                                                                minBakeIntervalMs = if (freezeStaticModalBg) 60_000L else 0L,
+                                                                minBakeIntervalMs = when {
+                                                                    freezeStaticModalBg -> 60_000L
+                                                                    isSettledTab0 -> WATERFALL_MIN_BAKE_INTERVAL_MS
+                                                                    else -> 48L
+                                                                },
                                                                 contentSignature = modalOverlaySig,
                                                             )
                                                         }
@@ -1310,6 +1453,37 @@ internal fun SQuartorRootApp(
                                                                 forceRefreshBottom = chromeState.isRecentRowInteractingState.value,
                                                                 sourceCoords = rootCoords,
                                                             )
+                                                        }
+                                                        isSettledTab3 -> {
+                                                            // Tab 3 Settings top chrome & bottom Dock sit over a static
+                                                            // non-scrolling atmosphere skylight + canvas background:
+                                                            // bake once directly from SettingsAtmosphereGlowBitmapCache
+                                                            // to eliminate 100% of live 378x316 dual-band re-blurring
+                                                            // during Settings subpage morphs (0 live RenderNode chain!).
+                                                            val wPx = size.width.roundToInt()
+                                                            val hPx = size.height.roundToInt()
+                                                            if (wPx > 4 && hPx > 4) {
+                                                                val glowBmp = SettingsAtmosphereGlowBitmapCache.getOrRender(
+                                                                    fullW = wPx,
+                                                                    fullH = hPx,
+                                                                    baseCanvas = iosSettingsCanvasBackground(palette),
+                                                                    accentColor = tab3HeroPrimary,
+                                                                    isLight = isLight,
+                                                                    topGlowHeightPx = tab3TopGlowHeightPx,
+                                                                    bottomGlowHeightPx = 0,
+                                                                )
+                                                                rootPreBlur.bakeImageBitmap(
+                                                                    drawScope = this,
+                                                                    bitmap = glowBmp,
+                                                                    fullResBlurPx = fullBlurPx,
+                                                                    downsampleScale = sharedPreBlurDownsampleScale,
+                                                                    sourceCoords = rootCoords,
+                                                                    contentSignature = tab3StaticGlowSig,
+                                                                )
+                                                                if (justExitedSettingsSubPage || justClosedMiddleOverlay) {
+                                                                    rootPreBlur.requestGlassPaneRefresh()
+                                                                }
+                                                            }
                                                         }
                                                         isTabTransitioning || (labDualBandLists && !isSettledTab0) -> {
                                                             // Continuous 185Hz single-atlas top+bottom dual-band hardware blur across
@@ -1510,6 +1684,8 @@ internal fun SQuartorRootApp(
                                                 onPickBookFolder = onPickBookFolder,
                                                 onPickFontFile = onPickFontFile,
                                                 onSaveImageToGallery = onSaveImageToGallery,
+                                                isStartupPrewarmReady = isStartupPrewarmReady,
+                                                isRobolectric = isRobolectric,
                                             )
                                         }
 

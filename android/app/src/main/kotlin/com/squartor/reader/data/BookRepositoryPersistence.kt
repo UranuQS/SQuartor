@@ -96,8 +96,31 @@ internal object BookRepositoryPersistence {
         return ReadingStyle.fromJson(obj)
     }
 
-    fun saveStyle(repo: BookRepository, style: ReadingStyle) {
-        repo.prefs.edit().putString(BookRepository.KEY_STYLE, style.toJson().toString()).apply()
+    fun saveStyle(
+        repo: BookRepository,
+        style: ReadingStyle,
+        updatedAtMillis: Long = System.currentTimeMillis(),
+        touchTimestamp: Boolean = true,
+    ) {
+        val nextJson = style.toJson().toString()
+        val prevJson = repo.prefs.getString(BookRepository.KEY_STYLE, null)
+        val editor = repo.prefs.edit().putString(BookRepository.KEY_STYLE, nextJson)
+        if (touchTimestamp && (prevJson != nextJson || repo.prefs.getLong(BookRepository.KEY_STYLE_UPDATED_AT, 0L) <= 0L)) {
+            editor.putLong(BookRepository.KEY_STYLE_UPDATED_AT, updatedAtMillis.coerceAtLeast(1L))
+        }
+        editor.apply()
+    }
+
+    fun hasSavedStyle(repo: BookRepository): Boolean =
+        repo.prefs.contains(BookRepository.KEY_STYLE) || repo.prefs.contains(BookRepository.FALLBACK_KEY_STYLE)
+
+    fun loadStyleUpdatedAtMillis(repo: BookRepository): Long =
+        repo.prefs.getLong(BookRepository.KEY_STYLE_UPDATED_AT, 0L).coerceAtLeast(0L)
+
+    fun saveStyleUpdatedAtMillis(repo: BookRepository, timestampMillis: Long) {
+        if (timestampMillis > 0L) {
+            repo.prefs.edit().putLong(BookRepository.KEY_STYLE_UPDATED_AT, timestampMillis).apply()
+        }
     }
 
     fun loadFonts(repo: BookRepository, snapshot: Map<String, *>? = null): List<ImportedFont> {
@@ -253,9 +276,32 @@ internal object BookRepositoryPersistence {
         return raw.copy(customApiKey = decryptCloudPassword(raw.customApiKey))
     }
 
-    fun saveTtsSettings(repo: BookRepository, settings: TtsSettings) {
+    fun saveTtsSettings(
+        repo: BookRepository,
+        settings: TtsSettings,
+        updatedAtMillis: Long = System.currentTimeMillis(),
+        touchTimestamp: Boolean = true,
+    ) {
         val encrypted = settings.copy(customApiKey = encryptCloudPassword(settings.customApiKey))
-        repo.prefs.edit().putString(BookRepository.KEY_TTS_SETTINGS, encrypted.toJson().toString()).apply()
+        val nextJson = encrypted.toJson().toString()
+        val prevJson = repo.prefs.getString(BookRepository.KEY_TTS_SETTINGS, null)
+        val editor = repo.prefs.edit().putString(BookRepository.KEY_TTS_SETTINGS, nextJson)
+        if (touchTimestamp && (prevJson != nextJson || repo.prefs.getLong(BookRepository.KEY_TTS_UPDATED_AT, 0L) <= 0L)) {
+            editor.putLong(BookRepository.KEY_TTS_UPDATED_AT, updatedAtMillis.coerceAtLeast(1L))
+        }
+        editor.apply()
+    }
+
+    fun hasSavedTtsSettings(repo: BookRepository): Boolean =
+        repo.prefs.contains(BookRepository.KEY_TTS_SETTINGS)
+
+    fun loadTtsUpdatedAtMillis(repo: BookRepository): Long =
+        repo.prefs.getLong(BookRepository.KEY_TTS_UPDATED_AT, 0L).coerceAtLeast(0L)
+
+    fun saveTtsUpdatedAtMillis(repo: BookRepository, timestampMillis: Long) {
+        if (timestampMillis > 0L) {
+            repo.prefs.edit().putLong(BookRepository.KEY_TTS_UPDATED_AT, timestampMillis).apply()
+        }
     }
 
     fun uploadCloudSync(
@@ -328,6 +374,8 @@ internal object BookRepositoryPersistence {
         nowMillis: Long = System.currentTimeMillis(),
         style: ReadingStyle? = null,
         ttsSettings: TtsSettings? = null,
+        styleUpdatedAtMillis: Long = 0L,
+        ttsSettingsUpdatedAtMillis: Long = 0L,
         recentTransientBooks: List<BookEntry> = emptyList(),
         onlineBrowsePrefs: JSONObject? = null,
         veneraSourcesSnapshot: JSONObject? = null,
@@ -337,6 +385,7 @@ internal object BookRepositoryPersistence {
         val payload = JSONObject()
         payload.put("schema", 2)
         payload.put("updatedAt", formatIso8601(nowMillis))
+        payload.put("updatedAtMillis", nowMillis)
 
         val shelvesArr = JSONArray()
         shelves.forEach { shelvesArr.put(it) }
@@ -344,9 +393,11 @@ internal object BookRepositoryPersistence {
 
         if (style != null) {
             payload.put("style", style.toJson())
+            payload.put("styleUpdatedAtMillis", if (styleUpdatedAtMillis > 0L) styleUpdatedAtMillis else nowMillis)
         }
         if (ttsSettings != null) {
             payload.put("ttsSettings", ttsSettings.toJson())
+            payload.put("ttsSettingsUpdatedAtMillis", if (ttsSettingsUpdatedAtMillis > 0L) ttsSettingsUpdatedAtMillis else nowMillis)
         }
         if (onlineBrowsePrefs != null && onlineBrowsePrefs.length() > 0) {
             payload.put("onlineBrowsePrefs", onlineBrowsePrefs)
@@ -440,23 +491,105 @@ internal object BookRepositoryPersistence {
         item.put("rating", book.rating?.toDouble() ?: JSONObject.NULL)
         item.put("isFavorite", book.isFavorite)
         item.put("readingOverride", book.readingOverride?.toJson() ?: JSONObject.NULL)
+        if (book.metaUpdatedAtMillis != null) {
+            item.put("metaUpdatedAt", formatIso8601(book.metaUpdatedAtMillis))
+        }
+        if (!book.synopsis.isNullOrBlank()) {
+            item.put("synopsis", book.synopsis)
+        }
+        if (book.tags.isNotEmpty()) {
+            item.put("tags", JSONArray().apply { book.tags.forEach { put(it) } })
+        }
 
         val bmArr = JSONArray()
         book.bookmarks.forEach { bmArr.put(it.toJson()) }
         item.put("bookmarks", bmArr)
 
         if (book.format == BookFormat.webComic || book.format == BookFormat.webNovel) {
-            item.put("synopsis", book.synopsis ?: JSONObject.NULL)
-            if (book.tags.isNotEmpty()) {
-                item.put("tags", JSONArray().apply { book.tags.forEach { put(it) } })
-            }
             item.put("remoteComicMeta", book.remoteComicMeta?.toJson() ?: JSONObject.NULL)
             item.put("remoteNovelMeta", book.remoteNovelMeta?.toJson() ?: JSONObject.NULL)
             if (book.chapters.isNotEmpty()) {
                 item.put("chapters", JSONArray().apply { book.chapters.forEach { put(it.toJson()) } })
             }
+        } else {
+            encodeCustomCoverBase64IfUserEdited(book.coverPath)?.let { b64 ->
+                item.put("customCoverJpegBase64", b64)
+            }
         }
         return item
+    }
+
+    private fun isUserEditedCustomCoverPath(coverPath: String?): Boolean {
+        val path = coverPath?.trim().orEmpty()
+        if (path.isEmpty()) return false
+        val name = File(path).name.lowercase()
+        return name.startsWith("custom_cover")
+    }
+
+    private fun encodeCustomCoverBase64IfUserEdited(coverPath: String?): String? {
+        if (!isUserEditedCustomCoverPath(coverPath)) return null
+        val file = File(coverPath!!.trim())
+        if (!file.exists() || !file.isFile || file.length() <= 0L) return null
+        val bytes = runCatching {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+                var sample = 1
+                while (maxSide / (sample * 2) >= 420) sample *= 2
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                val decoded = android.graphics.BitmapFactory.decodeFile(file.absolutePath, opts)
+                if (decoded != null) {
+                    val scale = (420f / maxOf(decoded.width, decoded.height).coerceAtLeast(1)).coerceAtMost(1f)
+                    val outBmp = if (scale < 0.99f) {
+                        val tw = (decoded.width * scale).toInt().coerceAtLeast(1)
+                        val th = (decoded.height * scale).toInt().coerceAtLeast(1)
+                        android.graphics.Bitmap.createScaledBitmap(decoded, tw, th, true).also {
+                            if (it !== decoded) decoded.recycle()
+                        }
+                    } else {
+                        decoded
+                    }
+                    val baos = java.io.ByteArrayOutputStream()
+                    outBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, baos)
+                    outBmp.recycle()
+                    baos.toByteArray().takeIf { it.isNotEmpty() && it.size <= 160_000 }
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        }.getOrNull() ?: runCatching {
+            file.readBytes().takeIf { it.isNotEmpty() && it.size <= 160_000 }
+        }.getOrNull() ?: return null
+        return runCatching { java.util.Base64.getEncoder().encodeToString(bytes) }.getOrNull()
+    }
+
+    private fun restoreCustomCoverFromBase64(
+        book: BookEntry,
+        base64: String,
+        booksRootDir: File?,
+    ): String? {
+        if (base64.isBlank()) return null
+        val bytes = runCatching { java.util.Base64.getDecoder().decode(base64.trim()) }.getOrNull()
+            ?.takeIf { it.isNotEmpty() && it.size <= 200_000 }
+            ?: return null
+        val dir = when {
+            book.bookDir.isNotBlank() -> File(book.bookDir).apply { mkdirs() }
+            booksRootDir != null -> File(File(booksRootDir, "custom_covers"), book.id).apply { mkdirs() }
+            else -> return null
+        }
+        val target = File(dir, "custom_cover_synced.jpg")
+        val tmp = File(dir, "custom_cover_synced.jpg.tmp")
+        return runCatching {
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            if (target.exists() && target.length() > 0L) target.absolutePath else null
+        }.getOrNull()
     }
 
     fun mergeCloudSyncPayload(
@@ -468,6 +601,9 @@ internal object BookRepositoryPersistence {
         localTtsSettings: TtsSettings? = null,
         localRecentTransientBooks: List<BookEntry> = emptyList(),
         booksRootDirForOnline: File? = null,
+        localStyleUpdatedAtMillis: Long = 0L,
+        localTtsUpdatedAtMillis: Long = 0L,
+        preferRemoteSettings: Boolean = false,
     ): CloudSyncMergeResult {
         var shelves = localShelves
         var shelvesChanged = false
@@ -514,7 +650,12 @@ internal object BookRepositoryPersistence {
                 val remote = findRemoteForBook(book, remoteByKey)
                 if (remote != null) {
                     matchedRemoteSet.add(remote)
-                    val (mergedBook, changed) = mergeSingleBook(book, remote)
+                    val (mergedBook, changed) = mergeSingleBook(
+                        book = book,
+                        remote = remote,
+                        isBackfillOrRestore = preferRemoteSettings,
+                        booksRootDir = booksRootDirForOnline,
+                    )
                     if (changed) booksChanged = true
                     updatedBooks.add(mergedBook)
 
@@ -581,11 +722,25 @@ internal object BookRepositoryPersistence {
             }
         }
 
-        // Restore ReadingStyle (preserving device-local fontPath if the remote font file doesn't exist locally)
+        // Restore ReadingStyle using last-write-wins timestamp comparison during bidirectional sync
+        // (while forced download always prefers remote; fresh installs with localStyleUpdatedAtMillis == 0L
+        // also restore remote settings cleanly). Preserves device-local fontPath if remote font is absent.
+        val remotePayloadUpdatedAtMillis = payload.optLong("updatedAtMillis", 0L).takeIf { it > 0L }
+            ?: parseIso8601(payload.optString("updatedAt", "")) ?: 0L
+        val remoteStyleUpdatedAtMillis = payload.optLong("styleUpdatedAtMillis", 0L).takeIf { it > 0L }
+            ?: remotePayloadUpdatedAtMillis
+        val remoteTtsUpdatedAtMillis = payload.optLong("ttsSettingsUpdatedAtMillis", 0L).takeIf { it > 0L }
+            ?: remotePayloadUpdatedAtMillis
+
         var mergedStyle = localStyle
         var styleChanged = false
+        var resolvedStyleUpdatedAtMillis = localStyleUpdatedAtMillis
         val remoteStyleObj = payload.optJSONObject("style")
-        if (remoteStyleObj != null) {
+        val remoteStyleIsNewer = preferRemoteSettings ||
+            localStyle == null ||
+            localStyleUpdatedAtMillis <= 0L ||
+            (remoteStyleUpdatedAtMillis > 0L && remoteStyleUpdatedAtMillis > localStyleUpdatedAtMillis)
+        if (remoteStyleObj != null && remoteStyleIsNewer) {
             val parsedStyle = runCatching { ReadingStyle.fromJson(remoteStyleObj) }.getOrNull()
             if (parsedStyle != null) {
                 val remoteFont = parsedStyle.fontPath?.takeIf { it.isNotBlank() }
@@ -598,14 +753,22 @@ internal object BookRepositoryPersistence {
                     mergedStyle = sanitized
                     styleChanged = true
                 }
+                if (remoteStyleUpdatedAtMillis > resolvedStyleUpdatedAtMillis) {
+                    resolvedStyleUpdatedAtMillis = remoteStyleUpdatedAtMillis
+                }
             }
         }
 
-        // Restore TtsSettings
+        // Restore TtsSettings using the same last-write-wins timestamp policy
         var mergedTts = localTtsSettings
         var ttsChanged = false
+        var resolvedTtsUpdatedAtMillis = localTtsUpdatedAtMillis
         val remoteTtsObj = payload.optJSONObject("ttsSettings")
-        if (remoteTtsObj != null) {
+        val remoteTtsIsNewer = preferRemoteSettings ||
+            localTtsSettings == null ||
+            localTtsUpdatedAtMillis <= 0L ||
+            (remoteTtsUpdatedAtMillis > 0L && remoteTtsUpdatedAtMillis > localTtsUpdatedAtMillis)
+        if (remoteTtsObj != null && remoteTtsIsNewer) {
             val parsedTts = runCatching { TtsSettings.fromJson(remoteTtsObj) }.getOrNull()
             if (parsedTts != null) {
                 val resolvedTts = if (parsedTts.customApiKey.isBlank() && !localTtsSettings?.customApiKey.isNullOrBlank()) {
@@ -617,8 +780,14 @@ internal object BookRepositoryPersistence {
                     mergedTts = resolvedTts
                     ttsChanged = true
                 }
+                if (remoteTtsUpdatedAtMillis > resolvedTtsUpdatedAtMillis) {
+                    resolvedTtsUpdatedAtMillis = remoteTtsUpdatedAtMillis
+                }
             }
         }
+        val shouldApplyOnlineBrowsePrefs = preferRemoteSettings ||
+            localStyleUpdatedAtMillis <= 0L ||
+            (remotePayloadUpdatedAtMillis > 0L && remotePayloadUpdatedAtMillis > localStyleUpdatedAtMillis)
 
         // Restore recentTransientBooks (online browsing history not yet added to shelf)
         var mergedTransient: List<BookEntry>? = null
@@ -654,11 +823,14 @@ internal object BookRepositoryPersistence {
             readingStatsChanged = readingStatsChanged,
             style = mergedStyle,
             styleChanged = styleChanged,
+            styleUpdatedAtMillis = resolvedStyleUpdatedAtMillis,
             ttsSettings = mergedTts,
             ttsSettingsChanged = ttsChanged,
+            ttsSettingsUpdatedAtMillis = resolvedTtsUpdatedAtMillis,
             recentTransientBooks = mergedTransient,
             recentTransientBooksChanged = transientChanged,
             onlineBrowsePrefs = payload.optJSONObject("onlineBrowsePrefs"),
+            shouldApplyOnlineBrowsePrefs = shouldApplyOnlineBrowsePrefs,
             veneraSourcesSnapshot = payload.optJSONObject("veneraSources"),
             legadoSourcesSnapshot = payload.optJSONObject("legadoSources"),
             unmatchedRemoteLocalBooks = unmatchedRemoteLocalBooks,
@@ -745,7 +917,12 @@ internal object BookRepositoryPersistence {
             if (remote != null && !consumed.contains(remote)) {
                 consumed.add(remote)
                 matchedCount++
-                val (mergedBook, _) = mergeSingleBook(book, remote)
+                val (mergedBook, _) = mergeSingleBook(
+                    book = book,
+                    remote = remote,
+                    isBackfillOrRestore = true,
+                    booksRootDir = repo.booksRootDir,
+                )
                 val remoteStats = extractRemoteBookStats(remote, emptyMap())
                 if (remoteStats.isNotEmpty()) {
                     val existing = nextStats[mergedBook.id] ?: emptyMap()
@@ -1056,7 +1233,12 @@ internal object BookRepositoryPersistence {
         return sb.toString()
     }
 
-    private fun mergeSingleBook(book: BookEntry, remote: JSONObject): Pair<BookEntry, Boolean> {
+    private fun mergeSingleBook(
+        book: BookEntry,
+        remote: JSONObject,
+        isBackfillOrRestore: Boolean = false,
+        booksRootDir: File? = null,
+    ): Pair<BookEntry, Boolean> {
         val remoteLastReadMillis = if (remote.isNull("lastReadAt")) {
             null
         } else {
@@ -1175,6 +1357,86 @@ internal object BookRepositoryPersistence {
         }
         val overrideChanged = nextOverride != book.readingOverride
 
+        val remoteMetaUpdatedAtMillis = if (remote.isNull("metaUpdatedAt") || !remote.has("metaUpdatedAt")) {
+            null
+        } else {
+            parseIso8601(remote.optString("metaUpdatedAt"))
+        }
+        val remoteMetaNewer = remoteMetaUpdatedAtMillis != null &&
+            (book.metaUpdatedAtMillis == null || remoteMetaUpdatedAtMillis > book.metaUpdatedAtMillis)
+        val preferRemoteMeta = isBackfillOrRestore || remoteMetaNewer
+
+        val remoteTitle = remote.optString("title", "").trim().takeIf {
+            it.isNotEmpty() && !remote.isNull("title") && it != "未命名书籍"
+        }
+        val nextTitle = if (preferRemoteMeta && remoteTitle != null && remoteTitle != book.title) {
+            remoteTitle
+        } else {
+            book.title
+        }
+        val titleChanged = nextTitle != book.title
+
+        val remoteAuthor = remote.optString("author", "").trim().takeIf {
+            it.isNotEmpty() && !remote.isNull("author")
+        }
+        val localAuthorMissing = book.author.isBlank() || book.author == "未知作者"
+        val nextAuthor = when {
+            preferRemoteMeta && remoteAuthor != null && remoteAuthor != book.author -> remoteAuthor
+            localAuthorMissing && remoteAuthor != null && remoteAuthor != "未知作者" -> remoteAuthor
+            else -> book.author
+        }
+        val authorChanged = nextAuthor != book.author
+
+        val remoteSynopsis = remote.optString("synopsis", "").trim().takeIf {
+            it.isNotEmpty() && !remote.isNull("synopsis")
+        }
+        val nextSynopsis = when {
+            preferRemoteMeta && remoteSynopsis != null -> remoteSynopsis
+            book.synopsis.isNullOrBlank() && remoteSynopsis != null -> remoteSynopsis
+            else -> book.synopsis
+        }
+        val synopsisChanged = nextSynopsis != book.synopsis
+
+        val remoteTags = if (remote.has("tags") && !remote.isNull("tags")) {
+            buildList {
+                val arr = remote.optJSONArray("tags")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val t = arr.optString(i, "").trim()
+                        if (t.isNotEmpty() && !contains(t)) add(t)
+                    }
+                }
+            }
+        } else {
+            emptyList()
+        }
+        val nextTags = when {
+            preferRemoteMeta && remoteTags.isNotEmpty() -> remoteTags
+            book.tags.isEmpty() && remoteTags.isNotEmpty() -> remoteTags
+            else -> book.tags
+        }
+        val tagsChanged = nextTags != book.tags
+
+        val remoteCoverB64 = remote.optString("customCoverJpegBase64", "").trim().takeIf {
+            it.isNotEmpty() && !remote.isNull("customCoverJpegBase64")
+        }
+        val shouldApplyRemoteCustomCover = remoteCoverB64 != null &&
+            (preferRemoteMeta || !isUserEditedCustomCoverPath(book.coverPath))
+        val restoredCustomCoverPath = if (shouldApplyRemoteCustomCover) {
+            restoreCustomCoverFromBase64(book, remoteCoverB64, booksRootDir)
+        } else {
+            null
+        }
+        val nextCoverPath = restoredCustomCoverPath ?: book.coverPath
+        val coverChanged = nextCoverPath != book.coverPath
+
+        val nextMetaUpdatedAtMillis = when {
+            remoteMetaUpdatedAtMillis == null -> book.metaUpdatedAtMillis
+            book.metaUpdatedAtMillis == null -> remoteMetaUpdatedAtMillis
+            else -> maxOf(book.metaUpdatedAtMillis, remoteMetaUpdatedAtMillis)
+        }
+        val metaTsChanged = nextMetaUpdatedAtMillis != book.metaUpdatedAtMillis
+
         if (!shouldUseRemotePosition &&
             !bookmarkChanged &&
             !shouldUpdateShelf &&
@@ -1185,7 +1447,13 @@ internal object BookRepositoryPersistence {
             !favoriteChanged &&
             !startedChanged &&
             !finishedChanged &&
-            !overrideChanged
+            !overrideChanged &&
+            !titleChanged &&
+            !authorChanged &&
+            !synopsisChanged &&
+            !tagsChanged &&
+            !coverChanged &&
+            !metaTsChanged
         ) {
             return book to false
         }
@@ -1200,6 +1468,12 @@ internal object BookRepositoryPersistence {
         }
 
         val updated = book.copy(
+            title = nextTitle,
+            author = nextAuthor,
+            coverPath = nextCoverPath,
+            synopsis = nextSynopsis,
+            tags = nextTags,
+            metaUpdatedAtMillis = nextMetaUpdatedAtMillis,
             currentChapterIndex = if (shouldUseRemotePosition) safeRemoteChapter else book.currentChapterIndex,
             currentPage = if (shouldUseRemotePosition) {
                 remote.optInt("currentPage", book.currentPage).coerceAtLeast(0)

@@ -60,11 +60,14 @@ data class CloudSyncMergeResult(
     val readingStatsChanged: Boolean,
     val style: ReadingStyle? = null,
     val styleChanged: Boolean = false,
+    val styleUpdatedAtMillis: Long = 0L,
     val ttsSettings: TtsSettings? = null,
     val ttsSettingsChanged: Boolean = false,
+    val ttsSettingsUpdatedAtMillis: Long = 0L,
     val recentTransientBooks: List<BookEntry>? = null,
     val recentTransientBooksChanged: Boolean = false,
     val onlineBrowsePrefs: JSONObject? = null,
+    val shouldApplyOnlineBrowsePrefs: Boolean = true,
     val veneraSourcesSnapshot: JSONObject? = null,
     val legadoSourcesSnapshot: JSONObject? = null,
     val unmatchedRemoteLocalBooks: List<JSONObject> = emptyList(),
@@ -129,8 +132,20 @@ class BookRepository(internal val context: Context) {
     fun loadStyle(snapshot: Map<String, *>? = null): ReadingStyle =
         BookRepositoryPersistence.loadStyle(this, snapshot)
 
-    fun saveStyle(style: ReadingStyle) =
-        BookRepositoryPersistence.saveStyle(this, style)
+    fun saveStyle(
+        style: ReadingStyle,
+        updatedAtMillis: Long = System.currentTimeMillis(),
+        touchTimestamp: Boolean = true,
+    ) = BookRepositoryPersistence.saveStyle(this, style, updatedAtMillis, touchTimestamp)
+
+    fun hasSavedStyle(): Boolean =
+        BookRepositoryPersistence.hasSavedStyle(this)
+
+    fun loadStyleUpdatedAtMillis(): Long =
+        BookRepositoryPersistence.loadStyleUpdatedAtMillis(this)
+
+    fun saveStyleUpdatedAtMillis(timestampMillis: Long) =
+        BookRepositoryPersistence.saveStyleUpdatedAtMillis(this, timestampMillis)
 
     fun loadFonts(snapshot: Map<String, *>? = null): List<ImportedFont> =
         BookRepositoryPersistence.loadFonts(this, snapshot)
@@ -165,8 +180,20 @@ class BookRepository(internal val context: Context) {
     fun loadTtsSettings(snapshot: Map<String, *>? = null): TtsSettings =
         BookRepositoryPersistence.loadTtsSettings(this, snapshot)
 
-    fun saveTtsSettings(settings: TtsSettings) =
-        BookRepositoryPersistence.saveTtsSettings(this, settings)
+    fun saveTtsSettings(
+        settings: TtsSettings,
+        updatedAtMillis: Long = System.currentTimeMillis(),
+        touchTimestamp: Boolean = true,
+    ) = BookRepositoryPersistence.saveTtsSettings(this, settings, updatedAtMillis, touchTimestamp)
+
+    fun hasSavedTtsSettings(): Boolean =
+        BookRepositoryPersistence.hasSavedTtsSettings(this)
+
+    fun loadTtsUpdatedAtMillis(): Long =
+        BookRepositoryPersistence.loadTtsUpdatedAtMillis(this)
+
+    fun saveTtsUpdatedAtMillis(timestampMillis: Long) =
+        BookRepositoryPersistence.saveTtsUpdatedAtMillis(this, timestampMillis)
 
     fun isTransientPickerCacheFile(file: File): Boolean =
         BookRepositoryImportAndStorage.isTransientPickerCacheFile(this, file)
@@ -418,6 +445,8 @@ class BookRepository(internal val context: Context) {
         readingStats: Map<String, Map<String, Int>>,
         style: ReadingStyle? = null,
         ttsSettings: TtsSettings? = null,
+        styleUpdatedAtMillis: Long = 0L,
+        ttsSettingsUpdatedAtMillis: Long = 0L,
         recentTransientBooks: List<BookEntry> = emptyList(),
         onlineBrowsePrefs: JSONObject? = null,
         veneraSourcesSnapshot: JSONObject? = null,
@@ -430,6 +459,8 @@ class BookRepository(internal val context: Context) {
             readingStats = readingStats,
             style = style,
             ttsSettings = ttsSettings,
+            styleUpdatedAtMillis = styleUpdatedAtMillis,
+            ttsSettingsUpdatedAtMillis = ttsSettingsUpdatedAtMillis,
             recentTransientBooks = recentTransientBooks,
             onlineBrowsePrefs = onlineBrowsePrefs,
             veneraSourcesSnapshot = veneraSourcesSnapshot,
@@ -463,6 +494,8 @@ class BookRepository(internal val context: Context) {
         nowMillis: Long = System.currentTimeMillis(),
         style: ReadingStyle? = null,
         ttsSettings: TtsSettings? = null,
+        styleUpdatedAtMillis: Long = 0L,
+        ttsSettingsUpdatedAtMillis: Long = 0L,
         recentTransientBooks: List<BookEntry> = emptyList(),
         onlineBrowsePrefs: JSONObject? = null,
         veneraSourcesSnapshot: JSONObject? = null,
@@ -475,6 +508,8 @@ class BookRepository(internal val context: Context) {
         nowMillis = nowMillis,
         style = style,
         ttsSettings = ttsSettings,
+        styleUpdatedAtMillis = styleUpdatedAtMillis,
+        ttsSettingsUpdatedAtMillis = ttsSettingsUpdatedAtMillis,
         recentTransientBooks = recentTransientBooks,
         onlineBrowsePrefs = onlineBrowsePrefs,
         veneraSourcesSnapshot = veneraSourcesSnapshot,
@@ -491,6 +526,9 @@ class BookRepository(internal val context: Context) {
         localTtsSettings: TtsSettings? = null,
         localRecentTransientBooks: List<BookEntry> = emptyList(),
         booksRootDirForOnline: File? = runCatching { File(context.filesDir, "books") }.getOrNull(),
+        localStyleUpdatedAtMillis: Long = 0L,
+        localTtsUpdatedAtMillis: Long = 0L,
+        preferRemoteSettings: Boolean = false,
     ): CloudSyncMergeResult = BookRepositoryPersistence.mergeCloudSyncPayload(
         payload = payload,
         localBooks = localBooks,
@@ -500,6 +538,9 @@ class BookRepository(internal val context: Context) {
         localTtsSettings = localTtsSettings,
         localRecentTransientBooks = localRecentTransientBooks,
         booksRootDirForOnline = booksRootDirForOnline,
+        localStyleUpdatedAtMillis = localStyleUpdatedAtMillis,
+        localTtsUpdatedAtMillis = localTtsUpdatedAtMillis,
+        preferRemoteSettings = preferRemoteSettings,
     )
 
     fun loadPendingCloudBooks(): List<JSONObject> =
@@ -578,9 +619,11 @@ class BookRepository(internal val context: Context) {
 
         const val KEY_BOOKS = "flutter.books.v1"
         const val KEY_STYLE = "flutter.style.v1"
+        internal const val KEY_STYLE_UPDATED_AT = "squartor.style_updated_at.v1"
         const val KEY_FONTS = "flutter.fonts.v1"
         const val KEY_READING_STATS = "flutter.reading_stats.v1"
         const val KEY_TTS_SETTINGS = "squartor.tts_settings.v1"
+        internal const val KEY_TTS_UPDATED_AT = "squartor.tts_updated_at.v1"
         const val KEY_SHELVES = "flutter.shelves.v1"
         const val KEY_CLOUD_SYNC = "flutter.cloud_sync_settings.v1"
         internal const val KEY_STORAGE_MIGRATION_V2_DONE = "squartor.storage_migration_v2_done"

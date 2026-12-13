@@ -7,6 +7,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
@@ -66,6 +68,8 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
@@ -110,6 +114,8 @@ import java.time.Instant
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -126,6 +132,7 @@ fun SettingsScreen(
     onImportFontClick: () -> Unit,
     onDeleteFont: (ImportedFont) -> Unit,
     onUpdateCloudSync: (CloudSyncSettings) -> Unit,
+    onSyncSmart: (() -> Unit)? = null,
     onSyncUpload: () -> Unit,
     onSyncDownload: () -> Unit,
     onClearCache: () -> Unit,
@@ -235,6 +242,24 @@ fun SettingsScreen(
             cardCoords.boundsInRoot().translate(-rootPos.x, -rootPos.y)
         }
         return rect.takeIf { it.width >= 8f && it.height >= 8f }
+    }
+
+    fun resolveTappedSubPageInSettingsBox(pos: Offset): SettingsSubPage? {
+        val appearanceRect = resolveOriginRectInSettingsBox(SettingsSubPage.Appearance)
+        if (appearanceRect != null && appearanceRect.contains(pos)) return SettingsSubPage.Appearance
+        val storageRect = resolveOriginRectInSettingsBox(SettingsSubPage.Storage)
+        if (storageRect != null && storageRect.contains(pos)) return SettingsSubPage.Storage
+        val lowerRect = resolveOriginRectInSettingsBox(SettingsSubPage.CloudSync)
+        if (lowerRect != null && lowerRect.contains(pos) && lowerRect.height > 1f) {
+            val frac = ((pos.y - lowerRect.top) / lowerRect.height).coerceIn(0f, 0.9999f)
+            return when ((frac * 4f).toInt()) {
+                0 -> SettingsSubPage.CloudSync
+                1 -> SettingsSubPage.Audiobook
+                2 -> SettingsSubPage.ComicSources
+                else -> SettingsSubPage.About
+            }
+        }
+        return null
     }
 
     val catalogFrozenLayer = rememberGraphicsLayer()
@@ -402,6 +427,7 @@ fun SettingsScreen(
             isReversingCloseMidFlight = next.originCardSlot() != SettingsCardSlot.TopHeroBanner
             captureContentSlot = null
             activeSubPage = next
+            onTransitionRunningChanged(true)
             pushPopJob = scope.launch {
                 val startVel = maxOf(pushPopAnim.velocity, HeroMotionSpec.OPEN_X_INITIAL_VELOCITY)
                 pushPopAnim.animateTo(
@@ -417,6 +443,7 @@ fun SettingsScreen(
                 subPageLayerState.recorded = false
                 subPageFrozenLayer.alpha = 1f
                 subPageFrozenLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                onTransitionRunningChanged(false)
                 onVisualStateChanged()
             }
             return
@@ -665,22 +692,26 @@ fun SettingsScreen(
             liquidPreBlurScale = 0.5f,
         )
     }
-    var wasVisibleForPreBlur by remember { mutableStateOf(resolvedIsVisibleState.value) }
+    var wasVisibleForPreBlur by remember { mutableStateOf(false) }
     var residentSubPageBakeToken by remember { mutableIntStateOf(0) }
-    LaunchedEffect(useResidentSubPagePreBlur, resolvedIsVisibleState.value, residentGlowSig) {
-        val visNow = resolvedIsVisibleState.value
-        val justEnteredTab3 = visNow && !wasVisibleForPreBlur
-        wasVisibleForPreBlur = visNow
-        if (!useResidentSubPagePreBlur || !visNow || residentSubPageSigState.longValue == residentGlowSig) {
-            return@LaunchedEffect
-        }
-        if (justEnteredTab3) {
-            // Only defer during Tab 0/1/2 -> Tab 3 horizontal slide; on in-tab Light/Dark/blur
-            // changes re-bake immediately so residentSubPagePreBlur is never stale!
-            delay(380L)
-        }
-        // Increment monotonic token (unlike Boolean true->true no-op) to guarantee drawWithContent runs!
-        residentSubPageBakeToken++
+    LaunchedEffect(useResidentSubPagePreBlur, residentGlowSig, resolvedIsVisibleState) {
+        if (!useResidentSubPagePreBlur) return@LaunchedEffect
+        snapshotFlow { resolvedIsVisibleState.value }
+            .distinctUntilChanged()
+            .collectLatest { visNow ->
+                val justEnteredTab3 = visNow && !wasVisibleForPreBlur
+                wasVisibleForPreBlur = visNow
+                if (!visNow || residentSubPageSigState.longValue == residentGlowSig) {
+                    return@collectLatest
+                }
+                if (justEnteredTab3) {
+                    // Only defer during Tab 0/1/2 -> Tab 3 horizontal slide; on in-tab Light/Dark/blur
+                    // changes re-bake immediately so residentSubPagePreBlur is never stale!
+                    delay(380L)
+                }
+                // Increment monotonic token (unlike Boolean true->true no-op) to guarantee drawWithContent runs!
+                residentSubPageBakeToken++
+            }
     }
 
     Box(
@@ -1069,7 +1100,54 @@ fun SettingsScreen(
                     LocalSettingsSubPageTransitionSettled provides isSubPageTransitionSettled,
                     LocalSuppressAboutHeroCanopy provides suppressAboutCanopy,
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (activeSubPage == null) {
+                                    // Allow instant re-opening (or switching to any other Settings card)
+                                    // during the close animation without waiting for pushPopAnim to finish!
+                                    Modifier.pointerInput(Unit) {
+                                        val slopSq = viewConfiguration.touchSlop * viewConfiguration.touchSlop
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(
+                                                requireUnconsumed = false,
+                                                pass = PointerEventPass.Initial,
+                                            )
+                                            val downPos = down.position
+                                            var movedTooFar = false
+                                            var upPos = downPos
+                                            while (true) {
+                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                val dx = change.position.x - downPos.x
+                                                val dy = change.position.y - downPos.y
+                                                if (dx * dx + dy * dy > slopSq) {
+                                                    movedTooFar = true
+                                                }
+                                                upPos = change.position
+                                                if (!change.pressed) {
+                                                    if (!movedTooFar) {
+                                                        // Prevent dying closing SubPage children from firing clicks
+                                                        change.consume()
+                                                    }
+                                                    break
+                                                }
+                                            }
+                                            if (!movedTooFar && resolvedIsVisibleState.value) {
+                                                val tapped = resolveTappedSubPageInSettingsBox(upPos)
+                                                if (tapped != null) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    openSubPage(tapped)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
                         // Layer A (One-Shot Fixed-Size Offscreen Glass Shell Recorder):
                         // Renders the EXACT live ios27GlassSurface ONCE at fixed originRect size (oW x oH,
                         // RoundedCornerShape(0.dp) -> zero transparent corners) into originCardShellLayer.
@@ -1734,6 +1812,7 @@ fun SettingsScreen(
                                     onDismissSyncFeedback = onDismissSyncFeedback,
                                     onSaveCloudSync = onUpdateCloudSync,
                                     onOpenWebDavConfig = { showWebDavConfigSheet = true },
+                                    onSyncSmart = onSyncSmart,
                                     onSyncUpload = onSyncUpload,
                                     onSyncDownload = onSyncDownload,
                                     onBack = { popSubPageStandard() },

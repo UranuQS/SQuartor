@@ -1404,23 +1404,40 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
     }
 
+    var loadedExploreSourceKey by remember { mutableStateOf<String?>(null) }
+    var loadedSchemaSourceKey by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(isFaceVisible, browseMode, activeExploreSource?.key) {
         if (!isFaceVisible || browseMode != OnlineBrowseMode.Comic) return@LaunchedEffect
         showPageJumpMenu = false
         showCategoryPanel = false
-        loadExplorePage(activeExploreSource, targetPage = 1, forceRefresh = false)
         val src = activeExploreSource
+        val srcKey = src?.key
+        val isContinuousNow = flipHost?.feedBrowseFlowState?.value == OnlineFeedBrowseFlow.ContinuousScroll
+        val needsExploreLoad = src == null ||
+            loadedExploreSourceKey != srcKey ||
+            exploreComics.isEmpty() ||
+            (isContinuousNow && explorePageBoundaries.isEmpty()) ||
+            exploreError != null
+        if (needsExploreLoad) {
+            loadedExploreSourceKey = srcKey
+            loadExplorePage(src, targetPage = 1, forceRefresh = false)
+        }
         if (src != null) {
-            categorySchemaLoading = true
-            val loadedSchema = withContext(Dispatchers.IO) {
-                repo.getCategorySchema(src.key)
-            }
-            if (activeExploreSource.key == src.key) {
-                categorySchema = loadedSchema
-                categorySchemaLoading = false
+            if (loadedSchemaSourceKey != src.key || categorySchema == null) {
+                categorySchemaLoading = true
+                val loadedSchema = withContext(Dispatchers.IO) {
+                    repo.getCategorySchema(src.key)
+                }
+                if (activeExploreSource.key == src.key) {
+                    categorySchema = loadedSchema
+                    loadedSchemaSourceKey = src.key
+                    categorySchemaLoading = false
+                }
             }
         } else {
             categorySchema = null
+            loadedSchemaSourceKey = null
             categorySchemaLoading = false
         }
     }
@@ -1490,10 +1507,11 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
     }
 
-    // Consume Reader Book Info -> "查看漫画详情" reopen requests
+    // Consume Shelf / ReadingNow / Reader Book Info -> unified Online Detail open requests (comic + novel)
     val pendingOpenDetailToken = flipHost?.pendingOpenDetailTokenState?.intValue ?: 0
     LaunchedEffect(pendingOpenDetailToken) {
         val targetSummary = flipHost?.pendingOpenDetailSummaryState?.value
+        val targetNovelSummary = flipHost?.pendingOpenDetailNovelSummaryState?.value
         val originRect = flipHost?.pendingOpenDetailOriginRectState?.value ?: Rect.Zero
         val sourceBookId = flipHost?.pendingOpenDetailSourceBookIdState?.value
         val sourceSlotKind = flipHost?.pendingOpenDetailSlotKindState?.value
@@ -1502,6 +1520,7 @@ internal fun ReadingNowOnlineComicSearchFace(
         val instant = flipHost?.pendingOpenDetailInstantState?.value == true
         if (pendingOpenDetailToken > 0 && targetSummary != null) {
             flipHost.pendingOpenDetailSummaryState.value = null
+            flipHost.pendingOpenDetailNovelSummaryState.value = null
             flipHost.pendingOpenDetailOriginRectState.value = null
             flipHost.pendingOpenDetailSourceBookIdState.value = null
             flipHost.pendingOpenDetailSlotKindState.value = com.squartor.reader.ui.glass.HeroLandingSlotKind.Other
@@ -1509,7 +1528,12 @@ internal fun ReadingNowOnlineComicSearchFace(
             flipHost.pendingOpenDetailInstantState.value = false
             // Detail arms detailHeroBookIdState via onHeroSlotStateChanged once the flight layer mounts,
             // preventing a 1-frame blank cover flash before MainOnlineComicDetailSlot composes.
-            val cachedCover = sourceCover ?: repo.getCachedCoverBitmap(targetSummary.sourceKey, targetSummary.cover)
+            val cachedCover = sourceCover ?: if (targetNovelSummary != null) {
+                com.squartor.reader.novel.LegadoSourceRepository.getInstance(context)
+                    .getCachedCoverBitmap(targetNovelSummary.sourceUrl, targetNovelSummary.coverUrl)
+            } else {
+                repo.getCachedCoverBitmap(targetSummary.sourceKey, targetSummary.cover)
+            }
             launchOnlineComicDetail(
                 ActiveOnlineComicLaunch(
                     summary = targetSummary,
@@ -1518,6 +1542,7 @@ internal fun ReadingNowOnlineComicSearchFace(
                     skipOpenHeroAnimation = instant,
                     sourceBookId = sourceBookId,
                     sourceSlotKind = sourceSlotKind,
+                    novelSummary = targetNovelSummary,
                 ),
             )
         }
@@ -1661,7 +1686,7 @@ internal fun ReadingNowOnlineComicSearchFace(
         }
     }
 
-    val feedBrowseFlow = flipHost?.feedBrowseFlowState?.value ?: OnlineFeedBrowseFlow.Paged
+    val feedBrowseFlow = flipHost?.feedBrowseFlowState?.value ?: OnlineFeedBrowseFlow.ContinuousScroll
     val isContinuousScrollFlow = feedBrowseFlow == OnlineFeedBrowseFlow.ContinuousScroll
     SideEffect {
         novelController.isPagedBrowseFlow = !isContinuousScrollFlow

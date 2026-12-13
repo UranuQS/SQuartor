@@ -277,8 +277,11 @@ internal fun LiquidDockPillBase(
     pillShape: CornerBasedShape,
     fallbackBorderColor: Color,
     lightRestCapsuleFill: Color,
+    settingsLightRestCapsuleFill: Color = lightRestCapsuleFill,
     darkBaseRestCapsuleFill: Color,
+    settingsDarkBaseRestCapsuleFill: Color = darkBaseRestCapsuleFill,
     darkPhotoRestCapsuleFill: Color,
+    settingsAccentFracState: State<Float>? = null,
     lightRestCapsuleStroke: Color,
     darkBaseRestCapsuleStroke: Color,
     darkPhotoRestCapsuleStroke: Color,
@@ -607,8 +610,23 @@ internal fun LiquidDockPillBase(
 
             // 1) 静止选区：与统计小 Dock 100% 同源的无边框平贴主题淡色胶囊；抬升时自动淡出露出澄澈透明液体内部
             if (restPlatterAlpha > 0.005f && lensRectPx.width > 1f && lensRectPx.height > 1f) {
-                val darkRestFill = lerpColor(darkBaseRestCapsuleFill, darkPhotoRestCapsuleFill, photoFrac)
-                val curRestFill = lerpColor(lightRestCapsuleFill, darkRestFill, darkFrac)
+                val sFrac = settingsAccentFracState?.value?.coerceIn(0f, 1f) ?: 0f
+                val effLightRestFill = if (sFrac <= 0.001f) {
+                    lightRestCapsuleFill
+                } else if (sFrac >= 0.999f) {
+                    settingsLightRestCapsuleFill
+                } else {
+                    lerpColor(lightRestCapsuleFill, settingsLightRestCapsuleFill, sFrac)
+                }
+                val effDarkBaseRestFill = if (sFrac <= 0.001f) {
+                    darkBaseRestCapsuleFill
+                } else if (sFrac >= 0.999f) {
+                    settingsDarkBaseRestCapsuleFill
+                } else {
+                    lerpColor(darkBaseRestCapsuleFill, settingsDarkBaseRestCapsuleFill, sFrac)
+                }
+                val darkRestFill = lerpColor(effDarkBaseRestFill, darkPhotoRestCapsuleFill, photoFrac)
+                val curRestFill = lerpColor(effLightRestFill, darkRestFill, darkFrac)
                 drawRoundRect(
                     color = curRestFill.copy(alpha = curRestFill.alpha * restPlatterAlpha),
                     topLeft = lensRectPx.topLeft,
@@ -2133,6 +2151,12 @@ internal fun DockLiftedGlassDroplet(
                     val placeable = measurable.measure(Constraints.fixed(staticBaseW, staticBaseH))
                     layout(staticBaseW, staticBaseH) {
                         placeable.placeRelative(0, 0)
+                    }
+                }
+                .drawWithContent {
+                    val t = liftState.value.coerceIn(0f, 1f)
+                    if (!latestSuspended.value && isLensLiftedState.value && t > 0.005f) {
+                        drawContent()
                     }
                 }
                 .drawBackdrop(

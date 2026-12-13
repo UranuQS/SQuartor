@@ -62,12 +62,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -77,6 +77,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
@@ -207,6 +208,7 @@ internal fun SharedTopRightActionCapsule(
     springDriver: TopChromeSpringDriver,
 ) {
     val shelfItems = host.tab1ActionItems
+    val tab2AnnotItems = host.tab2AnnotationsActionItems
     val rightDensity = LocalDensity.current
     val capsuleScope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -215,6 +217,12 @@ internal fun SharedTopRightActionCapsule(
     val statsAdaptiveChrome = com.squartor.reader.ui.screens.LocalStatsAdaptiveChromeHost.current
     val isStatsAnnotationsWall = statsAdaptiveChrome?.wallFaceState?.value ==
         com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+    val isStatsBackVisualActive by remember(statsAdaptiveChrome, isStatsAnnotationsWall) {
+        derivedStateOf {
+            (statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                ?: if (isStatsAnnotationsWall) 1f else 0f) >= 0.50f
+        }
+    }
 
     val tab2LightFracAnim = remember {
         val initIsLight = Snapshot.withoutReadObservation {
@@ -238,16 +246,23 @@ internal fun SharedTopRightActionCapsule(
     }
     LaunchedEffect(host, statsAdaptiveChrome, isLight, powerSave) {
         snapshotFlow {
-            val isAnnot = statsAdaptiveChrome?.wallFaceState?.value ==
+            val isAnnotTarget = statsAdaptiveChrome?.wallFaceState?.value ==
                 com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            val flipP = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+            val isAnnot = if (flipP != null) flipP >= 0.50f else isAnnotTarget
+            val isMidFlip = flipP != null && (
+                flipP in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
+                    (isAnnotTarget && flipP < 0.50f) ||
+                    (!isAnnotTarget && flipP >= 0.50f)
+                )
             val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
             val isCleanCanvas = isAnnot || !hasPoster
             val effLight = if (isCleanCanvas) isLight else host.tab2TopIsLightState.value
-            Pair(effLight, isCleanCanvas)
-        }.collectLatest { (isLightNow, isCleanCanvasNow) ->
+            Triple(effLight, isCleanCanvas, isMidFlip)
+        }.collectLatest { (isLightNow, isCleanCanvasNow, isMidFlip) ->
             val targetLight = if (isLightNow) 1f else 0f
             val targetAnnot = if (isCleanCanvasNow) 1f else 0f
-            if (powerSave) {
+            if (powerSave || isMidFlip) {
                 tab2LightFracAnim.snapTo(targetLight)
                 annotationsWallFracAnim.snapTo(targetAnnot)
             } else {
@@ -284,7 +299,7 @@ internal fun SharedTopRightActionCapsule(
         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
         com.squartor.reader.ui.glass.LabWaterfallMode.Off
     val hasPosterWallContent = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
-    val isStatsCleanCanvas = isStatsAnnotationsWall || !hasPosterWallContent
+    val isStatsCleanCanvas = isStatsBackVisualActive || !hasPosterWallContent
     // Discrete target polarity in composition eliminates 144Hz full-capsule recomposition during Stats wall flip;
     // drawBehind still samples tab2LightFracAnim / annotationsWallFracAnim smoothly in GPU draw phase!
     val tab2LightFrac = when {
@@ -332,12 +347,10 @@ internal fun SharedTopRightActionCapsule(
         (5.dp + 10.dp + 14.5.dp + 4.dp + labelDp + 10.dp + 5.dp + 34.dp + 5.dp + 2.dp)
             .coerceAtLeast(122.dp)
     }
-    val tab2AnnotationsRightWidthDp = remember(textMeasurer, rightDensity, statsToggleTextStyle) {
-        val wExport = textMeasurer.measure("导出 MD", style = statsToggleTextStyle, maxLines = 1, softWrap = false).size.width.toFloat()
-        val labelDp = with(rightDensity) { wExport.toDp() }
-        // outer pad 5dp*2 + export chip (10 + 15 + 5 + label + 10) + 4dp buffer
-        (5.dp + 10.dp + 15.dp + 5.dp + labelDp + 10.dp + 5.dp + 4.dp)
-            .coerceAtLeast(98.dp)
+    val tab2AnnotationsRightWidthDp = remember(tab2AnnotItems.size, topPillHeight) {
+        // 1:1 mirror of Tab 1 Shelf pure-icon Liquid Glass action capsule (`[ 🔍 | ≡ | 📖 ]` = 132.dp)
+        val count = if (tab2AnnotItems.isEmpty()) 3 else tab2AnnotItems.size
+        if (count <= 1) topPillHeight else (count * 40 + (count - 1) * 2 + 8).dp
     }
     val bothOnlineExtensionsEnabled =
         homeSearchFlipHost?.onlineComicEnabledState?.value == true &&
@@ -429,7 +442,7 @@ internal fun SharedTopRightActionCapsule(
     }
 
     // Popover exit land-bounce & theme click cleanup driven strictly via snapshotFlow (0 root recompositions!)
-    LaunchedEffect(activeChromeTabState, visibleState, host, homeSearchFlipHost, powerSave) {
+    LaunchedEffect(activeChromeTabState, visibleState, host, homeSearchFlipHost, statsAdaptiveChrome, powerSave) {
         var rightPopoverArmed = false
         var lastBounceTab = activeChromeTabState.value
         snapshotFlow {
@@ -442,7 +455,17 @@ internal fun SharedTopRightActionCapsule(
                 isTab0FrontNow -> webDavMenuOrbVisState.floatValue.coerceIn(0f, 1f) < 0.15f
                 isTab0SearchNow -> (homeSearchFlipHost.rightActionMenuOrbVisState.floatValue).coerceIn(0f, 1f) < 0.15f
                 tab == 1 -> (host.tab1ActionPillVisibilityProvider?.invoke() ?: if (host.tab1ActionPillHidden) 0f else 1f) < 0.15f
-                tab == 2 -> (host.tab2ExportVisibilityProvider?.invoke() ?: if (host.tab2ExportMenuHidden) 0f else 1f) < 0.15f
+                tab == 2 -> {
+                    val isAnnotNow = statsAdaptiveChrome?.wallFaceState?.value ==
+                        com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+                    if (isAnnotNow) {
+                        (host.tab2AnnotationsActionPillVisibilityProvider?.invoke()
+                            ?: if (host.tab2AnnotationsActionPillHidden) 0f else 1f) < 0.15f
+                    } else {
+                        (host.tab2ExportVisibilityProvider?.invoke()
+                            ?: if (host.tab2ExportMenuHidden) 0f else 1f) < 0.15f
+                    }
+                }
                 else -> false
             }
             Triple(tab, vis && supportsPopover, !orbHidden)
@@ -530,17 +553,24 @@ internal fun SharedTopRightActionCapsule(
         }
         val curTab = activeChromeTabState.value
         if (!powerSave && curTab == 0) {
-            val t = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
-            if (t in 0.0015f..0.9985f) {
-                val smooth = t * t * (3f - 2f * t)
-                return lerp(latestTab0FrontWidthPx.value, latestTab0SearchWidthPx.value, smooth)
+            val isSearchFaceNow = homeSearchFlipHost?.isSearchFaceState?.value == true
+            val t = homeSearchFlipHost?.flipProgressState?.floatValue ?: if (isSearchFaceNow) 1f else 0f
+            val isFlipPendingOrActive = t in 0.0015f..0.9985f ||
+                (isSearchFaceNow && t < 0.5f) ||
+                (!isSearchFaceNow && t >= 0.5f)
+            if (isFlipPendingOrActive) {
+                return if (t < 0.5f) latestTab0FrontWidthPx.value else latestTab0SearchWidthPx.value
             }
         }
         if (!powerSave && curTab == 2) {
-            val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
-            if (t in 0.0015f..0.9985f) {
-                val smooth = t * t * (3f - 2f * t)
-                return lerp(latestTab2PosterWidthPx.value, latestTab2AnnotWidthPx.value, smooth)
+            val isAnnotFaceNow = statsAdaptiveChrome?.wallFaceState?.value ==
+                com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: if (isAnnotFaceNow) 1f else 0f
+            val isFlipPendingOrActive = t in 0.0015f..0.9985f ||
+                (isAnnotFaceNow && t < 0.5f) ||
+                (!isAnnotFaceNow && t >= 0.5f)
+            if (isFlipPendingOrActive) {
+                return if (t < 0.5f) latestTab2PosterWidthPx.value else latestTab2AnnotWidthPx.value
             }
         }
         return springDriver.rightWidthPx.value
@@ -572,8 +602,25 @@ internal fun SharedTopRightActionCapsule(
 
     // Keep springDriver silently synced on 0 <-> 1 <-> 2 slides (1:1 phase-locked to transitionProgressState -> 0 lag!)
     LaunchedEffect(springDriver, powerSave, isTabPagerTransitioningState, transitionFromTabState, transitionToTabState) {
+        var lastHomeSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
+        var lastStatsAnnotFace = statsAdaptiveChrome?.wallFaceState?.value ==
+            com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
         snapshotFlow { rightTargetWidthPxState.value }.collect { targetW ->
-            if (powerSave || isRightPagerChromeMorph() || isEnteringChromeFromSettings() || abs(springDriver.rightWidthPx.value - targetW) <= 1.0f) {
+            val curTabNow = activeChromeTabState.value
+            val isHomeSearchNow = homeSearchFlipHost?.isSearchFaceState?.value == true
+            val isStatsAnnotNow = statsAdaptiveChrome?.wallFaceState?.value ==
+                com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue ?: if (isHomeSearchNow) 1f else 0f
+            val wallFlipT = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: if (isStatsAnnotNow) 1f else 0f
+            val homeFaceChanged = isHomeSearchNow != lastHomeSearchFace
+            val statsFaceChanged = isStatsAnnotNow != lastStatsAnnotFace
+            lastHomeSearchFace = isHomeSearchNow
+            lastStatsAnnotFace = isStatsAnnotNow
+            val isDualFaceFlipActive = !powerSave && !isTabPagerTransitioningState.value && (
+                (curTabNow == 0 && (homeFaceChanged || homeFlipT in 0.0015f..0.9985f || (isHomeSearchNow && homeFlipT < 0.5f) || (!isHomeSearchNow && homeFlipT >= 0.5f))) ||
+                    (curTabNow == 2 && (statsFaceChanged || wallFlipT in 0.0015f..0.9985f || (isStatsAnnotNow && wallFlipT < 0.5f) || (!isStatsAnnotNow && wallFlipT >= 0.5f)))
+                )
+            if (powerSave || isDualFaceFlipActive || isRightPagerChromeMorph() || isEnteringChromeFromSettings() || abs(springDriver.rightWidthPx.value - targetW) <= 1.0f) {
                 springDriver.rightWidthPx.snapTo(targetW)
             } else {
                 springDriver.rightWidthPx.animateTo(
@@ -623,21 +670,29 @@ internal fun SharedTopRightActionCapsule(
         if (curTab == 1) {
             host.tab1OnActionPillPlaced?.invoke(coords)
         }
-        if (curTab == 2 && !host.tab2ExportMenuHidden) {
-            val raw = coords.boundsInRoot()
-            val exactW = targetW.coerceAtMost(raw.width)
-            host.tab2OnExportAnchorBounds?.invoke(
-                Rect(raw.right - exactW, raw.top, raw.right, raw.bottom),
-            )
+        if (curTab == 2) {
+            val isAnnotNow = statsAdaptiveChrome?.wallFaceState?.value ==
+                com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            if (isAnnotNow) {
+                host.tab2OnAnnotationsActionPillPlaced?.invoke(coords)
+            } else if (!host.tab2ExportMenuHidden) {
+                val raw = coords.boundsInRoot()
+                val exactW = targetW.coerceAtMost(raw.width)
+                host.tab2OnExportAnchorBounds?.invoke(
+                    Rect(raw.right - exactW, raw.top, raw.right, raw.bottom),
+                )
+            }
         }
     }
-    LaunchedEffect(activeChromeTabState, host, springDriver) {
+    LaunchedEffect(activeChromeTabState, host, statsAdaptiveChrome, springDriver) {
         snapshotFlow {
             val tab = activeChromeTabState.value
             val targetW = rightTargetWidthPxState.value
-            val hidden2 = host.tab2ExportMenuHidden
+            val isAnnotNow = statsAdaptiveChrome?.wallFaceState?.value ==
+                com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            val hidden2 = if (isAnnotNow) host.tab2AnnotationsActionPillHidden else host.tab2ExportMenuHidden
             val idleNow = !isTabPagerTransitioningState.value && abs(springDriver.rightWidthPx.value - targetW) <= 1.5f
-            Triple(tab, hidden2, idleNow)
+            Triple(tab to isAnnotNow, hidden2, idleNow)
         }.collectLatest { (_, _, idleNow) ->
             if (idleNow) {
                 publishRightAnchorsIfReady()
@@ -727,15 +782,19 @@ internal fun SharedTopRightActionCapsule(
                 val curTab = activeChromeTabState.value
                 val isTab0FrontNow = curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value != true
                 val isTab0SearchNow = curTab == 0 && homeSearchFlipHost?.isSearchFaceState?.value == true
+                val isTab2AnnotNow = curTab == 2 && statsAdaptiveChrome?.wallFaceState?.value ==
+                    com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
                 val currentVis = when {
                     isTab0FrontNow -> webDavMenuOrbVisState.floatValue.coerceIn(0f, 1f)
                     isTab0SearchNow -> homeSearchFlipHost.rightActionMenuOrbVisState.floatValue.coerceIn(0f, 1f)
                     curTab == 1 -> (host.tab1ActionPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+                    isTab2AnnotNow -> (host.tab2AnnotationsActionPillVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
                     curTab == 2 -> (host.tab2ExportVisibilityProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
                     else -> 1f
                 }
                 val isHiddenFlag = (curTab == 1 && host.tab1ActionPillHidden) ||
-                    (curTab == 2 && host.tab2ExportMenuHidden) ||
+                    (isTab2AnnotNow && host.tab2AnnotationsActionPillHidden) ||
+                    (curTab == 2 && !isTab2AnnotNow && host.tab2ExportMenuHidden) ||
                     (isTab0FrontNow && (showWebDavMenu || webDavMenuPresenting)) ||
                     (isTab0SearchNow && (homeSearchFlipHost.showModeMenuState.value || homeSearchFlipHost.showMoreMenuState.value || homeSearchFlipHost.rightActionMenuPresentingState.value))
                 alpha = if (isHiddenFlag && currentVis <= 0.01f) 0f else currentVis
@@ -885,7 +944,7 @@ internal fun SharedTopRightActionCapsule(
                     val w2 = resolveRightTabWeight(2)
                     val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
                         ?: if (isHomeSearchFace) 1f else 0f
-                    val homeFrontWashFactor = (1f - homeFlipT * 2f).coerceIn(0f, 1f)
+                    val homeFrontWashFactor = if (homeFlipT < 0.5f) 1f else 0f
                     if (useTab0WashInk && w0 > 0.01f && homeFrontWashFactor > 0.005f && size.height > 2f) {
                         val r = size.height * 0.5f
                         val washTint = tab0Wash.glassTintForBlur(statsBlurLevel, readingStyle.activeWaterfallFilter(isLight))
@@ -899,11 +958,31 @@ internal fun SharedTopRightActionCapsule(
                             )
                         }
                     }
+                    val wallFlipTNow = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                    val isAnnotTargetNow = statsAdaptiveChrome?.wallFaceState?.value ==
+                        com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+                    val isStatsFlipPendingOrActive = !powerSave && wallFlipTNow != null && (
+                        wallFlipTNow in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
+                            (isAnnotTargetNow && wallFlipTNow < 0.50f) ||
+                            (!isAnnotTargetNow && wallFlipTNow >= 0.50f)
+                        )
+                    val effectiveAnnotFrac = if (isStatsFlipPendingOrActive) {
+                        if (wallFlipTNow >= 0.50f || !hasPosterWallContent) 1f else 0f
+                    } else {
+                        annotationsWallFracAnim.value
+                    }
                     val photoWallOverlayWeight = resolveTab2PhotoWallOverlayWeight(
                         tab2Weight = w2,
-                        annotationsWallFraction = annotationsWallFracAnim.value,
+                        annotationsWallFraction = effectiveAnnotFrac,
                     )
-                    val lf = if (usesGlassSurface) tab2LightFracAnim.value.coerceIn(0f, 1f) else if (isLight) 1f else 0f
+                    val lf = if (!usesGlassSurface) {
+                        if (isLight) 1f else 0f
+                    } else if (isStatsFlipPendingOrActive) {
+                        val isCleanNow = wallFlipTNow >= 0.50f || !hasPosterWallContent
+                        if (if (isCleanNow) isLight else host.tab2TopIsLightState.value) 1f else 0f
+                    } else {
+                        tab2LightFracAnim.value.coerceIn(0f, 1f)
+                    }
                     val topLum = host.tab2TopLumState.floatValue
                     if (usesGlassSurface && photoWallOverlayWeight > 0.008f && size.height > 2f) {
                         val r = size.height * 0.5f
@@ -1038,6 +1117,15 @@ internal fun SharedTopRightActionCapsule(
             // 1a'. 「在读」(Tab 0 正面) 44.dp 纯净液态玻璃多图标胶囊：[ 追更 | WebDAV | 昼夜 ] (132dp) 或 [ WebDAV | 昼夜 ] (90dp)
             val tab0UpdatesCount = homeSearchFlipHost?.comicUpdatesCountState?.intValue ?: 0
             val tab0IsSyncing = homeSearchFlipHost?.isSyncingState?.value == true
+            val tab0SyncFailed = homeSearchFlipHost?.isSyncFailedState?.value == true
+            val tab0SyncSuccessVisible = !tab0IsSyncing && !tab0SyncFailed &&
+                (homeSearchFlipHost?.isSyncSuccessState?.value == true)
+            val tab0WebDavVisualState = when {
+                tab0IsSyncing -> 1
+                tab0SyncFailed -> 2
+                tab0SyncSuccessVisible -> 3
+                else -> 0
+            }
             val tab0FrontNormalInk = if (useTab0WashInk) tab0Wash.inkPrimary else palette.text
             val tab0UpdatesAccentInk = if (isLight) {
                 if (useTab0WashInk) com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette) else palette.primary
@@ -1049,8 +1137,15 @@ internal fun SharedTopRightActionCapsule(
                 animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
                 label = "tab0UpdatesIconTint",
             )
+            val tab0WebDavSuccessInk = if (isLight) Color(0xFF16A34A) else Color(0xFF34D399)
+            val tab0WebDavFailInk = if (isLight) Color(0xFFD97706) else Color(0xFFFBBF24)
             val tab0WebDavIconTint by animateColorAsState(
-                targetValue = if (tab0IsSyncing || showWebDavMenu) tab0UpdatesAccentInk else tab0FrontNormalInk,
+                targetValue = when {
+                    tab0IsSyncing || showWebDavMenu -> tab0UpdatesAccentInk
+                    tab0SyncFailed -> tab0WebDavFailInk
+                    tab0SyncSuccessVisible -> tab0WebDavSuccessInk
+                    else -> tab0FrontNormalInk
+                },
                 animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
                 label = "tab0WebDavIconTint",
             )
@@ -1071,7 +1166,7 @@ internal fun SharedTopRightActionCapsule(
                         val w0 = resolveRightTabWeight(0)
                         val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
                             ?: if (isHomeSearchFace) 1f else 0f
-                        val flipOut = (1f - ((homeFlipT - 0.24f) / 0.26f)).coerceIn(0f, 1f)
+                        val flipOut = if (homeFlipT < 0.5f) 1f else 0f
                         val tabIn = ((w0 - 0.50f) / 0.50f).coerceIn(0f, 1f)
                         val raw = (flipOut * tabIn).coerceIn(0f, 1f)
                         val smooth = raw * raw * (3f - 2f * raw)
@@ -1121,7 +1216,12 @@ internal fun SharedTopRightActionCapsule(
                 }
 
                 Tab0FrontIconPillButton(
-                    contentDescription = if (tab0IsSyncing) "WebDAV 云同步（同步中）" else "WebDAV 云同步",
+                    contentDescription = when {
+                        tab0IsSyncing -> "WebDAV 云同步（同步中）"
+                        tab0SyncFailed -> "WebDAV 云同步（同步失败）"
+                        tab0SyncSuccessVisible -> "WebDAV 云同步（同步成功）"
+                        else -> "WebDAV 云同步"
+                    },
                     isLight = tab0FrontHaloLight,
                     clickableEnabled = tab0FrontClickable,
                     onClick = {
@@ -1139,25 +1239,36 @@ internal fun SharedTopRightActionCapsule(
                     },
                 ) {
                     AnimatedContent(
-                        targetState = tab0IsSyncing,
+                        targetState = tab0WebDavVisualState,
                         transitionSpec = {
                             (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                                scaleIn(initialScale = 0.72f, animationSpec = tween(220, easing = FastOutSlowInEasing))) togetherWith
-                                (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-                                    scaleOut(targetScale = 0.72f, animationSpec = tween(160, easing = FastOutSlowInEasing)))
+                                scaleIn(initialScale = 0.68f, animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f))) togetherWith
+                                (fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                    scaleOut(targetScale = 0.72f, animationSpec = tween(150, easing = FastOutSlowInEasing)))
                         },
                         label = "tab0WebDavSyncIconMorph",
-                    ) { syncingNow ->
-                        if (syncingNow) {
-                            CircularProgressIndicator(
+                    ) { syncState ->
+                        when (syncState) {
+                            1 -> CircularProgressIndicator(
                                 color = tab0WebDavIconTint,
                                 trackColor = tab0WebDavIconTint.copy(alpha = 0.22f),
                                 strokeWidth = 2.dp,
                                 strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
                                 modifier = Modifier.size(17.dp),
                             )
-                        } else {
-                            Icon(
+                            2 -> Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = tab0WebDavFailInk,
+                                modifier = Modifier.size(19.5.dp),
+                            )
+                            3 -> Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = tab0WebDavSuccessInk,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            else -> Icon(
                                 imageVector = Icons.Rounded.CloudSync,
                                 contentDescription = null,
                                 tint = tab0WebDavIconTint,
@@ -1344,7 +1455,7 @@ internal fun SharedTopRightActionCapsule(
                         val w0 = resolveRightTabWeight(0)
                         val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
                             ?: if (isHomeSearchFace) 1f else 0f
-                        val flipIn = ((homeFlipT - 0.42f) / 0.34f).coerceIn(0f, 1f)
+                        val flipIn = if (homeFlipT >= 0.5f) 1f else 0f
                         val tabIn = ((w0 - 0.50f) / 0.50f).coerceIn(0f, 1f)
                         val a = (flipIn * tabIn).coerceIn(0f, 1f)
                         alpha = a
@@ -1487,7 +1598,7 @@ internal fun SharedTopRightActionCapsule(
                 }
             }
 
-            // 3. 「统计」页合并胶囊内容：海报墙 [按单本/按系列 | 🖼] ↔ 标注墙 [📄 导出 MD]，原点布局 + 按激活态挂载 clickable
+            // 3. 「统计」页合并胶囊内容：海报墙 [按单本/按系列 | 🖼] ↔ 标注墙 1:1 书架同款 3 图标胶囊 [🔍 ≡ 📖]，原点布局 + 按激活态挂载 clickable
             val statsRightActiveState = remember(
                 springDriver,
                 powerSave,
@@ -1503,12 +1614,12 @@ internal fun SharedTopRightActionCapsule(
                 derivedStateOf { activeChromeTabState.value == 2 && statsRightActiveState.value }
             }
             val statsSlidePx = with(rightDensity) { 14.dp.toPx() }
+            val annotHorizPadDp = if (tab2AnnotItems.size <= 1) 2.dp else 4.dp
             Box(
                 contentAlignment = Alignment.CenterEnd,
                 modifier = Modifier
                     .requiredWidth(maxOf(tab2RightWidthDp, tab2AnnotationsRightWidthDp))
                     .fillMaxHeight()
-                    .padding(horizontal = 5.dp)
                     .graphicsLayer {
                         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                         val w2 = resolveRightTabWeight(2)
@@ -1537,77 +1648,62 @@ internal fun SharedTopRightActionCapsule(
             ) {
                 // Zero-mount dual-slot GPU crossfade synchronized to the 3D Card Flip midpoint
                 // (eliminates 19ms AnimatedContent mount/unmount & accessibility structure churn on `⇄`!)
-                Box(contentAlignment = Alignment.CenterEnd) {
-                    val mdExportInteraction = remember { MutableInteractionSource() }
-                    val mdExportPressed by mdExportInteraction.collectIsPressedAsState()
-                    val mdExportScale by animateFloatAsState(
-                        targetValue = if (mdExportPressed) 0.90f else 1f,
-                        animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
-                        label = "sharedStatsMdExportBtnScale",
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
+                Box(contentAlignment = Alignment.CenterEnd, modifier = Modifier.fillMaxHeight()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
                         modifier = Modifier
+                            .requiredWidth(tab2AnnotationsRightWidthDp)
+                            .fillMaxHeight()
                             .then(if (!isStatsAnnotationsWall) Modifier.clearAndSetSemantics {} else Modifier)
-                            .height(34.dp)
                             .graphicsLayer {
                                 compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                 val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
                                     ?: if (isStatsAnnotationsWall) 1f else 0f
-                                val a = ((t - 0.46f) / 0.16f).coerceIn(0f, 1f)
-                                alpha = a
-                                val sc = (0.96f + 0.04f * a) * mdExportScale
-                                scaleX = sc
-                                scaleY = sc
+                                alpha = if (t >= 0.5f) 1f else 0f
                             }
-                            .clip(CircleShape)
-                            .then(
-                                if (statsRightClickableState.value && isStatsAnnotationsWall) {
-                                    Modifier.clickable(
-                                        interactionSource = mdExportInteraction,
-                                        indication = null,
-                                        role = Role.Button,
-                                        onClickLabel = "导出标注 Markdown",
-                                        onClick = {
-                                            if (visibleState.value && activeChromeTabState.value == 2 && resolveRightTabWeight(2) > 0.6f) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                if (!powerSave) {
-                                                    capsuleScope.launch {
-                                                        rightLandBounceScale.snapTo(0.92f)
-                                                        rightLandBounceScale.animateTo(
-                                                            targetValue = 1f,
-                                                            animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
-                                                            initialVelocity = 1.1f,
-                                                        )
-                                                    }
-                                                }
-                                                statsAdaptiveChrome.onExportAnnotationsMarkdown?.invoke()
-                                            }
-                                        },
-                                    )
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = annotHorizPadDp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Description,
-                                contentDescription = null,
-                                tint = tab2PrimaryInk.copy(alpha = 0.92f),
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = "导出 MD",
-                                color = tab2PrimaryInk.copy(alpha = 0.94f),
-                                style = statsToggleTextStyle,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+                        tab2AnnotItems.forEach { item ->
+                            key(item.key) {
+                                val itemClick = remember(item, host, activeChromeTabState, visibleState, springDriver, isStatsAnnotationsWall) {
+                                    {
+                                        val isHiddenNow = host.tab2AnnotationsActionPillHidden &&
+                                            (host.tab2AnnotationsActionPillVisibilityProvider?.invoke() ?: 0f) < 0.5f
+                                        if (visibleState.value &&
+                                            activeChromeTabState.value == 2 &&
+                                            isStatsAnnotationsWall &&
+                                            !isHiddenNow &&
+                                            resolveRightTabWeight(2) > 0.6f
+                                        ) {
+                                            item.onClick()
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier.onPlaced { coords ->
+                                        val targetW = rightTargetWidthPxState.value
+                                        if (!isTabPagerTransitioningState.value &&
+                                            abs(springDriver.rightWidthPx.value - targetW) <= 1.5f &&
+                                            isStatsAnnotationsWall
+                                        ) {
+                                            item.onPlaced?.invoke(coords)
+                                        }
+                                    },
+                                ) {
+                                    ShelfUnifiedActionPillButton(
+                                        icon = item.icon,
+                                        contentDescription = item.contentDescription,
+                                        tint = item.tint,
+                                        isLight = isLight,
+                                        hidden = item.hidden,
+                                        orbVisibility = item.orbVisibility,
+                                        animateIconChange = item.animateIconChange,
+                                        clickableEnabled = statsRightClickableState.value && isStatsAnnotationsWall,
+                                        onClick = itemClick,
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1615,16 +1711,15 @@ internal fun SharedTopRightActionCapsule(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.End,
                         modifier = Modifier
+                            .padding(horizontal = 5.dp)
                             .then(if (isStatsAnnotationsWall) Modifier.clearAndSetSemantics {} else Modifier)
                             .graphicsLayer {
                                 compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                 val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
                                     ?: if (isStatsAnnotationsWall) 1f else 0f
-                                val a = (1f - ((t - 0.38f) / 0.16f)).coerceIn(0f, 1f)
-                                alpha = a
-                                val sc = 0.96f + 0.04f * a
-                                scaleX = sc
-                                scaleY = sc
+                                alpha = if (t < 0.5f) 1f else 0f
+                                scaleX = 1f
+                                scaleY = 1f
                             },
                     ) {
                         val seriesInteraction = remember { MutableInteractionSource() }
@@ -1853,27 +1948,45 @@ internal fun SharedTopRightActionCapsule(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier.size(40.dp),
                     ) {
-                        val anchorSyncingNow = homeSearchFlipHost?.isSyncingState?.value == true
+                        val anchorFailInk = if (isLight) Color(0xFFD97706) else Color(0xFFFBBF24)
+                        val anchorSuccessInk = if (isLight) Color(0xFF16A34A) else Color(0xFF34D399)
+                        val anchorSyncVisualState = when {
+                            homeSearchFlipHost?.isSyncingState?.value == true -> 1
+                            homeSearchFlipHost?.isSyncFailedState?.value == true -> 2
+                            homeSearchFlipHost?.isSyncSuccessState?.value == true -> 3
+                            else -> 0
+                        }
                         AnimatedContent(
-                            targetState = anchorSyncingNow,
+                            targetState = anchorSyncVisualState,
                             transitionSpec = {
                                 (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-                                    scaleIn(initialScale = 0.72f, animationSpec = tween(200, easing = FastOutSlowInEasing))) togetherWith
+                                    scaleIn(initialScale = 0.68f, animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f))) togetherWith
                                     (fadeOut(tween(140, easing = FastOutSlowInEasing)) +
                                         scaleOut(targetScale = 0.72f, animationSpec = tween(150, easing = FastOutSlowInEasing)))
                             },
                             label = "webDavPopoverAnchorSyncIcon",
-                        ) { syncingNow ->
-                            if (syncingNow) {
-                                CircularProgressIndicator(
+                        ) { syncState ->
+                            when (syncState) {
+                                1 -> CircularProgressIndicator(
                                     color = anchorWebDavTint,
                                     trackColor = anchorWebDavTint.copy(alpha = 0.22f),
                                     strokeWidth = 2.dp,
                                     strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
                                     modifier = Modifier.size(17.dp),
                                 )
-                            } else {
-                                Icon(
+                                2 -> Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = anchorFailInk,
+                                    modifier = Modifier.size(19.5.dp),
+                                )
+                                3 -> Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = anchorSuccessInk,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                else -> Icon(
                                     imageVector = Icons.Rounded.CloudSync,
                                     contentDescription = null,
                                     tint = anchorWebDavTint,

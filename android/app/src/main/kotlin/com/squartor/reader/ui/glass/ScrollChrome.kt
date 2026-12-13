@@ -3,15 +3,20 @@ package com.squartor.reader.ui.glass
 import android.graphics.LinearGradient as AndroidLinearGradient
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Shader as AndroidShader
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -241,7 +246,8 @@ fun UnifiedStatusBarEdgeVeil(
 
 /**
  * Applies the unified AGSL progressive radial blur + S-curve alpha edge veil to any
- * scrolling container using canonical [ScrollEdgeSpec] tokens.
+ * scrolling container using canonical [ScrollEdgeSpec] tokens, smoothly fading top/bottom
+ * edge strength in and out so crossing the top/bottom scroll boundary never snaps in 1 frame.
  */
 fun Modifier.scrollEdgeVeil(
     spec: ScrollEdgeSpec = ScrollEdgeTokens.SheetTop,
@@ -250,18 +256,37 @@ fun Modifier.scrollEdgeVeil(
     topFadeEndOverride: Dp = Dp.Unspecified,
     bottomFadeSpanOverride: Dp = Dp.Unspecified,
     enabled: Boolean = true,
-): Modifier = unifiedScrollEdgeBlurFade(
-    enableTop = enableTop,
-    topFadeStart = spec.topFadeStart,
-    topFadeEnd = if (topFadeEndOverride != Dp.Unspecified) topFadeEndOverride else spec.topFadeEnd,
-    enableBottom = enableBottom,
-    bottomFadeSpan = if (bottomFadeSpanOverride != Dp.Unspecified) bottomFadeSpanOverride else spec.bottomFadeSpan,
-    bottomFadeInset = spec.bottomFadeInset,
-    maxBlur = spec.maxBlur,
-    enabled = enabled,
-    offsetYPx = 0f,
-    strength = 1f,
-)
+): Modifier = composed {
+    val powerSave = LocalPowerSaveMode.current
+    val resolvedTopEnd = if (topFadeEndOverride != Dp.Unspecified) topFadeEndOverride else spec.topFadeEnd
+    val resolvedBottomSpan = if (bottomFadeSpanOverride != Dp.Unspecified) bottomFadeSpanOverride else spec.bottomFadeSpan
+    val topStrength by animateFloatAsState(
+        targetValue = if (enabled && enableTop) 1f else 0f,
+        animationSpec = tween(durationMillis = if (powerSave) 0 else 160, easing = FastOutSlowInEasing),
+        label = "scrollEdgeVeilTopStrength",
+    )
+    val bottomStrength by animateFloatAsState(
+        targetValue = if (enabled && enableBottom) 1f else 0f,
+        animationSpec = tween(durationMillis = if (powerSave) 0 else 160, easing = FastOutSlowInEasing),
+        label = "scrollEdgeVeilBottomStrength",
+    )
+    val shouldMount = enabled || topStrength > 0.01f || bottomStrength > 0.01f
+    unifiedScrollEdgeBlurFade(
+        enableTop = true,
+        topFadeStart = spec.topFadeStart,
+        topFadeEnd = resolvedTopEnd,
+        enableBottom = true,
+        bottomFadeSpan = resolvedBottomSpan,
+        bottomFadeInset = spec.bottomFadeInset,
+        maxBlur = spec.maxBlur,
+        enabled = shouldMount,
+        offsetYPx = 0f,
+        strength = 1f,
+        topStrengthProvider = { topStrength },
+        bottomStrengthProvider = { bottomStrength },
+        keepEffectMounted = false,
+    )
+}
 
 /**
  * Convenience overload accepting an [EdgeVeilKind] directly.

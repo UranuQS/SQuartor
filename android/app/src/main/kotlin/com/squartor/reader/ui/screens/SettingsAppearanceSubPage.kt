@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -184,10 +185,6 @@ internal fun AppearanceAndGlassSubPage(
         }
     }
 
-    val topRowShape = remember { RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp) }
-    val bottomRowShape = remember { RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp) }
-    val singleRowShape = remember { RoundedCornerShape(22.dp) }
-
     val brightnessOptions = remember {
         listOf(
             AppBrightnessMode.system to "跟随系统",
@@ -209,9 +206,6 @@ internal fun AppearanceAndGlassSubPage(
     val posterLayoutOptions = remember {
         com.squartor.reader.model.StatsPosterLayoutMode.entries.map { it to it.label }
     }
-    val materialOptions = remember {
-        SurfaceMaterialMode.entries.map { it to it.displayName }
-    }
 
     val activeSeedPreview = when (style.themeColorSource) {
         ThemeColorSource.bookCover -> palette.primary
@@ -219,24 +213,22 @@ internal fun AppearanceAndGlassSubPage(
         ThemeColorSource.custom -> style.customThemeColorValue?.let { Color(it) } ?: AppThemeId.wine.seedColor
     }
 
-    val selectedMaterial = style.surfaceMaterialMode
+    val selectedMaterial = SurfaceMaterialMode.liquidGlass
     val resolvedRuntimeMaterial = selectedMaterial.resolvedForRuntime(
         sdkInt = Build.VERSION.SDK_INT,
         systemPowerSave = powerSave,
     )
-    val showCompatNotice = !selectedMaterial.isSupportedOnApi(Build.VERSION.SDK_INT) ||
-        (powerSave && selectedMaterial != SurfaceMaterialMode.cleanMinimal)
+    val showCompatNotice = !selectedMaterial.isSupportedOnApi(Build.VERSION.SDK_INT) || powerSave
     val materialFooter = when {
-        !showCompatNotice -> "调节全局光学玻璃材质与实时背景模糊强度"
+        !showCompatNotice -> null
         powerSave -> "省电模式已自动切换为「${resolvedRuntimeMaterial.displayName}」。"
         else -> "当前系统版本已自动回退为「${resolvedRuntimeMaterial.displayName}」。"
     }
-    val showBlurSlider = selectedMaterial != SurfaceMaterialMode.cleanMinimal
-    val sliderTitle = if (selectedMaterial == SurfaceMaterialMode.frostedGlass) "模糊度" else "模糊与通透"
+    val sliderTitle = "模糊与通透"
     val sliderPct = (localBlur.coerceIn(0f, 1f) * 100f).roundToInt()
     val sliderTierText = when {
         sliderPct <= 10 -> "通透"
-        sliderPct >= 85 -> if (selectedMaterial == SurfaceMaterialMode.frostedGlass) "浓郁" else "柔和"
+        sliderPct >= 85 -> "柔和"
         else -> "标准"
     }
 
@@ -244,13 +236,13 @@ internal fun AppearanceAndGlassSubPage(
         title = "外观与材质",
         palette = palette,
         onBack = onBack,
-        sectionSpacing = 8.dp,
-        headerGap = 6.dp,
-        bottomPadding = 8.dp,
+        sectionSpacing = 20.dp,
+        headerGap = 14.dp,
+        bottomPadding = 20.dp,
     ) {
         // 顶部实景预览窗（使用与设置主页同源的日/夜占位图，实时呈现材质与模糊度变化；静置/滚动时自动烘焙为静态位图）
         HonestLiquidGlassLivePreview(
-            previewStyle = previewStyle,
+            previewStyle = previewStyle.copy(surfaceMaterialMode = SurfaceMaterialMode.liquidGlass),
             previewPalette = previewPalette,
             previewIsDark = previewIsDark,
             isLiveEditing = isScrubbingBlur,
@@ -260,75 +252,49 @@ internal fun AppearanceAndGlassSubPage(
             },
         )
 
-        // 分组 1：材质与光学（紧贴顶部预览窗下方，拖动模糊度滑块时无需滚动即可实时预览底栏效果）
-        val materialScope = rememberCoroutineScope()
-        var pendingMaterialJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-        IosSettingsSection(
+        // 分组 1：材质与光学（L1 Tonal 分组容器）
+        SettingsTonalSection(
             header = "材质与光学",
             footer = materialFooter,
             palette = palette,
         ) {
-            SettingsPickerRow(
-                title = "界面材质",
-                options = materialOptions,
-                selected = selectedMaterial,
+            SettingsPillSliderRow(
+                title = sliderTitle,
+                value = localBlur,
+                valueRange = 0f..1f,
+                valueLabel = "$sliderTierText · $sliderPct%",
                 palette = palette,
-                rowShape = if (showBlurSlider) topRowShape else singleRowShape,
-                onSelect = { nextMode ->
-                    if (nextMode != currentStyle.surfaceMaterialMode) {
+                sliderContentDescription = sliderTitle,
+                openCanvas = false,
+                onValueChange = { raw ->
+                    isScrubbingBlur = true
+                    val next = snapGlassLevel(raw)
+                    val prev = snapGlassLevel(localBlur)
+                    if (next != prev && (next == 0f || next == 0.5f || next == 1f)) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        // Let the picker popover finish retracting before toggling the blur slider
-                        // row & switching the global surface material so dropdown labels never
-                        // collide with the expanding slider or stack two heavy redraws on 1 frame.
-                        pendingMaterialJob?.cancel()
-                        pendingMaterialJob = materialScope.launch {
-                            kotlinx.coroutines.delay(150L)
-                            if (nextMode != currentStyle.surfaceMaterialMode) {
-                                onUpdateStyle(currentStyle.copy(surfaceMaterialMode = nextMode))
-                            }
-                        }
+                    }
+                    localBlur = next
+                },
+                onValueChangeFinished = {
+                    isScrubbingBlur = false
+                    val committed = snapGlassLevel(localBlur)
+                    if (committed != currentStyle.glassBlurLevel ||
+                        currentStyle.surfaceMaterialMode != SurfaceMaterialMode.liquidGlass
+                    ) {
+                        onUpdateStyle(
+                            currentStyle.copy(
+                                surfaceMaterialMode = SurfaceMaterialMode.liquidGlass,
+                                glassBlurLevel = committed,
+                            ),
+                        )
                     }
                 },
             )
-            AnimatedVisibility(
-                visible = showBlurSlider,
-                enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
-                exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SettingsRowDivider(palette)
-                    SettingsPillSliderRow(
-                        title = sliderTitle,
-                        value = localBlur,
-                        valueRange = 0f..1f,
-                        valueLabel = "$sliderTierText · $sliderPct%",
-                        palette = palette,
-                        sliderContentDescription = sliderTitle,
-                        onValueChange = { raw ->
-                            isScrubbingBlur = true
-                            val next = snapGlassLevel(raw)
-                            val prev = snapGlassLevel(localBlur)
-                            if (next != prev && (next == 0f || next == 0.5f || next == 1f)) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            }
-                            localBlur = next
-                        },
-                        onValueChangeFinished = {
-                            isScrubbingBlur = false
-                            val committed = snapGlassLevel(localBlur)
-                            if (committed != currentStyle.glassBlurLevel) {
-                                onUpdateStyle(currentStyle.copy(glassBlurLevel = committed))
-                            }
-                        },
-                    )
-                }
-            }
         }
 
-        // 分组 2：显示与配色
-        IosSettingsSection(
+        // 分组 2：显示与配色（L1 Tonal 分组容器，行内边距 16.dp，零嵌套小框）
+        SettingsTonalSection(
             header = "显示与配色",
-            footer = "设置深浅模式、全局强调色来源与统计海报墙外围风格",
             palette = palette,
         ) {
             SettingsPickerRow(
@@ -336,7 +302,7 @@ internal fun AppearanceAndGlassSubPage(
                 options = brightnessOptions,
                 selected = style.brightnessMode,
                 palette = palette,
-                rowShape = topRowShape,
+                openCanvas = false,
                 onSelect = { nextMode ->
                     if (nextMode != currentStyle.brightnessMode) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -350,21 +316,23 @@ internal fun AppearanceAndGlassSubPage(
                 exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    SettingsRowDivider(palette)
+                    SettingsRowDivider(palette, startIndent = 16.dp, endIndent = 16.dp)
                     ScheduledHourStepperRow(
                         label = "白天开始",
                         hour = style.dayStartHour,
                         palette = palette,
+                        openCanvas = false,
                         onHourChange = { nextHour ->
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             onUpdateStyle(currentStyle.copy(dayStartHour = nextHour))
                         },
                     )
-                    SettingsRowDivider(palette)
+                    SettingsRowDivider(palette, startIndent = 16.dp, endIndent = 16.dp)
                     ScheduledHourStepperRow(
                         label = "夜间开始",
                         hour = style.nightStartHour,
                         palette = palette,
+                        openCanvas = false,
                         onHourChange = { nextHour ->
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             onUpdateStyle(currentStyle.copy(nightStartHour = nextHour))
@@ -373,13 +341,14 @@ internal fun AppearanceAndGlassSubPage(
                 }
             }
 
-            SettingsRowDivider(palette)
+            SettingsRowDivider(palette, startIndent = 16.dp, endIndent = 16.dp)
             SettingsPickerRow(
                 title = "全局主题色",
                 options = sourceOptions,
                 selected = style.themeColorSource,
                 leadingSwatchColor = activeSeedPreview,
                 palette = palette,
+                openCanvas = false,
                 onSelect = { src ->
                     if (src != currentStyle.themeColorSource) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -393,8 +362,8 @@ internal fun AppearanceAndGlassSubPage(
                 exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    SettingsRowDivider(palette)
-                    Box(modifier = Modifier.padding(16.dp)) {
+                    SettingsRowDivider(palette, startIndent = 16.dp, endIndent = 16.dp)
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                         InlineHsvColorWheelPicker(
                             currentArgb = style.customThemeColorValue ?: AppThemeId.wine.seedColor.toArgb(),
                             recentColors = style.recentCustomColors,
@@ -405,12 +374,13 @@ internal fun AppearanceAndGlassSubPage(
                 }
             }
 
-            SettingsRowDivider(palette)
+            SettingsRowDivider(palette, startIndent = 16.dp, endIndent = 16.dp)
             SettingsPickerRow(
                 title = "海报墙外围滤镜",
                 options = echoFilterOptions,
                 selected = style.statsEchoCoverFilter,
                 palette = palette,
+                openCanvas = false,
                 onSelect = { nextFilter ->
                     if (nextFilter != currentStyle.statsEchoCoverFilter) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -418,12 +388,13 @@ internal fun AppearanceAndGlassSubPage(
                     }
                 },
             )
-            SettingsRowDivider(palette)
+            SettingsRowDivider(palette, startIndent = 16.dp, endIndent = 16.dp)
             SettingsPickerRow(
                 title = "海报墙排布方式",
                 options = posterLayoutOptions,
                 selected = style.statsPosterLayoutMode,
                 palette = palette,
+                openCanvas = false,
                 onSelect = { nextLayout ->
                     if (nextLayout != currentStyle.statsPosterLayoutMode) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -431,22 +402,23 @@ internal fun AppearanceAndGlassSubPage(
                     }
                 },
             )
-            SettingsRowDivider(palette)
+            SettingsRowDivider(palette, startIndent = 16.dp, endIndent = 16.dp)
             SettingsToggleRow(
                 title = "应用内繁体转简体",
                 checked = style.convertAppTraditionalToSimplified,
                 palette = palette,
+                openCanvas = false,
                 onCheckedChange = { enabled ->
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     onUpdateStyle(currentStyle.copy(convertAppTraditionalToSimplified = enabled))
                 },
             )
-            SettingsRowDivider(palette)
+            SettingsRowDivider(palette, startIndent = 16.dp, endIndent = 16.dp)
             SettingsToggleRow(
                 title = "瀑布流隐藏 R18 封面",
                 checked = style.hideR18InWaterfall,
                 palette = palette,
-                rowShape = bottomRowShape,
+                openCanvas = false,
                 onCheckedChange = { enabled ->
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     onUpdateStyle(currentStyle.copy(hideR18InWaterfall = enabled))
@@ -461,6 +433,7 @@ private fun ScheduledHourStepperRow(
     label: String,
     hour: Int,
     palette: AppPalette,
+    openCanvas: Boolean = false,
     onHourChange: (Int) -> Unit,
 ) {
     val safeHour = hour.coerceIn(0, 23)
@@ -469,7 +442,7 @@ private fun ScheduledHourStepperRow(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 50.dp)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = if (openCanvas) 0.dp else 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -658,6 +631,14 @@ internal fun HonestLiquidGlassLivePreview(
             Box(modifier = Modifier.fillMaxSize()) {
                     // Layer 1: Settings Hero artwork (shared pre-decoded lossless PNG cache, 0-recomposition)
                     val heroPainter = rememberSettingsHeroPainter(R.drawable.settings_hero)
+                    val staticHeroSourceLayer = if (usePreviewPreBlur) rememberGraphicsLayer() else null
+                    val staticHeroCache = remember {
+                        object {
+                            var recorded: Boolean = false
+                            var w: Int = -1
+                            var h: Int = -1
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -667,22 +648,45 @@ internal fun HonestLiquidGlassLivePreview(
                                         .onGloballyPositioned { coords -> artworkCoordsRef[0] = coords }
                                         .drawWithContent {
                                             drawContent()
-                                            if (usePreviewPreBlur) {
-                                                val pSig = ((if (previewIsDark) 1L else 0L) * 31L +
-                                                    (previewPreBlurDp * 100f).roundToInt().toLong()) * 31L +
-                                                    (nightBlendState.value * 200f).roundToInt().toLong()
-                                                previewPreBlur.bakeFrom(
-                                                    drawScope = this,
-                                                    sourceBackdrop = effectiveBackdrop,
-                                                    fullResBlurPx = previewPreBlurDp.dp.toPx(),
-                                                    downsampleScale = previewPreBlurScale,
-                                                    sourceCoords = artworkCoordsRef[0],
-                                                    minBakeIntervalMs = if (!isNightBlendSettled) 16L else 0L,
-                                                    contentSignature = pSig,
-                                                )
+                                            if (usePreviewPreBlur && staticHeroSourceLayer != null) {
+                                                val wPx = size.width.roundToInt()
+                                                val hPx = size.height.roundToInt()
+                                                if (wPx > 4 && hPx > 4) {
+                                                    if (!staticHeroCache.recorded ||
+                                                        staticHeroCache.w != wPx ||
+                                                        staticHeroCache.h != hPx
+                                                    ) {
+                                                        staticHeroSourceLayer.record(
+                                                            size = androidx.compose.ui.unit.IntSize(wPx, hPx),
+                                                        ) {
+                                                            this@drawWithContent.drawContent()
+                                                        }
+                                                        staticHeroCache.recorded = true
+                                                        staticHeroCache.w = wPx
+                                                        staticHeroCache.h = hPx
+                                                    }
+                                                    val pSig = ((if (previewIsDark) 1L else 0L) * 31L +
+                                                        (previewPreBlurDp * 100f).roundToInt().toLong()) * 31L +
+                                                        (nightBlendState.value * 200f).roundToInt().toLong()
+                                                    previewPreBlur.bakeFromLayer(
+                                                        drawScope = this,
+                                                        sourceLayer = staticHeroSourceLayer,
+                                                        fullResBlurPx = previewPreBlurDp.dp.toPx(),
+                                                        downsampleScale = previewPreBlurScale,
+                                                        sourceCoords = artworkCoordsRef[0],
+                                                        minBakeIntervalMs = if (!isNightBlendSettled) 16L else 60_000L,
+                                                        contentSignature = pSig,
+                                                    )
+                                                }
                                             }
                                         }
-                                        .glassBackdrop(effectiveBackdrop)
+                                        .then(
+                                            if (usePreviewPreBlur) {
+                                                Modifier
+                                            } else {
+                                                Modifier.glassBackdrop(effectiveBackdrop)
+                                            },
+                                        )
                                 } else {
                                     Modifier
                                 },
@@ -698,28 +702,20 @@ internal fun HonestLiquidGlassLivePreview(
                     }
 
                     // Layer 2A: Floating top-right Light/Dark preview toggle orb
-                    val useLiveVitroPreview = effectiveBackdrop != null &&
-                        LocalSurfaceMaterialMode.current.usesOpticalRefraction &&
-                        !LocalPowerSaveMode.current
+                    // Route all 3 preview glass surfaces through the already-warm single-pass AGSL
+                    // pipeline (`isInteractive = false`) instead of spawning 3 heavy Vitro GlassNodes.
                     val previewToggleInteraction = remember { MutableInteractionSource() }
-                    val previewHaptics = LocalHapticFeedback.current
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 10.dp, end = 10.dp)
                             .size(34.dp)
-                            .then(
-                                if (!useLiveVitroPreview) {
-                                    Modifier.glassPressable(
-                                        onClick = onTogglePreviewTheme,
-                                        shape = CircleShape,
-                                        tier = GlassPressTier.Orb,
-                                        isDarkSurface = previewIsDark,
-                                        contentDescription = if (previewIsDark) "预览切换浅色" else "预览切换深色",
-                                    )
-                                } else {
-                                    Modifier
-                                },
+                            .glassPressable(
+                                onClick = onTogglePreviewTheme,
+                                shape = CircleShape,
+                                tier = GlassPressTier.Orb,
+                                isDarkSurface = previewIsDark,
+                                contentDescription = if (previewIsDark) "预览切换浅色" else "预览切换深色",
                             )
                             .ios27ElevatedDockSurface(
                                 shape = CircleShape,
@@ -727,32 +723,15 @@ internal fun HonestLiquidGlassLivePreview(
                                 style = previewStyle,
                                 backdrop = previewControlBackdrop,
                                 shadowScale = 0.55f,
-                                isInteractive = useLiveVitroPreview,
+                                isInteractive = false,
                                 showFingerHighlight = false,
                                 interactionSource = previewToggleInteraction,
-                            )
-                            .then(
-                                if (useLiveVitroPreview) {
-                                    Modifier.clickable(
-                                        interactionSource = previewToggleInteraction,
-                                        indication = null,
-                                    ) {
-                                        previewHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onTogglePreviewTheme()
-                                    }
-                                } else {
-                                    Modifier
-                                },
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = if (previewIsDark) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
-                            contentDescription = if (useLiveVitroPreview) {
-                                if (previewIsDark) "预览切换浅色" else "预览切换深色"
-                            } else {
-                                null
-                            },
+                            contentDescription = null,
                             tint = previewPalette.text.copy(alpha = 0.88f),
                             modifier = Modifier.size(16.5.dp),
                         )
@@ -790,7 +769,7 @@ internal fun HonestLiquidGlassLivePreview(
                                     style = previewStyle,
                                     backdrop = previewControlBackdrop,
                                     shadowScale = 0.70f,
-                                    isInteractive = useLiveVitroPreview,
+                                    isInteractive = false,
                                     showFingerHighlight = false,
                                 )
                                 .padding(horizontal = 5.dp, vertical = 4.dp),
@@ -840,7 +819,7 @@ internal fun HonestLiquidGlassLivePreview(
                                     style = previewStyle,
                                     backdrop = previewControlBackdrop,
                                     shadowScale = 0.70f,
-                                    isInteractive = useLiveVitroPreview,
+                                    isInteractive = false,
                                     showFingerHighlight = false,
                                 ),
                             contentAlignment = Alignment.Center,
