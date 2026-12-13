@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -169,6 +170,7 @@ internal fun OnlineComicDetailMainBody(
     onRetryDetail: () -> Unit,
     onFetchCommentsPage: (Int, Boolean) -> Unit,
     onStartReading: (Int, Rect?, com.squartor.reader.ui.glass.AnnotationHeroCardSpec?) -> Unit,
+    lowerTabBridge: OnlineDetailLowerTabBridge? = null,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -462,6 +464,21 @@ internal fun OnlineComicDetailMainBody(
                     isHorizontalTabAnimating = false
                 }
             }
+        }
+    }
+
+    val isLowerTabHeaderOffScreen by remember(summaryKey, lazyListState, topVisibleThresholdPx) {
+        derivedStateOf {
+            lazyListState.firstVisibleItemIndex >= 1 ||
+                (dividerBottomInRootPx > 0f && dividerBottomInRootPx <= topVisibleThresholdPx)
+        }
+    }
+    SideEffect {
+        lowerTabBridge?.let { bridge ->
+            bridge.showCommentsTabState.value = showCommentsTab
+            bridge.tabHeaderOffScreenState.value = isLowerTabHeaderOffScreen
+            bridge.progressProvider = { lowerPagerProgress.value }
+            bridge.onSelectTab = { targetTab -> animateToLowerTab(targetTab, 0f) }
         }
     }
 
@@ -993,20 +1010,26 @@ internal fun OnlineComicDetailTopHeaderColumn(
 internal fun OnlineComicDetailSlotAmbientGlowLayer(
     isGrid3Slot: Boolean,
     sourceBookForAmbient: BookEntry?,
+    onlineBrowseGlowAccent: Color? = null,
     isDark: Boolean,
     heroProgress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     resolveCoverBoxState: (FloatArray) -> Boolean,
 ) {
     val slotGlowBitmap = remember { ShelfBookGlowBitmapCache.get() }
     val shelfExtractedCoverColor = remember(
+        onlineBrowseGlowAccent,
         sourceBookForAmbient?.id,
         sourceBookForAmbient?.coverPath,
         CoverAssetCache.versionTick,
     ) {
-        sourceBookForAmbient?.let { CoverAssetCache.getExtractedCoverColor(it) }
+        if (onlineBrowseGlowAccent != null) {
+            null
+        } else {
+            sourceBookForAmbient?.let { CoverAssetCache.getExtractedCoverColor(it) }
+        }
     }
-    val slotChromaticAccent = remember(shelfExtractedCoverColor, isDark) {
-        resolveCoverShelfAccent(rawCoverColor = shelfExtractedCoverColor, isLight = !isDark)
+    val slotChromaticAccent = remember(onlineBrowseGlowAccent, shelfExtractedCoverColor, isDark) {
+        onlineBrowseGlowAccent ?: resolveCoverShelfAccent(rawCoverColor = shelfExtractedCoverColor, isLight = !isDark)
     }
     val slotGlowColor = remember(slotChromaticAccent, isDark) {
         slotChromaticAccent ?: if (!isDark) Color(0xFF64748B) else Color(0xFF94A3B8)
@@ -1031,10 +1054,10 @@ internal fun OnlineComicDetailSlotAmbientGlowLayer(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .zIndex(0.9f)
+            .zIndex(0.78f)
             .drawBehind {
                 val pNow = heroProgress.value.coerceIn(0f, 1f)
-                val glowFade = (1f - (pNow / 0.16f)).coerceIn(0f, 1f)
+                val glowFade = (1f - (pNow / 0.24f)).coerceIn(0f, 1f)
                 val smoothGlow = glowFade * glowFade * (3f - 2f * glowFade)
                 val alpha = slotGlowPeakAlpha * smoothGlow
                 if (alpha <= 0.002f) return@drawBehind

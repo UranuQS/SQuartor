@@ -873,4 +873,25 @@ class LiquidGlassPopupPhysicsTest {
             )
         }
     }
+
+    @Test
+    fun discoveryMiniDockP2SegmentWidths_staySymmetricAndWithinMaxWidth() {
+        val cases = listOf(
+            Triple("分类", "第 1 页", false),
+            Triple("最新更新", "第 1 页", false),
+            Triple("最新更新", "第 12 页", false),
+            Triple("最新更新", "1/20 页", true),
+            Triple("最新更新", "12/120 页", true),
+        )
+        for ((cat, pageLabel, hasMax) in cases) {
+            val (leftW, rightW) = com.squartor.reader.ui.screens.resolveDiscoveryMiniDockSegmentWidths(
+                categoryLabel = cat,
+                pageText = pageLabel,
+                hasMaxPage = hasMax,
+            )
+            val total = leftW.value + rightW.value + 1f
+            assertTrue("Total Mini-Dock width ($total) must fit inside 248dp for ($cat, $pageLabel)", total <= 248f)
+            assertTrue("Left & right P2 segments should stay visually balanced (left=${leftW.value}, right=${rightW.value})", abs(leftW.value - rightW.value) <= 26f)
+        }
+    }
 }

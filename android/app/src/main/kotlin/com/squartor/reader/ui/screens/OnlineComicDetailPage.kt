@@ -1335,8 +1335,40 @@ internal fun OnlineComicDetailFullScreenContent(
     val latestCoverBmp = rememberUpdatedState(coverBmp)
     val latestOriginRect = rememberUpdatedState(originContainer)
     val latestCanvasBg = rememberUpdatedState(canvasBg)
+    val onlineBrowseGlowAccent = if (launch.sourceBookId == null) coverAccentTokens.accent else null
+    val retiringSlotGlowColor = remember(
+        onlineBrowseGlowAccent,
+        sourceBookForAmbient?.id,
+        sourceBookForAmbient?.coverPath,
+        CoverAssetCache.versionTick,
+        isDark,
+    ) {
+        val chromatic = onlineBrowseGlowAccent ?: sourceBookForAmbient
+            ?.let { CoverAssetCache.getExtractedCoverColor(it) }
+            ?.let { resolveCoverShelfAccent(rawCoverColor = it, isLight = !isDark) }
+        chromatic ?: if (!isDark) Color(0xFF64748B) else Color(0xFF94A3B8)
+    }
+    val retiringSlotGlowHasChromatic = onlineBrowseGlowAccent != null ||
+        sourceBookForAmbient?.let { CoverAssetCache.getExtractedCoverColor(it) } != null
+    val retiringSlotGlowPeakAlpha = when (launch.sourceSlotKind) {
+        HeroLandingSlotKind.ShelfGrid3 -> when {
+            retiringSlotGlowHasChromatic && !isDark -> 0.15f
+            retiringSlotGlowHasChromatic -> 0.21f
+            !isDark -> 0.08f
+            else -> 0.10f
+        }
+        HeroLandingSlotKind.ShelfList -> when {
+            retiringSlotGlowHasChromatic && !isDark -> 0.19f
+            retiringSlotGlowHasChromatic -> 0.27f
+            !isDark -> 0.11f
+            else -> 0.14f
+        }
+        else -> 0f
+    }
     val latestAuraPrimary = rememberUpdatedState(auraPrimary)
     val latestSlotAmbientColor = rememberUpdatedState(slotAmbientColor)
+    val latestSlotGlowColor = rememberUpdatedState(retiringSlotGlowColor)
+    val latestSlotGlowPeakAlpha = rememberUpdatedState(retiringSlotGlowPeakAlpha)
     val latestIsDark = rememberUpdatedState(isDark)
     DisposableEffect(summaryKey, flipHost, launch.sourceBookId, launch.sourceSlotKind) {
         val provider: () -> LiveOnlineComicDetailFlightSnapshot? = {
@@ -1355,6 +1387,8 @@ internal fun OnlineComicDetailFullScreenContent(
                     canvasBgColor = latestCanvasBg.value,
                     auraPrimary = latestAuraPrimary.value,
                     slotAmbientColor = latestSlotAmbientColor.value,
+                    slotGlowColor = latestSlotGlowColor.value,
+                    slotGlowPeakAlpha = latestSlotGlowPeakAlpha.value,
                     isDark = latestIsDark.value,
                     progress = pNow,
                     velocity = heroProgress.velocity,
@@ -1516,6 +1550,7 @@ internal fun OnlineComicDetailFullScreenContent(
             OnlineComicDetailSlotAmbientGlowLayer(
                 isGrid3Slot = launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3,
                 sourceBookForAmbient = sourceBookForAmbient,
+                onlineBrowseGlowAccent = onlineBrowseGlowAccent,
                 isDark = isDark,
                 heroProgress = heroProgress,
                 resolveCoverBoxState = resolveCoverBoxState,
@@ -1721,6 +1756,7 @@ internal fun OnlineComicDetailFullScreenContent(
                     }
                 },
         ) {
+        val lowerTabBridge = remember(summaryKey) { OnlineDetailLowerTabBridge() }
         OnlineComicDetailCloseFreezeStage(
             originContainer = originContainer,
             suppressCloseHeroFlight = suppressCloseHeroFlight,
@@ -1858,6 +1894,7 @@ internal fun OnlineComicDetailFullScreenContent(
                     onRetryDetail = { reloadNonce += 1 },
                     onFetchCommentsPage = ::fetchCommentsPage,
                     onStartReading = ::startReading,
+                    lowerTabBridge = lowerTabBridge,
                 )
             }
         }
@@ -1881,6 +1918,8 @@ internal fun OnlineComicDetailFullScreenContent(
             copiedTagToast = copiedTagToast,
             onBackClick = { triggerClose() },
             onBackToTopClick = { scope.launch { lazyListState.animateScrollToItem(0) } },
+            isLightNovel = isLightNovel,
+            lowerTabBridge = lowerTabBridge,
         )
         }
         }

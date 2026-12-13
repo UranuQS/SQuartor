@@ -9,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.GridView
@@ -165,18 +166,8 @@ internal fun OnlineBrowsePopoversLayer(
                 onGoToPage(targetP)
             }
         }
+        val hasNextPage = knownMax == null || activeJumpPage < knownMax
         buildList {
-            if (activeJumpPage > 1) {
-                add(
-                    VitroGlassPopoverItem(
-                        label = "上一页（第 ${activeJumpPage - 1} 页）",
-                        icon = Icons.Rounded.ChevronLeft,
-                        selected = false,
-                        tint = accentOnGlass,
-                        onClick = { jumpToPage(activeJumpPage - 1) },
-                    ),
-                )
-            }
             candidates.sorted().take(10).forEach { targetP ->
                 add(
                     VitroGlassPopoverItem(
@@ -184,6 +175,28 @@ internal fun OnlineBrowsePopoversLayer(
                         selected = targetP == activeJumpPage,
                         tint = if (targetP == activeJumpPage) accentOnGlass else Color.Unspecified,
                         onClick = { jumpToPage(targetP) },
+                    ),
+                )
+            }
+            if (activeJumpPage > 1) {
+                add(
+                    VitroGlassPopoverItem(
+                        label = "上一页",
+                        icon = Icons.Rounded.ChevronLeft,
+                        selected = false,
+                        tint = accentOnGlass,
+                        onClick = { jumpToPage(activeJumpPage - 1) },
+                    ),
+                )
+            }
+            if (hasNextPage) {
+                add(
+                    VitroGlassPopoverItem(
+                        label = "下一页",
+                        icon = Icons.Rounded.ChevronRight,
+                        selected = false,
+                        tint = accentOnGlass,
+                        onClick = { jumpToPage(activeJumpPage + 1) },
                     ),
                 )
             }
@@ -201,10 +214,8 @@ internal fun OnlineBrowsePopoversLayer(
         anchorContent = null,
         anchorPortal = if (fullMiniDockRect != null) miniDockPortal else null,
         tintOverride = Color.Unspecified,
-        placement = VitroPopoverPlacement.AdjacentVertical,
-        opening = LiquidGlassPopupOpening.Stretch,
-        anchorGapDp = 16.dp,
-        neckAnchorCenterXInRoot = pageJumpAnchorRect?.center?.x,
+        placement = VitroPopoverPlacement.CoverAnchor,
+        opening = LiquidGlassPopupOpening.Grow,
         onPresentingChanged = onPageJumpPresentingChanged,
         onOrbVisibilityChanged = onPageJumpAnchorVisibilityChanged,
     )

@@ -50,10 +50,15 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.SurfaceMaterialMode
@@ -349,7 +354,49 @@ internal fun VitroGlassPopoverMenuCore(
         }
 
         val marginPx = with(density) { 12.dp.toPx() }
-        val targetWidthPx = with(density) { width.roundToPx().coerceAtLeast(120) }
+        val textMeasurer = rememberTextMeasurer()
+        val targetWidthPx = remember(items, width, density, textMeasurer) {
+            val minWidthPx = with(density) { 124.dp.toPx() }
+            val maxWidthPx = with(density) { maxOf(width, 240.dp).toPx() }
+            val rowBasePadPx = with(density) { 32.dp.toPx() } // 6.dp*2 outer + 10.dp*2 inner
+            val iconSlotPx = with(density) { 29.dp.toPx() } // 19.dp icon + 10.dp gap
+            val trailingSlotPx = with(density) { 26.dp.toPx() } // 8.dp gap + 18.dp chevron/check
+            val trailingBreathPx = with(density) { 14.dp.toPx() }
+            val plainBreathPx = with(density) { 12.dp.toPx() }
+            val measureStyle = TextStyle(
+                fontSize = 14.5.sp,
+                lineHeight = 19.sp,
+                fontWeight = FontWeight.SemiBold,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            )
+
+            fun measureRowPx(item: VitroGlassPopoverItem, reserveTrailing: Boolean): Float {
+                val textPx = textMeasurer.measure(
+                    text = item.label,
+                    style = measureStyle,
+                    maxLines = 1,
+                ).size.width * 1.03f
+                val leading = if (item.icon != null) iconSlotPx else 0f
+                val trailing = if (reserveTrailing) trailingSlotPx + trailingBreathPx else plainBreathPx
+                return rowBasePadPx + leading + textPx + trailing
+            }
+
+            val parentAnySelected = items.any { it.selected }
+            var widestPx = minWidthPx
+            for (item in items) {
+                val parentHasTrailing = item.subItems.isNotEmpty() || item.selected || parentAnySelected
+                widestPx = maxOf(widestPx, measureRowPx(item, reserveTrailing = parentHasTrailing))
+                if (item.subItems.isNotEmpty()) {
+                    widestPx = maxOf(widestPx, measureRowPx(item, reserveTrailing = true))
+                    val subAnySelected = item.subItems.any { it.selected }
+                    for (sub in item.subItems) {
+                        val subHasTrailing = sub.selected || subAnySelected
+                        widestPx = maxOf(widestPx, measureRowPx(sub, reserveTrailing = subHasTrailing))
+                    }
+                }
+            }
+            widestPx.coerceIn(minWidthPx, maxWidthPx).roundToInt().coerceAtLeast(120)
+        }
         val fallbackAnchorPx = with(density) { 44.dp.toPx() }
         // Apple iOS 原生双卡层叠纵深展开（Stacked Cascade）
         val submenuShowTarget = visible && activeExpandedItem != null

@@ -286,6 +286,8 @@ class HomeSearchFlipHost(
             canvasBgColor = snapshot.canvasBgColor,
             auraPrimary = snapshot.auraPrimary,
             slotAmbientColor = snapshot.slotAmbientColor,
+            slotGlowColor = snapshot.slotGlowColor,
+            slotGlowPeakAlpha = snapshot.slotGlowPeakAlpha,
             isDark = snapshot.isDark,
             progress = Animatable(snapshot.progress.coerceIn(0f, 1f)),
             coverAlpha = Animatable(maxOf(snapshot.coverAlpha, 0.85f).coerceIn(0f, 1f)),

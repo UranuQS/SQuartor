@@ -252,10 +252,10 @@ internal fun UnifiedFloatingBottomMiniDock(
     val latestOnFullPillPlaced by rememberUpdatedState(onDiscoveryFullPillPlaced)
     val latestOnForegroundPortalChanged by rememberUpdatedState(onDiscoveryForegroundPortalChanged)
 
-    // Discovery dynamic width (compact Scheme A `[ ⊞ 分类 | ‹ 1 › ]`, smoothly animated when label changes)
+    // Discovery dynamic width (P2 mirrored single-trigger `[ ⊞ 分类 | 第 1 页 ⇅ ]`, smoothly animated when label changes)
     val cleanCatLabel = discoveryCategoryLabel.trim().ifEmpty { "分类" }
     val hasMaxPage = discoveryMaxPage != null && discoveryMaxPage > 1
-    val pageText = if (hasMaxPage) "$discoveryPage/$discoveryMaxPage" else "$discoveryPage"
+    val pageText = if (hasMaxPage) "$discoveryPage/$discoveryMaxPage 页" else "第 $discoveryPage 页"
     val (targetDiscLeftW, targetDiscRightW) = resolveDiscoveryMiniDockSegmentWidths(
         categoryLabel = cleanCatLabel,
         pageText = pageText,

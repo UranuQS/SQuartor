@@ -3,13 +3,8 @@ package com.squartor.reader.ui.screens
 import android.os.Build
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -28,10 +23,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -256,11 +250,15 @@ internal fun resolveDiscoveryMiniDockSegmentWidths(
 ): Pair<Dp, Dp> {
     val clean = categoryLabel.trim().ifEmpty { "分类" }
     val leftW = when {
-        clean.length <= 2 -> 92.dp
-        clean.length == 3 -> 104.dp
+        clean.length <= 2 -> 90.dp
+        clean.length == 3 -> 102.dp
         else -> 114.dp
     }
-    val rightW = if (hasMaxPage && pageText.length >= 4) 130.dp else 118.dp
+    val rightW = when {
+        hasMaxPage && pageText.length >= 8 -> 116.dp
+        pageText.length >= 6 -> 106.dp
+        else -> 98.dp
+    }
     return leftW to rightW
 }
 
@@ -343,100 +341,123 @@ internal fun DiscoveryMiniDockInnerRow(
                 .background(dividerColor),
         )
 
-        // Right pagination cluster: `‹  1  ›` (direct prev/next + tap number to jump)
+        // Right mirrored single-trigger pagination slot: `第 1 页 ⇅` (symmetrical rim breathing room with left slot;
+        // tap opens smooth Grow page-jump list, horizontal swipe flips prev/next directly, and `⇅` morphs into spinner when loading)
+        val view = LocalView.current
+        val powerSave = LocalPowerSaveMode.current
+        val latestCanGoPrev by rememberUpdatedState(canGoPrev)
+        val latestCanGoNext by rememberUpdatedState(canGoNext)
+        val latestOnPrevPage by rememberUpdatedState(onPrevPage)
+        val latestOnNextPage by rememberUpdatedState(onNextPage)
+        val loadingMorph by animateFloatAsState(
+            targetValue = if (isLoading) 1f else 0f,
+            animationSpec = if (powerSave) {
+                spring(stiffness = 10_000f)
+            } else {
+                spring(dampingRatio = 0.86f, stiffness = 460f)
+            },
+            label = "miniDockPageLoadingMorph",
+        )
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.Center,
             modifier = Modifier
                 .width(rightWidth - 4.dp)
                 .fillMaxHeight()
-                .padding(horizontal = 2.dp, vertical = 3.dp),
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .width(34.dp)
-                    .fillMaxHeight()
-                    .glassPressable(
-                        onClick = onPrevPage,
-                        enabled = interactive && canGoPrev,
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        isDarkSurface = isDarkGlass,
-                    ),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronLeft,
-                    contentDescription = "上一页",
-                    tint = if (canGoPrev) restingInk else disabledInk,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .glassPressable(
-                        onClick = onPageJumpClick,
-                        enabled = interactive && canJumpPage,
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        isDarkSurface = isDarkGlass,
-                    ),
-            ) {
-                AnimatedVisibility(
-                    visible = isLoading,
-                    enter = expandHorizontally(
-                        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                    ) + fadeIn(tween(durationMillis = 120)),
-                    exit = shrinkHorizontally(
-                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    ) + fadeOut(tween(durationMillis = 120)),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(
-                            color = accentTint,
-                            strokeWidth = 1.8.dp,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                .padding(vertical = 3.dp)
+                .pointerInput(interactive) {
+                    if (!interactive) return@pointerInput
+                    val swipeThresholdPx = maxOf(viewConfiguration.touchSlop * 1.6f, 22.dp.toPx())
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startX = down.position.x
+                        val startY = down.position.y
+                        var triggered = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val dx = change.position.x - startX
+                            val dy = change.position.y - startY
+                            if (!triggered && abs(dy) > viewConfiguration.touchSlop && abs(dy) > abs(dx)) {
+                                break
+                            }
+                            if (!triggered && abs(dx) >= swipeThresholdPx && abs(dx) > abs(dy) * 1.35f) {
+                                triggered = true
+                                change.consume()
+                                if (dx < 0f && latestCanGoNext) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    latestOnNextPage()
+                                } else if (dx > 0f && latestCanGoPrev) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    latestOnPrevPage()
+                                }
+                                break
+                            }
+                        }
                     }
                 }
-                Text(
-                    text = pageText,
-                    color = if (canJumpPage) restingInk else disabledInk,
-                    style = opticalCenteredButtonTextStyle(
-                        13.5.sp,
-                        FontWeight.SemiBold,
-                    ).copy(fontFeatureSettings = "tnum"),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
+                .glassPressable(
+                    onClick = onPageJumpClick,
+                    enabled = interactive && canJumpPage,
+                    shape = CircleShape,
+                    tier = GlassPressTier.CapsuleItem,
+                    isDarkSurface = isDarkGlass,
+                    contentDescription = "页码切换，$pageText",
                 )
-            }
-
+                .padding(horizontal = 6.dp),
+        ) {
+            Text(
+                text = pageText,
+                color = if (canJumpPage) restingInk else disabledInk,
+                style = opticalCenteredButtonTextStyle(
+                    13.sp,
+                    FontWeight.SemiBold,
+                ).copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.width(4.dp))
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .width(34.dp)
-                    .fillMaxHeight()
-                    .glassPressable(
-                        onClick = onNextPage,
-                        enabled = interactive && canGoNext,
-                        shape = CircleShape,
-                        tier = GlassPressTier.CapsuleItem,
-                        isDarkSurface = isDarkGlass,
-                    ),
+                modifier = Modifier.size(15.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = "下一页",
-                    tint = if (canGoNext) restingInk else disabledInk,
-                    modifier = Modifier.size(18.dp),
-                )
+                val m = loadingMorph.coerceIn(0f, 1f)
+                val iconAlpha = (1f - m / 0.58f).coerceIn(0f, 1f)
+                if (iconAlpha > 0.01f) {
+                    Icon(
+                        imageVector = Icons.Rounded.UnfoldMore,
+                        contentDescription = null,
+                        tint = (if (canJumpPage) restingInk else disabledInk).copy(
+                            alpha = if (canJumpPage) 0.78f else 0.34f,
+                        ),
+                        modifier = Modifier
+                            .size(15.dp)
+                            .graphicsLayer {
+                                alpha = iconAlpha
+                                val s = 1f - 0.52f * m
+                                scaleX = s
+                                scaleY = s
+                                rotationZ = 90f * m
+                            },
+                    )
+                }
+                val spinnerAlpha = ((m - 0.28f) / 0.72f).coerceIn(0f, 1f)
+                if (spinnerAlpha > 0.01f) {
+                    CircularProgressIndicator(
+                        color = accentTint,
+                        strokeWidth = 1.7.dp,
+                        modifier = Modifier
+                            .size(13.dp)
+                            .graphicsLayer {
+                                alpha = spinnerAlpha
+                                val s = 0.52f + 0.48f * spinnerAlpha
+                                scaleX = s
+                                scaleY = s
+                            },
+                    )
+                }
             }
         }
     }

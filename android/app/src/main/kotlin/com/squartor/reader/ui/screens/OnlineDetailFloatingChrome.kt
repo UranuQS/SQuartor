@@ -13,26 +13,40 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,12 +54,29 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
+import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.displayAppZh
+import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.ios27DockRestingPillColorFor
 import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import io.github.itshedimisawi.vitro.GlassBackdrop
+
+/**
+ * Lightweight state bridge connecting [OnlineComicDetailMainBody]'s lower tab pager and scroll
+ * position to [OnlineDetailFloatingChromeOverlay]'s bottom floating tab switcher without
+ * triggering per-frame composition on horizontal swipes or list scrolls.
+ */
+@Stable
+internal class OnlineDetailLowerTabBridge {
+    val showCommentsTabState = mutableStateOf(false)
+    val tabHeaderOffScreenState = mutableStateOf(false)
+    var progressProvider: () -> Float = { 0f }
+    var onSelectTab: ((Int) -> Unit)? = null
+}
 
 /**
  * Layer 2 Floating Real Liquid Glass Chrome for [OnlineComicDetailFullScreenContent]:
@@ -69,6 +100,8 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
     copiedTagToast: String?,
     onBackClick: () -> Unit,
     onBackToTopClick: () -> Unit,
+    isLightNovel: Boolean = false,
+    lowerTabBridge: OnlineDetailLowerTabBridge? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
@@ -213,6 +246,119 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
         }
     }
 
+    // Bottom-Center Floating Liquid Glass Tab Switcher (`章节目录 | 吐槽`/`评论`):
+    // appears naturally alongside the 44.dp Back-to-Top orb with matching 44.dp height once the
+    // inline lower tab header scrolls off screen, tracking live horizontal swipes at 120Hz.
+    val showBottomTabPill by remember(summaryKey, lowerTabBridge, isClosing) {
+        derivedStateOf {
+            val bridge = lowerTabBridge ?: return@derivedStateOf false
+            bridge.showCommentsTabState.value &&
+                bridge.tabHeaderOffScreenState.value &&
+                heroProgressProvider() > 0.85f &&
+                !isClosing
+        }
+    }
+    AnimatedVisibility(
+        visible = showBottomTabPill,
+        enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+            scaleIn(initialScale = 0.86f, animationSpec = tween(200, easing = FastOutSlowInEasing)),
+        exit = fadeOut(tween(140)) +
+            scaleOut(targetScale = 0.88f, animationSpec = tween(140)),
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = navBottom + 24.dp),
+    ) {
+        val bridge = lowerTabBridge
+        val isDarkGlass = !palette.isLight
+        val activePillColor = remember(palette, readingStyle.glassBlurLevel) {
+            ios27DockRestingPillColorFor(
+                palette = palette,
+                blurLevel = readingStyle.glassBlurLevel,
+                isDark = isDarkGlass,
+            )
+        }
+        val activeInk = topOrbIconTint
+        val inactiveInk = if (palette.isLight) MINI_DOCK_LIGHT_INACTIVE_INK else MINI_DOCK_DARK_INACTIVE_INK
+        val labelStyle = remember {
+            opticalCenteredButtonTextStyle(13.sp, FontWeight.SemiBold)
+        }
+        val slotWidthDp = 80.dp
+        val padDp = 4.dp
+        val labels = remember(isLightNovel) {
+            listOf("章节目录", if (isLightNovel) "评论" else "吐槽")
+        }
+        Box(
+            modifier = Modifier
+                .width(slotWidthDp * 2 + padDp * 2)
+                .height(44.dp)
+                .ios27GlassSurface(
+                    shape = CircleShape,
+                    palette = palette,
+                    style = readingStyle,
+                    variant = Ios27GlassVariant.Chrome,
+                    backdrop = effectiveDetailBackdrop,
+                    isInteractive = false,
+                    showContrastBorder = false,
+                    suspendVitroBlur = suspendDetailGlass,
+                    showFingerHighlight = false,
+                    tintOverride = topOrbTint,
+                )
+                .drawBehind {
+                    val p = (bridge?.progressProvider?.invoke() ?: 0f).coerceIn(0f, 1f)
+                    val padPx = padDp.toPx()
+                    val innerW = (size.width - padPx * 2f).coerceAtLeast(1f)
+                    val slotW = innerW * 0.5f
+                    val pillH = (size.height - padPx * 2f).coerceAtLeast(1f)
+                    val pillLeft = padPx + slotW * p
+                    drawRoundRect(
+                        color = activePillColor,
+                        topLeft = Offset(pillLeft, padPx),
+                        size = Size(slotW, pillH),
+                        cornerRadius = CornerRadius(pillH * 0.5f, pillH * 0.5f),
+                    )
+                }
+                .padding(padDp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+            ) {
+                labels.forEachIndexed { idx, tabLabel ->
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .width(slotWidthDp)
+                            .fillMaxHeight()
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Tab
+                                selected = ((bridge?.progressProvider?.invoke() ?: 0f) >= 0.5f) == (idx == 1)
+                                contentDescription = tabLabel
+                            }
+                            .glassPressable(
+                                onClick = {
+                                    bridge?.onSelectTab?.invoke(idx)
+                                },
+                                shape = CircleShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                isDarkSurface = isDarkGlass,
+                            ),
+                    ) {
+                        BasicText(
+                            text = tabLabel,
+                            style = labelStyle,
+                            color = ColorProducer {
+                                val p = (bridge?.progressProvider?.invoke() ?: 0f).coerceIn(0f, 1f)
+                                val weight = if (idx == 0) 1f - p else p
+                                lerpColor(inactiveInk, activeInk, weight)
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     // Subtle floating Liquid Glass toast pill when user long-presses a tag to copy
     AnimatedVisibility(
         visible = copiedTagToast != null,
@@ -220,7 +366,7 @@ internal fun BoxScope.OnlineDetailFloatingChromeOverlay(
         exit = fadeOut(tween(160)),
         modifier = Modifier
             .align(Alignment.BottomCenter)
-            .padding(bottom = navBottom + 28.dp),
+            .padding(bottom = navBottom + if (showBottomTabPill) 78.dp else 28.dp),
     ) {
         Box(
             contentAlignment = Alignment.Center,

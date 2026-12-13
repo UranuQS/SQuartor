@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -99,6 +100,8 @@ internal data class LiveOnlineComicDetailFlightSnapshot(
     val canvasBgColor: Color,
     val auraPrimary: Color,
     val slotAmbientColor: Color = auraPrimary,
+    val slotGlowColor: Color = Color.Unspecified,
+    val slotGlowPeakAlpha: Float = 0f,
     val isDark: Boolean,
     val progress: Float,
     val velocity: Float,
@@ -120,6 +123,8 @@ internal class RetiringOnlineComicDetailFlight(
     val canvasBgColor: Color,
     val auraPrimary: Color,
     val slotAmbientColor: Color = auraPrimary,
+    val slotGlowColor: Color = Color.Unspecified,
+    val slotGlowPeakAlpha: Float = 0f,
     val isDark: Boolean,
     val progress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     val coverAlpha: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
@@ -161,6 +166,15 @@ internal fun RetiringOnlineComicDetailOverlayLayer(
             val retiringSlotElevPx = with(density) { retiringSlotShadow.elevationDp.dp.toPx() }
             val retiringSlotTint = if (retiringSlotElevPx >= 0.5f) retiringSlotShadow.tint else Color.Transparent
             val shadowTint = if (flight.isDark) Color(0x8A000000) else Color(0x360C111E)
+            val retiringGlowBitmap = remember { ShelfBookGlowBitmapCache.get() }
+            val retiringGlowFilter = remember(flight.slotGlowColor) {
+                if (flight.slotGlowColor != Color.Unspecified) ColorFilter.tint(flight.slotGlowColor) else null
+            }
+            val retiringIsGrid3 = flight.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3
+            val retiringDrawsSlotGlow = retiringGlowFilter != null &&
+                flight.slotGlowPeakAlpha > 0.002f &&
+                (flight.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
+                    flight.sourceSlotKind == HeroLandingSlotKind.ShelfList)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -186,6 +200,29 @@ internal fun RetiringOnlineComicDetailOverlayLayer(
                         val top = curCy - bounds.height * 0.5f
                         val cornerPx = heroFlightLerpFloat(flight.startCornerPx, deviceCornerPx, t)
                             .coerceIn(0f, minOf(bounds.width, bounds.height) * 0.5f)
+
+                        // 0.9. Exact resting slot chromatic ambient glow beneath outer drop shadow
+                        if (retiringDrawsSlotGlow) {
+                            val glowFade = (1f - (t / 0.24f)).coerceIn(0f, 1f)
+                            val smoothGlow = glowFade * glowFade * (3f - 2f * glowFade)
+                            val glowA = (flight.slotGlowPeakAlpha * smoothGlow).coerceIn(0f, 1f)
+                            if (glowA > 0.002f && bounds.width > 2f && bounds.height > 2f) {
+                                val glowRadius = bounds.height * (if (retiringIsGrid3) 0.64f else 0.72f)
+                                val glowCx = left + bounds.width * 0.50f
+                                val glowCy = top + bounds.height * (if (retiringIsGrid3) 0.54f else 0.52f)
+                                val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
+                                drawImage(
+                                    image = retiringGlowBitmap,
+                                    dstOffset = IntOffset(
+                                        (glowCx - glowRadius).roundToInt(),
+                                        (glowCy - glowRadius).roundToInt(),
+                                    ),
+                                    dstSize = IntSize(diameterPx, diameterPx),
+                                    alpha = glowA,
+                                    colorFilter = retiringGlowFilter,
+                                )
+                            }
+                        }
 
                         // 1. Prebaked 9-patch outer drop shadow (smoothly blends into ReadingNowHero colored glow!)
                         val riseBlend = heroFlightSmoothstep01((t - 0.10f) / 0.22f)
