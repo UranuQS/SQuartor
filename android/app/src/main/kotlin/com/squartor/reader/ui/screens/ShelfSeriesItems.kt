@@ -66,55 +66,6 @@ import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 
-internal fun extractSeriesVolumeBadge(book: BookEntry, fallbackIndex: Int): String {
-    book.seriesOrder?.takeIf { it > 0 }?.let { return "#$it" }
-    val clean = cleanBookTitle(book.title)
-    val normalized = buildString(clean.length) {
-        for (ch in clean) {
-            when (ch) {
-                in '０'..'９' -> append(('0' + (ch - '０')))
-                else -> append(ch)
-            }
-        }
-    }
-        .replace(Regex("""[（(\[【][^）)\]】]*[）)\]】]\s*$"""), "")
-        .trim()
-    val explicitMatch = Regex("""第\s*(\d{1,4})\s*([卷册集话回章节])""").find(normalized)
-    if (explicitMatch != null) {
-        return "第${explicitMatch.groupValues[1]}${explicitMatch.groupValues[2]}"
-    }
-    val tailMatch = Regex("""(\d{1,4})\s*([卷册集话回])?$""").find(normalized)
-    if (tailMatch != null) {
-        val unit = tailMatch.groupValues[2].ifEmpty { "卷" }
-        return "第${tailMatch.groupValues[1]}$unit"
-    }
-    val chineseMatch = Regex(
-        """(?:第\s*([一二三四五六七八九十百千万零〇两兩壹贰貳叁參肆伍陆陸柒捌玖拾佰仟萬廿]+)\s*[卷册集话回章节部]|卷\s*([一二三四五六七八九十百千万零〇两兩壹贰貳叁參肆伍陆陸柒捌玖拾佰仟萬廿]+)|([一二三四五六七八九十百千万零〇两兩壹贰貳叁參肆伍陆陸柒捌玖拾佰仟萬廿]+)\s*[卷册集]$)""",
-    ).find(normalized)
-    if (chineseMatch != null) {
-        val rawNum = chineseMatch.groupValues[1]
-            .ifEmpty { chineseMatch.groupValues[2] }
-            .ifEmpty { chineseMatch.groupValues[3] }
-        parseChineseInt(rawNum)?.let { return "#$it" }
-    }
-    val volMatch = Regex("""\bvol(?:ume)?\.?\s*(\d{1,4})\b""", RegexOption.IGNORE_CASE).find(normalized)
-    if (volMatch != null) {
-        val num = volMatch.groupValues[1].toIntOrNull()
-        return if (num != null && num > 0) "#$num" else "#${volMatch.groupValues[1]}"
-    }
-    val lower = normalized.lowercase()
-    return when {
-        "番外" in normalized || "extra" in lower -> "番外"
-        "外传" in normalized || "外傳" in normalized -> "外传"
-        "特典" in normalized -> "特典"
-        "短篇" in normalized -> "短篇"
-        "后日谈" in normalized || "後日談" in normalized -> "后日谈"
-        normalized.endsWith("序") || "序章" in normalized -> "序章"
-        "终章" in normalized || "終章" in normalized -> "终章"
-        else -> "#${fallbackIndex + 1}"
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SeriesVolumeGridTile(

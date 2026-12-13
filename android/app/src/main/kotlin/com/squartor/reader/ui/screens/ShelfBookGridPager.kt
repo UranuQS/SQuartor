@@ -91,18 +91,6 @@ import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.ceil
 import kotlin.math.floor
 
-internal fun frostedSurfaceColor(palette: AppPalette): Color =
-    if (palette.isLight) Color.White.copy(alpha = 0.68f)
-    else Color(0xFF202026).copy(alpha = 0.52f)
-
-internal fun frostedPillColor(palette: AppPalette): Color =
-    if (palette.isLight) Color.White.copy(alpha = 0.76f)
-    else Color(0xFF26262E).copy(alpha = 0.62f)
-
-internal fun frostedModalColor(palette: AppPalette): Color =
-    if (palette.isLight) Color(0xFFF7F7FA).copy(alpha = 0.96f)
-    else Color(0xFF1A1A20).copy(alpha = 0.95f)
-
 internal enum class ShelfViewMode(val label: String) {
     ListView("列表视图"),
     Grid3("九宫格"),

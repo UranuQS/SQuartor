@@ -1,7 +1,6 @@
 package com.squartor.reader.ui.screens
 
 import android.graphics.Color as AndroidColor
-import androidx.compose.animation.Animatable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -32,8 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -810,40 +807,6 @@ internal data class HeroActionPalette(
     val ctaContainer: Color,
     val ctaContainerEnd: Color,
     val ctaContent: Color,
-)
-
-@Composable
-internal fun rememberAnimatedHeroColor(
-    target: Color,
-    isLight: Boolean,
-    isVisibleState: State<Boolean>,
-): Color {
-    // 切换深浅色时按 isLight 重置插值起点，保证日夜切换首帧对比度准确；换书封面时 340ms 平滑过渡
-    val anim = remember(isLight) { Animatable(target) }
-    LaunchedEffect(target, isLight, isVisibleState) {
-        if (anim.value != target) {
-            if (!isVisibleState.value) {
-                anim.snapTo(target)
-            } else {
-                anim.animateTo(target, animationSpec = tween(durationMillis = 340))
-            }
-        }
-    }
-    return anim.value
-}
-
-@Composable
-internal fun rememberAnimatedHeroActionPalette(
-    target: HeroActionPalette,
-    isLight: Boolean,
-    isVisibleState: State<Boolean>,
-): HeroActionPalette = HeroActionPalette(
-    accent = rememberAnimatedHeroColor(target.accent, isLight, isVisibleState),
-    ringProgress = rememberAnimatedHeroColor(target.ringProgress, isLight, isVisibleState),
-    ringUnreached = rememberAnimatedHeroColor(target.ringUnreached, isLight, isVisibleState),
-    ctaContainer = rememberAnimatedHeroColor(target.ctaContainer, isLight, isVisibleState),
-    ctaContainerEnd = rememberAnimatedHeroColor(target.ctaContainerEnd, isLight, isVisibleState),
-    ctaContent = rememberAnimatedHeroColor(target.ctaContent, isLight, isVisibleState),
 )
 
 /**

@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,10 +27,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,9 +53,7 @@ import com.squartor.reader.comic.VeneraComicComment
 import com.squartor.reader.comic.VeneraSourceRepository
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.displayAppZh
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 /**
  * Single virtualized comment row rendered directly inside Detail's `LazyColumn`:
@@ -402,107 +396,6 @@ internal fun OnlineComicCommentsLoadMoreFooter(
                     fontWeight = FontWeight.Medium,
                 )
             }
-        }
-    }
-}
-
-/**
- * Inline open-canvas `吐槽` tab rendered directly in the lower half of [OnlineComicDetailFullScreenContent].
- */
-@Composable
-internal fun OnlineComicInlineCommentsSection(
-    sourceKey: String,
-    repo: VeneraSourceRepository,
-    novelRepo: com.squartor.reader.novel.LegadoSourceRepository? = null,
-    novelSourceUrl: String? = null,
-    comments: List<VeneraComicComment>,
-    loading: Boolean,
-    loadingMore: Boolean,
-    errorMsg: String?,
-    hasMore: Boolean,
-    emptyLabel: String = "暂无吐槽",
-    palette: AppPalette,
-    accent: Color,
-    accentOnGlass: Color,
-    isDark: Boolean,
-    powerSave: Boolean,
-    dividerColor: Color,
-    onRetry: () -> Unit,
-    onLoadMore: () -> Unit,
-) {
-    if (comments.isEmpty()) {
-        OnlineComicCommentsNonListState(
-            loading = loading,
-            errorMsg = errorMsg,
-            emptyLabel = emptyLabel,
-            palette = palette,
-            accent = accent,
-            accentOnGlass = accentOnGlass,
-            isDark = isDark,
-            powerSave = powerSave,
-            dividerColor = dividerColor,
-            onRetry = onRetry,
-        )
-        return
-    }
-
-    val commentScope = rememberCoroutineScope()
-    val analysis = rememberOnlineCommentThreadAnalysis(comments = comments, reverseComments = false)
-    val bringIntoViewRequesters = remember(comments.size) {
-        List(comments.size) { BringIntoViewRequester() }
-    }
-    var highlightedIdx by remember(comments.size) { mutableIntStateOf(-1) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 10.dp),
-    ) {
-        comments.forEachIndexed { idx, cm ->
-            val parentMatch = analysis.parentMatches[idx]
-            val canJumpToParent = parentMatch != null && parentMatch.index in bringIntoViewRequesters.indices
-            OnlineComicCommentRowItem(
-                idx = idx,
-                cm = cm,
-                parsed = analysis.parsedBodies[idx],
-                parentMatch = parentMatch,
-                isHighlighted = highlightedIdx == idx,
-                showBottomDivider = idx < comments.lastIndex,
-                sourceKey = sourceKey,
-                repo = repo,
-                novelRepo = novelRepo,
-                novelSourceUrl = novelSourceUrl,
-                palette = palette,
-                accent = accent,
-                accentOnGlass = accentOnGlass,
-                isDark = isDark,
-                dividerColor = dividerColor,
-                rowModifier = Modifier.bringIntoViewRequester(bringIntoViewRequesters[idx]),
-                onJumpToParent = if (canJumpToParent) {
-                    { targetIdx ->
-                        if (targetIdx in bringIntoViewRequesters.indices) {
-                            commentScope.launch {
-                                highlightedIdx = targetIdx
-                                runCatching { bringIntoViewRequesters[targetIdx].bringIntoView() }
-                                kotlinx.coroutines.delay(1300L)
-                                if (highlightedIdx == targetIdx) highlightedIdx = -1
-                            }
-                        }
-                    }
-                } else {
-                    null
-                },
-            )
-        }
-        if (hasMore) {
-            OnlineComicCommentsLoadMoreFooter(
-                loadingMore = loadingMore,
-                palette = palette,
-                accent = accent,
-                accentOnGlass = accentOnGlass,
-                isDark = isDark,
-                onLoadMore = onLoadMore,
-            )
         }
     }
 }

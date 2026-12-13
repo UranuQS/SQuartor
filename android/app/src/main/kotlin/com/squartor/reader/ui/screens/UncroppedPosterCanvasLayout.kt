@@ -451,7 +451,6 @@ internal object UncroppedPosterCanvasLayout {
         val naturalAspect: Float,
     )
 
-    private val CANDIDATE_MACRO_ASPECTS = floatArrayOf(0.56f, 0.64f, 0.72f, 0.82f, 0.92f, 1.04f, 1.18f, 1.34f, 1.52f)
 
     internal const val MIN_SAFE_TILE_ASPECT = 0.58
 

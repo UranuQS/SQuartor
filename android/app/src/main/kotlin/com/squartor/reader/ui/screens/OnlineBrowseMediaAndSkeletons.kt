@@ -867,25 +867,6 @@ internal fun OnlineComicSearchPendingSourceSkeletonSection(
     }
 }
 
-@Composable
-internal fun OnlineComicSearchGroupedSkeleton(
-    palette: AppPalette,
-) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(22.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp),
-    ) {
-        repeat(2) {
-            OnlineComicSearchPendingSourceSkeletonSection(
-                sourceName = "",
-                palette = palette,
-            )
-        }
-    }
-}
-
 /**
  * Scheme B Borderless Translucent Stacked-Deck last-slot cover-shaped "下一页" card:
  * - Strictly 1:1 cover geometry, `10.dp` corner radius & `34.dp` caption baseline as [OnlineComicGridCard];

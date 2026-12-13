@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -1222,23 +1221,6 @@ internal fun ShelfBookGridPage(
     }
 }
 
-@Composable
-internal fun LazyItemScope.ShelfPlacementListItemBox(
-    suppressPlacementState: State<Boolean>,
-    content: @Composable () -> Unit,
-) {
-    Box(
-        modifier = Modifier.animateItem(
-            placementSpec = spring(
-                dampingRatio = 0.88f,
-                stiffness = 480f,
-            ),
-        ),
-    ) {
-        content()
-    }
-}
-
 internal fun smoothstepSeries(x: Float): Float {
     val c = x.coerceIn(0f, 1f)
     return c * c * (3f - 2f * c)
@@ -1312,54 +1294,6 @@ internal class DynamicSeriesModalMorphCornerShape(
                 bottomLeft = bottomCorner,
             ),
         )
-    }
-}
-
-internal class SeriesModalMorphCornerShape(
-    private val topRadiusX: Float,
-    private val topRadiusY: Float = topRadiusX,
-    private val bottomRadiusX: Float = topRadiusX,
-    private val bottomRadiusY: Float = topRadiusY,
-) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density,
-    ): Outline {
-        val maxRx = size.width * 0.5f
-        val maxRy = size.height * 0.5f
-        val topCorner = CornerRadius(
-            x = topRadiusX.coerceIn(0f, maxRx),
-            y = topRadiusY.coerceIn(0f, maxRy),
-        )
-        val bottomCorner = CornerRadius(
-            x = bottomRadiusX.coerceIn(0f, maxRx),
-            y = bottomRadiusY.coerceIn(0f, maxRy),
-        )
-        return Outline.Rounded(
-            RoundRect(
-                rect = Rect(0f, 0f, size.width, size.height),
-                topLeft = topCorner,
-                topRight = topCorner,
-                bottomRight = bottomCorner,
-                bottomLeft = bottomCorner,
-            ),
-        )
-    }
-
-    override fun equals(other: Any?): Boolean =
-        other is SeriesModalMorphCornerShape &&
-            other.topRadiusX == topRadiusX &&
-            other.topRadiusY == topRadiusY &&
-            other.bottomRadiusX == bottomRadiusX &&
-            other.bottomRadiusY == bottomRadiusY
-
-    override fun hashCode(): Int {
-        var result = topRadiusX.hashCode()
-        result = 31 * result + topRadiusY.hashCode()
-        result = 31 * result + bottomRadiusX.hashCode()
-        result = 31 * result + bottomRadiusY.hashCode()
-        return result
     }
 }
 

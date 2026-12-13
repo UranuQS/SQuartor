@@ -163,42 +163,6 @@ internal fun CompactExtensionToggleRow(
 }
 
 @Composable
-internal fun ExtensionsDisabledSubPage(
-    style: ReadingStyle,
-    onUpdateStyle: (ReadingStyle) -> Unit,
-    palette: AppPalette,
-    onBack: () -> Unit,
-) {
-    SubPageScaffold(
-        title = "扩展与书源",
-        palette = palette,
-        onBack = onBack,
-        sectionSpacing = 10.dp,
-        headerGap = 8.dp,
-        bottomPadding = 12.dp,
-    ) {
-        OnlineExtensionsToggleSection(
-            style = style,
-            onUpdateStyle = onUpdateStyle,
-            palette = palette,
-        )
-        IosSettingsSection(
-            header = "说明",
-            palette = palette,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            showFingerHighlight = false,
-        ) {
-            Text(
-                text = "应用不内置任何第三方书源与默认仓库链接。开启对应扩展后，可在「书源管理」中订阅书源仓库或导入本地书源；关闭扩展不会删除已加入书架的记录与阅读统计。",
-                color = palette.muted,
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-            )
-        }
-    }
-}
-
-@Composable
 internal fun SettingsSourceTypeSegmentedPill(
     selectedTab: SettingsSourceKindTab,
     comicLabel: String,
@@ -357,7 +321,6 @@ internal fun DisabledExtensionInlinePrompt(
     }
 }
 
-
 @Composable
 internal fun ComicSourceHubStatCell(
     value: String,
@@ -505,4 +468,3 @@ internal fun SourceMiniActionPill(
         )
     }
 }
-

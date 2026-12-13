@@ -91,21 +91,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal val IOS_BADGE_APPEARANCE = Color(0xFF5856D6)
-internal val IOS_BADGE_APPEARANCE_DARK_ICON = Color(0xFF7C8CFF)
-internal val IOS_BADGE_STORAGE = Color(0xFFAF52DE)
-internal val IOS_BADGE_STORAGE_DARK_ICON = Color(0xFFE5E7EB)
-internal val IOS_BADGE_WEBDAV = Color(0xFF32ADE6)
-internal val IOS_BADGE_WEBDAV_DARK_ICON = Color(0xFF38BDF8)
-internal val IOS_BADGE_AUDIOBOOK = Color(0xFFFF9500)
-internal val IOS_BADGE_AUDIOBOOK_DARK_ICON = Color(0xFFFF9F43)
-internal val IOS_BADGE_SCREEN_ON = Color(0xFFF59E0B)
-internal val IOS_BADGE_SCREEN_ON_DARK_ICON = Color(0xFFFBBF24)
-internal val IOS_BADGE_STATS = Color(0xFF10B981)
-internal val IOS_BADGE_STATS_DARK_ICON = Color(0xFF34D399)
-internal val IOS_BADGE_ABOUT = Color(0xFF8E8E93)
-internal val IOS_BADGE_ABOUT_DARK_ICON = Color(0xFFD1D5DB)
-
 internal fun iosSettingsCanvasBackground(palette: AppPalette): Color =
     if (palette.isLight) Color(0xFFF2F4F9) else Color(0xFF07080D)
 
@@ -1129,4 +1114,3 @@ internal fun SettingsUnifiedGlassBackdropHost(
         }
     }
 }
-

@@ -39,7 +39,6 @@ import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
 
-
 @Composable
 internal fun AboutIconDetailRow(
     icon: ImageVector,
@@ -96,38 +95,6 @@ internal fun AboutIconDetailRow(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
             tint = palette.muted.copy(alpha = 0.62f),
-            modifier = Modifier.size(19.dp),
-        )
-    }
-}
-
-@Composable
-internal fun AboutCleanTextRow(
-    title: String,
-    palette: AppPalette,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            color = palette.text,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = palette.muted.copy(alpha = 0.65f),
             modifier = Modifier.size(19.dp),
         )
     }

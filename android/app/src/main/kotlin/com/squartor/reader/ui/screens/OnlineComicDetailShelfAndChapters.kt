@@ -60,9 +60,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.SolidColor
@@ -72,9 +70,7 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextStyle
@@ -84,7 +80,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.lerp
 import com.squartor.reader.comic.VeneraComicChapter
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
@@ -296,83 +291,6 @@ internal fun OnlineComicDetailChapterCloseRetargetRegistration(
             if (flipHost.resolveLiveDetailChapterCloseTarget === resolver) {
                 flipHost.resolveLiveDetailChapterCloseTarget = null
             }
-        }
-    }
-}
-
-internal class DetailMorphRectOutlineShape(
-    private val left: Float,
-    private val top: Float,
-    private val right: Float,
-    private val bottom: Float,
-    private val cornerPx: Float,
-) : androidx.compose.ui.graphics.Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
-        density: androidx.compose.ui.unit.Density,
-    ): androidx.compose.ui.graphics.Outline {
-        val r = right.coerceAtLeast(left + 1f)
-        val b = bottom.coerceAtLeast(top + 1f)
-        val c = cornerPx.coerceIn(0f, minOf(r - left, b - top) * 0.5f)
-        return androidx.compose.ui.graphics.Outline.Rounded(
-            androidx.compose.ui.geometry.RoundRect(
-                left = left,
-                top = top,
-                right = r,
-                bottom = b,
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(c, c),
-            ),
-        )
-    }
-}
-
-@Composable
-internal fun OnlineComicDetailHeroCoverFlightLayer(
-    startRect: Rect,
-    endRect: Rect,
-    heroProgressProvider: () -> Float,
-    auraPrimary: Color,
-    isDark: Boolean,
-    coverBmp: Bitmap?,
-) {
-    // 100% GPU-driven graphicsLayer flight: ZERO Compose recomposition or re-layout at 120Hz!
-    val density = LocalDensity.current
-    val endW = endRect.width.coerceAtLeast(1f)
-    val endH = endRect.height.coerceAtLeast(1f)
-    val endWidthDp = with(density) { endW.toDp() }
-    val endHeightDp = with(density) { endH.toDp() }
-    val coverShape = remember { RoundedCornerShape(16.dp) }
-
-    Box(
-        modifier = Modifier
-            .size(width = endWidthDp, height = endHeightDp)
-            .graphicsLayer {
-                val pFlight = heroProgressProvider().coerceIn(0f, 1f)
-                val curLeft = lerp(startRect.left, endRect.left, pFlight)
-                val curTop = lerp(startRect.top, endRect.top, pFlight)
-                val curW = lerp(startRect.width, endW, pFlight).coerceAtLeast(1f)
-                val curH = lerp(startRect.height, endH, pFlight).coerceAtLeast(1f)
-                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                translationX = curLeft
-                translationY = curTop
-                scaleX = curW / endW
-                scaleY = curH / endH
-                shadowElevation = lerp(4f, 20f, pFlight).dp.toPx()
-                ambientShadowColor = auraPrimary.copy(alpha = 0.42f * pFlight)
-                spotShadowColor = auraPrimary.copy(alpha = 0.46f * pFlight)
-                shape = coverShape
-                clip = true
-            }
-            .background(if (isDark) Color(0xFF1F222D) else Color(0xFFE9ECF2)),
-    ) {
-        if (coverBmp != null && !coverBmp.isRecycled) {
-            Image(
-                bitmap = coverBmp.asImageBitmap(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
         }
     }
 }
@@ -889,4 +807,3 @@ internal fun ShelfCapsuleChip(
         )
     }
 }
-

@@ -29,7 +29,6 @@ import androidx.compose.ui.layout.layout
 import com.squartor.reader.comic.VeneraCategoryOptionGroup
 import com.squartor.reader.comic.VeneraComicDetails
 import com.squartor.reader.comic.VeneraComicSummary
-import com.squartor.reader.comic.VeneraSourceRecord
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.ui.glass.displayAppZh
 import kotlinx.coroutines.coroutineScope
@@ -700,13 +699,6 @@ internal fun saveOnlineSearchHistory(context: Context, list: List<String>) {
     }
 }
 
-internal data class ComicSegmentTab(
-    val id: String,
-    val label: String,
-    val source: VeneraSourceRecord? = null,
-    val explorePageIndex: Int = 0,
-)
-
 internal data class OnlineSearchSourceSection(
     val sourceKey: String,
     val sourceName: String,
@@ -787,4 +779,3 @@ internal data class ComicFeedTransitionKey(
     val viewMode: OnlineComicViewMode,
     val browseFlow: OnlineFeedBrowseFlow = OnlineFeedBrowseFlow.ContinuousScroll,
 )
-

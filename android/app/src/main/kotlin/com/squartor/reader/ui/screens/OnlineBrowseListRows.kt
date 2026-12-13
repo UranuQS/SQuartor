@@ -1,11 +1,9 @@
 package com.squartor.reader.ui.screens
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,7 +14,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,8 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,10 +40,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.PlatformTextStyle
@@ -67,11 +60,8 @@ import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.glassPressable
-import java.io.File
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Refined editorial typographic placeholder cover for coverless or broken-cover books.
@@ -570,93 +560,6 @@ internal fun OnlineComicHorizontalSearchCard(
             fontWeight = FontWeight.SemiBold,
             lineHeight = 15.sp,
             style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-internal fun SavedWebComicMiniCard(
-    book: BookEntry,
-    palette: AppPalette,
-    onClick: () -> Unit,
-) {
-    val isDark = !palette.isLight
-    val placeholderBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
-    val rimColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
-    val cachedThumb = remember(book.id, book.coverPath) {
-        com.squartor.reader.ui.glass.CoverAssetCache.getThumb(book.id)
-    }
-    var bmp by remember(book.coverPath) { mutableStateOf<Bitmap?>(null) }
-    val decodedImageBmp = remember(bmp) { bmp?.takeIf { !it.isRecycled }?.asImageBitmap() }
-    LaunchedEffect(book.coverPath, cachedThumb == null) {
-        val path = book.coverPath
-        if (cachedThumb == null && !path.isNullOrBlank()) {
-            bmp = withContext(Dispatchers.IO) {
-                runCatching {
-                    val f = File(path)
-                    if (!f.exists()) {
-                        null
-                    } else {
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeFile(f.absolutePath, bounds)
-                        var sample = 1
-                        while (bounds.outWidth / (sample * 2) >= 240 && bounds.outHeight / (sample * 2) >= 340) {
-                            sample *= 2
-                        }
-                        BitmapFactory.decodeFile(
-                            f.absolutePath,
-                            BitmapFactory.Options().apply { inSampleSize = sample },
-                        )
-                    }
-                }.getOrNull()
-            }
-        }
-    }
-    Column(
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = Modifier
-            .width(84.dp)
-            .glassPressable(
-                onClick = onClick,
-                shape = RoundedCornerShape(11.dp),
-                tier = GlassPressTier.Row,
-                isDarkSurface = isDark,
-            ),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(0.71f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(placeholderBg)
-                .border(0.6.dp, rimColor, RoundedCornerShape(10.dp)),
-        ) {
-            val displayImg = cachedThumb ?: decodedImageBmp
-            if (displayImg != null) {
-                Image(
-                    bitmap = displayImg,
-                    contentDescription = book.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                    contentDescription = null,
-                    tint = palette.muted.copy(alpha = 0.35f),
-                    modifier = Modifier
-                        .size(22.dp)
-                        .align(Alignment.Center),
-                )
-            }
-        }
-        Text(
-            text = book.title,
-            color = palette.text,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

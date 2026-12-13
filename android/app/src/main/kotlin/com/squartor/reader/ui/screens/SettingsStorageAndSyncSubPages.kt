@@ -2,22 +2,18 @@ package com.squartor.reader.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Text
@@ -35,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -50,7 +45,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
@@ -423,71 +417,6 @@ internal fun StorageSubPage(
                 palette = rememberSettingsAccentPalette(palette),
                 onDismiss = onDismissStorageFeedback,
             )
-        }
-    }
-}
-
-@Composable
-internal fun StorageSegmentedBar(
-    storageStats: StorageStats,
-    palette: AppPalette,
-    height: Dp,
-    monochrome: Boolean = false,
-) {
-    val total = storageStats.totalBytes.coerceAtLeast(1L).toFloat()
-    val rawSegments = listOf(
-        STORAGE_COLOR_BOOKS to storageStats.bookFilesBytes,
-        STORAGE_COLOR_COVERS to storageStats.coversAndFontsBytes,
-        STORAGE_COLOR_CACHE to storageStats.tempAndRenderCacheBytes,
-        STORAGE_COLOR_META to storageStats.metadataBytes,
-    ).filter { it.second > 0L }
-
-    // 单色分段条：由 Hero 封面主色派生出深→浅四档，不再写死蓝色。
-    val heroAccentForBar = SettingsHeroTheme.accent(palette.isLight)
-    val monoShades = if (palette.isLight) {
-        val soft = lerpColor(heroAccentForBar, Color.White, 0.58f)
-        listOf(
-            lerpColor(heroAccentForBar, Color.Black, 0.10f),
-            lerpColor(heroAccentForBar, Color.White, 0.30f),
-            soft,
-            soft.copy(alpha = 0.56f),
-        )
-    } else {
-        listOf(
-            lerpColor(heroAccentForBar, Color.White, 0.55f),
-            heroAccentForBar,
-            heroAccentForBar.copy(alpha = 0.44f),
-            heroAccentForBar.copy(alpha = 0.24f),
-        )
-    }
-
-    val trackBg = if (palette.isLight) Color(0xFF141C2E).copy(alpha = 0.08f) else Color.White.copy(alpha = 0.09f)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(CircleShape)
-            .background(trackBg),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        if (rawSegments.isEmpty()) {
-            Spacer(modifier = Modifier.fillMaxSize())
-        } else {
-            rawSegments.forEachIndexed { idx, (multiColor, bytes) ->
-                val segColor = if (monochrome) {
-                    monoShades[idx.coerceAtMost(monoShades.lastIndex)]
-                } else {
-                    multiColor
-                }
-                val weight = (bytes.toFloat() / total).coerceAtLeast(if (monochrome) 0.06f else 0.03f)
-                Box(
-                    modifier = Modifier
-                        .weight(weight)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(segColor, CircleShape),
-                )
-            }
         }
     }
 }

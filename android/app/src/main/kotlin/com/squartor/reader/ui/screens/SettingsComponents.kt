@@ -1,8 +1,5 @@
 package com.squartor.reader.ui.screens
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -15,15 +12,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -50,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -77,7 +68,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
-import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroModal
 import com.squartor.reader.ui.glass.Ios27GlassToggle
@@ -581,245 +571,7 @@ internal fun SettingsPillSliderRow(
     }
 }
 
-internal tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivityOrNull()
-    else -> null
-}
-
 internal val TelegramEaseOutQuint = CubicBezierEasing(0.23f, 1.0f, 0.32f, 1.0f)
-
-@Composable
-internal fun SettingsGroupCard(
-    title: String,
-    palette: AppPalette,
-    footer: String? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    IosSettingsSection(
-        palette = palette,
-        header = title,
-        footer = footer,
-        content = content,
-    )
-}
-
-@Composable
-internal fun FrostedSectionCard(
-    palette: AppPalette,
-    header: String? = null,
-    footer: String? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    IosSettingsSection(
-        palette = palette,
-        header = header,
-        footer = footer,
-        contentPadding = PaddingValues(16.dp),
-        content = content,
-    )
-}
-
-@Composable
-internal fun SettingsIconBadge(
-    icon: ImageVector,
-    palette: AppPalette,
-    badgeColor: Color? = null,
-    darkIconTint: Color? = badgeColor,
-) {
-    val badgeShape = RoundedCornerShape(7.dp)
-    val isLight = palette.isLight
-    val darkContainerBrush = remember {
-        Brush.verticalGradient(listOf(Color(0xFF34353C), Color(0xFF202127)))
-    }
-    val darkBorderBrush = remember {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.18f),
-                Color.White.copy(alpha = 0.05f),
-            ),
-        )
-    }
-    val iconTint = when {
-        isLight && badgeColor != null -> Color.White
-        !isLight -> darkIconTint ?: badgeColor ?: palette.accentText
-        else -> palette.accentText
-    }
-    Box(
-        modifier = Modifier
-            .size(29.dp)
-            .clip(badgeShape)
-            .then(
-                if (isLight) {
-                    val lightBg = badgeColor ?: palette.accentText.copy(alpha = 0.12f)
-                    Modifier.background(lightBg)
-                } else {
-                    Modifier
-                        .background(darkContainerBrush, badgeShape)
-                        .border(width = 0.6.dp, brush = darkBorderBrush, shape = badgeShape)
-                },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = iconTint,
-            modifier = Modifier.size(17.dp),
-        )
-    }
-}
-
-@Composable
-internal fun SettingsEntryRow(
-    icon: ImageVector,
-    title: String,
-    value: String,
-    palette: AppPalette,
-    badgeColor: Color? = null,
-    darkIconTint: Color? = badgeColor,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
-            .glassPressable(
-                onClick = onClick,
-                shape = RectangleShape,
-                tier = GlassPressTier.Row,
-                isDarkSurface = !palette.isLight,
-            )
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SettingsIconBadge(
-            icon = icon,
-            palette = palette,
-            badgeColor = badgeColor,
-            darkIconTint = darkIconTint,
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = title,
-            color = palette.text,
-            fontSize = 15.5.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = value,
-            color = palette.muted,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Normal,
-            style = TabularNumStyle,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = palette.subtle,
-            modifier = Modifier.size(18.dp),
-        )
-    }
-}
-
-@Composable
-internal fun <T> SettingsDockSegmentedPill(
-    options: List<Pair<T, String>>,
-    selected: T?,
-    onSelect: (T) -> Unit,
-    palette: AppPalette,
-    modifier: Modifier = Modifier,
-    style: ReadingStyle = LocalReadingStyle.current,
-) {
-    if (options.isEmpty()) return
-
-    val haptics = LocalHapticFeedback.current
-    val isLight = palette.isLight
-    val selectedIndex = if (selected == null) -1 else options.indexOfFirst { it.first == selected }
-    val hasSelection = selectedIndex >= 0
-    val animatedIndex by animateFloatAsState(
-        targetValue = selectedIndex.coerceAtLeast(0).toFloat(),
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
-        label = "dockSegmentThumb",
-    )
-    val blurLevel = style.glassBlurLevel.coerceIn(0f, 1f)
-    val trackBg = if (isLight) {
-        Color(0xFF14161D).copy(alpha = 0.055f + blurLevel * 0.025f)
-    } else {
-        Color.White.copy(alpha = 0.08f + blurLevel * 0.03f)
-    }
-
-    BoxWithConstraints(
-        modifier = modifier
-            .height(46.dp)
-            .clip(CircleShape)
-            .background(trackBg, CircleShape)
-            .padding(3.dp),
-    ) {
-        val segmentWidth = maxWidth / options.size
-
-        if (hasSelection) {
-            Box(
-                modifier = Modifier
-                    .graphicsLayer {
-                        translationX = size.width * animatedIndex
-                    }
-                    .width(segmentWidth)
-                    .fillMaxHeight()
-                    .ios27LiftedInnerPillSurface(
-                        shape = CircleShape,
-                        palette = palette,
-                        style = style,
-                        lifted = true,
-                        shadowScale = 0.85f,
-                    ),
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            options.forEach { (item, label) ->
-                val isSelected = selected != null && item == selected
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(item)
-                        }
-                        .padding(horizontal = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        color = when {
-                            isSelected -> if (isLight) Color(0xFF11131B) else Color.White
-                            else -> if (isLight) Color(0xFF4A4E5A) else Color.White.copy(alpha = 0.66f)
-                        },
-                        fontSize = 12.5.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
-}
 
 @Composable
 internal fun CircularColorSwatchItem(
@@ -1064,56 +816,6 @@ internal fun Ios27GlassCapsuleButton(
 }
 
 @Composable
-internal fun SettingSwitchRow(
-    title: String,
-    checked: Boolean,
-    palette: AppPalette,
-    icon: ImageVector? = null,
-    badgeColor: Color? = null,
-    darkIconTint: Color? = badgeColor,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
-            .glassPressable(
-                onClick = { onCheckedChange(!checked) },
-                shape = RectangleShape,
-                tier = GlassPressTier.Row,
-                isDarkSurface = !palette.isLight,
-            )
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
-            SettingsIconBadge(
-                icon = icon,
-                palette = palette,
-                badgeColor = badgeColor,
-                darkIconTint = darkIconTint,
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-        }
-        Text(
-            text = title,
-            color = palette.text,
-            fontSize = 15.5.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Ios27GlassToggle(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            palette = palette,
-        )
-    }
-}
-
-@Composable
 internal fun StorageMetricRow(
     label: String,
     value: String,
@@ -1138,4 +840,3 @@ internal fun StorageMetricRow(
         )
     }
 }
-

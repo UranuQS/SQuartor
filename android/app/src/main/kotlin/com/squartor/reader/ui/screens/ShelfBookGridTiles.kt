@@ -598,9 +598,6 @@ internal fun extractVolumeOrderKey(title: String): Double? {
     return null
 }
 
-internal fun extractVolumeNumber(title: String): Int? =
-    extractVolumeOrderKey(title)?.toInt()
-
 internal val MULTI_SPACE_REGEX = Regex("""\s+""")
 internal val SERIES_KEY_STRIP_REGEX = Regex("""[\s\-_·・:：,，.。!！?？\[\]【】()（）]+""")
 internal val SIDE_STORY_MARKER_REGEX = Regex(

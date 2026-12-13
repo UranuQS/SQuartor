@@ -1,7 +1,6 @@
 package com.squartor.reader.ui.screens
 
 import androidx.compose.animation.core.Animatable as FloatAnimatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -34,146 +33,9 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-/** Shared easing curve so outgoing and incoming paged book layers travel at unified velocity. */
-internal val UnifiedVerticalPageFlipEasing = CubicBezierEasing(0.22f, 0.68f, 0.30f, 1.0f)
-
-internal const val VERTICAL_PAGE_PREVIEW_BRIDGE_UP_DP = 88f
-internal const val VERTICAL_PAGE_PREVIEW_BRIDGE_DOWN_DP = 44f
-
-/** Computes live preview translation for the adjacent page following a vertical drag offset. */
-internal fun computeVerticalPagePreviewOffsetPx(
-    pullPx: Float,
-    dir: Int,
-    pitchPx: Float,
-    travelInPx: Float,
-    itemHeightPx: Float,
-    topBoundaryLocalPx: Float,
-    previewEdgeMarginPx: Float,
-    previewBridgeUpPx: Float,
-    previewBridgeDownPx: Float,
-): Float {
-    val safePitch = pitchPx.coerceAtLeast(1f)
-    return if (dir > 0) {
-        val startAnchorUp = maxOf(safePitch, travelInPx)
-        val extraGap = (startAnchorUp - safePitch).coerceAtLeast(0f)
-        val merge = ((-pullPx) / previewBridgeUpPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-        val remainExtra = extraGap * (1f - merge) * (1f - merge)
-        pullPx + safePitch + remainExtra
-    } else {
-        val startAnchorDown = minOf(-safePitch, topBoundaryLocalPx - itemHeightPx - previewEdgeMarginPx)
-        val extraTuck = (-safePitch - startAnchorDown).coerceAtLeast(0f)
-        val merge = (pullPx / previewBridgeDownPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-        val remainExtra = extraTuck * (1f - merge) * (1f - merge)
-        pullPx - safePitch - remainExtra
-    }
-}
-
-internal fun evalVerticalPageOutOffsetPx(
-    progress: Float,
-    direction: Int,
-    startOffsetPx: Float,
-    inStartOffsetPx: Float,
-    travelOutPx: Float,
-    travelInPx: Float,
-): Float {
-    val flipEase = UnifiedVerticalPageFlipEasing.transform(progress.coerceIn(0f, 1f))
-    val inTravel = abs(inStartOffsetPx)
-    return if (direction > 0) {
-        val neededOut = (travelOutPx + startOffsetPx).coerceAtLeast(1f)
-        val delta = maxOf(inTravel, neededOut)
-        startOffsetPx - delta * flipEase
-    } else {
-        val neededOut = (travelInPx - startOffsetPx).coerceAtLeast(1f)
-        val delta = maxOf(inTravel, neededOut)
-        startOffsetPx + delta * flipEase
-    }
-}
-
-internal data class AlignedShelfGridGeometry(
-    val row1TopDp: Dp,
-    val rowHeightDp: Dp,
-    val rowGapDp: Dp,
-    val coverWidthDp: Dp,
-    val coverHeightDp: Dp,
-    val slotWidthDp: Dp,
-    val textReserveDp: Dp,
-)
-
-/**
- * Fallback cover top/bottom bounds matching `ReadingNowScreen`'s "最近阅读" row
- * when `ShelfScreen` renders in isolation before Tab 0 reports live coordinates.
- */
-internal fun computeReadingNowFallbackRecentCoverBoundsDp(
-    containerWidthDp: Dp,
-    containerHeightDp: Dp,
-    topInsetDp: Dp,
-    bottomInsetDp: Dp,
-): Pair<Dp, Dp> {
-    val dockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(bottomInsetDp)
-    val columnBottomPad = (dockBottom * 2 + 62.dp - 8.dp).coerceAtLeast(80.dp)
-    val contentTopClearance = topInsetDp + 10.dp + 44.dp + 16.dp
-    val availableBody = (containerHeightDp - contentTopClearance - columnBottomPad).coerceAtLeast(368.dp)
-    val usableCards = (availableBody - 24.dp).coerceAtLeast(364.dp)
-    val footprintH = (usableCards * 0.28f).coerceIn(114.dp, 142.dp)
-    val heroH = (usableCards * 0.35f).coerceIn(168.dp, 192.dp)
-    val upperPlateauBase = contentTopClearance + 16.dp + footprintH + 12.dp + heroH
-    val flipBoxTop = upperPlateauBase + 20.dp + 32.dp + 6.dp + 4.dp
-    val stageAvail = (containerHeightDp - columnBottomPad - 28.dp - flipBoxTop).coerceAtLeast(148.dp)
-    val cardH = (stageAvail - 6.dp).coerceIn(146.dp, 212.dp)
-    val slotW = ((containerWidthDp - 40.dp - 24.dp) / 3f).coerceIn(96.dp, 134.dp)
-    val maxCoverW = (slotW - 8.dp).coerceAtLeast(72.dp)
-    val maxCoverH = (cardH - 34.dp - 7.dp).coerceAtLeast(100.dp)
-    val coverH = minOf(maxCoverH, (maxCoverW.value / 0.70f).dp)
-    return flipBoxTop to (flipBoxTop + coverH)
-}
-
-/**
- * Computes 2x2 four-grid magazine-scale sizing for the display bookshelf while keeping
- * Row 1 tracking search expand 1:1 (translating cleanly downward without shrinking covers)
- * and preventing Row 2 from bleeding into the bottom chevron or Dock.
- */
-internal fun computeAlignedShelfGridGeometry(
-    containerWidthDp: Dp,
-    containerHeightDp: Dp,
-    gridBaseTopDp: Dp,
-    searchShiftDp: Dp,
-    chevronTopDp: Dp,
-    recentCoverTopDp: Dp,
-    recentCoverBottomDp: Dp,
-): AlignedShelfGridGeometry {
-    val textReserve = 66.dp
-    val restingGapMin = 12.dp
-    val restingGapMax = 24.dp
-    val minGap = 10.dp
-    val slotW = ((containerWidthDp - 40.dp - 18.dp) / 2f).coerceIn(120.dp, 188.dp)
-    val safeBottomLimit = (chevronTopDp - 8.dp).coerceAtLeast(gridBaseTopDp + 320.dp)
-    val availableAtRest = (safeBottomLimit - gridBaseTopDp).coerceAtLeast(320.dp)
-    val maxCoverHFromWidth = (slotW.value / 0.71f).dp
-    val maxCoverHToFit = ((availableAtRest - restingGapMin) / 2f - textReserve).coerceAtLeast(108.dp)
-    val restingCoverH = minOf(maxCoverHFromWidth, maxCoverHToFit).coerceAtLeast(108.dp)
-    val restingRowH = restingCoverH + textReserve
-    val restingGapResolved = (availableAtRest - restingRowH * 2f).coerceIn(minGap, restingGapMax)
-
-    val row1Top = gridBaseTopDp + searchShiftDp
-    val resolvedCoverH = restingCoverH
-    val resolvedRowGap = restingGapResolved
-    val resolvedRowH = resolvedCoverH + textReserve
-    val coverW = (resolvedCoverH.value * 0.71f).dp.coerceAtMost(slotW)
-    return AlignedShelfGridGeometry(
-        row1TopDp = row1Top,
-        rowHeightDp = resolvedRowH,
-        rowGapDp = resolvedRowGap,
-        coverWidthDp = coverW,
-        coverHeightDp = resolvedCoverH,
-        slotWidthDp = slotW,
-        textReserveDp = textReserve,
-    )
-}
 
 /**
  * Shared persistent bottom flip chevron host mounted once above the Dock in MainAppShell so

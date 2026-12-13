@@ -2,7 +2,6 @@ package com.squartor.reader.ui.screens
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -15,8 +14,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +24,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,11 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -70,7 +62,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -81,8 +72,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
-import com.squartor.reader.model.SurfaceMaterialMode
-import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
@@ -92,7 +81,6 @@ import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.LocalVitroPopoverHost
 import com.squartor.reader.ui.glass.VitroPopoverOverlayHost
-import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
@@ -105,102 +93,6 @@ import kotlin.math.roundToInt
 import kotlin.math.tanh
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-
-internal fun hyperOsBentoCardColor(
-    palette: AppPalette,
-    surfaceMaterial: SurfaceMaterialMode = SurfaceMaterialMode.liquidGlass,
-    glassBlurLevel: Float = 0.5f,
-): Color {
-    if (surfaceMaterial == SurfaceMaterialMode.cleanMinimal) {
-        return if (palette.isLight) Color(0xFFFFFFFF) else Color(0xFF141824)
-    }
-    val blur = glassBlurLevel.coerceIn(0f, 1f)
-    return if (palette.isLight) {
-        Color.White.copy(alpha = 0.64f + blur * 0.14f)
-    } else {
-        Color(0xFF151C2E).copy(alpha = 0.56f + blur * 0.16f)
-    }
-}
-
-@Composable
-internal fun HyperOsBentoTile(
-    palette: AppPalette,
-    modifier: Modifier = Modifier,
-    height: Dp = Dp.Unspecified,
-    cornerRadius: Dp = 22.dp,
-    heroAccentColor: Color = SettingsHeroTheme.primary,
-    activeTint: Color? = null,
-    isGlassHidden: Boolean = false,
-    showRim: Boolean = false,
-    useHeroSurfaceTint: Boolean = false,
-    contentPadding: PaddingValues = PaddingValues(16.dp),
-    verticalArrangement: Arrangement.Vertical = Arrangement.SpaceBetween,
-    contentDrawModifier: Modifier = Modifier,
-    onClick: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val tileShape = RoundedCornerShape(cornerRadius)
-    val isLight = palette.isLight
-    val surfaceMaterial = LocalSurfaceMaterialMode.current
-    val style = LocalReadingStyle.current
-    val powerSave = LocalPowerSaveMode.current
-    val backdrop = LocalVitroBackdrop.current
-    val useInteractiveLiquidCard = surfaceMaterial.usesRealtimeBackdrop && !powerSave
-    val glassTint = if (useHeroSurfaceTint) {
-        settingsGlassSurfaceTint(palette, heroAccentColor, activeTint)
-    } else {
-        Color.Transparent
-    }
-    val surfaceModifier = if (useInteractiveLiquidCard) {
-        // 全应用统一真实单趟 AGSL 液态玻璃 / 原生磨砂材质 + 2D 弹性拖拽 + 1.032x 按压放大 + 实时手指光斑
-        Modifier.vitroInteractiveCard(
-            shape = tileShape,
-            variant = Ios27GlassVariant.Card,
-            palette = palette,
-            style = style,
-            backdrop = backdrop,
-            disableVitroBackdrop = false,
-            tintOverride = glassTint,
-            verticalOnly = false,
-            maxPullDp = 12.dp,
-            pressScaleTarget = 1.032f,
-            showFingerHighlight = true,
-            fingerHighlightIntensity = if (isLight) 0.50f else 0.36f,
-            showRim = showRim,
-            isHidden = isGlassHidden,
-            onClick = onClick,
-        )
-    } else {
-        Modifier
-            .ios27GlassSurface(
-                shape = tileShape,
-                palette = palette,
-                style = style,
-                variant = Ios27GlassVariant.Card,
-                backdrop = null,
-                tintOverride = glassTint,
-                isInteractive = false,
-                showRim = showRim,
-                showFingerHighlight = false,
-            )
-            .glassPressable(
-                onClick = onClick,
-                shape = tileShape,
-                tier = GlassPressTier.Row,
-                isDarkSurface = !isLight,
-            )
-    }
-
-    Column(
-        modifier = modifier
-            .then(if (height != Dp.Unspecified) Modifier.height(height) else Modifier)
-            .then(surfaceModifier)
-            .then(contentDrawModifier)
-            .padding(contentPadding),
-        verticalArrangement = verticalArrangement,
-        content = content,
-    )
-}
 
 @Composable
 internal fun HyperOsUnifiedGlassSheet(
@@ -461,152 +353,6 @@ internal fun HyperOsUnifiedGlassSheet(
             .then(contentDrawModifier),
         content = content,
     )
-}
-
-@Composable
-internal fun HyperOsUnifiedSheetRow(
-    icon: ImageVector,
-    title: String,
-    palette: AppPalette,
-    showTopDivider: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    @Suppress("UNUSED_PARAMETER") rowShape: Shape = RectangleShape,
-    @Suppress("UNUSED_PARAMETER") heroAccentColor: Color = SettingsHeroTheme.primary,
-    @Suppress("UNUSED_PARAMETER") isGlassHidden: Boolean = false,
-    trailingOwnsTouch: Boolean = false,
-    trailing: @Composable () -> Unit,
-) {
-    val haptics = LocalHapticFeedback.current
-    val powerSave = LocalPowerSaveMode.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val fallbackPressBg by animateColorAsState(
-        targetValue = if (pressed && powerSave) {
-            if (palette.isLight) Color(0xFF131826).copy(alpha = 0.045f)
-            else Color.White.copy(alpha = 0.065f)
-        } else {
-            Color.Transparent
-        },
-        animationSpec = tween(durationMillis = 120),
-        label = "unifiedSheetRowFallbackPress",
-    )
-    val dividerColor = if (palette.isLight) {
-        Color(0xFF131826).copy(alpha = 0.075f)
-    } else {
-        Color.White.copy(alpha = 0.075f)
-    }
-    val clickModifier = Modifier.clickable(
-        interactionSource = interactionSource,
-        indication = null,
-    ) {
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        onClick()
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(fallbackPressBg)
-            .then(if (!trailingOwnsTouch) clickModifier else Modifier),
-    ) {
-        if (showTopDivider) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(start = 50.dp, end = 16.dp)
-                    .height(0.5.dp)
-                    .background(dividerColor),
-            )
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .then(if (trailingOwnsTouch) clickModifier else Modifier),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = settingsMonochromeIconTint(palette),
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = title,
-                    color = palette.text,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            trailing()
-        }
-    }
-}
-
-@Composable
-internal fun HyperOsTileIconBadge(
-    icon: ImageVector,
-    palette: AppPalette,
-    accentColor: Color,
-    darkIconTint: Color = accentColor,
-    size: Dp = 36.dp,
-    iconSize: Dp = 19.dp,
-) {
-    val badgeShape = RoundedCornerShape(11.dp)
-    val isLight = palette.isLight
-    val containerColor = if (isLight) {
-        accentColor.copy(alpha = 0.12f)
-    } else {
-        accentColor.copy(alpha = 0.17f)
-    }
-    val tint = if (isLight) accentColor else darkIconTint
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(badgeShape)
-            .background(containerColor, badgeShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(iconSize),
-        )
-    }
-}
-
-internal fun iosSettingsCardSurfaceColor(
-    palette: AppPalette,
-    surfaceMaterial: SurfaceMaterialMode,
-): Color = when {
-    palette.isLight && surfaceMaterial == SurfaceMaterialMode.cleanMinimal -> Color(0xFFFFFFFF)
-    palette.isLight -> Color.White.copy(alpha = 0.94f)
-    surfaceMaterial == SurfaceMaterialMode.cleanMinimal -> Color(0xFF1C1C1E)
-    else -> Color(0xFF1C1C1E).copy(alpha = 0.94f)
-}
-
-internal fun iosSettingsCardBorderColor(
-    palette: AppPalette,
-    surfaceMaterial: SurfaceMaterialMode,
-): Color = when {
-    palette.isLight && surfaceMaterial == SurfaceMaterialMode.cleanMinimal -> Color.Black.copy(alpha = 0.045f)
-    palette.isLight -> Color.Black.copy(alpha = 0.065f)
-    surfaceMaterial == SurfaceMaterialMode.cleanMinimal -> Color.White.copy(alpha = 0.07f)
-    else -> Color.White.copy(alpha = 0.10f)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -953,43 +699,3 @@ internal fun SettingsTonalSection(
         }
     }
 }
-
-/**
- * 开放画布设置分组（与在线详情页 20dp 外墙基准线完全对齐）：
- * 取消外层厚白底圆角盒，直接以克制分区眉标 + 细发丝线在统一画布上排版。
- */
-@Composable
-internal fun OpenCanvasSettingsSection(
-    palette: AppPalette,
-    header: String? = null,
-    footer: String? = null,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        if (!header.isNullOrBlank()) {
-            Text(
-                text = header,
-                color = palette.muted,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.15.sp,
-                modifier = Modifier.padding(bottom = 4.dp),
-            )
-        }
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            content = content,
-        )
-        if (!footer.isNullOrBlank()) {
-            Text(
-                text = footer,
-                color = palette.muted.copy(alpha = 0.84f),
-                fontSize = 12.sp,
-                lineHeight = 16.5.sp,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
-    }
-}
-

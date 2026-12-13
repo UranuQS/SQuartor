@@ -40,7 +40,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.GridView
@@ -72,7 +71,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
@@ -1064,71 +1062,6 @@ internal fun OnlineComicCategoryMorphPanelContent(
                 }
                 }
             }
-        }
-    }
-}
-
-/** 1:1 clone of [ShelfSwitcherMorphRow] (`ShelfDialogs.kt:3042`) for Comic top-left `VitroGlassMorphingPanel`. */
-@Composable
-internal fun ComicSourceMorphRow(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    palette: AppPalette,
-    accentColor: Color,
-    tintOverride: Color = Color.Unspecified,
-    onClick: () -> Unit,
-) {
-    val isLight = palette.isLight
-    val contentTint = when {
-        tintOverride != Color.Unspecified -> tintOverride
-        selected -> accentColor
-        else -> palette.text.copy(alpha = if (isLight) 0.88f else 0.92f)
-    }
-    val rowBg = if (selected) {
-        palette.primary.copy(alpha = if (isLight) 0.09f else 0.16f)
-    } else {
-        Color.Transparent
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 1.dp)
-            .defaultMinSize(minHeight = 42.dp)
-            .glassPressable(
-                onClick = onClick,
-                shape = RoundedCornerShape(14.dp),
-                tier = GlassPressTier.CapsuleItem,
-                isDarkSurface = !isLight,
-            )
-            .clip(RoundedCornerShape(14.dp))
-            .background(rowBg, RoundedCornerShape(14.dp))
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = contentTint,
-            modifier = Modifier.size(18.dp),
-        )
-        Text(
-            text = label,
-            color = contentTint,
-            fontSize = 14.5.sp,
-            fontWeight = if (selected || tintOverride != Color.Unspecified) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (selected) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(16.dp),
-            )
         }
     }
 }

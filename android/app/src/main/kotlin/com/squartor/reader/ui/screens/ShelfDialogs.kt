@@ -1,13 +1,10 @@
 package com.squartor.reader.ui.screens
 
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,7 +54,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -608,55 +604,6 @@ internal fun ShelfManagementDialogsAndSheets(
 }
 
 @Composable
-internal fun MultiSelectActionButton(
-    icon: ImageVector,
-    label: String,
-    palette: AppPalette,
-    tint: Color = palette.text,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
-        label = "multiSelectBtnScale",
-    )
-    Column(
-        modifier = Modifier
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (pressed) palette.text.copy(alpha = if (palette.isLight) 0.08f else 0.14f) else Color.Transparent,
-            )
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(20.dp),
-        )
-        Text(
-            text = label,
-            color = tint,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-        )
-    }
-}
-
-@Composable
 internal fun ShelfMoveOptionCard(
     label: String,
     palette: AppPalette,
@@ -690,116 +637,6 @@ internal fun ShelfMoveOptionCard(
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
         )
-    }
-}
-
-@Composable
-internal fun ShelfGlassTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    palette: AppPalette,
-    placeholder: String? = null,
-) {
-    val isLight = palette.isLight
-    val accent = if (isLight) lerpColor(palette.accentText, Color.Black, 0.16f) else palette.accentText
-    var isFocused by remember { mutableStateOf(false) }
-    val trayBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.085f)
-    val trayRim = if (isFocused) {
-        accent.copy(alpha = if (isLight) 0.55f else 0.65f)
-    } else {
-        if (isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.10f)
-    }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            text = label,
-            color = if (isFocused) accent else palette.text.copy(alpha = if (isLight) 0.64f else 0.70f),
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 46.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(trayBg)
-                .then(
-                    if (isFocused) {
-                        Modifier.border(
-                            width = 1.dp,
-                            color = trayRim,
-                            shape = RoundedCornerShape(14.dp),
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (value.isEmpty() && placeholder != null) {
-                    Text(
-                        text = placeholder,
-                        color = palette.muted.copy(alpha = 0.7f),
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                val selectionColors = remember(accent) {
-                    TextSelectionColors(
-                        handleColor = accent,
-                        backgroundColor = accent.copy(alpha = 0.24f),
-                    )
-                }
-                CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
-                    BasicTextField(
-                        value = value,
-                        onValueChange = onValueChange,
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = palette.text,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Normal,
-                        ),
-                        cursorBrush = SolidColor(accent),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onFocusChanged { isFocused = it.isFocused },
-                    )
-                }
-            }
-            if (value.isNotEmpty()) {
-                Spacer(modifier = Modifier.width(6.dp))
-                val clearInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = clearInteraction,
-                            indication = null,
-                        ) { onValueChange("") },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "清空",
-                        tint = palette.text.copy(alpha = 0.50f),
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -846,4 +683,3 @@ internal fun ShelfDialogPillButton(
         )
     }
 }
-

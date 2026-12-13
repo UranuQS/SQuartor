@@ -7,13 +7,10 @@ import com.kyant.backdrop.highlight.Highlight
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -21,14 +18,10 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -36,29 +29,22 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -66,8 +52,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -77,25 +61,19 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import com.squartor.reader.ui.glass.displayAppZh
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,20 +83,10 @@ import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.toHardwareBitmapOrSelf
 import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.PrebakedOuterShadow
-import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.ios27GlassSurface
-import com.squartor.reader.ui.glass.rememberSafeGlassEffectState
 import io.github.itshedimisawi.vitro.GlassBackdrop
-import io.github.itshedimisawi.vitro.glassEffectContainer
 import java.io.File
-import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlin.math.tanh
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal object ShelfBookGlowBitmapCache {
@@ -217,53 +185,7 @@ internal object SpineCreaseBitmapCache {
     }
 }
 
-internal object SeriesVolumeMoreBadgeCache {
-    private var cachedPx = -1
-    private var cachedBitmap: ImageBitmap? = null
-
-    fun get(sizePx: Int, strokePx: Float): ImageBitmap {
-        val clampedPx = sizePx.coerceAtLeast(16)
-        cachedBitmap?.let { existing ->
-            if (cachedPx == clampedPx) return existing
-        }
-        val bmp = android.graphics.Bitmap.createBitmap(
-            clampedPx,
-            clampedPx,
-            android.graphics.Bitmap.Config.ARGB_8888,
-        )
-        val canvas = android.graphics.Canvas(bmp)
-        val half = clampedPx * 0.5f
-        val radius = (half - strokePx * 0.5f).coerceAtLeast(1f)
-        val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            style = android.graphics.Paint.Style.FILL
-            color = android.graphics.Color.argb((0.62f * 255f).roundToInt(), 0x0E, 0x10, 0x16)
-        }
-        canvas.drawCircle(half, half, radius, fillPaint)
-        val strokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            style = android.graphics.Paint.Style.STROKE
-            strokeWidth = strokePx
-            color = android.graphics.Color.argb((0.22f * 255f).roundToInt(), 0xFF, 0xFF, 0xFF)
-        }
-        canvas.drawCircle(half, half, radius, strokePaint)
-        val dotPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            style = android.graphics.Paint.Style.FILL
-            color = android.graphics.Color.WHITE
-        }
-        val dotRadius = clampedPx * (1.25f / 24f)
-        val dotSpread = clampedPx * (4.1f / 24f)
-        canvas.drawCircle(half - dotSpread, half, dotRadius, dotPaint)
-        canvas.drawCircle(half, half, dotRadius, dotPaint)
-        canvas.drawCircle(half + dotSpread, half, dotRadius, dotPaint)
-        return bmp.asImageBitmap().also {
-            cachedPx = clampedPx
-            cachedBitmap = it
-        }
-    }
-}
-
 internal val SHELF_GRID_MAIN_SHAPE = RoundedCornerShape(12.dp)
-
-internal val SHELF_CARD_SHAPE = RoundedCornerShape(20.dp)
 
 internal val SHELF_LIST_COVER_SHAPE = RoundedCornerShape(8.dp)
 
@@ -773,54 +695,7 @@ internal fun TypographicCoverPlaceholder(
     )
 }
 
-internal val AlwaysZeroFloatProvider: () -> Float = { 0f }
-
 internal val AlwaysOneFloatProvider: () -> Float = { 1f }
-
-/**
- * iOS 27 Beta 1 悬浮液态玻璃胶囊阴影与高对比镜面描边：
- * 浅色模式下为纯白玻璃胶囊补足柔光外投影（ClipOp.Difference 绝不污染内部透光度）+ 清晰冷灰细轮廓，
- * 使其在白底页面上呈现与 iOS 27 顶部融合胶囊一致的锐利悬浮立体对比。
- */
-@Composable
-internal fun Modifier.ios27FloatingChromeElevation(
-    isLight: Boolean,
-    powerSave: Boolean = false,
-): Modifier {
-    val rimBrush = remember(isLight) {
-        if (isLight) {
-            Brush.verticalGradient(
-                0.0f to Color.Black.copy(alpha = 0.08f),
-                0.5f to Color.Black.copy(alpha = 0.095f),
-                1.0f to Color.Black.copy(alpha = 0.135f),
-            )
-        } else {
-            Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = 0.22f),
-                0.5f to Color.White.copy(alpha = 0.10f),
-                1.0f to Color.White.copy(alpha = 0.06f),
-            )
-        }
-    }
-    return this
-        .drawBehind {
-            if (!powerSave && size.width > 1f && size.height > 1f && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
-                val r = size.height * 0.5f
-                PrebakedOuterShadow.draw(
-                    scope = this,
-                    left = 0f,
-                    top = 0f,
-                    width = size.width,
-                    height = size.height,
-                    spreadPx = 12.dp.toPx(),
-                    tint = Color.Black,
-                    alpha = if (isLight) 0.24f else 0.72f,
-                    cornerRadiusPx = r,
-                )
-            }
-        }
-        .border(width = if (isLight) 0.8.dp else 0.75.dp, brush = rimBrush, shape = CircleShape)
-}
 
 internal data class ShelfActionPillItem(
     val key: String,
@@ -1025,357 +900,6 @@ internal fun ShelfUnifiedActionPillButton(
                 tint = tint,
                 modifier = Modifier.size(20.dp),
             )
-        }
-    }
-}
-
-internal class FrostedOrbMotionState {
-    val dragX = Animatable(0f)
-    val dragY = Animatable(0f)
-    val orbLandScale = Animatable(1f)
-    val pressScale = Animatable(1f)
-}
-
-/**
- * Pure Vitro glass orb pane for use inside `Modifier.glassEffectContainer(...)` so multiple sibling
- * orbs fuse smoothly without `GlassContainerNode`'s last-child draw pass ever covering earlier icons.
- */
-@Composable
-internal fun FrostedCircleGlassLayer(
-    size: Dp,
-    palette: AppPalette,
-    backdrop: GlassBackdrop?,
-    motionState: FrostedOrbMotionState,
-    orbVisibility: () -> Float = AlwaysOneFloatProvider,
-    suspendBlurState: State<Boolean>? = null,
-    showContrastBorder: Boolean = false,
-) {
-    val readingStyle = LocalReadingStyle.current
-    val usesLiveVitro = backdrop != null && !LocalPowerSaveMode.current
-    val currentOrbVisibility by rememberUpdatedState(orbVisibility)
-    val hideOrbGlass by remember {
-        derivedStateOf { currentOrbVisibility() <= 0.01f }
-    }
-    Box(
-        modifier = Modifier
-            .size(size)
-            .offset {
-                IntOffset(
-                    motionState.dragX.value.roundToInt(),
-                    motionState.dragY.value.roundToInt(),
-                )
-            }
-            .layout { measurable, constraints ->
-                val baseW = constraints.maxWidth.coerceAtLeast(0)
-                val baseH = constraints.maxHeight.coerceAtLeast(0)
-                val totalScale = (motionState.orbLandScale.value * motionState.pressScale.value).coerceIn(0.6f, 1.35f)
-                val scaledW = (baseW * totalScale).roundToInt().coerceAtLeast(if (baseW > 0) 1 else 0)
-                val scaledH = (baseH * totalScale).roundToInt().coerceAtLeast(if (baseH > 0) 1 else 0)
-                val placeable = measurable.measure(Constraints.fixed(scaledW, scaledH))
-                layout(baseW, baseH) {
-                    placeable.placeRelative(
-                        ((baseW - scaledW) * 0.5f).roundToInt(),
-                        ((baseH - scaledH) * 0.5f).roundToInt(),
-                    )
-                }
-            }
-            .graphicsLayer {
-                alpha = if (hideOrbGlass && usesLiveVitro) {
-                    1f
-                } else {
-                    currentOrbVisibility().coerceIn(0f, 1f)
-                }
-            }
-            .ios27GlassSurface(
-                shape = CircleShape,
-                palette = palette,
-                style = readingStyle,
-                variant = Ios27GlassVariant.Chrome,
-                backdrop = backdrop,
-                isInteractive = false,
-                isHidden = hideOrbGlass,
-                suspendVitroBlur = suspendBlurState?.value == true,
-                showContrastBorder = showContrastBorder,
-                state = null,
-                showFingerHighlight = false,
-            ),
-    )
-}
-
-@Composable
-internal fun FrostedCircleIconButton(
-    icon: ImageVector,
-    contentDescription: String,
-    palette: AppPalette,
-    backdrop: GlassBackdrop?,
-    size: Dp = 38.dp,
-    tint: Color = palette.text,
-    hidden: Boolean = false,
-    orbVisibility: () -> Float = AlwaysOneFloatProvider,
-    suspendBlurState: State<Boolean>? = null,
-    showContrastBorder: Boolean = false,
-    animateIconChange: Boolean = false,
-    animateTransitions: Boolean = true,
-    animateTransitionsState: State<Boolean>? = null,
-    motionState: FrostedOrbMotionState = remember { FrostedOrbMotionState() },
-    renderGlassBackground: Boolean = true,
-    onTransitionAnimatingChanged: (Boolean) -> Unit = {},
-    onClick: () -> Unit,
-) {
-    val readingStyle = LocalReadingStyle.current
-    val usesLiveVitro = backdrop != null && !LocalPowerSaveMode.current
-    val currentOnClick by rememberUpdatedState(onClick)
-    val currentHidden by rememberUpdatedState(hidden)
-    val currentOrbVisibility by rememberUpdatedState(orbVisibility)
-    val latestAnimateTransitionsParam = rememberUpdatedState(animateTransitions)
-    val resolvedAnimateTransitionsState = remember(animateTransitionsState) {
-        animateTransitionsState ?: latestAnimateTransitionsParam
-    }
-    val hideOrbGlass by remember {
-        derivedStateOf { currentOrbVisibility() <= 0.01f }
-    }
-    val orbLandScale = motionState.orbLandScale
-    val pressScale = motionState.pressScale
-    val orbLanded by remember {
-        derivedStateOf { currentOrbVisibility() >= 0.15f }
-    }
-    var orbLandArmed by remember { mutableStateOf(false) }
-    LaunchedEffect(resolvedAnimateTransitionsState) {
-        snapshotFlow { orbLanded to resolvedAnimateTransitionsState.value }.collect { (landedNow, allowAnimate) ->
-            if (!allowAnimate) {
-                orbLandArmed = false
-                orbLandScale.snapTo(1f)
-            } else if (landedNow) {
-                if (orbLandArmed && orbLandScale.value != 1f) {
-                    orbLandScale.snapTo(1f)
-                }
-                orbLandArmed = false
-            } else {
-                orbLandArmed = true
-            }
-        }
-    }
-    val interaction = remember { MutableInteractionSource() }
-    val glassState = if (renderGlassBackground) {
-        rememberSafeGlassEffectState(
-            interactionSource = interaction,
-            active = true,
-        )
-    } else {
-        null
-    }
-    val dragX = motionState.dragX
-    val dragY = motionState.dragY
-    val dragScope = rememberCoroutineScope()
-    val maxPullPx = with(LocalDensity.current) { 12.dp.toPx() }
-    // Keep outer Box stationary so pointer coordinates and parent onPlaced popover anchor rects never drift during drag.
-    val outerModifier = Modifier
-        .size(size)
-        .pointerInput(interaction) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                if (currentHidden) return@awaitEachGesture
-                val startPos = down.position
-                var pointerId = down.id
-                var maxDistPx = 0f
-                var committed = false
-                val press = PressInteraction.Press(startPos)
-                interaction.tryEmit(press)
-                dragScope.launch {
-                    pressScale.animateTo(1.06f, spring(dampingRatio = 0.65f, stiffness = 520f))
-                }
-                try {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
-                        if (change == null || !change.pressed) {
-                            committed = change != null
-                            break
-                        }
-                        pointerId = change.id
-                        val dx = change.position.x - startPos.x
-                        val dy = change.position.y - startPos.y
-                        val dist = hypot(dx, dy)
-                        if (dist > maxDistPx) maxDistPx = dist
-                        if (maxDistPx > viewConfiguration.touchSlop * 0.45f) {
-                            change.consume()
-                        }
-                        val pullX = maxPullPx * tanh(dx * 0.34f / maxPullPx.coerceAtLeast(1f))
-                        val pullY = maxPullPx * tanh(dy * 0.34f / maxPullPx.coerceAtLeast(1f))
-                        dragScope.launch {
-                            dragX.snapTo(pullX)
-                            dragY.snapTo(pullY)
-                        }
-                    }
-                } finally {
-                    interaction.tryEmit(
-                        if (committed) PressInteraction.Release(press)
-                        else PressInteraction.Cancel(press),
-                    )
-                    dragScope.launch {
-                        pressScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 480f))
-                    }
-                    dragScope.launch {
-                        dragX.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
-                    }
-                    dragScope.launch {
-                        dragY.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 460f))
-                    }
-                }
-                if (committed && !currentHidden && maxDistPx <= viewConfiguration.touchSlop) {
-                    currentOnClick()
-                }
-            }
-        }
-        .semantics(mergeDescendants = true) {
-            role = Role.Button
-            onClick(label = contentDescription) {
-                if (!currentHidden) {
-                    currentOnClick()
-                    true
-                } else {
-                    false
-                }
-            }
-        }
-    val glassModifier = Modifier
-        .fillMaxSize()
-        .offset {
-            IntOffset(dragX.value.roundToInt(), dragY.value.roundToInt())
-        }
-        .layout { measurable, constraints ->
-            val baseW = constraints.maxWidth.coerceAtLeast(0)
-            val baseH = constraints.maxHeight.coerceAtLeast(0)
-            val landScale = (orbLandScale.value * pressScale.value).coerceIn(0.6f, 1.35f)
-            val scaledW = (baseW * landScale).roundToInt().coerceAtLeast(if (baseW > 0) 1 else 0)
-            val scaledH = (baseH * landScale).roundToInt().coerceAtLeast(if (baseH > 0) 1 else 0)
-            val placeable = measurable.measure(Constraints.fixed(scaledW, scaledH))
-            layout(baseW, baseH) {
-                placeable.placeRelative(
-                    ((baseW - scaledW) * 0.5f).roundToInt(),
-                    ((baseH - scaledH) * 0.5f).roundToInt(),
-                )
-            }
-        }
-        .graphicsLayer {
-            alpha = if (hideOrbGlass && usesLiveVitro && renderGlassBackground) {
-                1f
-            } else {
-                currentOrbVisibility().coerceIn(0f, 1f)
-            }
-        }
-        .then(
-            if (renderGlassBackground) {
-                Modifier.ios27GlassSurface(
-                    shape = CircleShape,
-                    palette = palette,
-                    style = readingStyle,
-                    variant = Ios27GlassVariant.Chrome,
-                    backdrop = backdrop,
-                    isInteractive = false,
-                    isHidden = hideOrbGlass,
-                    suspendVitroBlur = suspendBlurState?.value == true,
-                    showContrastBorder = showContrastBorder,
-                    state = glassState,
-                    interactionSource = interaction,
-                )
-            } else {
-                Modifier
-            },
-        )
-    val isScaleAnimating by remember {
-        derivedStateOf {
-            orbLandScale.isRunning || kotlin.math.abs(orbLandScale.value - 1f) > 0.002f
-        }
-    }
-    if (!animateIconChange) {
-        LaunchedEffect(isScaleAnimating) {
-            onTransitionAnimatingChanged(isScaleAnimating)
-        }
-    }
-    Box(
-        modifier = outerModifier,
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = glassModifier,
-            contentAlignment = Alignment.Center,
-        ) {
-            if (!animateIconChange) {
-                Box(
-                    modifier = Modifier.graphicsLayer {
-                        alpha = if (hideOrbGlass) 0f else 1f
-                    },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = contentDescription,
-                        tint = tint,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-            } else {
-                val targetTwist = if (icon == Icons.Rounded.Close) 90f else 0f
-                val iconTwistAnim = remember { Animatable(targetTwist) }
-                LaunchedEffect(targetTwist) {
-                    if (iconTwistAnim.value == targetTwist) return@LaunchedEffect
-                    if (resolvedAnimateTransitionsState.value) {
-                        iconTwistAnim.animateTo(
-                            targetValue = targetTwist,
-                            animationSpec = spring(
-                                dampingRatio = 0.78f,
-                                stiffness = 480f,
-                            ),
-                        )
-                    } else {
-                        iconTwistAnim.snapTo(targetTwist)
-                    }
-                }
-                val iconTransition = updateTransition(
-                    targetState = icon,
-                    label = "frostedCircleOrbIcon",
-                )
-                val isOrbAnimating by remember {
-                    derivedStateOf {
-                        isScaleAnimating ||
-                            iconTransition.currentState != iconTransition.targetState ||
-                            iconTransition.isRunning
-                    }
-                }
-                LaunchedEffect(isOrbAnimating) {
-                    onTransitionAnimatingChanged(isOrbAnimating)
-                }
-                iconTransition.AnimatedContent(
-                    transitionSpec = {
-                        if (!resolvedAnimateTransitionsState.value) {
-                            EnterTransition.None togetherWith ExitTransition.None
-                        } else {
-                            (fadeIn(animationSpec = tween(durationMillis = 190)) +
-                                scaleIn(
-                                    initialScale = 0.56f,
-                                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 540f),
-                                )) togetherWith
-                                (fadeOut(animationSpec = tween(durationMillis = 130)) +
-                                    scaleOut(
-                                        targetScale = 0.56f,
-                                        animationSpec = tween(durationMillis = 130),
-                                    ))
-                        }
-                    },
-                    modifier = Modifier.graphicsLayer {
-                        alpha = if (hideOrbGlass) 0f else 1f
-                        rotationZ = iconTwistAnim.value
-                    },
-                ) { targetIcon ->
-                    Icon(
-                        imageVector = targetIcon,
-                        contentDescription = contentDescription,
-                        tint = tint,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-            }
         }
     }
 }

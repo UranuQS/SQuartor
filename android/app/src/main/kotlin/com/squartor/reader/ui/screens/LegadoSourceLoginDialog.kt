@@ -121,22 +121,6 @@ internal val WEBVIEW_UPGRADE_HTTP_FORM_TO_HTTPS_JS = """
 })();
 """.trimIndent()
 
-/** Scans WebView `localStorage` for a valid JWT token (for Bearer-authenticated SPA sources). */
-private val WEBVIEW_EXTRACT_JWT_JS = """
-(function() {
-  try {
-    var re = /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/;
-    for (var i = 0; i < localStorage.length; i++) {
-      var k = localStorage.key(i);
-      var v = localStorage.getItem(k) || '';
-      var m = v.match(re);
-      if (m && m[0]) return m[0];
-    }
-  } catch (e) {}
-  return '';
-})();
-""".trimIndent()
-
 internal fun extractOriginUrl(rawUrl: String): String? = runCatching {
     val u = URL(rawUrl.trim())
     val portPart = if (u.port > 0 && u.port != u.defaultPort) ":${u.port}" else ""
