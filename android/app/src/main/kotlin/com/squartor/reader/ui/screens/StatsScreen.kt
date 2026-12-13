@@ -1,92 +1,38 @@
 package com.squartor.reader.ui.screens
 
-import android.graphics.Camera as AndroidCamera3D
-import android.graphics.Matrix as AndroidMatrix
-import android.os.Build
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,93 +45,24 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorProducer
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.lerp as lerpColor
-import androidx.compose.ui.util.lerp
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.node.ModifierNodeElement
-import androidx.compose.ui.node.ObserverModifierNode
-import androidx.compose.ui.node.SemanticsModifierNode
-import androidx.compose.ui.node.invalidateSemantics
-import androidx.compose.ui.node.observeReads
-import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.semantics.SemanticsPropertyReceiver
-import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
-import androidx.core.graphics.ColorUtils
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
-import com.squartor.reader.AmbientSubpageBackground
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
-import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReaderAnnotation
-import com.squartor.reader.model.ReadingStyle
-import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
 import com.squartor.reader.ui.glass.applyDualFace3DFlipFlatClip
@@ -201,56 +78,24 @@ import com.squartor.reader.ui.glass.rememberDualFaceFlipCacheController
 import com.squartor.reader.ui.glass.rememberDualFaceFlipCardShape
 import com.squartor.reader.ui.glass.rememberDualFaceFlipVisuals
 import com.squartor.reader.ui.glass.CoverAssetCache
-import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
-import com.squartor.reader.ui.glass.Ios27GlassVariant
-import com.squartor.reader.ui.glass.Ios27LiquidSegmentedPill
 import com.squartor.reader.ui.glass.IsolatedAmbientGlassContainer
 import com.squartor.reader.ui.glass.LocalBookLaunchTracker
-import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalRootHandlesBottomAmbient
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
-import com.squartor.reader.ui.glass.VitroGlassMorphingPanel
-import com.squartor.reader.ui.glass.VitroGlassPopoverItem
-import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
-import com.squartor.reader.ui.glass.glassPressable
-import com.squartor.reader.ui.glass.ios27DockRestingPillColorFor
-import com.squartor.reader.ui.glass.ios27DockRestingPillStrokeColorFor
-import com.squartor.reader.ui.glass.ios27GlassSurface
-import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
-import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
-import com.squartor.reader.ui.glass.vitroFingerSpotlight
-import com.squartor.reader.ui.glass.vitroInteractiveCard
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.DayOfWeek
-import java.time.Duration
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.YearMonth
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.hypot
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.pow
-import kotlin.math.roundToInt
-import kotlin.math.sin
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1735,438 +1580,84 @@ fun StatsScreen(
             )
         }
 
-        // Layer 2: Standalone fallback Top Capsules (when hosted in MainAppShell, SharedTopChromeBar morphs in place!)
-        if (sharedTopChromeHost == null) {
-            AnimatedVisibility(
-                visible = !isPureAllShowcase,
-                enter = fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing)) +
-                    scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = 0.86f, stiffness = 520f)),
-                exit = fadeOut(tween(durationMillis = 130, easing = FastOutSlowInEasing)) +
-                    scaleOut(targetScale = 0.94f, animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, top = topInset + 10.dp),
-            ) {
-                StatsIos27TopHeader(
-                    periodLabel = snapshot.periodLabel,
-                    displaySeconds = snapshot.totalSeconds,
-                    groupBySeries = groupBySeries,
-                    activeSeriesTitle = activeSeriesTitle,
-                    activeSeriesVolumeCount = if (activeSeriesTitle != null) activeUnits.size else 0,
-                    canExport = activeUnits.isNotEmpty() && onSavePosterImage != null,
-                    activityExpanded = showActivitySheet,
-                    leftPillPresenting = leftSheetCommittedPresenting,
-                    leftPillVisibilityProvider = { leftSheetCommittedOrbVisState.floatValue },
-                    exportMenuPresenting = exportCommittedPresenting,
-                    exportOrbVisibilityProvider = { exportCommittedOrbVisState.floatValue },
-                    topIsLight = effectiveTopIsLight,
-                    topGlassPalette = topGlassPalette,
-                    basePalette = palette,
-                    style = style,
-                    backdrop = effectiveBackdrop,
-                    onLeftAnchorBounds = { leftAnchorBounds = it },
-                    onToggleActivitySheet = toggleActivitySheetAction,
-                    onExitSeriesDrillDown = exitSeriesDrillDownAction,
-                    onToggleSeries = toggleSeriesAction,
-                    onExportAnchorBounds = { exportAnchorBounds = it },
-                    onClickExport = clickExportAction,
-                    modifier = Modifier.fillMaxWidth(),
-                    isAnnotationsWall = isAnnotationsWall,
-                    annotationsBadgeText = annotationsSummaryBadgeNow,
-                    onToggleWallFace = toggleWallFaceLocal,
-                    onExportAnnotations = stableExportAnnotationsAction,
-                )
-            }
-        }
-
-        // Layer 2b: Full-Height Liquid Glass Reading Dashboard morphing out of the Left Top Capsule
-        // Bottom stops at `expandedStatsSheetBottomClearance` — exact same `12.dp` gap as Main Dock <-> Mini-Dock!
-        IsolatedRecomposeScope {
-            val panelActiveNow = !isAnnotationsWall &&
-                (showActivitySheet || leftSheetRawPresentingState.value) &&
-                activeSeriesDrillDownId == null
-            val scopedPanelGlassTint = if (panelActiveNow) {
-                animateColorAsState(
-                    targetValue = targetPanelGlassTint,
-                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-                    label = "statsPanelGlassTint",
-                ).value
-            } else {
-                targetPanelGlassTint
-            }
-            VitroGlassMorphingPanel(
-                visible = !isAnnotationsWall && showActivitySheet && activeSeriesDrillDownId == null,
-                anchorBoundsInRoot = leftAnchorBounds,
-                palette = topGlassPalette,
-                onDismiss = {
-                    showActivitySheet = false
-                    selectedSpineIndex = null
-                    isScrubbing = false
-                },
-                backdrop = effectiveBackdrop,
-                width = Dp.Unspecified,
-                horizontalMarginDp = 20.dp,
-                anchorCornerDp = 22.dp,
-                panelCornerDp = 26.dp,
-                anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
-                tintOverride = scopedPanelGlassTint,
-                onPresentingChanged = publishLeftSheetPresenting,
-                onOrbVisibilityChanged = publishLeftSheetOrbVis,
-            ) {
-            DailyActivityTrendOverlay(
-                granularity = granularity,
-                periodLabel = snapshot.periodLabel,
-                periodOffset = periodOffset,
-                today = today,
-                totalSeconds = snapshot.totalSeconds,
-                allTimeSeconds = snapshot.allTimeSeconds,
-                spines = snapshot.spines,
-                maxSpineSeconds = snapshot.maxSpineSeconds,
-                currentStreakDays = snapshot.currentStreakDays,
-                rankedUnits = activeUnits,
-                groupBySeries = groupBySeries,
-                selectedSpineIndex = selectedSpineIndex,
-                isScrubbing = isScrubbing,
-                palette = topGlassPalette,
-                accentColor = palette.primary,
-                onNavigatePeriod = navigatePeriod,
-                onSelectPeriodOffset = { off ->
-                    if (off != periodOffset) {
-                        selectedSpineIndex = null
-                        isScrubbing = false
-                        dismissCameraFocusNonce++
-                        periodOffset = off
-                    }
-                },
-                onSpineSelectionChanged = { idx, scrubbing ->
-                    selectedSpineIndex = idx
-                    isScrubbing = scrubbing
-                },
-                onAutoStepPreviousPeriod = { navigatePeriod(-1) },
-                onSelectBookUnit = { unit ->
-                    showActivitySheet = false
-                    selectedSpineIndex = null
-                    isScrubbing = false
-                    val seriesSubs = if (groupBySeries) snapshot.seriesSubUnitsBySeriesId[unit.id] else null
-                    if (seriesSubs != null && seriesSubs.size > 1) {
-                        requestSeriesFlip(unit.id, Offset(view.width * 0.5f, view.height * 0.48f))
-                    } else {
-                        pendingFocusUnitId = unit.id
-                    }
-                },
-                onDismiss = {
-                    showActivitySheet = false
-                    selectedSpineIndex = null
-                    isScrubbing = false
-                },
-            )
-            }
-        }
-
-        // Layer 2c: Annotations Wall top-left `标注 | 本周 ⌄` period selector popover
-        val annotPeriodItems = remember(granularity, palette) {
-            val accent = if (palette.isLight) palette.accentText else palette.primarySoft
-            StatsGranularity.entries.map { g ->
-                val lbl = when (g) {
-                    StatsGranularity.Week -> "本周"
-                    StatsGranularity.Month -> "本月"
-                    StatsGranularity.Year -> "今年"
-                    StatsGranularity.All -> "全部时间"
-                }
-                VitroGlassPopoverItem(
-                    label = lbl,
-                    selected = g == granularity,
-                    tint = if (g == granularity) accent else Color.Unspecified,
-                    onClick = {
-                        showAnnotPeriodMenu = false
-                        selectGranularity(g)
-                    },
-                )
-            }
-        }
-        VitroGlassPopoverMenu(
-            visible = isAnnotationsWall && showAnnotPeriodMenu,
-            anchorBoundsInRoot = leftAnchorBounds,
-            items = annotPeriodItems,
+        StatsScreenOverlays(
+            sharedTopChromeHost = sharedTopChromeHost,
+            isPureAllShowcase = isPureAllShowcase,
+            topInset = topInset,
+            snapshot = snapshot,
+            groupBySeries = groupBySeries,
+            activeSeriesTitle = activeSeriesTitle,
+            activeUnits = activeUnits,
+            canExportPoster = activeUnits.isNotEmpty() && onSavePosterImage != null,
+            showActivitySheet = showActivitySheet,
+            onDismissActivitySheet = {
+                showActivitySheet = false
+                selectedSpineIndex = null
+                isScrubbing = false
+            },
+            leftSheetCommittedPresenting = leftSheetCommittedPresenting,
+            leftSheetCommittedOrbVisState = leftSheetCommittedOrbVisState,
+            leftSheetRawPresentingState = leftSheetRawPresentingState,
+            exportCommittedPresenting = exportCommittedPresenting,
+            exportCommittedOrbVisState = exportCommittedOrbVisState,
+            effectiveTopIsLight = effectiveTopIsLight,
+            topGlassPalette = topGlassPalette,
             palette = palette,
-            onDismiss = { showAnnotPeriodMenu = false },
-            backdrop = effectiveBackdrop,
-            width = 166.dp,
-            anchorCornerDp = 22.dp,
-            anchorPortal = sharedTopChromeHost?.leftForegroundPortal,
-            onPresentingChanged = publishLeftSheetPresenting,
-            onOrbVisibilityChanged = publishLeftSheetOrbVis,
-        )
-
-        // Layer 3: Standalone fallback Mini-Dock (when hosted in MainAppShell, MainStatsMiniDockSlot hosts it strictly BEHIND Main Navigation Dock!)
-        if (sharedTopChromeHost == null) {
-            StatsBottomPeriodCapsule(
-                granularity = granularity,
-                visibleState = showMiniDockState,
-                botIsLight = effectiveMiniDockIsLight,
-                glassPalette = miniDockGlassPalette,
-                style = style,
-                backdrop = effectiveBackdrop,
-                onSelectGranularity = { next -> selectGranularity(next) },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = miniDockOuterBottomPad),
-                botLuminanceState = miniDockZoneLumState,
-                appPalette = palette,
-                pureAllShowcaseMode = isPureAllShowcase,
-            )
-        }
-
-        // Subtle high-contrast notice when reading time tracking is disabled in Settings
-        AnimatedVisibility(
-            visible = !style.trackReadingStats && !isAnnotationsWall && !showActivitySheet && posterFeedbackToast == null,
-            enter = fadeIn(tween(180)) + slideInVertically { -it / 2 },
-            exit = fadeOut(tween(160)) + slideOutVertically { -it / 2 },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = topInset + if (isPureAllShowcase) 16.dp else 72.dp),
-        ) {
-            val noticeIsLight = effectiveTopIsLight && !surfaceMaterial.usesRealtimeBackdrop
-            val noticeBg = if (noticeIsLight) Color(0xF5FFFFFF) else Color(0xE6161822)
-            val noticeBorder = if (noticeIsLight) palette.primary.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.16f)
-            val noticeInk = if (noticeIsLight) palette.text.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.92f)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(noticeBg)
-                    .border(0.6.dp, noticeBorder, CircleShape)
-                    .padding(horizontal = 13.dp, vertical = 6.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.VisibilityOff,
-                    contentDescription = null,
-                    tint = noticeInk.copy(alpha = 0.78f),
-                    modifier = Modifier.size(13.dp),
-                )
-                Text(
-                    text = "已关闭阅读时长统计",
-                    color = noticeInk,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-        }
-
-        // Poster export feedback toast
-        AnimatedVisibility(
-            visible = posterFeedbackToast != null,
-            enter = fadeIn(tween(180)) + slideInVertically { -it / 2 },
-            exit = fadeOut(tween(160)) + slideOutVertically { -it / 2 },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = topInset + 76.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color(0xE816171E))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    text = posterFeedbackToast.orEmpty(),
-                    color = Color.White,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-        }
-
-        // Right-capsule morphing Export Liquid Glass Popover with exact anchor icon handoff & landing recoil!
-        val exportMenuItems = remember(activeUnits, snapshot, isDark) {
-            listOf(
-                VitroGlassPopoverItem(
-                    label = "导出完整封面海报墙",
-                    selected = false,
-                    icon = Icons.Rounded.Image,
-                    onClick = { triggerPosterExport(false) },
-                ),
-                VitroGlassPopoverItem(
-                    label = "无书名隐私版",
-                    selected = false,
-                    icon = Icons.Rounded.VisibilityOff,
-                    onClick = { triggerPosterExport(true) },
-                ),
-            )
-        }
-        VitroGlassPopoverMenu(
-            visible = !isAnnotationsWall && showExportMenu,
-            anchorBoundsInRoot = exportAnchorBounds,
-            items = exportMenuItems,
-            palette = topGlassPalette,
-            onDismiss = { showExportMenu = false },
-            backdrop = effectiveBackdrop,
-            width = 196.dp,
-            anchorCornerDp = 22.dp,
-            anchorIcon = null,
-            anchorPortal = sharedTopChromeHost?.rightForegroundPortal,
-            onPresentingChanged = publishExportPresenting,
-            onOrbVisibilityChanged = publishExportOrbVis,
-        )
-    }
-}
-
-internal fun computeMillisUntilNextMidnight(now: LocalDateTime): Long {
-    val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay()
-    return Duration.between(now, nextMidnight).toMillis().coerceAtLeast(1L)
-}
-
-@Composable
-internal fun rememberCurrentLocalDateState(
-    nowProvider: () -> LocalDateTime = { LocalDateTime.now() },
-): State<LocalDate> {
-    val currentDateState = remember { mutableStateOf(nowProvider().toLocalDate()) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val latestNowProvider by rememberUpdatedState(nowProvider)
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val fresh = latestNowProvider().toLocalDate()
-                if (currentDateState.value != fresh) {
-                    currentDateState.value = fresh
+            style = style,
+            effectiveBackdrop = effectiveBackdrop,
+            leftAnchorBounds = leftAnchorBounds,
+            onLeftAnchorBounds = { leftAnchorBounds = it },
+            toggleActivitySheetAction = toggleActivitySheetAction,
+            exitSeriesDrillDownAction = exitSeriesDrillDownAction,
+            toggleSeriesAction = toggleSeriesAction,
+            exportAnchorBounds = exportAnchorBounds,
+            onExportAnchorBounds = { exportAnchorBounds = it },
+            clickExportAction = clickExportAction,
+            isAnnotationsWall = isAnnotationsWall,
+            annotationsSummaryBadgeNow = annotationsSummaryBadgeNow,
+            toggleWallFaceLocal = toggleWallFaceLocal,
+            stableExportAnnotationsAction = stableExportAnnotationsAction,
+            activeSeriesDrillDownId = activeSeriesDrillDownId,
+            targetPanelGlassTint = targetPanelGlassTint,
+            publishLeftSheetPresenting = publishLeftSheetPresenting,
+            publishLeftSheetOrbVis = publishLeftSheetOrbVis,
+            granularity = granularity,
+            periodOffset = periodOffset,
+            today = today,
+            selectedSpineIndex = selectedSpineIndex,
+            isScrubbing = isScrubbing,
+            navigatePeriod = navigatePeriod,
+            onSelectPeriodOffset = { off ->
+                if (off != periodOffset) {
+                    selectedSpineIndex = null
+                    isScrubbing = false
+                    dismissCameraFocusNonce++
+                    periodOffset = off
                 }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-    LaunchedEffect(currentDateState.value) {
-        val now = latestNowProvider()
-        val freshToday = now.toLocalDate()
-        if (currentDateState.value != freshToday) {
-            currentDateState.value = freshToday
-            return@LaunchedEffect
-        }
-        val waitMs = computeMillisUntilNextMidnight(now)
-        delay(waitMs + 250L)
-        currentDateState.value = latestNowProvider().toLocalDate()
-    }
-    return currentDateState
-}
-
-/**
- * Backward-compatible host for MainModalsAndHelpers.kt.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun StatsDetailScreen(
-    books: List<BookEntry>,
-    dailyTotals: Map<String, Int>,
-    bookStats: Map<String, Map<String, Int>>,
-    palette: AppPalette,
-    onBack: () -> Unit,
-    onOpenBook: (BookEntry) -> Unit,
-) {
-    val topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
-    Box(modifier = Modifier.fillMaxSize()) {
-        StatsScreen(
-            books = books,
-            dailyTotals = dailyTotals,
-            bookStats = bookStats,
-            palette = palette,
-            onOpenBook = onOpenBook,
-            onOpenDetail = {},
+            },
+            onSpineSelectionChanged = { idx, scrubbing ->
+                selectedSpineIndex = idx
+                isScrubbing = scrubbing
+            },
+            view = view,
+            requestSeriesFlip = requestSeriesFlip,
+            onSelectSingleBookUnit = { pendingFocusUnitId = it },
+            showAnnotPeriodMenu = showAnnotPeriodMenu,
+            onDismissAnnotPeriodMenu = { showAnnotPeriodMenu = false },
+            selectGranularity = selectGranularity,
+            showMiniDockState = showMiniDockState,
+            effectiveMiniDockIsLight = effectiveMiniDockIsLight,
+            miniDockGlassPalette = miniDockGlassPalette,
+            miniDockOuterBottomPad = miniDockOuterBottomPad,
+            miniDockZoneLumState = miniDockZoneLumState,
+            surfaceMaterial = surfaceMaterial,
+            posterFeedbackToast = posterFeedbackToast,
+            isDark = isDark,
+            showExportMenu = showExportMenu,
+            onDismissExportMenu = { showExportMenu = false },
+            triggerPosterExport = triggerPosterExport,
+            publishExportPresenting = publishExportPresenting,
+            publishExportOrbVis = publishExportOrbVis,
         )
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 18.dp, top = topInset + 10.dp)
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(if (palette.isLight) Color.White.copy(alpha = 0.88f) else Color(0xFF22242D).copy(alpha = 0.88f))
-                .glassPressable(
-                    onClick = onBack,
-                    shape = CircleShape,
-                    tier = GlassPressTier.Orb,
-                    haptic = HapticFeedbackType.TextHandleMove,
-                    isDarkSurface = !palette.isLight,
-                    contentDescription = "返回",
-                ),
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "返回",
-                tint = palette.text,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun StatsBackHandlersHost(
-    resolvedIsVisibleState: State<Boolean>,
-    isCameraFocused: Boolean,
-    isAnnotationsWall: Boolean,
-    hasActiveSeriesDrillDown: Boolean,
-    isPureAllShowcase: Boolean,
-    onDismissCameraFocus: () -> Unit,
-    onExitSeriesDrillDown: () -> Unit,
-    onToggleWallFace: () -> Unit,
-    onExitPureAllShowcase: () -> Unit,
-) {
-    val visible = resolvedIsVisibleState.value
-    BackHandler(enabled = visible && isCameraFocused && !isAnnotationsWall, onBack = onDismissCameraFocus)
-    BackHandler(enabled = visible && !isCameraFocused && hasActiveSeriesDrillDown && !isAnnotationsWall, onBack = onExitSeriesDrillDown)
-    BackHandler(enabled = visible && isAnnotationsWall, onBack = onToggleWallFace)
-    BackHandler(enabled = visible && isPureAllShowcase && !isCameraFocused, onBack = onExitPureAllShowcase)
-}
-
-/**
- * Zero-recomposition Semantics pruner for Stats dual-face 3D flip:
- * clears descendant semantics on the hidden rear face AND on both faces while the 3D card is mid-flip
- * so Accessibility services (TalkBack / GKD / Mika) skip walking hidden poster tiles & annotation cards
- * during 144Hz flips, restoring full semantics cleanly once settled.
- */
-private data class ClearHiddenStatsFlipFaceSemanticsElement(
-    val clearedState: State<Boolean>,
-) : ModifierNodeElement<ClearHiddenStatsFlipFaceSemanticsNode>() {
-    override fun create() = ClearHiddenStatsFlipFaceSemanticsNode(clearedState)
-    override fun update(node: ClearHiddenStatsFlipFaceSemanticsNode) {
-        val changed = node.clearedState !== clearedState
-        node.clearedState = clearedState
-        if (changed) node.refreshObservation()
-    }
-    override fun InspectorInfo.inspectableProperties() {
-        name = "clearHiddenStatsFlipFaceSemantics"
-    }
-}
-
-private class ClearHiddenStatsFlipFaceSemanticsNode(
-    var clearedState: State<Boolean>,
-) : Modifier.Node(),
-    SemanticsModifierNode,
-    ObserverModifierNode {
-    private var cleared: Boolean = true
-    override val shouldClearDescendantSemantics: Boolean get() = cleared
-    override fun onAttach() {
-        refreshObservation()
-    }
-    override fun onObservedReadsChanged() {
-        refreshObservation()
-    }
-    fun refreshObservation() {
-        var nextCleared = true
-        observeReads {
-            nextCleared = clearedState.value
-        }
-        if (nextCleared != cleared) {
-            cleared = nextCleared
-            invalidateSemantics()
-        }
-    }
-    override fun SemanticsPropertyReceiver.applySemantics() {
-        if (cleared) hideFromAccessibility()
     }
 }

@@ -1,39 +1,14 @@
 package com.squartor.reader.ui.screens
 
-import android.graphics.Color as AndroidColor
-import android.os.Build
-import android.view.RoundedCorner
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Animatable
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable as FloatAnimatable
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,30 +18,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.FormatPaint
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,9 +44,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -91,7 +53,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -99,71 +60,43 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import com.squartor.reader.LocalHomeShelfMorphState
-import com.squartor.reader.MorphCoverAnchor
-import com.squartor.reader.PrebakedOuterShadow
-import com.squartor.reader.drawHeroSlotPrebakedShadow
-import com.squartor.reader.resolveHeroSlotShadowConfig
 import com.squartor.reader.toPreUploadedHardwareOrSelf
 import com.squartor.reader.model.AmbientGlowSource
-import com.squartor.reader.model.AppBrightnessMode
 import com.squartor.reader.model.AppPalette
-import com.squartor.reader.model.AppThemeId
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.LightWaterfallFilter
 import com.squartor.reader.model.LightWaterfallTransitionStyle
-import com.squartor.reader.model.cleanBookTitle
-import com.squartor.reader.ui.glass.BookCoverView
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
 import com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
@@ -174,27 +107,20 @@ import com.squartor.reader.ui.glass.drawDualFaceFlipBottomGlow
 import com.squartor.reader.ui.glass.drawDualFaceFlipCachedFace
 import com.squartor.reader.ui.glass.drawDualFaceFlipStageBackdrop
 import com.squartor.reader.ui.glass.drawDualFaceFlipThickSpecularLighting
-import com.squartor.reader.ui.glass.drawDualFaceFlipTopSkylight
-import com.squartor.reader.ui.glass.dualFace3DFlipAnimationSpec
 import com.squartor.reader.ui.glass.dualFaceFlipParkWhenHidden
 import com.squartor.reader.ui.glass.rememberDualFaceFlipCacheController
 import com.squartor.reader.ui.glass.rememberDualFaceFlipCardShape
 import com.squartor.reader.ui.glass.rememberDualFaceFlipCoordContext
 import com.squartor.reader.ui.glass.rememberDualFaceFlipVisuals
-import com.squartor.reader.ui.glass.GeminiCornerGlowBrushCache
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.StatusBarEdgeVeil
 import com.squartor.reader.ui.glass.IsolatedAmbientGlassContainer
-import com.squartor.reader.ui.glass.LiquidGlassDraggableCircleButton
 import com.squartor.reader.ui.glass.LocalAmbientFlowSeconds
 import com.squartor.reader.ui.glass.LocalAmbientGlowColors
 import com.squartor.reader.ui.glass.LocalAmbientGlowColorsState
-import com.squartor.reader.ui.glass.LocalAppBrightnessMode
 import com.squartor.reader.ui.glass.LocalBookLaunchTracker
 import com.squartor.reader.ui.glass.LocalDirectBookLaunchTracker
-import com.squartor.reader.ui.glass.LocalDockCenterIconCenterXPxState
-import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
 import com.squartor.reader.ui.glass.LocalPagerTransitioning
 import com.squartor.reader.ui.glass.LocalPagerTransitioningState
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
@@ -205,19 +131,8 @@ import com.squartor.reader.ui.glass.LocalRootHandlesBottomAmbient
 import com.squartor.reader.ui.glass.LocalRootHandlesTopWaterfall
 import com.squartor.reader.ui.glass.LocalSharedWaterfallVitroBackdrop
 import com.squartor.reader.ui.glass.LocalTabOvershootFractionState
-import com.squartor.reader.ui.glass.OklabSpace
-import com.squartor.reader.ui.glass.VitroGlassPopoverItem
-import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
-import com.squartor.reader.ui.glass.computeLightColorWashPalette
-import com.squartor.reader.ui.glass.computeWaterfallColorWashPalette
-import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.ios27ContrastBorderColor
-import com.squartor.reader.ui.glass.ios27FeatheredCenterVeil
-import com.squartor.reader.ui.glass.rememberWaterfallTransitionShader
-import com.squartor.reader.ui.glass.unclippedBoundsInRoot
-import com.squartor.reader.ui.glass.washLegibleTextShadow
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
-import com.squartor.reader.ui.glass.drawGeminiCornerAmbientGlow
 import com.squartor.reader.ui.glass.rememberAmbientFlowSeconds
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.vitroInteractiveCard
@@ -229,13 +144,9 @@ import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1834,109 +1745,24 @@ fun ReadingNowScreen(
                             }
                         }
 
-                        // Layer 6: Root-level iOS 27 VitroGlassPopoverMenu list (matching Shelf top-right drill-in menus 1:1)
-                        val useWashPopoverInk = isLightTheme && surfaceMaterial.usesRealtimeBackdrop && !powerSave
-                        val styleMenuBackdrop = if (!surfaceMaterial.usesRealtimeBackdrop || powerSave) {
-                            null
-                        } else {
-                            rootVitroBackdrop ?: effectiveHomeBackdrop
-                        }
-                        val styleHaptics = LocalHapticFeedback.current
-                        val activeFilter = readingStyle.activeWaterfallFilter(isLightTheme)
-                        val activeTransition = readingStyle.activeWaterfallTransitionStyle(isLightTheme)
-                        val styleMenuItems = remember(
-                            isLightTheme,
-                            activeFilter,
-                            activeTransition,
-                            styleHaptics,
-                            onSelectWaterfallFilter,
-                            onSelectWaterfallTransitionStyle,
-                        ) {
-                            listOf(
-                                VitroGlassPopoverItem(
-                                    label = "瀑布流滤镜",
-                                    icon = Icons.Rounded.FormatPaint,
-                                    subItems = LightWaterfallFilter.entriesFor(isLightTheme).map { mode ->
-                                        VitroGlassPopoverItem(
-                                            label = mode.label,
-                                            selected = activeFilter == mode,
-                                            onClick = {
-                                                styleHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onSelectWaterfallFilter(isLightTheme, mode)
-                                            },
-                                        )
-                                    },
-                                ),
-                                VitroGlassPopoverItem(
-                                    label = "过渡光幕",
-                                    icon = Icons.Rounded.AutoAwesomeMotion,
-                                    subItems = LightWaterfallTransitionStyle.entries.map { mode ->
-                                        VitroGlassPopoverItem(
-                                            label = mode.label,
-                                            selected = activeTransition == mode,
-                                            onClick = {
-                                                styleHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onSelectWaterfallTransitionStyle(isLightTheme, mode)
-                                            },
-                                        )
-                                    },
-                                ),
-                            )
-                        }
-                        val tab0Wash = remember(palette.primary) { computeLightColorWashPalette(palette.primary) }
-                        val styleMenuPalette = remember(palette, useWashPopoverInk, tab0Wash) {
-                            if (!useWashPopoverInk) {
-                                palette
-                            } else {
-                                // 1:1 unified with Tab 0 capsule & cards: luminous white ink + soft pastel theme accent
-                                palette.copy(
-                                    primary = lerpColor(Color.White, palette.primary, 0.34f),
-                                    text = tab0Wash.inkPrimary,
-                                    muted = tab0Wash.inkSecondary,
-                                )
-                            }
-                        }
-                        val styleMenuTint = remember(useWashPopoverInk, tab0Wash, readingStyle.glassBlurLevel, activeFilter) {
-                            if (useWashPopoverInk) {
-                                tab0Wash.glassTintForBlur(readingStyle.glassBlurLevel, activeFilter)
-                            } else {
-                                Color.Unspecified
-                            }
-                        }
-                        val styleMenuTextShadow = remember(useWashPopoverInk, tab0Wash) {
-                            if (useWashPopoverInk) washLegibleTextShadow(tab0Wash, subtle = true) else null
-                        }
-                        val styleChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
-                        VitroGlassPopoverMenu(
-                            visible = showStyleSheet,
-                            anchorBoundsInRoot = leftAnchorBounds,
-                            items = styleMenuItems,
-                            palette = styleMenuPalette,
-                            onDismiss = { showStyleSheet = false },
-                            backdrop = styleMenuBackdrop,
-                            width = 208.dp,
-                            anchorCornerDp = 22.dp,
-                            anchorIcon = null,
-                            anchorPortal = styleChromeHost?.leftForegroundPortal,
-                            tintOverride = styleMenuTint,
-                            saturationOverride = if (useWashPopoverInk) 1.03f else Float.NaN,
-                            textShadow = styleMenuTextShadow,
-                            onPresentingChanged = { presenting ->
-                                leftSheetRawPresentingState.value = presenting
-                                if (!presenting) {
-                                    leftSheetCommittedPresenting = false
-                                    leftSheetCommittedOrbVisState.floatValue = 1f
-                                }
-                            },
-                            onOrbVisibilityChanged = { vis ->
-                                leftSheetRawOrbVisState.floatValue = vis
-                                if (vis >= 0.99f) {
-                                    leftSheetCommittedOrbVisState.floatValue = 1f
-                                    leftSheetCommittedPresenting = false
-                                } else if (leftSheetCommittedPresenting) {
-                                    leftSheetCommittedOrbVisState.floatValue = vis
-                                }
-                            },
+                        ReadingNowStylePopoverMenu(
+                            showStyleSheet = showStyleSheet,
+                            onDismissStyleSheet = { showStyleSheet = false },
+                            isLightTheme = isLightTheme,
+                            surfaceMaterial = surfaceMaterial,
+                            powerSave = powerSave,
+                            rootVitroBackdrop = rootVitroBackdrop,
+                            effectiveHomeBackdrop = effectiveHomeBackdrop,
+                            readingStyle = readingStyle,
+                            palette = palette,
+                            leftAnchorBounds = leftAnchorBounds,
+                            onSelectWaterfallFilter = onSelectWaterfallFilter,
+                            onSelectWaterfallTransitionStyle = onSelectWaterfallTransitionStyle,
+                            leftSheetRawPresentingState = leftSheetRawPresentingState,
+                            leftSheetRawOrbVisState = leftSheetRawOrbVisState,
+                            leftSheetCommittedPresenting = leftSheetCommittedPresenting,
+                            onLeftSheetCommittedPresentingChanged = { leftSheetCommittedPresenting = it },
+                            leftSheetCommittedOrbVisState = leftSheetCommittedOrbVisState,
                         )
                     }
                 }
@@ -1961,200 +1787,22 @@ fun ReadingNowScreen(
 
                 // Back face (`漫画 / 轻小说`): 1:1 StatsScreen 2A Specular 3D Card Flip +90° -> 0°
                 if (hasEverMountedSearchBackFace) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .dualFaceFlipParkWhenHidden(backFaceInLayoutState)
-                            .graphicsLayer {
-                                applyDualFace3DFlipTransform(
-                                    progress = homeFlipProgressState.value,
-                                    isFrontFace = false,
-                                    densityVal = flipDensityVal,
-                                )
-                            },
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    applyDualFace3DFlipFlatClip(
-                                        progress = homeFlipProgressState.value,
-                                        isFrontFace = false,
-                                        flipCardShape = flipCardShape,
-                                    )
-                                },
-                        ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .onPlaced {
-                                    flipCache.back.faceCoords = it
-                                    backFlipCoordCtx.faceCoords = it
-                                }
-                                .drawWithContent {
-                                    drawDualFaceFlipCachedFace(
-                                        progress = homeFlipProgressState.value,
-                                        isFrontFace = false,
-                                        slot = flipCache.back,
-                                        expectedSignature = backFlipThemeSig,
-                                        densityVal = flipDensityVal,
-                                        visuals = flipVisuals,
-                                    ) {
-                                        drawRect(palette.unifiedCanvasBackground)
-                                        drawDualFaceFlipTopSkylight(flipVisuals)
-                                        drawDualFaceFlipBottomGlow(flipVisuals)
-                                    }
-                                },
-                        ) {
-                            CompositionLocalProvider(LocalDualFaceFlipCoordContext provides backFlipCoordCtx) {
-                                ReadingNowOnlineComicSearchFace(
-                                    palette = palette,
-                                    libraryBooks = books,
-                                    onOpenBook = stableSearchFaceOpenBook,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        }
-                        Spacer(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .drawBehind {
-                                    drawDualFaceFlipThickSpecularLighting(
-                                        progress = homeFlipProgressState.value,
-                                        isFrontFace = false,
-                                        isDark = !isLightTheme,
-                                        densityVal = flipDensityVal,
-                                        visuals = flipVisuals,
-                                    )
-                                },
-                        )
-                        } // close Back flat-2D clip Box
-                    }
+                    ReadingNowSearchBackFaceLayer(
+                        backFaceInLayoutState = backFaceInLayoutState,
+                        homeFlipProgressState = homeFlipProgressState,
+                        flipDensityVal = flipDensityVal,
+                        flipCardShape = flipCardShape,
+                        flipCache = flipCache,
+                        backFlipCoordCtx = backFlipCoordCtx,
+                        backFlipThemeSig = backFlipThemeSig,
+                        flipVisuals = flipVisuals,
+                        palette = palette,
+                        isLightTheme = isLightTheme,
+                        books = books,
+                        stableSearchFaceOpenBook = stableSearchFaceOpenBook,
+                    )
                 }
             }
         }
     }
-}
-
-private const val READING_NOW_FILTER_BADGE_LABEL = "背景滤镜"
-
-@Composable
-private fun HomeFlipAnimationDriver(
-    homeSearchFlipHost: HomeSearchFlipHost?,
-    homeFlipProgressState: androidx.compose.runtime.MutableFloatState,
-    resolvedIsActiveState: State<Boolean>,
-    powerSave: Boolean,
-    anyOnlineExtEnabled: Boolean,
-    onEnsureBackFaceMounted: () -> Unit,
-    onDismissStyleSheet: () -> Unit,
-    onVisualStateChanged: () -> Unit,
-) {
-    val isSearchFace = homeSearchFlipHost?.isSearchFaceState?.value == true
-    BackHandler(enabled = isSearchFace && resolvedIsActiveState.value) {
-        homeSearchFlipHost?.closeSearchFace()
-    }
-    LaunchedEffect(isSearchFace) {
-        if (isSearchFace) {
-            onDismissStyleSheet()
-        }
-    }
-    val hasPendingComicDetailRequest = anyOnlineExtEnabled &&
-        homeSearchFlipHost != null &&
-        homeSearchFlipHost.pendingOpenDetailTokenState.intValue > 0
-    if (anyOnlineExtEnabled && (isSearchFace || hasPendingComicDetailRequest)) {
-        androidx.compose.runtime.SideEffect {
-            onEnsureBackFaceMounted()
-        }
-    }
-    val snapFlipToSearchFace = homeSearchFlipHost?.snapNextFlipToSearchFaceState?.value == true && isSearchFace
-    val homeFlipAnim = remember { FloatAnimatable(homeFlipProgressState.floatValue) }
-    LaunchedEffect(isSearchFace, snapFlipToSearchFace, powerSave) {
-        val target = if (isSearchFace) 1f else 0f
-        if (snapFlipToSearchFace) {
-            homeFlipAnim.snapTo(target)
-            homeFlipProgressState.floatValue = target
-            homeSearchFlipHost.snapNextFlipToSearchFaceState.value = false
-            onVisualStateChanged()
-            return@LaunchedEffect
-        }
-        if (abs(homeFlipAnim.value - target) <= 0.0005f) {
-            homeFlipAnim.snapTo(target)
-            if (homeFlipProgressState.floatValue != target) {
-                homeFlipProgressState.floatValue = target
-            }
-            return@LaunchedEffect
-        }
-        homeFlipAnim.animateTo(
-            targetValue = target,
-            animationSpec = dualFace3DFlipAnimationSpec(powerSave = powerSave),
-        ) {
-            homeFlipProgressState.floatValue = value
-        }
-        homeFlipProgressState.floatValue = target
-        if (target >= 0.9985f && homeSearchFlipHost?.snapNextFlipToSearchFaceState?.value == true) {
-            homeSearchFlipHost.snapNextFlipToSearchFaceState.value = false
-        }
-        onVisualStateChanged()
-    }
-}
-
-@Composable
-private fun ReadingNowSharedTopBarBridge(
-    scrollState: androidx.compose.foundation.ScrollState,
-    collapseThresholdPx: Float,
-    isCompactScroll: Boolean,
-    palette: AppPalette,
-    backdrop: GlassBackdrop?,
-    accentColor: Color,
-    heroBook: BookEntry?,
-    readingCount: Int,
-    buttonRevealProgress: Float,
-    leftPillHidden: Boolean,
-    leftPillVisibilityProvider: () -> Float,
-    onLeftAnchorBounds: (Rect) -> Unit,
-    onToggleStyleSheet: () -> Unit,
-    onToggleBrightness: (Offset) -> Unit,
-) {
-    val isCollapsed by remember(scrollState, collapseThresholdPx, isCompactScroll) {
-        derivedStateOf {
-            isCompactScroll || scrollState.value > collapseThresholdPx * 0.72f
-        }
-    }
-    val sharedTopChromeHost = com.squartor.reader.LocalSharedTopChromeHost.current
-    if (sharedTopChromeHost != null) {
-        androidx.compose.runtime.SideEffect {
-            sharedTopChromeHost.tab0AccentColor = accentColor
-            sharedTopChromeHost.tab0BadgeText = READING_NOW_FILTER_BADGE_LABEL
-            sharedTopChromeHost.tab0Collapsed = isCollapsed
-            sharedTopChromeHost.tab0ButtonRevealProgress = buttonRevealProgress
-            sharedTopChromeHost.tab0LeftPillHidden = leftPillHidden
-            sharedTopChromeHost.tab0LeftPillVisibilityProvider = leftPillVisibilityProvider
-            sharedTopChromeHost.tab0OnLeftAnchorBounds = onLeftAnchorBounds
-            sharedTopChromeHost.tab0OnToggleStyleSheet = onToggleStyleSheet
-            sharedTopChromeHost.tab0OnToggleBrightness = onToggleBrightness
-        }
-        DisposableEffect(sharedTopChromeHost) {
-            onDispose {
-                sharedTopChromeHost.tab0LeftPillHidden = false
-                sharedTopChromeHost.tab0LeftPillVisibilityProvider = null
-            }
-        }
-        return
-    }
-    ReadingNowTopBarOverlay(
-        scrollState = scrollState,
-        collapseThresholdPx = collapseThresholdPx,
-        isCompactScroll = isCompactScroll,
-        palette = palette,
-        backdrop = backdrop,
-        accentColor = accentColor,
-        heroBook = heroBook?.copy(shelfName = READING_NOW_FILTER_BADGE_LABEL),
-        readingCount = readingCount,
-        buttonRevealProgress = buttonRevealProgress,
-        leftPillHidden = leftPillHidden,
-        leftPillVisibilityProvider = leftPillVisibilityProvider,
-        onLeftAnchorBounds = onLeftAnchorBounds,
-        onToggleStyleSheet = onToggleStyleSheet,
-        onToggleBrightness = onToggleBrightness,
-    )
 }

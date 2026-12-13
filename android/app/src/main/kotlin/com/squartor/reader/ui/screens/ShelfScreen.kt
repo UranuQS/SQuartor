@@ -3,75 +3,36 @@ package com.squartor.reader.ui.screens
 import android.os.Build
 import android.util.LruCache
 import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.squartor.reader.ui.glass.LocalKyantBackdrop
-import com.squartor.reader.ui.glass.ios27JellyDragRebound
-import com.squartor.reader.ui.glass.kyantLiquidGlassSurface
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -92,39 +53,20 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.lerp as lerpColor
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -138,16 +80,11 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import com.squartor.reader.AmbientSubpageBackground
 import com.squartor.reader.LocalHomeShelfMorphState
-import com.squartor.reader.ShelfMorphCoverAnchor
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.DEFAULT_SHELF_LABEL
@@ -156,34 +93,20 @@ import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
-import com.squartor.reader.ui.glass.LocalAmbientFlowSeconds
-import com.squartor.reader.ui.glass.LocalAmbientGlowColorsState
-import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.StatusBarEdgeVeil
 import com.squartor.reader.ui.glass.IsolatedAmbientGlassContainer
 import com.squartor.reader.ui.glass.LocalBookLaunchTracker
-import com.squartor.reader.ui.glass.LocalDockCenterIconCenterXPxState
 import com.squartor.reader.ui.glass.LocalPagerTransitioningState
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
-import com.squartor.reader.ui.glass.LocalRootHandlesTopWaterfall
-import com.squartor.reader.ui.glass.LocalSharedWaterfallKyantBackdrop
-import com.squartor.reader.ui.glass.LocalSharedWaterfallVitroBackdrop
-import com.squartor.reader.ui.glass.LocalTabOvershootFractionState
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
-import com.squartor.reader.ui.glass.ios27GlassSurface
-import com.squartor.reader.ui.glass.vitroInteractiveCard
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
-import io.github.itshedimisawi.vitro.glassEffectContainer
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
@@ -1445,253 +1368,49 @@ fun ShelfScreen(
                 }
             }
             val isLightTheme = palette.isLight
-            val shelfTabOvershootState = LocalTabOvershootFractionState.current
-
-            Box(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(0.2f),
-            ) {
-            val shelfGridMorphLayer = rememberGraphicsLayer()
-            val shelfGridCacheState = remember {
-                object {
-                    var valid = false
-                    var w = 0
-                    var h = 0
-                    var light = false
-                    var sig = 0
-                }
-            }
-            val shelfPagerTransitioningState = LocalPagerTransitioningState.current
-            val shelfGridContentBaseSig = (shelfSwitchKey.hashCode() * 31 +
-                System.identityHashCode(books)) * 31 + currentPagerHandle.settledPage
-            shelfSwitchTransition.AnimatedContent(
-                transitionSpec = {
-                    if (!resolvedIsVisibleState.value) {
-                        EnterTransition.None togetherWith ExitTransition.None
-                    } else {
-                        val tabDir = targetState.tabIndex.compareTo(initialState.tabIndex)
-                        if (tabDir != 0) {
-                            val slideSpec = spring<IntOffset>(
-                                dampingRatio = 0.82f,
-                                stiffness = 460f,
-                                visibilityThreshold = IntOffset(1, 1),
-                            )
-                            // 采用 100% 不透明度纯水平位移切换分类页，避免 fadeIn/fadeOut 半透明交叉时底层瀑布流透过书籍封面闪现
-                            if (tabDir > 0) {
-                                slideInHorizontally(slideSpec) { w -> w } togetherWith
-                                    slideOutHorizontally(slideSpec) { w -> -w }
-                            } else {
-                                slideInHorizontally(slideSpec) { w -> -w } togetherWith
-                                    slideOutHorizontally(slideSpec) { w -> w }
-                            }
-                        } else {
-                            (fadeIn(animationSpec = tween(210)) +
-                                scaleIn(initialScale = 0.98f, animationSpec = tween(210))) togetherWith
-                                fadeOut(animationSpec = tween(140))
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val morph = shelfHomeMorphState
-                        if (morph != null && morph.isActiveState.value) {
-                            val clampedT = morph.morphTState.value.coerceIn(0f, 1f)
-                            val rawA = ((clampedT - 0.30f) / 0.70f).coerceIn(0f, 1f)
-                            val smoothA = rawA * rawA * (3f - 2f * rawA)
-                            alpha = smoothA
-                            val s = 0.965f + 0.035f * smoothA
-                            scaleX = s
-                            scaleY = s
-                            translationY = (1f - smoothA) * with(shelfDensity) { 28.dp.toPx() }
-                            translationX = 0f
-                        } else {
-                            alpha = 1f
-                            scaleX = 1f
-                            scaleY = 1f
-                            translationY = 0f
-                            translationX = (shelfTabOvershootState?.value ?: 0f) * size.width
-                        }
-                    }
-                    .drawWithContent {
-                        val morph = shelfHomeMorphState
-                        if (morph != null && morph.isActiveState.value) {
-                            val clampedT = morph.morphTState.value.coerceIn(0f, 1f)
-                            if (clampedT <= 0.30f) return@drawWithContent
-                            val wPx = size.width.roundToInt()
-                            val hPx = size.height.roundToInt()
-                            val sig = shelfGridContentBaseSig * 31 + CoverAssetCache.versionTick
-                            if (wPx > 0 && hPx > 0) {
-                                if (!shelfGridCacheState.valid ||
-                                    shelfGridCacheState.w != wPx ||
-                                    shelfGridCacheState.h != hPx ||
-                                    shelfGridCacheState.light != isLightTheme ||
-                                    shelfGridCacheState.sig != sig
-                                ) {
-                                    shelfGridMorphLayer.record(size = androidx.compose.ui.unit.IntSize(wPx, hPx)) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                    shelfGridCacheState.valid = true
-                                    shelfGridCacheState.w = wPx
-                                    shelfGridCacheState.h = hPx
-                                    shelfGridCacheState.light = isLightTheme
-                                    shelfGridCacheState.sig = sig
-                                }
-                                drawLayer(shelfGridMorphLayer)
-                                return@drawWithContent
-                            }
-                        }
-                        this@drawWithContent.drawContent()
-                    },
-            ) { renderTarget ->
-                val renderCacheKey = "${renderTarget.selectedShelf}::${renderTarget.selectedTab}"
-                val targetPagerHandle = tabPagerHandles.getOrPut(renderCacheKey) {
-                    ShelfBookGridPagerHandle()
-                }
-                val targetListPagerHandle = tabListPagerHandles.getOrPut(renderCacheKey) {
-                    ShelfBookGridPagerHandle()
-                }
-                val isCurrentRenderTarget = renderTarget == latestShelfSwitchKeyState.value
-                val renderBlocks = if (isCurrentRenderTarget) {
-                    latestSortedBlocksState.value
-                } else {
-                    blocksByTabCache[renderCacheKey] ?: emptyList()
-                }
-                val renderIsEmpty = renderBlocks.isEmpty()
-                if (renderIsEmpty) {
-                    if (isBooksLoading && books.isEmpty()) {
-                        Spacer(modifier = Modifier.fillMaxSize())
-                    } else {
-                        val emptyPlaceholderDensity = LocalDensity.current
-                        EmptyShelfPlaceholder(
-                            palette = palette,
-                            backdrop = null,
-                            isAllShelf = renderTarget.selectedShelf == DEFAULT_SHELF_NAME &&
-                                (books.isEmpty() || renderTarget.selectedTab == DEFAULT_SHELF_NAME),
-                            hasSearchQuery = searchQuery.isNotBlank(),
-                            onClearSearch = { searchQuery = "" },
-                            onImportFiles = onImportFilesClick,
-                            onImportFolder = onImportFolderClick,
-                            activeFilterTab = renderTarget.selectedTab,
-                            shelfHasAnyBooks = shelfScopedBooks.isNotEmpty(),
-                            onSwitchToAllTab = { selectedTab = DEFAULT_SHELF_NAME },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = topEdgeClearance, bottom = bottomClearanceDp)
-                                .offset {
-                                    val shiftPx = with(emptyPlaceholderDensity) { searchSlotHeightDp.toPx() } *
-                                        searchExpandAnim.value.coerceIn(0f, 1f)
-                                    IntOffset(0, shiftPx.roundToInt())
-                                },
-                        )
-                    }
-                } else {
-                    when (renderTarget.viewMode) {
-                        ShelfViewMode.Grid3 -> {
-                            if (renderTarget.browseMode == ShelfBrowseMode.ContinuousScroll) {
-                                ShelfGridContinuousScroll(
-                                    blocks = renderBlocks,
-                                    containerWidthDp = shelfRootWidthDp,
-                                    containerHeightDp = shelfRootHeightDp,
-                                    topInset = topInset,
-                                    topEdgeClearance = topEdgeClearance,
-                                    searchSlotHeightDp = searchSlotHeightDp,
-                                    searchExpandFractionProvider = { searchExpandAnim.value },
-                                    dockPillTopFromBottom = dockPillTopFromBottom,
-                                    palette = palette,
-                                    isSelectionMode = isSelectionMode,
-                                    selectedBookIds = selectedBookIds,
-                                    isActiveRenderTarget = isCurrentRenderTarget,
-                                    activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
-                                    seriesSlotAlpha = readSeriesSlotAlpha,
-                                    onBlockPlaced = gridOnBlockPlaced,
-                                    onBlockClick = gridOnBlockClick,
-                                    onBlockLongClick = gridOnBlockLongClick,
-                                )
-                            } else {
-                                ShelfBookGridPager(
-                                    blocks = renderBlocks,
-                                    recentImportArrival = recentImportArrival,
-                                    handle = targetPagerHandle,
-                                    containerWidthDp = shelfRootWidthDp,
-                                    containerHeightDp = shelfRootHeightDp,
-                                    shelfBoxTopInRootPx = shelfRootTopInRootPx,
-                                    topEdgeClearance = topEdgeClearance,
-                                    searchSlotHeightDp = searchSlotHeightDp,
-                                    searchExpandFractionProvider = { searchExpandAnim.value },
-                                    dockPillTopFromBottom = dockPillTopFromBottom,
-                                    topInset = topInset,
-                                    bottomInset = bottomInset,
-                                    palette = palette,
-                                    isSelectionMode = isSelectionMode,
-                                    selectedBookIds = selectedBookIds,
-                                    isActiveRenderTarget = isCurrentRenderTarget,
-                                    activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
-                                    seriesSlotAlpha = readSeriesSlotAlpha,
-                                    onBlockPlaced = gridOnBlockPlaced,
-                                    onBlockClick = gridOnBlockClick,
-                                    onBlockLongClick = gridOnBlockLongClick,
-                                    onVisualStateChanged = onVisualStateChanged,
-                                )
-                            }
-                        }
-
-                        ShelfViewMode.ListView -> {
-                            val onEditMetaItem = remember {
-                                { book: BookEntry -> editingBook = book }
-                            }
-                            if (renderTarget.browseMode == ShelfBrowseMode.ContinuousScroll) {
-                                ShelfListContinuousScroll(
-                                    blocks = renderBlocks,
-                                    containerHeightDp = shelfRootHeightDp,
-                                    topInset = topInset,
-                                    topEdgeClearance = topEdgeClearance,
-                                    searchSlotHeightDp = searchSlotHeightDp,
-                                    searchExpandFractionProvider = { searchExpandAnim.value },
-                                    dockPillTopFromBottom = dockPillTopFromBottom,
-                                    palette = palette,
-                                    isSelectionMode = isSelectionMode,
-                                    selectedBookIds = selectedBookIds,
-                                    isActiveRenderTarget = isCurrentRenderTarget,
-                                    activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
-                                    seriesSlotAlpha = readSeriesSlotAlpha,
-                                    onBlockPlaced = gridOnBlockPlaced,
-                                    onBlockClick = gridOnBlockClick,
-                                    onBlockLongClick = gridOnBlockLongClick,
-                                    onEditMeta = onEditMetaItem,
-                                )
-                            } else {
-                                ShelfListVerticalPager(
-                                    blocks = renderBlocks,
-                                    recentImportArrival = recentImportArrival,
-                                    handle = targetListPagerHandle,
-                                    containerHeightDp = shelfRootHeightDp,
-                                    topEdgeClearance = topEdgeClearance,
-                                    searchSlotHeightDp = searchSlotHeightDp,
-                                    searchExpandFractionProvider = { searchExpandAnim.value },
-                                    dockPillTopFromBottom = dockPillTopFromBottom,
-                                    palette = palette,
-                                    isSelectionMode = isSelectionMode,
-                                    selectedBookIds = selectedBookIds,
-                                    isActiveRenderTarget = isCurrentRenderTarget,
-                                    activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
-                                    seriesSlotAlpha = readSeriesSlotAlpha,
-                                    onBlockPlaced = gridOnBlockPlaced,
-                                    onBlockClick = gridOnBlockClick,
-                                    onBlockLongClick = gridOnBlockLongClick,
-                                    onEditMeta = onEditMetaItem,
-                                    onVisualStateChanged = onVisualStateChanged,
-                                    topInset = topInset,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            }
-            }
+            ShelfBooksContentStage(
+                shelfSwitchTransition = shelfSwitchTransition,
+                shelfSwitchKey = shelfSwitchKey,
+                books = books,
+                currentPagerHandle = currentPagerHandle,
+                resolvedIsVisibleState = resolvedIsVisibleState,
+                shelfHomeMorphState = shelfHomeMorphState,
+                shelfDensity = shelfDensity,
+                isLightTheme = isLightTheme,
+                tabPagerHandles = tabPagerHandles,
+                tabListPagerHandles = tabListPagerHandles,
+                latestShelfSwitchKeyState = latestShelfSwitchKeyState,
+                latestSortedBlocksState = latestSortedBlocksState,
+                blocksByTabCache = blocksByTabCache,
+                isBooksLoading = isBooksLoading,
+                palette = palette,
+                searchQuery = searchQuery,
+                onClearSearch = { searchQuery = "" },
+                onImportFilesClick = onImportFilesClick,
+                onImportFolderClick = onImportFolderClick,
+                shelfScopedBooks = shelfScopedBooks,
+                onSwitchToAllTab = { selectedTab = DEFAULT_SHELF_NAME },
+                topEdgeClearance = topEdgeClearance,
+                bottomClearanceDp = bottomClearanceDp,
+                searchSlotHeightDp = searchSlotHeightDp,
+                searchExpandAnim = searchExpandAnim,
+                shelfRootWidthDp = shelfRootWidthDp,
+                shelfRootHeightDp = shelfRootHeightDp,
+                shelfRootTopInRootPx = shelfRootTopInRootPx,
+                topInset = topInset,
+                bottomInset = bottomInset,
+                dockPillTopFromBottom = dockPillTopFromBottom,
+                isSelectionMode = isSelectionMode,
+                selectedBookIds = selectedBookIds,
+                activeSeriesOverlayKeyState = seriesLiveState.activeOverlayKeyState,
+                readSeriesSlotAlpha = readSeriesSlotAlpha,
+                gridOnBlockPlaced = gridOnBlockPlaced,
+                gridOnBlockClick = gridOnBlockClick,
+                gridOnBlockLongClick = gridOnBlockLongClick,
+                recentImportArrival = recentImportArrival,
+                onEditMeta = { book -> editingBook = book },
+                onVisualStateChanged = onVisualStateChanged,
+            )
 
             // 书架现已采用苹果风连续竖向滚动（直接滑至底部液态玻璃 Dock 后方），隐藏书架页翻页小箭头
             val sharedChevronHost = LocalSharedPagerChevronHost.current
@@ -1978,288 +1697,87 @@ fun ShelfScreen(
                         )
                     }
                     if (sharedTopChromeHost != null) {
-                        val chromeVitro = if (!useRealtimeBackdrop) null else (rootVitroBackdrop ?: activeScreenBackdrop)
-                        val latestRenderSeriesModal = rememberUpdatedState(renderSeriesModal)
-                        val latestRenderShelfDialogs = rememberUpdatedState(renderShelfDialogs)
-                        val latestChromeVitro = rememberUpdatedState(chromeVitro)
-                        val latestFilterMorphProps = rememberUpdatedState(
-                            Triple(tabs, selectedTab, shelfScopedBooks),
-                        )
-                        val stableFilterTrackMorphSlot = remember(sharedTopChromeHost) {
-                            @Composable { livePalette: AppPalette ->
-                                val triple = latestFilterMorphProps.value
-                                ShelfFilterMorphPreview(
-                                    tabs = triple.first,
-                                    selectedTab = triple.second,
-                                    books = triple.third,
-                                    palette = livePalette,
-                                )
-                            }
-                        }
-                        val latestShelfSecondaryProps = rememberUpdatedState(
-                            Triple(tabs, selectedTab, shelfScopedBooks),
-                        )
-                        val latestShelfAccentOnGlass = rememberUpdatedState(accentOnGlass)
-                        val latestShelfPreBlurredHolders = rememberUpdatedState(shelfPreBlurredHolders)
-                        val latestShelfPreBlurredLayers = rememberUpdatedState(shelfPreBlurredLayers)
-                        val latestShelfKyantForSecondary = rememberUpdatedState(
-                            if (useKyantShelfChrome) (rootKyantBackdropForChrome ?: effectiveShelfKyantBackdrop) else null,
-                        )
-                        val stableShelfSecondaryBarSlot = remember(sharedTopChromeHost) {
-                            @Composable { livePalette: AppPalette, liveVitroBg: GlassBackdrop?, liveSuspended: Boolean ->
-                                val (curTabs, curSelectedTab, curBooks) = latestShelfSecondaryProps.value
-                                val suspendState = rememberUpdatedState(liveSuspended || shelfEffectiveSuspendBlurState.value)
-                                CompositionLocalProvider(
-                                    LocalKyantBackdrop provides latestShelfKyantForSecondary.value,
-                                    com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops provides latestShelfPreBlurredHolders.value,
-                                    com.squartor.reader.ui.glass.LocalPreBlurredVitroLayers provides latestShelfPreBlurredLayers.value,
-                                ) {
-                                    ShelfFilterCapsuleTrack(
-                                        tabs = curTabs,
-                                        selectedTab = curSelectedTab,
-                                        customShelves = emptyList(),
-                                        books = curBooks,
-                                        palette = livePalette,
-                                        accentOnGlass = latestShelfAccentOnGlass.value,
-                                        tabPillBackdrop = liveVitroBg,
-                                        suspendBlurState = suspendState,
-                                        onSelectTab = { tab ->
-                                            selectedTab = tab
-                                            forceSelectionMode = false
-                                            selectedBookIds = emptySet()
-                                        },
-                                        onRequestDeleteShelf = { tab ->
-                                            shelfPendingDelete = tab
-                                        },
-                                        suppressOuterGlass = true,
-                                    )
-                                }
-                            }
-                        }
-                        val stableShelfSecondaryOffsetProvider = remember(searchExpandAnim, searchSlotHeightDp) {
-                            { searchSlotHeightDp.value * searchExpandAnim.value.coerceIn(0f, 1f) }
-                        }
-                        val stableSeriesModalSlot = remember(sharedTopChromeHost) {
-                            @Composable {
-                                latestRenderSeriesModal.value(latestChromeVitro.value)
-                            }
-                        }
-                        val stableShelfDialogsSlot = remember(sharedTopChromeHost) {
-                            @Composable {
-                                latestRenderShelfDialogs.value(latestChromeVitro.value)
-                            }
-                        }
                         // Read ALL dialog states in the composition body BEFORE SideEffect so Compose
-                        // subscribes ShelfScreen to every dialog transition (reads exclusively inside
-                        // SideEffect do NOT trigger recomposition, which previously prevented `合并系列` /
-                        // `移至书架` / `编辑` from mounting `MainShelfDialogsSlot` until another state changed!).
+                        // subscribes ShelfScreen to every dialog transition.
                         val hasActiveShelfDialog = editingBook != null ||
                             createShelfRendered ||
                             shelfPendingDelete != null ||
                             showMoveShelfSheet ||
                             showGroupSeriesDialog
-                        val shelfMiniDockSelectedIdx = tabs.indexOf(selectedTab).coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
-                        val latestShelfTabsForMini = rememberUpdatedState(tabs)
-                        val stableShelfMiniDockSelectIndex = remember {
-                            { idx: Int ->
-                                val targetTab = latestShelfTabsForMini.value.getOrNull(idx)
-                                if (targetTab != null) {
-                                    selectedTab = targetTab
-                                    forceSelectionMode = false
-                                    selectedBookIds = emptySet()
-                                }
-                            }
-                        }
-                        val shelfMiniDockVisibleNow = !isSelectionMode && !searchExpanded
-                        LaunchedEffect(selectedTab, searchExpanded, isSelectionMode, browseMode) {
-                            if (sharedTopChromeHost.mainDockScrollHidden) {
-                                sharedTopChromeHost.mainDockScrollHidden = false
-                            }
-                        }
-                        SideEffect {
-                            sharedTopChromeHost.tab1AccentColor = accentOnGlass
-                            sharedTopChromeHost.tab1CountText = "${filteredBooks.size} 本"
-                            sharedTopChromeHost.tab1ShelfLabel = selectedShelfLabel
-                            sharedTopChromeHost.tab1OnLeftPillClick = onShelfPillClick
-                            sharedTopChromeHost.tab1OnLeftPillPlaced = onShelfPillPlaced
-                            sharedTopChromeHost.tab1OnLeftAnchorBounds = onShelfAnchorBounds
-                            sharedTopChromeHost.tab1LeftPillHidden = leftShelfPillHidden
-                            sharedTopChromeHost.tab1LeftPillVisibilityProvider = leftShelfPillVisibilityProvider
-                            sharedTopChromeHost.tab1IsSelectionMode = isSelectionMode
-                            sharedTopChromeHost.tab1SelectedCount = selectedBookIds.size
-                            sharedTopChromeHost.tab1OnExitSelection = onExitSelectionClick
-                            sharedTopChromeHost.tab1ActionItems = actionPillItems
-                            sharedTopChromeHost.tab1ActionPillHidden = actionPillHidden
-                            sharedTopChromeHost.tab1ActionPillVisibilityProvider = wholeActionPillVisibilityProvider
-                            sharedTopChromeHost.tab1OnActionPillPlaced = onWholeActionPillPlaced
-                            sharedTopChromeHost.tab1OnActionAnchorBounds = onWholeActionAnchorBounds
-                            sharedTopChromeHost.tab1MenuOpen = showShelfMenu || showCreateShelfDialog || showSortMenu || showMoreMenu
-                            if (sharedTopChromeHost.tab1FilterTrackMorphContent !== stableFilterTrackMorphSlot) {
-                                sharedTopChromeHost.tab1FilterTrackMorphContent = stableFilterTrackMorphSlot
-                            }
-                            if (sharedTopChromeHost.tab1ShelfSecondaryBarContent !== stableShelfSecondaryBarSlot) {
-                                sharedTopChromeHost.tab1ShelfSecondaryBarContent = stableShelfSecondaryBarSlot
-                            }
-                            sharedTopChromeHost.tab1ShelfSecondaryBarVisible = true
-                            sharedTopChromeHost.tab1ShelfSecondaryBarOffsetYDpProvider = stableShelfSecondaryOffsetProvider
-                            sharedTopChromeHost.tab1MiniDockVisible = shelfMiniDockVisibleNow
-                            sharedTopChromeHost.tab1MiniDockSelectedIndex = shelfMiniDockSelectedIdx
-                            if (sharedTopChromeHost.tab1MiniDockOnSelectIndex !== stableShelfMiniDockSelectIndex) {
-                                sharedTopChromeHost.tab1MiniDockOnSelectIndex = stableShelfMiniDockSelectIndex
-                            }
-                            sharedTopChromeHost.tab1FilterContentSignature =
-                                (((((selectedShelf.hashCode() * 31 + selectedTab.hashCode()) * 31 + shelfScopedBooks.size) * 31 + tabs.size) * 31) +
-                                    if (palette.isLight) 1 else 0) * 31 + palette.primary.toArgb()
-                            if (sharedTopChromeHost.tab1SeriesModalContent !== stableSeriesModalSlot) {
-                                sharedTopChromeHost.tab1SeriesModalContent = stableSeriesModalSlot
-                            }
-                            if (sharedTopChromeHost.tab1DialogsContent !== stableShelfDialogsSlot) {
-                                sharedTopChromeHost.tab1DialogsContent = stableShelfDialogsSlot
-                            }
-                            sharedTopChromeHost.tab1HasActiveDialog = hasActiveShelfDialog
-                        }
-                        DisposableEffect(sharedTopChromeHost) {
-                            onDispose {
-                                sharedTopChromeHost.tab1FilterTrackMorphContent = null
-                                sharedTopChromeHost.tab1ShelfSecondaryBarContent = null
-                                sharedTopChromeHost.tab1ShelfSecondaryBarVisible = false
-                                sharedTopChromeHost.tab1ShelfSecondaryBarOffsetYDpProvider = null
-                                sharedTopChromeHost.tab1MiniDockVisible = false
-                                sharedTopChromeHost.tab1MiniDockOnSelectIndex = null
-                                sharedTopChromeHost.tab1SeriesModalContent = null
-                                sharedTopChromeHost.tab1DialogsContent = null
-                                sharedTopChromeHost.tab1HasActiveDialog = false
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(topPillHeight))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .drawWithContent {
-                                    if (shelfHomeMorphState?.isActiveState?.value != true) {
-                                        drawContent()
-                                    }
-                                },
-                        ) {
-                            renderSecondaryChrome(
-                                shelfChromeVitroBackdrop,
-                                if (useKyantShelfChrome) (rootKyantBackdropForChrome ?: effectiveShelfKyantBackdrop) else null,
-                            )
-                        }
+                        ShelfSharedTopChromeBridgeSection(
+                            sharedTopChromeHost = sharedTopChromeHost,
+                            useRealtimeBackdrop = useRealtimeBackdrop,
+                            rootVitroBackdrop = rootVitroBackdrop,
+                            activeScreenBackdrop = activeScreenBackdrop,
+                            tabs = tabs,
+                            selectedTab = selectedTab,
+                            onSelectTab = { tab ->
+                                selectedTab = tab
+                                forceSelectionMode = false
+                                selectedBookIds = emptySet()
+                            },
+                            onRequestDeleteShelf = { tab -> shelfPendingDelete = tab },
+                            shelfScopedBooks = shelfScopedBooks,
+                            accentOnGlass = accentOnGlass,
+                            shelfPreBlurredHolders = shelfPreBlurredHolders,
+                            shelfPreBlurredLayers = shelfPreBlurredLayers,
+                            useKyantShelfChrome = useKyantShelfChrome,
+                            rootKyantBackdropForChrome = rootKyantBackdropForChrome,
+                            effectiveShelfKyantBackdrop = effectiveShelfKyantBackdrop,
+                            shelfEffectiveSuspendBlurState = shelfEffectiveSuspendBlurState,
+                            searchExpandAnim = searchExpandAnim,
+                            searchSlotHeightDp = searchSlotHeightDp,
+                            hasActiveShelfDialog = hasActiveShelfDialog,
+                            isSelectionMode = isSelectionMode,
+                            searchExpanded = searchExpanded,
+                            browseMode = browseMode,
+                            filteredBooksCount = filteredBooks.size,
+                            selectedShelf = selectedShelf,
+                            selectedShelfLabel = selectedShelfLabel,
+                            selectedBookIdsCount = selectedBookIds.size,
+                            onShelfPillClick = onShelfPillClick,
+                            onShelfPillPlaced = onShelfPillPlaced,
+                            onShelfAnchorBounds = onShelfAnchorBounds,
+                            leftShelfPillHidden = leftShelfPillHidden,
+                            leftShelfPillVisibilityProvider = leftShelfPillVisibilityProvider,
+                            onExitSelectionClick = onExitSelectionClick,
+                            actionPillItems = actionPillItems,
+                            actionPillHidden = actionPillHidden,
+                            wholeActionPillVisibilityProvider = wholeActionPillVisibilityProvider,
+                            onWholeActionPillPlaced = onWholeActionPillPlaced,
+                            onWholeActionAnchorBounds = onWholeActionAnchorBounds,
+                            tab1MenuOpen = showShelfMenu || showCreateShelfDialog || showSortMenu || showMoreMenu,
+                            palette = palette,
+                            topPillHeight = topPillHeight,
+                            shelfHomeMorphState = shelfHomeMorphState,
+                            shelfChromeVitroBackdrop = shelfChromeVitroBackdrop,
+                            renderSeriesModal = renderSeriesModal,
+                            renderShelfDialogs = renderShelfDialogs,
+                            renderSecondaryChrome = renderSecondaryChrome,
+                        )
                     } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .height(topPillHeight)
-                                .zIndex(2f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .heightIn(min = 44.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                val standaloneLeftVis = if (!isSelectionMode) leftShelfPillVisibilityProvider().coerceIn(0f, 1f) else 1f
-                                val standaloneLeftAlpha = if (leftShelfPillHidden && standaloneLeftVis <= 0.01f) 0f else standaloneLeftVis
-                                Box(
-                                    modifier = Modifier
-                                        .height(topPillHeight)
-                                        .onPlaced { coords ->
-                                            if (!isSelectionMode) {
-                                                onShelfPillPlaced(coords)
-                                            }
-                                        }
-                                        .graphicsLayer { alpha = standaloneLeftAlpha }
-                                        .vitroInteractiveCard(
-                                            shape = CircleShape,
-                                            variant = Ios27GlassVariant.Chrome,
-                                            palette = palette,
-                                            backdrop = headerBackdrop,
-                                            disableVitroBackdrop = headerBackdrop == null || shelfEffectiveSuspendBlurState.value || (leftShelfPillHidden && standaloneLeftVis <= 0.01f),
-                                            verticalOnly = false,
-                                            maxPullDp = 24.dp,
-                                            useLayoutOffset = true,
-                                            pressScaleTarget = 1.06f,
-                                            showFingerHighlight = true,
-                                            onClick = if (!isSelectionMode && !leftShelfPillHidden) onShelfPillClick else null,
-                                        ),
-                                    contentAlignment = Alignment.CenterStart,
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .padding(start = titleHorizPad, end = if (!isSelectionMode) 11.dp else titleHorizPad),
-                                    ) {
-                                        if (!isSelectionMode) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(accentOnGlass),
-                                            )
-                                        }
-                                        Text(
-                                            text = if (isSelectionMode) "已选 ${selectedBookIds.size} 本" else "书架",
-                                            color = palette.text,
-                                            fontSize = titleFontSp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = (-0.4).sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (!isSelectionMode) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(1.dp)
-                                                    .height(11.dp)
-                                                    .background(palette.text.copy(alpha = if (palette.isLight) 0.16f else 0.22f)),
-                                            )
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                            ) {
-                                                Text(
-                                                    text = selectedShelfLabel,
-                                                    color = palette.text.copy(alpha = if (palette.isLight) 0.70f else 0.78f),
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Icon(
-                                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                                    contentDescription = "切换书架",
-                                                    tint = palette.text.copy(alpha = if (palette.isLight) 0.56f else 0.66f),
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(8.dp))
-
-                            ShelfUnifiedActionPillBar(
-                                items = actionPillItems,
-                                palette = palette,
-                                height = topPillHeight,
-                                vitroBackdrop = headerBackdrop,
-                                suspended = shelfEffectiveSuspendBlurState.value,
-                                wholePillVisibility = wholeActionPillVisibilityProvider,
-                                wholePillHidden = actionPillHidden,
-                                onWholePillPlaced = onWholeActionPillPlaced,
-                            )
-                        }
-                        renderSecondaryChrome(
-                            headerBackdrop,
-                            if (useKyantShelfChrome) effectiveShelfKyantBackdrop else null,
+                        ShelfStandaloneTopBarSection(
+                            topPillHeight = topPillHeight,
+                            titleHorizPad = titleHorizPad,
+                            titleFontSp = titleFontSp,
+                            isSelectionMode = isSelectionMode,
+                            selectedBookIdsCount = selectedBookIds.size,
+                            selectedShelfLabel = selectedShelfLabel,
+                            accentOnGlass = accentOnGlass,
+                            palette = palette,
+                            headerBackdrop = headerBackdrop,
+                            shelfEffectiveSuspendBlurState = shelfEffectiveSuspendBlurState,
+                            leftShelfPillHidden = leftShelfPillHidden,
+                            leftShelfPillVisibilityProvider = leftShelfPillVisibilityProvider,
+                            onShelfPillPlaced = onShelfPillPlaced,
+                            onShelfPillClick = onShelfPillClick,
+                            actionPillItems = actionPillItems,
+                            wholeActionPillVisibilityProvider = wholeActionPillVisibilityProvider,
+                            actionPillHidden = actionPillHidden,
+                            onWholeActionPillPlaced = onWholeActionPillPlaced,
+                            useKyantShelfChrome = useKyantShelfChrome,
+                            effectiveShelfKyantBackdrop = effectiveShelfKyantBackdrop,
+                            renderSecondaryChrome = renderSecondaryChrome,
                         )
                     }
                 }
@@ -2403,79 +1921,5 @@ fun ShelfScreen(
                 onMarkBookFinished = onMarkBookFinished,
             )
         }
-    }
-}
-
-@Composable
-internal fun DitheredDockBottomThemeGlow(
-    accentColor: Color,
-    modifier: Modifier = Modifier,
-    peakAlpha: Float = 0.085f,
-) {
-    val paint = remember {
-        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.DITHER_FLAG)
-    }
-    val shaderState = remember {
-        object {
-            var h = -1f
-            var argb = 0
-            var alphaKey = -1f
-        }
-    }
-    androidx.compose.foundation.layout.Spacer(
-        modifier = modifier.drawBehind {
-            val h = size.height
-            val w = size.width
-            if (h <= 1f || w <= 1f) return@drawBehind
-            val argb = accentColor.toArgb()
-            if (shaderState.h != h || shaderState.argb != argb || shaderState.alphaKey != peakAlpha) {
-                val r = android.graphics.Color.red(argb)
-                val g = android.graphics.Color.green(argb)
-                val b = android.graphics.Color.blue(argb)
-                val c0 = android.graphics.Color.argb(0, r, g, b)
-                val c1 = android.graphics.Color.argb((peakAlpha * 0.34f * 255f).roundToInt().coerceIn(0, 255), r, g, b)
-                val c2 = android.graphics.Color.argb((peakAlpha * 255f).roundToInt().coerceIn(0, 255), r, g, b)
-                paint.shader = android.graphics.LinearGradient(
-                    0f,
-                    0f,
-                    0f,
-                    h,
-                    intArrayOf(c0, c1, c2),
-                    floatArrayOf(0f, 0.56f, 1f),
-                    android.graphics.Shader.TileMode.CLAMP,
-                )
-                shaderState.h = h
-                shaderState.argb = argb
-                shaderState.alphaKey = peakAlpha
-            }
-            drawContext.canvas.nativeCanvas.drawRect(0f, 0f, w, h, paint)
-        },
-    )
-}
-
-@Composable
-private fun ShelfActiveEffectsHost(
-    resolvedIsActiveState: State<Boolean>,
-    hasMenuOpen: Boolean,
-    onDismissMenus: () -> Unit,
-    isSelectionMode: Boolean,
-    onBackSelectionMode: () -> Unit,
-    searchExpanded: Boolean,
-    onBackSearch: () -> Unit,
-    selectedShelf: String,
-    onActiveShelfChanged: (String?) -> Unit,
-) {
-    val isActive = resolvedIsActiveState.value
-    BackHandler(enabled = isActive && hasMenuOpen, onBack = onDismissMenus)
-    BackHandler(enabled = isActive && isSelectionMode, onBack = onBackSelectionMode)
-    BackHandler(enabled = isActive && searchExpanded && !isSelectionMode, onBack = onBackSearch)
-    val currentActiveShelfCallback by rememberUpdatedState(onActiveShelfChanged)
-    LaunchedEffect(isActive, selectedShelf) {
-        val target = if (isActive && selectedShelf != DEFAULT_SHELF_NAME) {
-            selectedShelf
-        } else {
-            null
-        }
-        currentActiveShelfCallback(target)
     }
 }
