@@ -268,10 +268,12 @@ internal const val CHAPTER_RANGE_SIZE = 50
 
 /**
  * Progress-bound crossfade curves for Online Comic Detail Hero transitions (100% locked to the
- * critical-damped HeroMotionSpec spring — zero desynced wall-clock timers, zero giant cover swap).
- * - Open (`0 -> 1`): cover dissolves early (`0.02 -> 0.40`) while Detail emerges smoothly (`0.04 -> 0.50`).
- * - Close (`1 -> 0`): Detail dissolves smoothly (`0.80 -> 0.18`) while cover materializes (`0.58 -> 0.10`)
- *   only after the card has already shrunk down toward slot proportions.
+ * critical-damped HeroMotionSpec spring — zero desynced wall-clock timers, zero giant cover flash).
+ * - Open (`0 -> 1`): source cover/typographic card dissolves early (`0.00 -> 0.22`) while still near
+ *   thumbnail proportions, while the Detail page emerges immediately behind it (`0.02 -> 0.28`) over
+ *   solid `canvasBg` so a giant full-screen cover or oversized typographic card never flashes.
+ * - Close (`1 -> 0`): Detail stays dominant as the card shrinks (`0.36 -> 0.06`), and the resting
+ *   cover/typographic card only re-materializes in the final small-card approach (`0.24 -> 0.04`).
  */
 internal fun computeOnlineComicDetailAlpha(
     p: Float,
@@ -280,11 +282,9 @@ internal fun computeOnlineComicDetailAlpha(
 ): Float {
     val c = p.coerceIn(0f, 1f)
     return if (!closing) {
-        // Broad smooth overlap across flight (0.10 -> 0.66) eliminates 1-frame mid-air hard cuts.
-        heroFlightSmoothstep01(((c - 0.10f) / 0.56f).coerceIn(0f, 1f))
+        heroFlightSmoothstep01(((c - 0.02f) / 0.26f).coerceIn(0f, 1f))
     } else {
-        // Keep Detail UI alive longer across wide flight (0.72 -> 0.14) so it shrinks cleanly into cover scale.
-        heroFlightSmoothstep01(((c - 0.14f) / 0.58f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
+        heroFlightSmoothstep01(((c - 0.06f) / 0.30f).coerceIn(0f, 1f)) * closeEntryReveal.coerceIn(0f, 1f)
     }
 }
 
@@ -294,11 +294,9 @@ internal fun computeOnlineComicCoverOverlayAlpha(
 ): Float {
     val c = p.coerceIn(0f, 1f)
     return if (!closing) {
-        1f - heroFlightSmoothstep01(((c - 0.06f) / 0.50f).coerceIn(0f, 1f))
+        1f - heroFlightSmoothstep01((c / 0.22f).coerceIn(0f, 1f))
     } else {
-        // Reveal resting cover only once the card has shrunk near slot proportions (0.48 -> 0.08),
-        // eliminating giant full-screen bare cover flashes on the first frames of close.
-        1f - heroFlightSmoothstep01(((c - 0.08f) / 0.40f).coerceIn(0f, 1f))
+        1f - heroFlightSmoothstep01(((c - 0.04f) / 0.20f).coerceIn(0f, 1f))
     }
 }
 

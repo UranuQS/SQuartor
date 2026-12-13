@@ -209,7 +209,7 @@ internal fun OnlineBrowsePopoversLayer(
         onOrbVisibilityChanged = onPageJumpAnchorVisibilityChanged,
     )
 
-    // ── Popover 0B: Left Category & Ranking Liquid Glass Panel (1:1 Stretch liquid-neck from `分类`) ──
+    // ── Popover 0B: Left Category & Ranking Liquid Glass Panel (full-width Grow bloom directly from Mini-Dock) ──
     val categoryTargetSource = activeExploreSource ?: selectedSource ?: enabledSources.firstOrNull()
     val hasCategoryTarget = if (isNovelBrowseNow) activeNovelSource != null else categoryTargetSource != null
     VitroGlassMorphingPanel(
@@ -221,13 +221,11 @@ internal fun OnlineBrowsePopoversLayer(
         horizontalMarginDp = 16.dp,
         anchorCornerDp = 22.dp,
         panelCornerDp = 24.dp,
-        opening = LiquidGlassPopupOpening.Stretch,
-        anchorGapDp = 16.dp,
-        neckAnchorCenterXInRoot = categoryAnchorRect?.center?.x,
+        opening = LiquidGlassPopupOpening.Grow,
         anchorContent = null,
         anchorPortal = if (fullMiniDockRect != null) miniDockPortal else null,
         tintOverride = Color.Unspecified,
-        scrimAlpha = if (isDark) 0.14f else 0.06f,
+        scrimAlpha = 0f,
         onPresentingChanged = onCategoryPanelPresentingChanged,
         onOrbVisibilityChanged = onCategoryAnchorVisibilityChanged,
     ) {

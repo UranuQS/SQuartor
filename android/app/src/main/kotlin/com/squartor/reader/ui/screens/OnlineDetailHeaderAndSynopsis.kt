@@ -5,10 +5,14 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -291,7 +295,7 @@ internal fun OnlineDetailHeroCoverSection(
                         .background(if (isDark) Color(0xFF1F222D) else Color(0xFFE9ECF2)),
                 ) {
                     val effectiveCoverUrl = loadedDetails?.cover?.ifBlank { summary.cover } ?: summary.cover
-                    if (loadedCover == null && ((isLightNovel && effectiveCoverUrl.isBlank()) || coverLoadFailed)) {
+                    if (loadedCover == null && (isLightNovel || effectiveCoverUrl.isBlank() || coverLoadFailed)) {
                         OnlineTypographicPlaceholderCover(
                             title = displayTitle,
                             author = displayAuthor,
@@ -416,12 +420,25 @@ internal fun OnlineDetailTagStripRow(
     onTagCopied: (String) -> Unit,
     onComicTagClicked: (sourceKey: String, namespace: String, tag: String) -> Unit,
 ) {
+    val powerSave = LocalPowerSaveMode.current
     val cleanTags = remember(taggedItems) {
         taggedItems.filterNot { (_, tag) ->
             com.squartor.reader.novel.LegadoMetadataNormalizer.isStatMetadataTag(tag)
         }
     }
-    if (cleanTags.isEmpty()) return
+    AnimatedVisibility(
+        visible = cleanTags.isNotEmpty(),
+        enter = if (powerSave) {
+            EnterTransition.None
+        } else {
+            fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                expandVertically(
+                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f),
+                    expandFrom = Alignment.Top,
+                )
+        },
+        exit = ExitTransition.None,
+    ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scrollState = rememberScrollState()
@@ -457,6 +474,7 @@ internal fun OnlineDetailTagStripRow(
         }
     }
 
+    Column(modifier = Modifier.fillMaxWidth()) {
     Spacer(modifier = Modifier.height(14.dp))
     val hasHorizontalOverflow = scrollState.maxValue in 1 until Int.MAX_VALUE
     BoxWithConstraints(
@@ -566,6 +584,8 @@ internal fun OnlineDetailTagStripRow(
                 }
             }
         }
+    }
+    }
     }
 }
 
@@ -729,7 +749,19 @@ internal fun OnlineDetailActionAndSynopsisSection(
 
     // ── Optional Compact Collapsible Synopsis on Open Canvas (ZERO box!) ──
     val descText = loadedDetails?.description?.trim().orEmpty()
-    if (descText.isNotBlank()) {
+    AnimatedVisibility(
+        visible = descText.isNotBlank(),
+        enter = if (powerSave) {
+            EnterTransition.None
+        } else {
+            fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                expandVertically(
+                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f),
+                    expandFrom = Alignment.Top,
+                )
+        },
+        exit = ExitTransition.None,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

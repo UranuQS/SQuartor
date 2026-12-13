@@ -565,6 +565,10 @@ internal fun VitroGlassPopoverMenuCore(
                         isDark = isDark,
                         blurLevel = blurLevel,
                         isDockOrbAnchor = isFromLargeOrbCore,
+                        isDockAnchorProvider = {
+                            isFromLargeOrbCore ||
+                                (anchorRectRef[0]?.let { a -> targetRectRef[0]?.let { t -> t.center.y < a.center.y } } == true)
+                        },
                         panelTintOverride = tintOverride,
                         anchorTintOverride = tintOverride,
                         pointerOverlayProvider = {

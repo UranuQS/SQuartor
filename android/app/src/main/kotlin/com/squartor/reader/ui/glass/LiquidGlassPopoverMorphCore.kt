@@ -451,6 +451,10 @@ internal fun VitroGlassMorphingPanelCore(
                         isDark = isDark,
                         blurLevel = blurLevel,
                         isDockOrbAnchor = anchorCornerDp > 25.dp,
+                        isDockAnchorProvider = {
+                            anchorCornerDp > 25.dp ||
+                                (anchorRectRef[0]?.let { a -> targetRectRef[0]?.let { t -> t.center.y < a.center.y } } == true)
+                        },
                         panelTintOverride = tintOverride,
                         anchorTintOverride = tintOverride,
                         pointerOverlayProvider = {

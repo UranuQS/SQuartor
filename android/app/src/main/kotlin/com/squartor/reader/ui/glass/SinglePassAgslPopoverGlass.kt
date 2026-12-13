@@ -339,6 +339,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
     isDark: Boolean,
     blurLevel: Float,
     isDockOrbAnchor: Boolean = false,
+    isDockAnchorProvider: (() -> Boolean)? = null,
     panelTintOverride: Color = Color.Unspecified,
     anchorTintOverride: Color = Color.Unspecified,
     pointerOverlayProvider: () -> Offset = { Offset.Unspecified },
@@ -353,6 +354,7 @@ internal fun SinglePassAgslPopoverGlassLayer(
     val latestIsDark by rememberUpdatedState(isDark)
     val latestBlur by rememberUpdatedState(blurLevel.coerceIn(0f, 1f))
     val latestIsDockOrbAnchor by rememberUpdatedState(isDockOrbAnchor)
+    val latestIsDockAnchorProvider by rememberUpdatedState(isDockAnchorProvider)
     val latestPanelTintOverride by rememberUpdatedState(panelTintOverride)
     val latestAnchorTintOverride by rememberUpdatedState(anchorTintOverride)
     val latestPointer by rememberUpdatedState(pointerOverlayProvider)
@@ -405,13 +407,15 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 val blur = latestBlur
                 val ease = 0.25f * blur + 0.75f * blur * blur
 
-                // Crisp milky porcelain Light tint & velvety smoked Dark tint (optical parity with resting Chrome/Dock);
-                // Stretch panels keep crisp readability when settled while blending from crystal anchor glass across the neck.
+                // Match Main Dock & FloatingBottomMiniDock (`trueRefractionFusedDockGlass`) 1:1 so
+                // floating popovers & panels share the exact same translucent crystal Liquid Glass tint
+                // instead of looking like a heavier opaque charcoal/milky card.
+                val isDockAnchorNow = latestIsDockAnchorProvider?.invoke() ?: latestIsDockOrbAnchor
                 val isStretchSnap = snap.opening == LiquidGlassPopupOpening.Stretch
                 val defaultPanelTint = if (latestIsDark) {
-                    Color(0xFF1D1E28).copy(alpha = (0.60f + ease * 0.16f).coerceIn(0.58f, 0.76f))
+                    Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f) * 0.85f)
                 } else {
-                    Color(0xFFFAFAFC).copy(alpha = (0.58f + ease * 0.16f).coerceIn(0.56f, 0.74f))
+                    Color(0xFFFAFAFC).copy(alpha = (0.12f + ease * 0.24f).coerceIn(0.12f, 0.34f) * 0.85f)
                 }
                 val panelTint = if (latestPanelTintOverride.isSpecified) {
                     latestPanelTintOverride
@@ -421,13 +425,11 @@ internal fun SinglePassAgslPopoverGlassLayer(
                 // Match resting SinglePassAgslLiquidGlass (Chrome top capsule), FloatingBottomMiniDock, and
                 // TRUE_REFRACTION_FUSED_DUAL_AGSL (Dock orb) 1:1 including their exact tint-alpha scaling.
                 val defaultAnchorTint = if (latestIsDark) {
-                    if (latestIsDockOrbAnchor) {
+                    if (isDockAnchorNow) {
                         Color(0xFF1F1E2A).copy(alpha = (0.34f + ease * 0.24f).coerceIn(0.32f, 0.56f) * 0.85f)
                     } else {
                         Color(0xFF1E1E28).copy(alpha = (0.26f + ease * 0.28f * 0.65f).coerceIn(0.24f, 0.44f) * 0.85f)
                     }
-                } else if (isStretchSnap) {
-                    Color(0xFFFAFAFC).copy(alpha = 0.28f)
                 } else {
                     Color(0xFFFAFAFC).copy(alpha = (ease * 0.24f).coerceIn(0f, 0.26f) * 0.85f)
                 }
@@ -621,21 +623,21 @@ internal fun SinglePassAgslPopoverGlassLayer(
                         drawCache.lastBakeVersion = h.bakeVersion
                     }
 
-                    val anchorDarkBright = if (latestIsDockOrbAnchor) (0.22f + blur * 0.16f) else (0.36f + blur * 0.28f)
-                    val panelDarkBright = 0.24f + blur * 0.18f
+                    val anchorDarkBright = if (isDockAnchorNow) (0.22f + blur * 0.16f) else (0.36f + blur * 0.28f)
+                    val panelDarkBright = 0.22f + blur * 0.16f
                     val effDarkBright = anchorDarkBright + (panelDarkBright - anchorDarkBright) * tMat
                     val effBright = (0.06f + blur * 0.52f) * lightF + effDarkBright * darkF
 
-                    val anchorDarkSat = if (latestIsDockOrbAnchor) 1.04f else 1.12f
-                    val panelDarkSat = 1.06f
+                    val anchorDarkSat = if (isDockAnchorNow) 1.04f else 1.12f
+                    val panelDarkSat = 1.04f
                     val effDarkSat = anchorDarkSat + (panelDarkSat - anchorDarkSat) * tMat
                     val effSat = ((1.24f + blur * 0.14f).coerceAtLeast(1.22f)) * lightF + effDarkSat * darkF
 
                     val effDimming = (0.014f + blur * 0.010f) * lightF
                     val effHighlight = (0.98f + blur * 0.14f) * lightF + (0.94f + blur * 0.14f) * darkF
 
-                    val anchorDarkRimGain = if (latestIsDockOrbAnchor) 0.06f else 0.09f
-                    val panelDarkRimGain = 0.10f
+                    val anchorDarkRimGain = if (isDockAnchorNow) 0.06f else 0.09f
+                    val panelDarkRimGain = 0.06f
                     val effDarkRimGain = anchorDarkRimGain + (panelDarkRimGain - anchorDarkRimGain) * tMat
                     val effRimGain = 0.30f * lightF + effDarkRimGain * darkF
 

@@ -701,6 +701,33 @@ internal fun OnlineComicDetailFullScreenContent(
     LaunchedEffect(summaryKey, reloadNonce, isLightNovel) {
         if (reloadNonce == 0 && details != null && (!isLightNovel || novelDetails != null)) {
             loading = false
+            if (coverBmp == null) {
+                val cachedCoverUrl = if (isLightNovel) {
+                    novelDetails?.coverUrl?.ifBlank { novelSummary.coverUrl }.orEmpty()
+                } else {
+                    details?.cover?.ifBlank { summary.cover }.orEmpty()
+                }
+                if (cachedCoverUrl.isBlank()) {
+                    coverLoadFailed = true
+                } else {
+                    if (!launch.skipOpenHeroAnimation && !powerSave) {
+                        snapshotFlow { heroProgress.value >= 0.985f || isClosing }.first { it }
+                        if (isClosing) return@LaunchedEffect
+                    }
+                    val loaded = if (isLightNovel && novelRepo != null) {
+                        novelRepo.loadCoverBitmap(novelSummary.sourceUrl, cachedCoverUrl)
+                    } else {
+                        repo.loadCoverBitmap(summary.sourceKey, cachedCoverUrl)
+                    }
+                    if (loaded != null) {
+                        coverBmp = loaded
+                        coverLoadFailed = false
+                        onCoverUpdated(loaded)
+                    } else {
+                        coverLoadFailed = true
+                    }
+                }
+            }
             return@LaunchedEffect
         }
         loading = true
@@ -1572,7 +1599,9 @@ internal fun OnlineComicDetailFullScreenContent(
                                 closing = isClosing,
                                 closeEntryReveal = closeEntryReveal,
                             )
-                            val hasLiveCoverOverlay = coverBmp != null && !coverBmp!!.isRecycled
+                            val hasLiveCoverOverlay = (coverBmp != null && !coverBmp!!.isRecycled) ||
+                                isLightNovel ||
+                                summary.cover.isBlank()
                             val coverA = if (hasLiveCoverOverlay) {
                                 computeOnlineComicCoverOverlayAlpha(
                                     p = pNow,
