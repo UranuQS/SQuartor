@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.glass
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.model.SurfaceMaterialMode
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.LocalGlassDarkTheme
 
@@ -183,7 +185,17 @@ fun FusedGlassCapsule(
         }
     }
 
-    val useLiveVitroSingleLayer = !disableVitro && surfaceMaterial.usesOpticalRefraction && !powerSave
+    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
+    val useAgslLiquid = !disableVitro &&
+        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
+        RenderPerfLabState.singlePassAgslGlass &&
+        !powerSave &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        findPreBlurredBackdrop(effectiveSourceBackdrop, preBlurredBackdrops) != null
+    val useLiveVitroSingleLayer = !disableVitro &&
+        surfaceMaterial.usesOpticalRefraction &&
+        !powerSave &&
+        !useAgslLiquid
     val capsuleGlassState = rememberSafeGlassEffectState(
         active = useLiveVitroSingleLayer && !wholeHidden && !suspended,
     )
@@ -195,10 +207,10 @@ fun FusedGlassCapsule(
                 .height(FusedGlassCapsuleDefaults.Height)
                 .onPlaced { coords -> onCapsulePlaced?.invoke(coords) }
                 .drawBehind {
-                    if (isolatedBackdrop != null) {
+                    if (!useAgslLiquid && isolatedBackdrop != null) {
                         syncVitroBackdropCoordinates(from = effectiveSourceBackdrop, to = isolatedBackdrop)
                     }
-                    if (!useLiveVitroSingleLayer && prebakedLightShadowAlphaProvider != null && !isDark && !powerSave && !wholeHidden) {
+                    if (!useLiveVitroSingleLayer && !useAgslLiquid && prebakedLightShadowAlphaProvider != null && !isDark && !powerSave && !wholeHidden) {
                         val shadowVis = prebakedLightShadowAlphaProvider().coerceIn(0f, 1f)
                         if (shadowVis > 0.004f) {
                             val rs = receiveScale.value
@@ -226,18 +238,18 @@ fun FusedGlassCapsule(
                     scaleY = rs
                 }
                 .then(
-                    if (useLiveVitroSingleLayer) {
-                        // Pure single-layer Vitro Liquid Glass with native iOS jelly stretch + synced SDF shadow
-                        // (zero external PrebakedOuterShadow or static contrast rim to ever detach).
+                    if (useLiveVitroSingleLayer || useAgslLiquid) {
+                        // On API 33+, share SinglePassAgslLiquidGlass 1:1 with SinglePassAgslPopoverGlassLayer
+                        // so open/close morph handoffs have 0.00% specular rim or luminance shift.
                         Modifier.ios27GlassSurface(
                             shape = CircleShape,
                             palette = palette,
                             style = style,
                             variant = variant,
-                            backdrop = isolatedBackdrop,
+                            backdrop = if (useAgslLiquid) effectiveSourceBackdrop else isolatedBackdrop,
                             tintOverride = tintOverride,
-                            isInteractive = !wholeHidden && !suspended,
-                            state = capsuleGlassState,
+                            isInteractive = useLiveVitroSingleLayer && !wholeHidden && !suspended,
+                            state = if (useLiveVitroSingleLayer) capsuleGlassState else null,
                             showContrastBorder = false,
                             darkPaperOverride = darkPaperOverride,
                             shadowScale = if (showFloatingCapsuleShadow || prebakedLightShadowAlphaProvider != null) 1f else 0f,
@@ -269,7 +281,7 @@ fun FusedGlassCapsule(
                     },
                 )
                 .then(
-                    if (!useLiveVitroSingleLayer && showContrastBorder) {
+                    if (!useLiveVitroSingleLayer && !useAgslLiquid && showContrastBorder) {
                         Modifier.drawWithCache {
                             val strokePx = 0.8.dp.toPx()
                             val half = strokePx * 0.5f
@@ -434,10 +446,19 @@ fun GlassOrb44(
     // Never detach Vitro backdrop on `suspended` or `hidden`; forward via `suspendVitroBlur`/`isHidden`
     // and read `visibilityProvider()` exclusively inside `graphicsLayer` (zero per-frame recomposition).
     val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
     val effectiveBackdrop = if (powerSave || !surfaceMaterial.usesRealtimeBackdrop) null else backdrop
     val isolatedBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
-
-    val useLiveVitroSingleLayer = isolatedBackdrop != null && surfaceMaterial.usesOpticalRefraction && !powerSave
+    val useAgslLiquid = effectiveBackdrop != null &&
+        surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
+        RenderPerfLabState.singlePassAgslGlass &&
+        !powerSave &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        findPreBlurredBackdrop(effectiveBackdrop, preBlurredBackdrops) != null
+    val useLiveVitroSingleLayer = isolatedBackdrop != null &&
+        surfaceMaterial.usesOpticalRefraction &&
+        !powerSave &&
+        !useAgslLiquid
     val orbInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val orbGlassState = rememberSafeGlassEffectState(
         interactionSource = orbInteraction,
@@ -451,7 +472,7 @@ fun GlassOrb44(
                 .size(size)
                 .onPlaced { coords -> onPlaced?.invoke(coords) }
                 .drawBehind {
-                    if (isolatedBackdrop != null) {
+                    if (!useAgslLiquid && isolatedBackdrop != null) {
                         syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBackdrop)
                     }
                 }
@@ -478,7 +499,7 @@ fun GlassOrb44(
                     },
                 )
                 .then(
-                    if (!useLiveVitroSingleLayer && showFloatingCapsuleChrome && showFloatingCapsuleShadow) {
+                    if (!useLiveVitroSingleLayer && !useAgslLiquid && showFloatingCapsuleChrome && showFloatingCapsuleShadow) {
                         Modifier.ios27FloatingCapsuleOuterShadow(
                             shape = CircleShape,
                             isLight = isLight,
@@ -493,16 +514,16 @@ fun GlassOrb44(
                     palette = palette,
                     style = style,
                     variant = variant,
-                    backdrop = isolatedBackdrop,
+                    backdrop = if (useAgslLiquid) effectiveBackdrop else isolatedBackdrop,
                     isInteractive = useLiveVitroSingleLayer && enabled && !hidden,
                     state = if (useLiveVitroSingleLayer) orbGlassState else null,
                     interactionSource = if (useLiveVitroSingleLayer) orbInteraction else null,
                     showContrastBorder = false,
                     darkPaperOverride = darkPaperOverride,
-                    shadowScale = if (useLiveVitroSingleLayer && showFloatingCapsuleShadow) 1f else 0f,
+                    shadowScale = if ((useLiveVitroSingleLayer || useAgslLiquid) && showFloatingCapsuleShadow) 1f else 0f,
                     isHidden = hidden,
                     suspendVitroBlur = suspended,
-                    showFingerHighlight = !useLiveVitroSingleLayer,
+                    showFingerHighlight = !useLiveVitroSingleLayer && !useAgslLiquid,
                 )
                 .then(
                     if (useLiveVitroSingleLayer) {
@@ -519,7 +540,7 @@ fun GlassOrb44(
                     },
                 )
                 .then(
-                    if (!useLiveVitroSingleLayer && showFloatingCapsuleChrome) {
+                    if (!useLiveVitroSingleLayer && !useAgslLiquid && showFloatingCapsuleChrome) {
                         Modifier.ios27FloatingCapsuleMilkyRim(
                             shape = CircleShape,
                             isLight = isLight,

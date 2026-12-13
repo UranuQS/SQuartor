@@ -293,6 +293,9 @@ internal class GlasmioLiquidMenuMorphMotion {
         height.reset(target.height)
         radiusX.reset(radius)
         radiusY.reset(radius)
+        val buriedPivot = if (largeSheetMode) largeSheetCollapsedPivot() else collapsedPivot()
+        sourceX.reset(buriedPivot.x)
+        sourceY.reset(buriedPivot.y)
         frame = calculateFrame()
     }
 
@@ -363,17 +366,15 @@ internal class GlasmioLiquidMenuMorphMotion {
 
     private fun configureExpansionGeometry() {
         if (largeSheetMode) {
-            // Keep the Dock orb anchored close to its resting slot on Frame 1 instead of rocket-launching
-            // 200+ px upward with small-menu collapsedPivot + -80dp kick.
-            val sheetPivot = Offset(
-                x = through.center.x * 0.92f + destination.center.x * 0.08f,
-                y = through.center.y * 0.92f + destination.center.y * 0.08f,
-            )
+            // Pull sourceLobe cleanly into destination's nearest rounded-corner interior so
+            // isGlasmioOutgoingBuried swallows it completely before settle (zero dangling orb
+            // peeking outside the open sheet) while keeping kick = 0 to avoid Frame-1 rocket jumps.
+            val sheetPivot = largeSheetCollapsedPivot()
             sourceX.target(sheetPivot.x, SheetOpenSpring)
             sourceY.target(sheetPivot.y, SheetOpenSpring)
             sourceWidth.target(source.size.minDimension, CollapseSpring)
             sourceHeight.target(source.size.minDimension, CollapseSpring)
-            sourceScale.target(0.45f, SheetOpenSpring)
+            sourceScale.target(0.25f, SheetOpenSpring)
             x.target(destination.center.x, SheetOpenSpring)
             y.target(destination.center.y, SheetOpenSpring)
             recoilY.target(destination.center.y, SheetOpenSpring)
@@ -556,6 +557,18 @@ internal class GlasmioLiquidMenuMorphMotion {
             portalBlur.value < 0.025f &&
             abs(kick.value) < 1.25f && abs(sourceKick.value) < 1.25f &&
             frame.smoothing < 5.0f && frame.lensProgress < 0.05f
+    }
+
+    private fun largeSheetCollapsedPivot(): Offset {
+        val shrunkHalfDiag = source.size.minDimension * 0.25f * 0.72f
+        val safeInset = destinationRadius * 1.15f + shrunkHalfDiag + 8f * density
+        return alignedCenter(
+            Offset(
+                boundedCenter(through.center.x, destination.left, destination.right, safeInset),
+                boundedCenter(through.center.y, destination.top, destination.bottom, safeInset),
+            ),
+            source.size.minDimension,
+        )
     }
 
     private fun collapsedPivot(): Offset {

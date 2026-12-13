@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.os.Build
 import android.view.HapticFeedbackConstants
 import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.data.TtsPlaybackState
@@ -97,9 +98,13 @@ import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.ReadingStyle
+import com.squartor.reader.model.SurfaceMaterialMode
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.GlassPressTier
+import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
+import com.squartor.reader.ui.glass.RenderPerfLabState
+import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.glassLegibleTextShadow
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.ios27FeatheredCenterVeil
@@ -523,7 +528,13 @@ internal fun ReaderChapterTitleStrip(
             latestSourceCapsuleAlphaProvider.value().coerceIn(0f, 1f) >= 0.95f
         }
     }
-    val useLiveVitro = surfaceMaterial.usesOpticalRefraction && !dockPowerSave
+    val preBlurredBackdrops = LocalPreBlurredVitroBackdrops.current
+    val useAgslLiquid = surfaceMaterial == SurfaceMaterialMode.liquidGlass &&
+        RenderPerfLabState.singlePassAgslGlass &&
+        !dockPowerSave &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        findPreBlurredBackdrop(backdrop, preBlurredBackdrops) != null
+    val useLiveVitro = surfaceMaterial.usesOpticalRefraction && !dockPowerSave && !useAgslLiquid
     val stripInteractiveNow = dockInteractive && !audiobookPlayerExpanded && handoffAllowInput
     val stripHiddenNow = audiobookPlayerExpanded || handoffHidden
     val stripGlassState = rememberSafeGlassEffectState(
@@ -581,15 +592,17 @@ internal fun ReaderChapterTitleStrip(
                     )
                 }
                 .drawBehind {
-                    syncVitroBackdropCoordinates(
-                        from = backdrop,
-                        to = isolatedStripBackdrop,
-                    )
+                    if (!useAgslLiquid) {
+                        syncVitroBackdropCoordinates(
+                            from = backdrop,
+                            to = isolatedStripBackdrop,
+                        )
+                    }
                     val siblingClamped = siblingAlphaProvider().coerceIn(0f, 1f)
                     val handoffAlpha = audiobookSourceCapsuleAlphaProvider().coerceIn(0f, 1f)
                     val alphaClamped = siblingClamped * handoffAlpha
                     val landS = landScaleProvider()
-                    if (!useLiveVitro && alphaClamped > 0.004f && isLight && !dockPowerSave) {
+                    if (!useLiveVitro && !useAgslLiquid && alphaClamped > 0.004f && isLight && !dockPowerSave) {
                         val s = (0.94f + 0.06f * siblingClamped) * liftScale * landS
                         val scaledW = size.width * s
                         val scaledH = size.height * s
@@ -620,26 +633,26 @@ internal fun ReaderChapterTitleStrip(
                     palette = effectiveGlassPalette,
                     style = style,
                     variant = READER_HUD_GLASS_VARIANT,
-                    backdrop = isolatedStripBackdrop,
+                    backdrop = if (useAgslLiquid) backdrop else isolatedStripBackdrop,
                     tintOverride = lightDockTintOverride,
-                    // Single-layer Vitro Liquid Glass: native SDF shadow + specular rim + iOS jelly stretch.
+                    // Unified with SinglePassAgslLiquidGlass on API 33+ for 1:1 parity across both Dock rows.
                     isInteractive = useLiveVitro && stripInteractiveNow && !stripHiddenNow,
                     state = if (useLiveVitro) stripGlassState else null,
                     interactionSource = if (useLiveVitro) stripInteraction else null,
                     showContrastBorder = false,
                     darkPaperOverride = isPaperDark,
-                    shadowScale = if (useLiveVitro && !stripHiddenNow) 1f else 0f,
+                    shadowScale = if ((useLiveVitro || useAgslLiquid) && !stripHiddenNow) 1f else 0f,
                     isHidden = stripHiddenNow,
                     showFingerHighlight = false,
                 )
                 .ios27FeatheredCenterVeil(
                     isLight = isLight,
                     peakAlpha = 0.24f,
-                    enabled = !useLiveVitro && isLight && surfaceMaterial.usesRealtimeBackdrop,
+                    enabled = !useLiveVitro && !useAgslLiquid && isLight && surfaceMaterial.usesRealtimeBackdrop,
                 )
                 .readerDockOpticalSpecularRim(
                     isLight = isLight,
-                    enabled = !useLiveVitro && surfaceMaterial.usesRealtimeBackdrop && !dockPowerSave,
+                    enabled = !useLiveVitro && !useAgslLiquid && surfaceMaterial.usesRealtimeBackdrop && !dockPowerSave,
                 )
                 .then(
                     if (useLiveVitro) {

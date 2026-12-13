@@ -834,4 +834,43 @@ class LiquidGlassPopupPhysicsTest {
         )
         assertTrue("Stretch rewind close must finish in ~0.16-0.45s (got ${closeSec}s)", driver.isSettledClosed && closeSec in 0.14f..0.50f)
     }
+
+    @Test
+    fun largeSheetGrowOpen_buriesSourceLobeInsideDestinationWithZeroDanglingOrb() {
+        val dt = 1f / 120f
+        val panelCornerPx = 28f * density
+        val cases = listOf(
+            // Bottom-right Aa orb -> 阅读版式 large sheet sitting above Dock
+            Triple(Rect(879f, 2019f, 1041f, 2181f), Rect(38f, 180f, 1042f, 1940f), 27f * density),
+            // Top-right 132x44dp FusedGlassCapsule -> 搜索 large sheet sitting below TopBar
+            Triple(Rect(520f, 136f, 916f, 268f), Rect(38f, 300f, 1042f, 1820f), 22f * density),
+        )
+        for ((anchor, target, anchorCornerPx) in cases) {
+            val driver = LiquidGlassPopupDriver(
+                opening = LiquidGlassPopupOpening.Grow,
+                initiallyOpen = false,
+                largeSheetMode = true,
+            )
+            driver.evaluateSnapshot(anchor, target, anchorCornerPx, panelCornerPx, density)
+            driver.requestGoal(goalOpen = true)
+            var steps = 0
+            while (driver.isMoving && steps < 400) {
+                driver.step(dt, goalOpen = true, instant = false, itemCount = 1, anchorRect = anchor, targetRect = target, density = density, panelRadiusPx = panelCornerPx)
+                steps++
+            }
+            assertFalse("Large sheet open must settle cleanly (steps=$steps)", driver.isMoving)
+            val openSnap = driver.evaluateSnapshot(anchor, target, anchorCornerPx, panelCornerPx, density)
+            assertFalse(
+                "Settled large sheet must completely bury sourceLobe inside destination (anchorBody=${openSnap.anchorBodyRect}, target=$target)",
+                openSnap.hasAnchorBody,
+            )
+            // Dynamic resize while settled open (e.g. collapsing a section) must keep sourceLobe buried too.
+            val shorterTarget = Rect(target.left, target.top + 120f, target.right, target.bottom - 180f)
+            val resizedSnap = driver.evaluateSnapshot(anchor, shorterTarget, anchorCornerPx, panelCornerPx, density)
+            assertFalse(
+                "Resized settled large sheet must keep sourceLobe buried (anchorBody=${resizedSnap.anchorBodyRect}, target=$shorterTarget)",
+                resizedSnap.hasAnchorBody,
+            )
+        }
+    }
 }
