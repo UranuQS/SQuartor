@@ -146,10 +146,6 @@ class VeneraSourceRepository internal constructor(
         loadPersistedState()
     }
 
-    fun clearUiMessage() {
-        uiMessageFlow.value = null
-    }
-
     private fun loadPersistedState() {
         if (reposFile.exists()) {
             runCatching {
@@ -741,18 +737,6 @@ class VeneraSourceRepository internal constructor(
                 error = t.message ?: t.javaClass.simpleName,
             )
         }
-    }
-
-    suspend fun searchAllEnabled(
-        keyword: String,
-        page: Int = 1,
-    ): List<VeneraSearchResult> = coroutineScope {
-        val active = _sources.value.filter { it.enabled && it.hasSearch }
-        active.map { src ->
-            async(Dispatchers.IO) {
-                searchSource(src.key, keyword, page = page)
-            }
-        }.awaitAll()
     }
 
     fun peekCachedExplore(

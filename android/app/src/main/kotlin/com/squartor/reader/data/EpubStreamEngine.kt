@@ -608,14 +608,6 @@ object EpubStreamEngine {
         )
     }
 
-    fun importEpubDirect(
-        sourceFile: File,
-        bookDir: File,
-        id: String,
-        storageMode: BookStorageMode = BookStorageMode.MANAGED_COPY,
-        sourceUri: String? = null,
-    ): BookEntry = importEpub(sourceFile, bookDir, id, storageMode, sourceUri)
-
     fun extractCoverIfMissing(epubPath: String, bookDir: File): String? =
         EpubMediaAndResourceReader.extractCoverIfMissing(epubPath, bookDir)
 
@@ -687,11 +679,6 @@ object EpubStreamEngine {
         val fallback = book.sourcePath.ifBlank { book.sourceUri.orEmpty() }
         return readChapterBlocks(chapter = chapter, fallbackEpubPath = fallback)
     }
-
-    fun parseChapterBlocks(
-        chapter: ReaderChapter,
-        fallbackEpubPath: String = "",
-    ): List<EpubBlock> = readChapterBlocks(chapter = chapter, fallbackEpubPath = fallbackEpubPath)
 
     fun readChapterBlocks(
         epubPath: String,
@@ -993,9 +980,6 @@ object EpubStreamEngine {
 
     internal fun normalizeReaderPunctuation(input: String): String =
         EpubHtmlBlockParser.normalizeReaderPunctuation(input)
-
-    internal fun openResolvedEpubFile(epubPath: String, bookDirHint: String = ""): File? =
-        EpubMediaAndResourceReader.resolveEpubFile(epubPath, bookDirHint)
 
     internal fun extractOpfExtendedMeta(opfXml: Element): BookExtendedMeta {
         val rawDesc = opfXml.allElements.firstOrNull {

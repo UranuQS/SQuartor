@@ -269,8 +269,6 @@ class BookRepository(internal val context: Context) {
     fun loadCachedStorageStats(snapshot: Map<String, *>? = null): StorageStats? =
         BookRepositoryImportAndStorage.loadCachedStorageStats(this, snapshot)
 
-    fun getStorageStats(): StorageStats = calculateStorageStats()
-
     fun clearCache(
         validBooks: List<BookEntry>? = null,
         allowOrphanCleanup: Boolean = true,

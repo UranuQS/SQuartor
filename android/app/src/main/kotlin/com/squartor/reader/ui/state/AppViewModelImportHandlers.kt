@@ -58,72 +58,13 @@ internal fun AppViewModel.syncFromCloudImpl() {
             // 2. Restore online browse preferences & search history
             importOnlineBrowsePrefsJson(app, mergeResult.onlineBrowsePrefs)
 
-            // 3. Restore ReadingStyle & TtsSettings
-            if (mergeResult.styleChanged && mergeResult.style != null) {
-                styleSaveJob?.cancel()
-                pendingStyleToSave = null
-                _style.value = mergeResult.style
-                val appliedTs = mergeResult.styleUpdatedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
-                repository.saveStyle(mergeResult.style, updatedAtMillis = appliedTs, touchTimestamp = true)
-            }
-            if (mergeResult.ttsSettingsChanged && mergeResult.ttsSettings != null) {
-                _ttsSettings.value = mergeResult.ttsSettings
-                val appliedTs = mergeResult.ttsSettingsUpdatedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
-                repository.saveTtsSettings(mergeResult.ttsSettings, updatedAtMillis = appliedTs, touchTimestamp = true)
-            }
-
-            // 4. Restore shelves, books (including reconstructed online books), and reading stats
-            if (mergeResult.shelvesChanged) {
-                _shelves.value = mergeResult.shelves
-                repository.saveShelves(mergeResult.shelves)
-            }
-            if (mergeResult.booksChanged) {
-                val prevCoversById = localBooks.associate { it.id to it.coverPath }
-                booksSaveJob?.cancel()
-                pendingBooksToSave = null
-                _books.value = mergeResult.books
-                repository.saveBooksSync(mergeResult.books)
-                for (b in mergeResult.books) {
-                    val prevPath = prevCoversById[b.id]
-                    if (b.coverPath != prevPath && !b.coverPath.isNullOrBlank()) {
-                        com.squartor.reader.ui.glass.CoverAssetCache.invalidateBook(b.id, prevPath)
-                        runCatching { com.squartor.reader.ui.glass.CoverAssetCache.ensureLoaded(b) }
-                    }
-                }
-            }
-            if (mergeResult.readingStatsChanged) {
-                synchronized(readingStatsLock) {
-                    _readingStats.value = mergeResult.readingStats
-                    _dailyReadingTotals.value = AppViewModel.computeDailyTotals(mergeResult.readingStats)
-                }
-                repository.saveReadingStats(mergeResult.readingStats, synchronous = true)
-            }
-            if (mergeResult.recentTransientBooksChanged && mergeResult.recentTransientBooks != null) {
-                _recentTransientBooks.value = mergeResult.recentTransientBooks
-                persistRecentTransientBooks(mergeResult.recentTransientBooks)
-            }
-
-            // 5. Persist unmatched remote local books so re-importing local books later automatically
-            //    backfills their reading progress, 在读/已读完 state, shelves, and readingStats!
-            val pendingBackfillCount = if (mergeResult.unmatchedRemoteLocalBooks.isNotEmpty()) {
-                repository.mergeAndSavePendingCloudBooks(mergeResult.unmatchedRemoteLocalBooks)
-            } else {
-                repository.loadPendingCloudBooks().size
-            }
-
-            // 6. Lazily hydrate covers for newly reconstructed / missing-cover online books (shelf + recent transient)
-            val missingShelfOnlineBooks = mergeResult.books.filter { book ->
-                (book.id in mergeResult.addedOnlineBookIds || book.hasMissingOnlineCover())
-            }
-            val missingTransientOnlineBooks = _recentTransientBooks.value.filter { it.hasMissingOnlineCover() }
-            if (missingShelfOnlineBooks.isNotEmpty() || missingTransientOnlineBooks.isNotEmpty()) {
-                viewModelScope.launch(Dispatchers.IO) {
-                    restoreReconstructedOnlineCoversImpl(
-                        books = missingShelfOnlineBooks,
-                        transientBooks = missingTransientOnlineBooks,
-                    )
-                }
-            }
+            // 3-6. Apply merged settings, shelves, books, stats, pending local-book backfill, and online covers
+            val applyOutcome = applyMergedCloudSyncResultImpl(
+                mergeResult = mergeResult,
+                localBooks = localBooks,
+                countPendingBackfill = true,
+            )
+            val pendingBackfillCount = applyOutcome.pendingBackfillCount
 
             val updatedSettings = _cloudSyncSettings.value.copy(
                 enabled = true,
@@ -155,6 +96,95 @@ internal fun AppViewModel.syncFromCloudImpl() {
             _isSyncing.value = false
         }
     }
+}
+
+internal data class CloudSyncApplyOutcome(
+    val appliedStyleUpdatedAtMillis: Long? = null,
+    val appliedTtsUpdatedAtMillis: Long? = null,
+    val pendingBackfillCount: Int = 0,
+)
+
+/**
+ * Single source of truth for committing a merged WebDAV cloud sync result into in-memory
+ * StateFlows, disk persistence, pending local-book backfill storage, and lazy online cover hydration.
+ */
+internal suspend fun AppViewModel.applyMergedCloudSyncResultImpl(
+    mergeResult: com.squartor.reader.data.CloudSyncMergeResult,
+    localBooks: List<BookEntry>,
+    countPendingBackfill: Boolean = false,
+): CloudSyncApplyOutcome {
+    var appliedStyleTs: Long? = null
+    var appliedTtsTs: Long? = null
+
+    if (mergeResult.styleChanged && mergeResult.style != null) {
+        styleSaveJob?.cancel()
+        pendingStyleToSave = null
+        _style.value = mergeResult.style
+        val ts = mergeResult.styleUpdatedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+        repository.saveStyle(mergeResult.style, updatedAtMillis = ts, touchTimestamp = true)
+        appliedStyleTs = ts
+    }
+    if (mergeResult.ttsSettingsChanged && mergeResult.ttsSettings != null) {
+        _ttsSettings.value = mergeResult.ttsSettings
+        val ts = mergeResult.ttsSettingsUpdatedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+        repository.saveTtsSettings(mergeResult.ttsSettings, updatedAtMillis = ts, touchTimestamp = true)
+        appliedTtsTs = ts
+    }
+    if (mergeResult.shelvesChanged) {
+        _shelves.value = mergeResult.shelves
+        repository.saveShelves(mergeResult.shelves)
+    }
+    if (mergeResult.booksChanged) {
+        val prevCoversById = localBooks.associate { it.id to it.coverPath }
+        booksSaveJob?.cancel()
+        pendingBooksToSave = null
+        _books.value = mergeResult.books
+        repository.saveBooksSync(mergeResult.books)
+        for (b in mergeResult.books) {
+            val prevPath = prevCoversById[b.id]
+            if (b.coverPath != prevPath && !b.coverPath.isNullOrBlank()) {
+                com.squartor.reader.ui.glass.CoverAssetCache.invalidateBook(b.id, prevPath)
+                runCatching { com.squartor.reader.ui.glass.CoverAssetCache.ensureLoaded(b) }
+            }
+        }
+    }
+    if (mergeResult.readingStatsChanged) {
+        synchronized(readingStatsLock) {
+            _readingStats.value = mergeResult.readingStats
+            _dailyReadingTotals.value = AppViewModel.computeDailyTotals(mergeResult.readingStats)
+        }
+        repository.saveReadingStats(mergeResult.readingStats, synchronous = true)
+    }
+    if (mergeResult.recentTransientBooksChanged && mergeResult.recentTransientBooks != null) {
+        _recentTransientBooks.value = mergeResult.recentTransientBooks
+        persistRecentTransientBooks(mergeResult.recentTransientBooks)
+    }
+
+    val pendingBackfillCount = when {
+        mergeResult.unmatchedRemoteLocalBooks.isNotEmpty() ->
+            repository.mergeAndSavePendingCloudBooks(mergeResult.unmatchedRemoteLocalBooks)
+        countPendingBackfill -> repository.loadPendingCloudBooks().size
+        else -> 0
+    }
+
+    val missingShelfOnlineBooks = mergeResult.books.filter { book ->
+        book.id in mergeResult.addedOnlineBookIds || book.hasMissingOnlineCover()
+    }
+    val missingTransientOnlineBooks = _recentTransientBooks.value.filter { it.hasMissingOnlineCover() }
+    if (missingShelfOnlineBooks.isNotEmpty() || missingTransientOnlineBooks.isNotEmpty()) {
+        viewModelScope.launch(Dispatchers.IO) {
+            restoreReconstructedOnlineCoversImpl(
+                books = missingShelfOnlineBooks,
+                transientBooks = missingTransientOnlineBooks,
+            )
+        }
+    }
+
+    return CloudSyncApplyOutcome(
+        appliedStyleUpdatedAtMillis = appliedStyleTs,
+        appliedTtsUpdatedAtMillis = appliedTtsTs,
+        pendingBackfillCount = pendingBackfillCount,
+    )
 }
 
 internal fun exportOnlineBrowsePrefsJson(context: android.content.Context): org.json.JSONObject {

@@ -718,62 +718,10 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
                     waited += 45
                 }
             }
-            if (mergeResult.styleChanged && mergeResult.style != null) {
-                styleSaveJob?.cancel()
-                pendingStyleToSave = null
-                _style.value = mergeResult.style
-                val appliedTs = mergeResult.styleUpdatedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
-                repository.saveStyle(mergeResult.style, updatedAtMillis = appliedTs, touchTimestamp = true)
-            }
-            if (mergeResult.ttsSettingsChanged && mergeResult.ttsSettings != null) {
-                _ttsSettings.value = mergeResult.ttsSettings
-                val appliedTs = mergeResult.ttsSettingsUpdatedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
-                repository.saveTtsSettings(mergeResult.ttsSettings, updatedAtMillis = appliedTs, touchTimestamp = true)
-            }
-            if (mergeResult.shelvesChanged) {
-                _shelves.value = mergeResult.shelves
-                repository.saveShelves(mergeResult.shelves)
-            }
-            if (mergeResult.booksChanged) {
-                val prevCoversById = localBooks.associate { it.id to it.coverPath }
-                booksSaveJob?.cancel()
-                pendingBooksToSave = null
-                _books.value = mergeResult.books
-                repository.saveBooksSync(mergeResult.books)
-                for (b in mergeResult.books) {
-                    val prevPath = prevCoversById[b.id]
-                    if (b.coverPath != prevPath && !b.coverPath.isNullOrBlank()) {
-                        com.squartor.reader.ui.glass.CoverAssetCache.invalidateBook(b.id, prevPath)
-                        runCatching { com.squartor.reader.ui.glass.CoverAssetCache.ensureLoaded(b) }
-                    }
-                }
-            }
-            if (mergeResult.readingStatsChanged) {
-                synchronized(readingStatsLock) {
-                    _readingStats.value = mergeResult.readingStats
-                    _dailyReadingTotals.value = AppViewModel.computeDailyTotals(mergeResult.readingStats)
-                }
-                repository.saveReadingStats(mergeResult.readingStats, synchronous = true)
-            }
-            if (mergeResult.recentTransientBooksChanged && mergeResult.recentTransientBooks != null) {
-                _recentTransientBooks.value = mergeResult.recentTransientBooks
-                persistRecentTransientBooks(mergeResult.recentTransientBooks)
-            }
-            if (mergeResult.unmatchedRemoteLocalBooks.isNotEmpty()) {
-                repository.mergeAndSavePendingCloudBooks(mergeResult.unmatchedRemoteLocalBooks)
-            }
-            val missingShelfOnlineBooks = mergeResult.books.filter { book ->
-                (book.id in mergeResult.addedOnlineBookIds || book.hasMissingOnlineCover())
-            }
-            val missingTransientOnlineBooks = _recentTransientBooks.value.filter { it.hasMissingOnlineCover() }
-            if (missingShelfOnlineBooks.isNotEmpty() || missingTransientOnlineBooks.isNotEmpty()) {
-                viewModelScope.launch(Dispatchers.IO) {
-                    restoreReconstructedOnlineCoversImpl(
-                        books = missingShelfOnlineBooks,
-                        transientBooks = missingTransientOnlineBooks,
-                    )
-                }
-            }
+            applyMergedCloudSyncResultImpl(
+                mergeResult = mergeResult,
+                localBooks = localBooks,
+            )
             val updatedSettings = _cloudSyncSettings.value.copy(
                 enabled = true,
                 lastDownloadAtMillis = System.currentTimeMillis(),
@@ -838,64 +786,12 @@ internal fun AppViewModel.syncBidirectionalImpl() {
                 if (mergeResult.shouldApplyOnlineBrowsePrefs) {
                     importOnlineBrowsePrefsJson(app, mergeResult.onlineBrowsePrefs)
                 }
-                if (mergeResult.styleChanged && mergeResult.style != null) {
-                    styleSaveJob?.cancel()
-                    pendingStyleToSave = null
-                    _style.value = mergeResult.style
-                    val appliedTs = mergeResult.styleUpdatedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
-                    repository.saveStyle(mergeResult.style, updatedAtMillis = appliedTs, touchTimestamp = true)
-                    effectiveStyleUpdatedAt = appliedTs
-                }
-                if (mergeResult.ttsSettingsChanged && mergeResult.ttsSettings != null) {
-                    _ttsSettings.value = mergeResult.ttsSettings
-                    val appliedTs = mergeResult.ttsSettingsUpdatedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
-                    repository.saveTtsSettings(mergeResult.ttsSettings, updatedAtMillis = appliedTs, touchTimestamp = true)
-                    effectiveTtsUpdatedAt = appliedTs
-                }
-                if (mergeResult.shelvesChanged) {
-                    _shelves.value = mergeResult.shelves
-                    repository.saveShelves(mergeResult.shelves)
-                }
-                if (mergeResult.booksChanged) {
-                    val prevCoversById = localBooks.associate { it.id to it.coverPath }
-                    booksSaveJob?.cancel()
-                    pendingBooksToSave = null
-                    _books.value = mergeResult.books
-                    repository.saveBooksSync(mergeResult.books)
-                    for (b in mergeResult.books) {
-                        val prevPath = prevCoversById[b.id]
-                        if (b.coverPath != prevPath && !b.coverPath.isNullOrBlank()) {
-                            com.squartor.reader.ui.glass.CoverAssetCache.invalidateBook(b.id, prevPath)
-                            runCatching { com.squartor.reader.ui.glass.CoverAssetCache.ensureLoaded(b) }
-                        }
-                    }
-                }
-                if (mergeResult.readingStatsChanged) {
-                    synchronized(readingStatsLock) {
-                        _readingStats.value = mergeResult.readingStats
-                        _dailyReadingTotals.value = AppViewModel.computeDailyTotals(mergeResult.readingStats)
-                    }
-                    repository.saveReadingStats(mergeResult.readingStats, synchronous = true)
-                }
-                if (mergeResult.recentTransientBooksChanged && mergeResult.recentTransientBooks != null) {
-                    _recentTransientBooks.value = mergeResult.recentTransientBooks
-                    persistRecentTransientBooks(mergeResult.recentTransientBooks)
-                }
-                if (mergeResult.unmatchedRemoteLocalBooks.isNotEmpty()) {
-                    repository.mergeAndSavePendingCloudBooks(mergeResult.unmatchedRemoteLocalBooks)
-                }
-                val missingShelfOnlineBooks = mergeResult.books.filter { book ->
-                    (book.id in mergeResult.addedOnlineBookIds || book.hasMissingOnlineCover())
-                }
-                val missingTransientOnlineBooks = _recentTransientBooks.value.filter { it.hasMissingOnlineCover() }
-                if (missingShelfOnlineBooks.isNotEmpty() || missingTransientOnlineBooks.isNotEmpty()) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        restoreReconstructedOnlineCoversImpl(
-                            books = missingShelfOnlineBooks,
-                            transientBooks = missingTransientOnlineBooks,
-                        )
-                    }
-                }
+                val applyOutcome = applyMergedCloudSyncResultImpl(
+                    mergeResult = mergeResult,
+                    localBooks = localBooks,
+                )
+                applyOutcome.appliedStyleUpdatedAtMillis?.let { effectiveStyleUpdatedAt = it }
+                applyOutcome.appliedTtsUpdatedAtMillis?.let { effectiveTtsUpdatedAt = it }
                 downloadAtMillis = System.currentTimeMillis()
             }
 

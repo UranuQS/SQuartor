@@ -190,14 +190,6 @@ object TxtStreamEngine {
         )
     }
 
-    fun importTxtDirect(
-        sourceFile: File,
-        bookDir: File,
-        id: String,
-        storageMode: BookStorageMode = BookStorageMode.MANAGED_COPY,
-        sourceUri: String? = null,
-    ): BookEntry = importTxt(sourceFile, bookDir, id, storageMode, sourceUri)
-
     fun parseChapters(
         sourceFile: File,
         fallbackTitle: String = cleanBookTitle(sourceFile.nameWithoutExtension),
@@ -756,14 +748,6 @@ object TxtStreamEngine {
         return Charsets.UTF_8
     }
 
-    fun decodeBytes(bytes: ByteArray, length: Int = bytes.size): String {
-        val len = min(length, bytes.size)
-        if (len <= 0) return ""
-        val charset = detectCharset(bytes, len)
-        val bomSkip = bomByteLength(bytes, len)
-        return String(bytes, bomSkip, (len - bomSkip).coerceAtLeast(0), charset)
-    }
-
     fun estimateWordCount(text: String): Int {
         if (text.isEmpty()) return 0
         var count = 0
@@ -1162,8 +1146,6 @@ object TxtStreamEngine {
         }
         return parseChapters(file)
     }
-
-    internal fun openResolvedTxtFile(txtPath: String): File? = resolveTxtFile(txtPath)
 
     internal suspend fun streamBookChapterBlocks(
         book: BookEntry,

@@ -384,40 +384,6 @@ internal fun AppViewModel.updateBookProgressImpl(
     }
 }
 
-internal fun AppViewModel.cacheChapterPageCountImpl(
-    bookId: String,
-    chapterIndex: Int,
-    pageCount: Int,
-) {
-    val currentBooks = _books.value
-    val stored = currentBooks.firstOrNull { it.id == bookId } ?: return
-    if (chapterIndex !in stored.chapters.indices) return
-    val safePageCount = pageCount.coerceAtLeast(1)
-
-    val changed = synchronized(patchLock) {
-        val prev = pendingBookPatches[bookId]
-        val latest = if (prev != null) applyProgressPatch(stored, prev) else stored
-        if (latest.chapters[chapterIndex].cachedPageCount == safePageCount) {
-            false
-        } else {
-            val baseCounts = prev?.chapterPageCounts ?: emptyMap()
-            pendingBookPatches[bookId] = PendingBookProgress(
-                chapterIndex = prev?.chapterIndex ?: stored.currentChapterIndex,
-                page = prev?.page ?: stored.currentPage,
-                pageCount = prev?.pageCount ?: stored.pageCount,
-                progress = prev?.progress ?: stored.progress,
-                lastReadAtMillis = prev?.lastReadAtMillis ?: stored.lastReadAtMillis,
-                chapterPageCounts = baseCounts + (chapterIndex to safePageCount),
-            )
-            syncPendingChapterOverlayLocked()
-            true
-        }
-    }
-    if (!changed) return
-
-    scheduleDeferredBookPatchCommitImpl(minDelayMs = 500L, debounceDelayMs = 1200L)
-}
-
 internal fun AppViewModel.flushPendingPersistenceImpl() {
     flushActiveReadingSessionIfAnyImpl(
         endSession = false,

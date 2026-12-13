@@ -155,8 +155,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     internal val _statsGroupBySeries = MutableStateFlow(false)
 
-    val statsGroupBySeriesFlow: StateFlow<Boolean> = _statsGroupBySeries.asStateFlow()
-
     internal val _temporaryAppearanceOverride = MutableStateFlow(AppearanceOverride.none)
 
     val temporaryAppearanceOverride: StateFlow<AppearanceOverride> = _temporaryAppearanceOverride.asStateFlow()
@@ -256,8 +254,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val importInProgress: StateFlow<Boolean> = _importInProgress.asStateFlow()
 
-    val isImporting: StateFlow<Boolean> = importInProgress
-
     internal val _importProgress = MutableStateFlow(0f)
 
     val importProgress: StateFlow<Float> = _importProgress.asStateFlow()
@@ -289,10 +285,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal fun markCloudSyncSucceeded() {
         _cloudSyncFailed.value = false
         _cloudSyncSuccessToken.value = _cloudSyncSuccessToken.value + 1L
-    }
-
-    fun clearCloudSyncFailed() {
-        _cloudSyncFailed.value = false
     }
 
     internal val _syncFeedbackMessage = MutableStateFlow<String?>(null)
@@ -550,10 +542,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         source: ReadingSessionSource = ReadingSessionSource.READ,
     ) = recordReadingSessionSliceImpl(bookId, startEpochMs, endEpochMs, durationSec, source)
 
-    fun addReadingSeconds(seconds: Int, bookId: String) {
-        recordReadingDuration(bookId = bookId, seconds = seconds)
-    }
-
     fun readingSecondsFor(date: LocalDate): Int {
         val key = formatDateKey(date)
         return _dailyReadingTotals.value[key] ?: 0
@@ -605,10 +593,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         relinkMovedBookFromPickedUriImpl(bookId, uri, resolvedDirectFile)
 
     fun removeMissingSourceBook(bookId: String) = removeMissingSourceBookImpl(bookId)
-
-    fun dismissMissingSource(bookId: String) {
-        if (_missingSourceBookId.value == bookId) _missingSourceBookId.value = null
-    }
 
     fun evaluateFirstLaunchAllFilesPrompt(hasAllFilesAccess: Boolean) {
         AppViewModel.updateAllFilesAccessState(hasAllFilesAccess)
@@ -662,12 +646,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             progress = progress,
         )
     }
-
-    fun cacheChapterPageCount(
-        bookId: String,
-        chapterIndex: Int,
-        pageCount: Int,
-    ) = cacheChapterPageCountImpl(bookId, chapterIndex, pageCount)
 
     fun flushPendingBookProgress(
         bookId: String? = null,
@@ -853,10 +831,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importBook(path: String) {
         importFiles(listOf(path))
-    }
-
-    fun importBooks(paths: List<String>) {
-        importFiles(paths)
     }
 
     fun importFolder(directory: File) = importFolderImpl(directory)

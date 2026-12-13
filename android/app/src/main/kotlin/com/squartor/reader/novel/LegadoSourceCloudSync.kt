@@ -18,46 +18,7 @@ internal fun LegadoSourceRepository.exportCloudSyncSnapshotImpl(): JSONObject {
     val sourcesArr = JSONArray()
     _sources.value.forEach { sourcesArr.put(it.toPersistedJson()) }
     root.put("sources", sourcesArr)
-
-    val loginStateObj = JSONObject()
-    val headersObj = JSONObject()
-    savedLoginHeaders.forEach { (k, v) -> if (v.isNotBlank()) headersObj.put(k, v) }
-    val infosObj = JSONObject()
-    savedLoginInfos.forEach { (srcUrl, map) ->
-        if (map.isNotEmpty()) {
-            val mObj = JSONObject()
-            map.forEach { (fk, fv) -> mObj.put(fk, fv) }
-            infosObj.put(srcUrl, mObj)
-        }
-    }
-    val varsObj = JSONObject()
-    sourceVariables.forEach { (k, v) -> if (v.isNotBlank()) varsObj.put(k, v) }
-    val kvsObj = JSONObject()
-    sourceKvStores.forEach { (srcUrl, map) ->
-        if (map.isNotEmpty()) {
-            val mObj = JSONObject()
-            map.forEach { (fk, fv) -> mObj.put(fk, fv) }
-            kvsObj.put(srcUrl, mObj)
-        }
-    }
-    val redirectsObj = JSONObject()
-    sourceUrlRedirects.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) redirectsObj.put(k, v) }
-    val webStorageObj = JSONObject()
-    savedWebLocalStorage.forEach { (srcUrl, map) ->
-        if (map.isNotEmpty()) {
-            val mObj = JSONObject()
-            map.forEach { (fk, fv) -> if (fk.isNotBlank() && fv.isNotEmpty()) mObj.put(fk, fv) }
-            if (mObj.length() > 0) webStorageObj.put(srcUrl, mObj)
-        }
-    }
-    loginStateObj.put("headers", headersObj)
-    loginStateObj.put("infos", infosObj)
-    loginStateObj.put("vars", varsObj)
-    loginStateObj.put("kvs", kvsObj)
-    loginStateObj.put("redirects", redirectsObj)
-    loginStateObj.put("webStorage", webStorageObj)
-    root.put("loginState", loginStateObj)
-
+    root.put("loginState", buildLoginStateJson())
     root.put("cookies", cookieStore.exportCookiesJson())
     return root
 }
