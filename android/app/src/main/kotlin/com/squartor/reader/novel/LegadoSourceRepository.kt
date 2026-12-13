@@ -2,18 +2,13 @@ package com.squartor.reader.novel
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.runtime.Immutable
 import com.squartor.reader.comic.VeneraCookieStore
 import com.squartor.reader.comic.VeneraHttpClient
 import com.squartor.reader.comic.VeneraHttpResponse
 import com.squartor.reader.data.EpubBlock
 import com.squartor.reader.data.TraditionalSimplifiedConverter
-import com.squartor.reader.ui.glass.CoverAssetCache
-import com.squartor.reader.ui.glass.toHardwareBitmapOrSelf
-import com.squartor.reader.ui.screens.OnlineComicCoverAccentCache
 import java.io.File
-import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
@@ -52,9 +47,9 @@ class LegadoSourceRepository internal constructor(
     private val sourcesFile = File(sourcesRootDir, "novel_sources.json")
     private val repoUrlsFile = File(sourcesRootDir, "novel_repo_urls.json")
     private val loginStateFile = File(sourcesRootDir, "novel_login_state.json")
-    private val chaptersCacheDir = File(cacheRootDir, "chapters")
-    private val coversCacheDir = File(cacheRootDir, "covers")
-    private val illustrationsCacheDir = File(cacheRootDir, "illustrations")
+    internal val chaptersCacheDir = File(cacheRootDir, "chapters")
+    internal val coversCacheDir = File(cacheRootDir, "covers")
+    internal val illustrationsCacheDir = File(cacheRootDir, "illustrations")
 
     internal val cookieStore = VeneraCookieStore(File(sourcesRootDir, "novel_cookies.json"))
     internal val httpClient = VeneraHttpClient(
@@ -81,10 +76,10 @@ class LegadoSourceRepository internal constructor(
         },
     )
 
-    private val _sources = MutableStateFlow<List<LegadoBookSource>>(emptyList())
+    internal val _sources = MutableStateFlow<List<LegadoBookSource>>(emptyList())
     val sources: StateFlow<List<LegadoBookSource>> = _sources.asStateFlow()
 
-    private val _repoUrls = MutableStateFlow<List<String>>(emptyList())
+    internal val _repoUrls = MutableStateFlow<List<String>>(emptyList())
     val repoUrls: StateFlow<List<String>> = _repoUrls.asStateFlow()
 
     /**
@@ -120,17 +115,17 @@ class LegadoSourceRepository internal constructor(
     internal val exploreCache = BoundedLruCache<String, OnlineNovelSearchResult>(48)
     internal val detailsCache = BoundedLruCache<String, OnlineNovelDetails>(32)
     internal val chapterBlocksMemoryCache = BoundedLruCache<String, List<EpubBlock>>(40)
-    private val diskCacheWritesSincePrune = AtomicInteger(0)
-    private val sourceKvStores = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
-    private val sourceVariables = ConcurrentHashMap<String, String>()
-    private val savedLoginHeaders = ConcurrentHashMap<String, String>()
-    private val savedLoginInfos = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
-    private val savedWebLocalStorage = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
-    private val sourceUrlRedirects = ConcurrentHashMap<String, String>()
+    internal val diskCacheWritesSincePrune = AtomicInteger(0)
+    internal val sourceKvStores = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
+    internal val sourceVariables = ConcurrentHashMap<String, String>()
+    internal val savedLoginHeaders = ConcurrentHashMap<String, String>()
+    internal val savedLoginInfos = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
+    internal val savedWebLocalStorage = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
+    internal val sourceUrlRedirects = ConcurrentHashMap<String, String>()
     private val searchFallbackKeys = ConcurrentHashMap<String, String>()
-    private val inFlightCoverLoads = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
+    internal val inFlightCoverLoads = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
     private val inFlightChapterLoads = ConcurrentHashMap<String, CompletableDeferred<List<EpubBlock>>>()
-    private val coverDecodeSemaphore = Semaphore(6)
+    internal val coverDecodeSemaphore = Semaphore(6)
     private val isCustomTestHttp = customHttpExecutor != null
     private val hostConcurrencySemaphores = ConcurrentHashMap<String, Semaphore>()
     private val hostThrottledUntilMs = ConcurrentHashMap<String, Long>()
@@ -138,7 +133,7 @@ class LegadoSourceRepository internal constructor(
     private val hostNextAllowedAtMs = ConcurrentHashMap<String, Long>()
     private val silentRefreshMutexes = ConcurrentHashMap<String, Mutex>()
     private val lastSilentRefreshAtMs = ConcurrentHashMap<String, Long>()
-    private val knownMissingCovers = ConcurrentHashMap.newKeySet<String>()
+    internal val knownMissingCovers = ConcurrentHashMap.newKeySet<String>()
 
     private fun extractHttpHost(url: String): String =
         runCatching { java.net.URL(url).host.lowercase() }.getOrDefault("")
@@ -449,7 +444,7 @@ class LegadoSourceRepository internal constructor(
         }
     }
 
-    private fun effectiveSourceHeaders(src: LegadoBookSource): Map<String, String> {
+    internal fun effectiveSourceHeaders(src: LegadoBookSource): Map<String, String> {
         val merged = linkedMapOf<String, String>()
         LegadoRuleEngine.parseSourceHeaders(src.header).forEach { (k, v) ->
             if (k.isNotBlank() && v.isNotBlank()) merged[k] = v
@@ -537,10 +532,10 @@ class LegadoSourceRepository internal constructor(
     )
 
     // Pure-JVM byte-budgeted access-order LRU (32 MB) so unit tests run cleanly without Android stubs.
-    private val coverBitmapCacheLock = Any()
+    internal val coverBitmapCacheLock = Any()
     private val coverBitmapCacheMaxBytes = 32L * 1024L * 1024L
     private var coverBitmapCacheBytes = 0L
-    private val coverBitmapCache = LinkedHashMap<String, Bitmap>(32, 0.75f, true)
+    internal val coverBitmapCache = LinkedHashMap<String, Bitmap>(32, 0.75f, true)
 
     init {
         loadPersistedState()
@@ -549,7 +544,7 @@ class LegadoSourceRepository internal constructor(
     private fun estimateBitmapBytes(bmp: Bitmap): Long =
         (bmp.width.toLong() * bmp.height.toLong() * 4L).coerceAtLeast(1024L)
 
-    private fun putCoverBitmapLru(key: String, bmp: Bitmap) {
+    internal fun putCoverBitmapLru(key: String, bmp: Bitmap) {
         val bytes = estimateBitmapBytes(bmp)
         synchronized(coverBitmapCacheLock) {
             coverBitmapCache.put(key, bmp)?.let { prev ->
@@ -737,7 +732,7 @@ class LegadoSourceRepository internal constructor(
         }.getOrElse { src }
     }
 
-    private fun persistLoginState() {
+    internal fun persistLoginState() {
         runCatching {
             sourcesRootDir.mkdirs()
             val root = JSONObject()
@@ -884,7 +879,7 @@ class LegadoSourceRepository internal constructor(
         return combined.takeIf { it.isNotEmpty() && it != "/" }
     }
 
-    private fun persistSources(list: List<LegadoBookSource>) {
+    internal fun persistSources(list: List<LegadoBookSource>) {
         runCatching {
             sourcesRootDir.mkdirs()
             val arr = JSONArray()
@@ -893,7 +888,7 @@ class LegadoSourceRepository internal constructor(
         }
     }
 
-    private fun persistRepoUrls(list: List<String>) {
+    internal fun persistRepoUrls(list: List<String>) {
         runCatching {
             sourcesRootDir.mkdirs()
             val arr = JSONArray()
@@ -946,7 +941,7 @@ class LegadoSourceRepository internal constructor(
         return null
     }
 
-    private fun rewriteUrlIfSourceRedirected(
+    internal fun rewriteUrlIfSourceRedirected(
         requestedSourceUrl: String,
         resolvedSource: LegadoBookSource,
         targetUrl: String,
@@ -1291,251 +1286,12 @@ class LegadoSourceRepository internal constructor(
         detailsCache.clear()
     }
 
-    /**
-     * Exports all installed Legado light-novel sources (preserving user-edited mirror URLs,
-     * enabled flags, and custom order), repository subscriptions, saved login/session state,
-     * and domain cookies for WebDAV cloud sync.
-     */
-    fun exportCloudSyncSnapshot(): JSONObject {
-        val root = JSONObject()
-        val reposArr = JSONArray()
-        _repoUrls.value.forEach { reposArr.put(it) }
-        root.put("repoUrls", reposArr)
+    fun exportCloudSyncSnapshot(): JSONObject = exportCloudSyncSnapshotImpl()
 
-        val sourcesArr = JSONArray()
-        _sources.value.forEach { sourcesArr.put(it.toPersistedJson()) }
-        root.put("sources", sourcesArr)
-
-        val loginStateObj = JSONObject()
-        val headersObj = JSONObject()
-        savedLoginHeaders.forEach { (k, v) -> if (v.isNotBlank()) headersObj.put(k, v) }
-        val infosObj = JSONObject()
-        savedLoginInfos.forEach { (srcUrl, map) ->
-            if (map.isNotEmpty()) {
-                val mObj = JSONObject()
-                map.forEach { (fk, fv) -> mObj.put(fk, fv) }
-                infosObj.put(srcUrl, mObj)
-            }
-        }
-        val varsObj = JSONObject()
-        sourceVariables.forEach { (k, v) -> if (v.isNotBlank()) varsObj.put(k, v) }
-        val kvsObj = JSONObject()
-        sourceKvStores.forEach { (srcUrl, map) ->
-            if (map.isNotEmpty()) {
-                val mObj = JSONObject()
-                map.forEach { (fk, fv) -> mObj.put(fk, fv) }
-                kvsObj.put(srcUrl, mObj)
-            }
-        }
-        val redirectsObj = JSONObject()
-        sourceUrlRedirects.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) redirectsObj.put(k, v) }
-        val webStorageObj = JSONObject()
-        savedWebLocalStorage.forEach { (srcUrl, map) ->
-            if (map.isNotEmpty()) {
-                val mObj = JSONObject()
-                map.forEach { (fk, fv) -> if (fk.isNotBlank() && fv.isNotEmpty()) mObj.put(fk, fv) }
-                if (mObj.length() > 0) webStorageObj.put(srcUrl, mObj)
-            }
-        }
-        loginStateObj.put("headers", headersObj)
-        loginStateObj.put("infos", infosObj)
-        loginStateObj.put("vars", varsObj)
-        loginStateObj.put("kvs", kvsObj)
-        loginStateObj.put("redirects", redirectsObj)
-        loginStateObj.put("webStorage", webStorageObj)
-        root.put("loginState", loginStateObj)
-
-        root.put("cookies", cookieStore.exportCookiesJson())
-        return root
-    }
-
-    /**
-     * Restores Legado light-novel sources, repository subscriptions, saved login/session state,
-     * and domain cookies downloaded from WebDAV cloud sync.
-     */
     fun importCloudSyncSnapshot(
         snapshot: JSONObject?,
         overwriteExisting: Boolean = true,
-    ): Int {
-        if (snapshot == null) return 0
-        var changedCount = 0
-
-        val reposArr = snapshot.optJSONArray("repoUrls")
-        if (reposArr != null) {
-            val mergedRepos = _repoUrls.value.toMutableList()
-            var reposChanged = false
-            for (i in 0 until reposArr.length()) {
-                val u = reposArr.optString(i, "").trim()
-                if (u.isNotEmpty() && !mergedRepos.contains(u)) {
-                    mergedRepos.add(u)
-                    reposChanged = true
-                    changedCount++
-                }
-            }
-            if (reposChanged) {
-                _repoUrls.value = mergedRepos
-                persistRepoUrls(mergedRepos)
-            }
-        }
-
-        var loginChanged = false
-        val loginObj = snapshot.optJSONObject("loginState")
-        if (loginObj != null) {
-            val headersObj = loginObj.optJSONObject("headers")
-            if (headersObj != null) {
-                val ks = headersObj.keys()
-                while (ks.hasNext()) {
-                    val k = ks.next()
-                    val v = headersObj.optString(k, "").trim()
-                    if (k.isNotBlank() && v.isNotEmpty() && (overwriteExisting || !savedLoginHeaders.containsKey(k))) {
-                        if (savedLoginHeaders[k] != v) {
-                            savedLoginHeaders[k] = v
-                            loginChanged = true
-                            changedCount++
-                        }
-                    }
-                }
-            }
-            val infosObj = loginObj.optJSONObject("infos")
-            if (infosObj != null) {
-                val ks = infosObj.keys()
-                while (ks.hasNext()) {
-                    val srcUrl = ks.next()
-                    val mapObj = infosObj.optJSONObject(srcUrl) ?: continue
-                    val targetMap = savedLoginInfos.getOrPut(srcUrl) { ConcurrentHashMap() }
-                    val fks = mapObj.keys()
-                    while (fks.hasNext()) {
-                        val fk = fks.next()
-                        val fv = mapObj.optString(fk, "")
-                        if (fk.isNotBlank() && (overwriteExisting || !targetMap.containsKey(fk))) {
-                            if (targetMap[fk] != fv) {
-                                targetMap[fk] = fv
-                                loginChanged = true
-                                changedCount++
-                            }
-                        }
-                    }
-                }
-            }
-            val varsObj = loginObj.optJSONObject("vars")
-            if (varsObj != null) {
-                val ks = varsObj.keys()
-                while (ks.hasNext()) {
-                    val srcUrl = ks.next()
-                    val v = varsObj.optString(srcUrl, "")
-                    if (srcUrl.isNotBlank() && v.isNotEmpty() && (overwriteExisting || !sourceVariables.containsKey(srcUrl))) {
-                        if (sourceVariables[srcUrl] != v) {
-                            sourceVariables[srcUrl] = v
-                            loginChanged = true
-                            changedCount++
-                        }
-                    }
-                }
-            }
-            val kvsObj = loginObj.optJSONObject("kvs")
-            if (kvsObj != null) {
-                val ks = kvsObj.keys()
-                while (ks.hasNext()) {
-                    val srcUrl = ks.next()
-                    val mapObj = kvsObj.optJSONObject(srcUrl) ?: continue
-                    val targetMap = sourceKvStores.getOrPut(srcUrl) { ConcurrentHashMap() }
-                    val fks = mapObj.keys()
-                    while (fks.hasNext()) {
-                        val fk = fks.next()
-                        val fv = mapObj.optString(fk, "")
-                        if (fk.isNotBlank() && (overwriteExisting || !targetMap.containsKey(fk))) {
-                            if (targetMap[fk] != fv) {
-                                targetMap[fk] = fv
-                                loginChanged = true
-                                changedCount++
-                            }
-                        }
-                    }
-                }
-            }
-            val redirectsObj = loginObj.optJSONObject("redirects")
-            if (redirectsObj != null) {
-                val ks = redirectsObj.keys()
-                while (ks.hasNext()) {
-                    val oldKey = ks.next()
-                    val newUrl = redirectsObj.optString(oldKey, "").trim()
-                    if (oldKey.isNotBlank() && newUrl.isNotBlank() && (overwriteExisting || !sourceUrlRedirects.containsKey(oldKey))) {
-                        if (sourceUrlRedirects[oldKey] != newUrl) {
-                            sourceUrlRedirects[oldKey] = newUrl
-                            loginChanged = true
-                            changedCount++
-                        }
-                    }
-                }
-            }
-            val webStorageObj = loginObj.optJSONObject("webStorage")
-            if (webStorageObj != null) {
-                val ks = webStorageObj.keys()
-                while (ks.hasNext()) {
-                    val srcUrl = ks.next()
-                    val mapObj = webStorageObj.optJSONObject(srcUrl) ?: continue
-                    val targetMap = savedWebLocalStorage.getOrPut(srcUrl) { ConcurrentHashMap() }
-                    val fks = mapObj.keys()
-                    while (fks.hasNext()) {
-                        val fk = fks.next()
-                        val fv = mapObj.optString(fk, "")
-                        if (fk.isNotBlank() && fv.isNotEmpty() && (overwriteExisting || !targetMap.containsKey(fk))) {
-                            if (targetMap[fk] != fv) {
-                                targetMap[fk] = fv
-                                loginChanged = true
-                                changedCount++
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        val cookiesChanged = cookieStore.mergeCookiesJson(snapshot.optJSONArray("cookies"), overwriteExisting)
-        changedCount += cookiesChanged
-        if (loginChanged) {
-            persistLoginState()
-        }
-
-        val sourcesArr = snapshot.optJSONArray("sources")
-        if (sourcesArr != null && sourcesArr.length() > 0) {
-            val merged = _sources.value.toMutableList()
-            var sourcesChanged = false
-            for (i in 0 until sourcesArr.length()) {
-                val o = sourcesArr.optJSONObject(i) ?: continue
-                val incoming = LegadoBookSource.fromJson(o) ?: continue
-                val incomingCanon = canonicalSourceKey(incoming.bookSourceUrl)
-                val incomingSld = extractRegistrableSld(incoming.bookSourceUrl)
-                val existingIdx = merged.indexOfFirst { cur ->
-                    cur.bookSourceUrl == incoming.bookSourceUrl ||
-                        (incomingCanon.isNotBlank() && canonicalSourceKey(cur.bookSourceUrl) == incomingCanon) ||
-                        (
-                            incomingSld != null &&
-                                extractRegistrableSld(cur.bookSourceUrl) == incomingSld &&
-                                cur.bookSourceName.trim().equals(incoming.bookSourceName.trim(), ignoreCase = true)
-                            )
-                }
-                if (existingIdx >= 0) {
-                    if (overwriteExisting && merged[existingIdx] != incoming) {
-                        merged[existingIdx] = incoming
-                        sourcesChanged = true
-                        changedCount++
-                    }
-                } else {
-                    merged.add(incoming)
-                    sourcesChanged = true
-                    changedCount++
-                }
-            }
-            if (sourcesChanged) {
-                _sources.value = merged
-                persistSources(merged)
-                clearMemoryCaches()
-            }
-        } else if (loginChanged || cookiesChanged > 0) {
-            clearMemoryCaches()
-        }
-        return changedCount
-    }
+    ): Int = importCloudSyncSnapshotImpl(snapshot = snapshot, overwriteExisting = overwriteExisting)
 
     fun addRepoUrl(url: String) {
         val trimmed = url.trim()
@@ -2466,512 +2222,58 @@ class LegadoSourceRepository internal constructor(
         chapterBlocksMemoryCache[key] = blocks
     }
 
-    /**
-     * 按写入频次节流触发磁盘缓存上限清理（默认上限 150 MB，超限时按最旧修改时间清理至 120 MB）。
-     */
-    private fun maybePruneDiskCache() {
-        if (diskCacheWritesSincePrune.incrementAndGet() % DISK_CACHE_PRUNE_WRITE_INTERVAL == 0) {
-            pruneDiskCacheIfNeeded()
-        }
-    }
-
     internal fun pruneDiskCacheIfNeeded(
         maxBytes: Long = DEFAULT_DISK_CACHE_MAX_BYTES,
         targetBytes: Long = DEFAULT_DISK_CACHE_TARGET_BYTES,
-    ) {
-        runCatching {
-            val dirs = listOf(chaptersCacheDir, coversCacheDir, illustrationsCacheDir)
-            val files = ArrayList<File>()
-            var totalBytes = 0L
-            for (dir in dirs) {
-                if (!dir.exists() || !dir.isDirectory) continue
-                dir.listFiles()?.forEach { f ->
-                    if (f.isFile) {
-                        val len = f.length()
-                        totalBytes += len
-                        files.add(f)
-                    }
-                }
-            }
-            if (totalBytes <= maxBytes) return
-            files.sortBy { it.lastModified() }
-            val safeTarget = targetBytes.coerceAtMost(maxBytes)
-            for (f in files) {
-                if (totalBytes <= safeTarget) break
-                val len = f.length()
-                if (f.delete()) {
-                    totalBytes = (totalBytes - len).coerceAtLeast(0L)
-                }
-            }
-        }
-    }
+    ) = pruneDiskCacheIfNeededImpl(maxBytes = maxBytes, targetBytes = targetBytes)
 
-    private fun chapterCacheFile(cacheKey: String): File =
-        File(chaptersCacheDir, "${sha1Hex(cacheKey)}.json")
+    fun getCachedCoverBitmap(sourceUrl: String, coverUrl: String): Bitmap? =
+        getCachedCoverBitmapImpl(sourceUrl = sourceUrl, coverUrl = coverUrl)
 
-    private fun readCachedChapterBlocksFromDisk(cacheKey: String): List<EpubBlock>? = runCatching {
-        val f = chapterCacheFile(cacheKey)
-        if (!f.exists() || f.length() < 4L) return null
-        val arr = JSONArray(f.readText(Charsets.UTF_8))
-        buildList {
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val kind = o.optString("k", "paragraph")
-                val rawText = o.optString("t", "")
-                val text = if (kind == "paragraph") {
-                    LegadoRuleEngine.sanitizeNovelParagraphText(rawText)
-                } else {
-                    rawText
-                }
-                val img = o.optString("img", "").takeIf { it.isNotEmpty() }
-                if (kind == "paragraph" && text.isEmpty() && img == null) continue
-                add(
-                    EpubBlock(
-                        kind = kind,
-                        text = text,
-                        imageSrc = img,
-                    ),
-                )
-            }
-        }.takeIf { it.isNotEmpty() }
-    }.getOrNull()
+    fun isCoverKnownMissing(sourceUrl: String, coverUrl: String): Boolean =
+        isCoverKnownMissingImpl(sourceUrl = sourceUrl, coverUrl = coverUrl)
 
-    private fun writeCachedChapterBlocksToDisk(cacheKey: String, blocks: List<EpubBlock>) {
-        runCatching {
-            chaptersCacheDir.mkdirs()
-            val arr = JSONArray()
-            blocks.forEach { b ->
-                arr.put(
-                    JSONObject().apply {
-                        put("k", b.kind)
-                        put("t", b.text)
-                        if (!b.imageSrc.isNullOrBlank()) put("img", b.imageSrc)
-                    },
-                )
-            }
-            chapterCacheFile(cacheKey).writeText(arr.toString(), Charsets.UTF_8)
-            maybePruneDiskCache()
-        }
-    }
+    suspend fun loadCoverBitmap(sourceUrl: String, coverUrl: String): Bitmap? =
+        loadCoverBitmapImpl(sourceUrl = sourceUrl, coverUrl = coverUrl)
 
-    fun getCachedCoverBitmap(sourceUrl: String, coverUrl: String): Bitmap? {
-        if (coverUrl.isBlank()) return null
-        val key = "$sourceUrl::$coverUrl"
-        return synchronized(coverBitmapCacheLock) { coverBitmapCache[key] }?.takeIf { !it.isRecycled }
-    }
-
-    fun isCoverKnownMissing(sourceUrl: String, coverUrl: String): Boolean {
-        if (coverUrl.isBlank()) return true
-        return "$sourceUrl::$coverUrl" in knownMissingCovers
-    }
-
-    suspend fun loadCoverBitmap(sourceUrl: String, coverUrl: String): Bitmap? {
-        if (coverUrl.isBlank()) return null
-        val cacheKey = "$sourceUrl::$coverUrl"
-        synchronized(coverBitmapCacheLock) { coverBitmapCache[cacheKey] }
-            ?.takeIf { !it.isRecycled }
-            ?.let { return it }
-        if (cacheKey in knownMissingCovers) return null
-        val ownedDeferred = CompletableDeferred<Bitmap?>()
-        val existing = inFlightCoverLoads.putIfAbsent(cacheKey, ownedDeferred)
-        if (existing != null) return existing.await()
-        var result: Bitmap? = null
-        try {
-            result = withContext(Dispatchers.IO) {
-                val diskFile = File(coversCacheDir, "${sha1Hex(cacheKey)}.img")
-                if (diskFile.exists() && diskFile.length() > 64L) {
-                    val finalized = coverDecodeSemaphore.withPermit {
-                        decodeAndFinalizeCover(
-                            decodeBounds = { opts -> BitmapFactory.decodeFile(diskFile.absolutePath, opts) },
-                            decodeBitmap = { opts -> BitmapFactory.decodeFile(diskFile.absolutePath, opts) },
-                        )
-                    }
-                    if (finalized != null) {
-                        knownMissingCovers.remove(cacheKey)
-                        putCoverBitmapLru(cacheKey, finalized)
-                        return@withContext finalized
-                    }
-                }
-                val src = findSource(sourceUrl)
-                val effectiveCoverUrl = if (src != null) rewriteUrlIfSourceRedirected(sourceUrl, src, coverUrl) else coverUrl
-                val headers = buildImageHeaders(src, src?.bookSourceUrl ?: sourceUrl, effectiveCoverUrl)
-                val resp = runCatching { httpClient.execute("GET", effectiveCoverUrl, headers, null) }.getOrNull()
-                    ?: return@withContext null
-                if (resp.status !in 200..299 || resp.bodyBytes.isEmpty()) {
-                    knownMissingCovers.add(cacheKey)
-                    return@withContext null
-                }
-                runCatching {
-                    diskFile.parentFile?.mkdirs()
-                    diskFile.writeBytes(resp.bodyBytes)
-                    maybePruneDiskCache()
-                }
-                val finalized = coverDecodeSemaphore.withPermit {
-                    decodeAndFinalizeCover(
-                        decodeBounds = { opts -> BitmapFactory.decodeByteArray(resp.bodyBytes, 0, resp.bodyBytes.size, opts) },
-                        decodeBitmap = { opts -> BitmapFactory.decodeByteArray(resp.bodyBytes, 0, resp.bodyBytes.size, opts) },
-                    )
-                }
-                if (finalized != null) {
-                    knownMissingCovers.remove(cacheKey)
-                    putCoverBitmapLru(cacheKey, finalized)
-                    return@withContext finalized
-                }
-                knownMissingCovers.add(cacheKey)
-                null
-            }
-            return result
-        } finally {
-            inFlightCoverLoads.remove(cacheKey, ownedDeferred)
-            if (!ownedDeferred.isCompleted) ownedDeferred.complete(result)
-        }
-    }
-
-    suspend fun fetchInlineIllustrationFile(sourceUrl: String, imageUrl: String): File? = withContext(Dispatchers.IO) {
-        if (imageUrl.isBlank()) return@withContext null
-        val outFile = File(illustrationsCacheDir, "${sha1Hex("$sourceUrl::$imageUrl")}.img")
-        if (outFile.exists() && outFile.length() > 64L) return@withContext outFile
-        val src = findSource(sourceUrl)
-        val effectiveImageUrl = if (src != null) rewriteUrlIfSourceRedirected(sourceUrl, src, imageUrl) else imageUrl
-        val headers = buildImageHeaders(src, src?.bookSourceUrl ?: sourceUrl, effectiveImageUrl)
-        val resp = runCatching { httpClient.execute("GET", effectiveImageUrl, headers, null) }.getOrNull()
-            ?: return@withContext null
-        if (resp.status !in 200..299 || resp.bodyBytes.isEmpty()) return@withContext null
-        outFile.parentFile?.mkdirs()
-        val tmp = File(outFile.parentFile, "${outFile.name}.tmp")
-        tmp.writeBytes(resp.bodyBytes)
-        if (!tmp.renameTo(outFile)) {
-            outFile.writeBytes(resp.bodyBytes)
-            tmp.delete()
-        }
-        maybePruneDiskCache()
-        outFile
-    }
-
-    private fun buildImageHeaders(
-        src: LegadoBookSource?,
-        sourceUrl: String,
-        imageUrl: String = "",
-    ): Map<String, String> {
-        val headers = linkedMapOf<String, String>()
-        val srcHost = runCatching { java.net.URL(sourceUrl).host.lowercase() }.getOrDefault("")
-        val imgHost = runCatching { java.net.URL(imageUrl).host.lowercase() }.getOrDefault("")
-        val sameSite = srcHost.isBlank() || imgHost.isBlank() || srcHost == imgHost || (
-            srcHost.split('.').takeLast(2) == imgHost.split('.').takeLast(2)
-        )
-        if (src != null) {
-            effectiveSourceHeaders(src).forEach { (k, v) ->
-                if (k.equals("Sec-Fetch-Site", ignoreCase = true)) return@forEach
-                if (!sameSite && (k.equals("Cookie", ignoreCase = true) || k.equals("Authorization", ignoreCase = true))) {
-                    return@forEach
-                }
-                headers[k] = v
-            }
-        }
-        if (!headers.keys.any { it.equals("Referer", ignoreCase = true) } && sourceUrl.startsWith("http")) {
-            headers["Referer"] = sourceUrl
-        }
-        if (!headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) {
-            headers["User-Agent"] = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36"
-        }
-        return headers
-    }
-
-    private fun decodeAndFinalizeCover(
-        decodeBounds: (BitmapFactory.Options) -> Unit,
-        decodeBitmap: (BitmapFactory.Options) -> Bitmap?,
-    ): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        decodeBounds(bounds)
-        val rawW = bounds.outWidth
-        val rawH = bounds.outHeight
-        val swBmp = if (rawW <= 0 || rawH <= 0) {
-            decodeBitmap(BitmapFactory.Options())
-        } else {
-            var sample = 1
-            while (maxOf(rawW / sample, rawH / sample) >= 720 * 2) sample *= 2
-            val decoded = decodeBitmap(
-                BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                },
-            ) ?: return null
-            val maxCur = maxOf(decoded.width, decoded.height)
-            if (maxCur > 720) {
-                val scale = 720f / maxCur.toFloat()
-                val scaled = runCatching {
-                    Bitmap.createScaledBitmap(
-                        decoded,
-                        (decoded.width * scale).toInt().coerceAtLeast(1),
-                        (decoded.height * scale).toInt().coerceAtLeast(1),
-                        true,
-                    )
-                }.getOrNull()
-                if (scaled != null && scaled !== decoded) {
-                    decoded.recycle()
-                    scaled
-                } else {
-                    decoded
-                }
-            } else {
-                decoded
-            }
-        } ?: return null
-        val accent = runCatching { CoverAssetCache.extractVibrantColorPair(swBmp)?.first }.getOrNull()
-        val hwBmp = swBmp.toHardwareBitmapOrSelf(recycleOriginal = true)
-        if (accent != null) {
-            OnlineComicCoverAccentCache.seedByBitmap(hwBmp, accent)
-        }
-        return hwBmp
-    }
-
-    private fun sha1Hex(input: String): String {
-        val digest = MessageDigest.getInstance("SHA-1").digest(input.toByteArray(Charsets.UTF_8))
-        val sb = StringBuilder(digest.size * 2)
-        for (b in digest) sb.append(String.format("%02x", b))
-        return sb.toString()
-    }
+    suspend fun fetchInlineIllustrationFile(sourceUrl: String, imageUrl: String): File? =
+        fetchInlineIllustrationFileImpl(sourceUrl = sourceUrl, imageUrl = imageUrl)
 
     companion object {
         @Volatile
         private var instance: LegadoSourceRepository? = null
 
-        private val NON_REWRITABLE_SOURCE_KEYS = setOf("bookSourceName", "bookSourceComment")
-
-        /**
-         * Generically rewrites occurrences of an old mirror origin/host inside arbitrary rule,
-         * header, or JS text when the user switches a Legado book source to a faster mirror URL.
-         * - Upgrades `http(s)://<oldHost>` / `http(s)://<www.oldBareHost>` / `http(s)://<oldBareHost>`
-         *   to the new origin (`<newScheme>://<newHost>[:port]`).
-         * - Rewrites standalone `<oldHost>` / `<www.oldBareHost>` -> `<newHost>` and standalone
-         *   `<oldBareHost>` -> `<newBareHost>` strictly on hostname boundaries (never mangling
-         *   unrelated subdomains like `cdn.old-host.example`!).
-         * - Contains zero hardcoded third-party domains.
-         */
         internal fun rewriteMirrorHostInText(
             text: String,
             oldSourceUrl: String,
             newSourceUrl: String,
-        ): String {
-            if (text.isBlank()) return text
-            val oldParsed = runCatching { java.net.URL(oldSourceUrl.trim()) }.getOrNull() ?: return text
-            val newParsed = runCatching { java.net.URL(newSourceUrl.trim()) }.getOrNull() ?: return text
-            val oldHost = oldParsed.host.lowercase(java.util.Locale.US)
-            val newHost = newParsed.host.lowercase(java.util.Locale.US)
-            if (oldHost.isBlank() || newHost.isBlank()) return text
-            val oldScheme = oldParsed.protocol.lowercase(java.util.Locale.US)
-            val newScheme = newParsed.protocol.lowercase(java.util.Locale.US)
-            val oldPortPart = if (oldParsed.port > 0 && oldParsed.port != 80 && oldParsed.port != 443) ":${oldParsed.port}" else ""
-            val newPortPart = if (newParsed.port > 0 && newParsed.port != 80 && newParsed.port != 443) ":${newParsed.port}" else ""
-            val oldOrigin = "$oldScheme://$oldHost$oldPortPart"
-            val newOrigin = "$newScheme://$newHost$newPortPart"
-            val oldBareHost = oldHost.removePrefix("www.")
-            val newBareHost = newHost.removePrefix("www.")
-            val hostRightBoundary = "(?![A-Za-z0-9._-])"
-            val hostLeftBoundary = "(?<![A-Za-z0-9._-])"
-
-            var out = text
-            // 1. Scheme-only or exact origin upgrade (handles `http://same-host` -> `https://same-host` too)
-            if (!oldOrigin.equals(newOrigin, ignoreCase = true)) {
-                val originRegex = Regex(Regex.escape(oldOrigin) + hostRightBoundary, RegexOption.IGNORE_CASE)
-                out = originRegex.replace(out, Regex.escapeReplacement(newOrigin))
-            }
-            if (oldHost == newHost && oldPortPart == newPortPart) {
-                return out
-            }
-            // 2. Replace `https?://<oldHost>` (and `www.` / bare variants) with `newOrigin`
-            val originHosts = linkedSetOf(oldHost)
-            if (oldBareHost.contains('.')) {
-                originHosts.add("www.$oldBareHost")
-                originHosts.add(oldBareHost)
-            }
-            for (h in originHosts.sortedByDescending { it.length }) {
-                val schemeHostRegex = Regex(
-                    "https?://" + Regex.escape(h + oldPortPart) + hostRightBoundary,
-                    RegexOption.IGNORE_CASE,
-                )
-                out = schemeHostRegex.replace(out, Regex.escapeReplacement(newOrigin))
-            }
-            // 3. Replace remaining standalone host strings (e.g. `//oldHost/...`, `Host: oldHost`, JS checks)
-            val fullHostVariants = linkedSetOf(oldHost)
-            if (oldBareHost.contains('.')) fullHostVariants.add("www.$oldBareHost")
-            for (h in fullHostVariants.sortedByDescending { it.length }) {
-                val hostRegex = Regex(
-                    hostLeftBoundary + Regex.escape(h) + hostRightBoundary,
-                    RegexOption.IGNORE_CASE,
-                )
-                out = hostRegex.replace(out, Regex.escapeReplacement(newHost))
-            }
-            if (oldBareHost.contains('.') && oldBareHost != newBareHost) {
-                val bareRegex = Regex(
-                    hostLeftBoundary + Regex.escape(oldBareHost) + hostRightBoundary,
-                    RegexOption.IGNORE_CASE,
-                )
-                out = bareRegex.replace(out, Regex.escapeReplacement(newBareHost))
-            }
-            return out
-        }
+        ): String = LegadoSourceMirrorRewriter.rewriteMirrorHostInText(text, oldSourceUrl, newSourceUrl)
 
         internal fun rewriteMirrorHostInSourceJson(
             sourceObj: JSONObject,
             oldSourceUrl: String,
             newSourceUrl: String,
-        ): JSONObject {
-            fun rewriteValue(value: Any?, isRootKey: String? = null): Any? = when (value) {
-                is String -> {
-                    if (isRootKey != null && isRootKey in NON_REWRITABLE_SOURCE_KEYS) {
-                        value
-                    } else {
-                        rewriteMirrorHostInText(value, oldSourceUrl, newSourceUrl)
-                    }
-                }
-                is JSONObject -> {
-                    val copy = JSONObject()
-                    val ks = value.keys()
-                    while (ks.hasNext()) {
-                        val k = ks.next()
-                        copy.put(k, rewriteValue(value.opt(k), isRootKey = null))
-                    }
-                    copy
-                }
-                is JSONArray -> {
-                    val copy = JSONArray()
-                    for (i in 0 until value.length()) {
-                        copy.put(rewriteValue(value.opt(i), isRootKey = null))
-                    }
-                    copy
-                }
-                else -> value
-            }
+        ): JSONObject = LegadoSourceMirrorRewriter.rewriteMirrorHostInSourceJson(sourceObj, oldSourceUrl, newSourceUrl)
 
-            val rootCopy = JSONObject()
-            val keys = sourceObj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                rootCopy.put(k, rewriteValue(sourceObj.opt(k), isRootKey = k))
-            }
-            return rootCopy
-        }
-
-        /**
-         * Generically normalizes same-brand sibling-TLD mirror URLs (e.g. `https://www.site.old/...`
-         * or `https://site.alt/...` -> `https://www.site.new/...`) onto [targetSourceUrl]'s active
-         * origin whenever the registrable bare host shares the exact same two-label SLD (>=4 chars).
-         * Strictly skips distinct subdomains (`cdn.*`, `img.*`, `api.*`) and unrelated domains, and
-         * contains zero hardcoded third-party hostnames.
-         */
-        internal fun extractRegistrableSld(rawUrl: String): String? {
-            val parsed = runCatching { java.net.URL(rawUrl.trim()) }.getOrNull() ?: return null
-            val host = parsed.host.lowercase(java.util.Locale.US)
-            if (host.isBlank()) return null
-            val bareParts = host.removePrefix("www.").split('.')
-            if (bareParts.size != 2) return null
-            val sld = bareParts[0]
-            val tld = bareParts[1]
-            if (sld.length < 4 || !sld.all { it.isLetterOrDigit() || it == '-' }) return null
-            if (tld.length !in 2..10 || !tld.all { it.isLetter() }) return null
-            return sld
-        }
+        internal fun extractRegistrableSld(rawUrl: String): String? =
+            LegadoSourceMirrorRewriter.extractRegistrableSld(rawUrl)
 
         internal fun rewriteSiblingMirrorHostInText(
             text: String,
             targetSourceUrl: String,
-        ): String {
-            if (text.isBlank()) return text
-            val parsedTarget = runCatching { java.net.URL(targetSourceUrl.trim()) }.getOrNull() ?: return text
-            val targetHost = parsedTarget.host.lowercase(java.util.Locale.US)
-            if (targetHost.isBlank()) return text
-            val bareParts = targetHost.removePrefix("www.").split('.')
-            if (bareParts.size != 2) return text
-            val sld = bareParts[0]
-            val tld = bareParts[1]
-            if (sld.length < 4 || !sld.all { it.isLetterOrDigit() || it == '-' }) return text
-            if (tld.length !in 2..10 || !tld.all { it.isLetter() }) return text
-            if (!text.contains(sld, ignoreCase = true)) return text
-
-            val targetScheme = parsedTarget.protocol.lowercase(java.util.Locale.US)
-            val targetPortPart = if (parsedTarget.port > 0 && parsedTarget.port != 80 && parsedTarget.port != 443) {
-                ":${parsedTarget.port}"
-            } else {
-                ""
-            }
-            val targetOrigin = "$targetScheme://$targetHost$targetPortPart"
-            val pattern = Regex(
-                """https?://((?:www\.)?${Regex.escape(sld)}\.[a-z]{2,10})(?::\d+)?(?![A-Za-z0-9._-])""",
-                RegexOption.IGNORE_CASE,
-            )
-            return pattern.replace(text) { m ->
-                val matchedHost = m.groupValues[1].lowercase(java.util.Locale.US)
-                if (matchedHost == targetHost && m.value.equals(targetOrigin, ignoreCase = true)) {
-                    m.value
-                } else {
-                    targetOrigin
-                }
-            }
-        }
+        ): String = LegadoSourceMirrorRewriter.rewriteSiblingMirrorHostInText(text, targetSourceUrl)
 
         internal fun rewriteSiblingMirrorsInSourceJson(
             sourceObj: JSONObject,
             targetSourceUrl: String,
-        ): Pair<JSONObject, Boolean> {
-            var changed = false
-            fun rewriteValue(value: Any?, isRootKey: String? = null): Any? = when (value) {
-                is String -> {
-                    if (isRootKey != null && isRootKey in NON_REWRITABLE_SOURCE_KEYS) {
-                        value
-                    } else {
-                        val next = rewriteSiblingMirrorHostInText(value, targetSourceUrl)
-                        if (next != value) changed = true
-                        next
-                    }
-                }
-                is JSONObject -> {
-                    val copy = JSONObject()
-                    val ks = value.keys()
-                    while (ks.hasNext()) {
-                        val k = ks.next()
-                        copy.put(k, rewriteValue(value.opt(k), isRootKey = null))
-                    }
-                    copy
-                }
-                is JSONArray -> {
-                    val copy = JSONArray()
-                    for (i in 0 until value.length()) {
-                        copy.put(rewriteValue(value.opt(i), isRootKey = null))
-                    }
-                    copy
-                }
-                else -> value
-            }
+        ): Pair<JSONObject, Boolean> = LegadoSourceMirrorRewriter.rewriteSiblingMirrorsInSourceJson(sourceObj, targetSourceUrl)
 
-            val rootCopy = JSONObject()
-            val keys = sourceObj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                rootCopy.put(k, rewriteValue(sourceObj.opt(k), isRootKey = k))
-            }
-            return rootCopy to changed
-        }
-
-        internal fun canonicalSourceKey(rawUrl: String): String {
-            val trimmed = rawUrl.trim()
-            val parsed = runCatching { java.net.URL(trimmed) }.getOrNull()
-            if (parsed != null && parsed.host.isNotBlank()) {
-                val host = parsed.host.lowercase()
-                val portPart = if (parsed.port > 0 && parsed.port != 80 && parsed.port != 443) ":${parsed.port}" else ""
-                val path = parsed.path.orEmpty().trimEnd('/')
-                return "$host$portPart$path"
-            }
-            return trimmed
-                .removePrefix("https://")
-                .removePrefix("http://")
-                .trimEnd('/')
-                .lowercase()
-        }
+        internal fun canonicalSourceKey(rawUrl: String): String =
+            LegadoSourceMirrorRewriter.canonicalSourceKey(rawUrl)
 
         internal const val DEFAULT_DISK_CACHE_MAX_BYTES = 150L * 1024L * 1024L
         internal const val DEFAULT_DISK_CACHE_TARGET_BYTES = 120L * 1024L * 1024L
-        private const val DISK_CACHE_PRUNE_WRITE_INTERVAL = 24
+        internal const val DISK_CACHE_PRUNE_WRITE_INTERVAL = 24
 
         fun clearCachesIfInitialized() {
             instance?.clearMemoryCaches()
