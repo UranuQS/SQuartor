@@ -297,14 +297,6 @@ class StatsAdaptiveChromeHost {
  * - Deepens soft outer shadow on bright white backgrounds so light glass pills stay crisply lifted.
  */
 internal object Ios26AdaptiveGlassPhysics {
-    // Unified Stats chrome hysteresis: colorful/medium cover walls stay cohesively in sleek Dark Glass,
-    // flipping all 3 chrome surfaces to Light Glass together ONLY when the combined wall is genuinely bright (>0.72).
-    fun resolveIsLightSurface(currentIsLight: Boolean, luminance: Float): Boolean = when {
-        !currentIsLight && luminance > 0.72f -> true
-        currentIsLight && luminance < 0.58f -> false
-        else -> currentIsLight
-    }
-
     fun computeAdaptiveVeilColor(
         appIsLight: Boolean,
         blurLevel: Float,
@@ -415,10 +407,7 @@ internal data class UncroppedPosterCanvasResult(
     val echoPatternTiles: List<UncroppedPosterTile> = emptyList(),
     val ambientPoolIds: List<String> = emptyList(),
     val isCenterFocused: Boolean = false,
-) {
-    val contentWidth: Float get() = (contentMaxX - contentMinX).coerceAtLeast(0f)
-    val contentHeight: Float get() = (contentMaxY - contentMinY).coerceAtLeast(0f)
-}
+)
 
 /**
  * 0px Zero-Gap Reading-Time Weighted Poster Wall & Infinite 2D Seamless Canvas Engine.

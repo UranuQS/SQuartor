@@ -513,10 +513,6 @@ class HomeSearchFlipHost(
         showSourceMenuState.value = !showSourceMenuState.value
     }
 
-    fun openModeMenu() {
-        toggleBrowseMode()
-    }
-
     fun openMoreMenu() {
         showSourceMenuState.value = false
         showModeMenuState.value = false
@@ -544,23 +540,6 @@ class HomeSearchFlipHost(
         pendingTagSearchNamespaceState.value = namespace?.trim()?.takeIf { it.isNotEmpty() }
         pendingTagSearchIsNovelState.value = isLightNovel
         pendingTagSearchTokenState.intValue += 1
-    }
-
-    fun requestOpenComicDetail(summary: VeneraComicSummary) {
-        dismissPopovers()
-        isSearchFaceState.value = true
-        browseModeState.value = OnlineBrowseMode.Comic
-        pendingOpenDetailInstantState.value = false
-        pendingOpenDetailSummaryState.value = summary
-        pendingOpenDetailTokenState.intValue += 1
-    }
-
-    /** Silently mounts Comic Detail at heroProgress=1f behind Reader (zero tab-flip or Hero chaos). */
-    fun requestOpenComicDetailInstant(summary: VeneraComicSummary) {
-        dismissPopovers()
-        pendingOpenDetailInstantState.value = true
-        pendingOpenDetailSummaryState.value = summary
-        pendingOpenDetailTokenState.intValue += 1
     }
 }
 

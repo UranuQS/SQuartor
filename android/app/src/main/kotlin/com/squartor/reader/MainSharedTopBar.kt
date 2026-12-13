@@ -55,9 +55,7 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.squartor.reader.model.AppBrightnessMode
 import com.squartor.reader.model.AppPalette
-import com.squartor.reader.model.AppearanceOverride
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import com.squartor.reader.ui.screens.ShelfActionPillItem
 import com.squartor.reader.ui.screens.StatsGranularity
@@ -77,9 +75,6 @@ internal class SharedTopChromeHost {
     var tab0Collapsed by mutableStateOf(false)
     var tab0ButtonRevealProgress by mutableFloatStateOf(1f)
     var tab0OnToggleBrightness by mutableStateOf<((Offset) -> Unit)?>(null)
-    var tab0TemporaryOverride by mutableStateOf(AppearanceOverride.none)
-    var tab0OnSelectBrightnessPolicy by mutableStateOf<((AppBrightnessMode, Offset) -> Unit)?>(null)
-    var tab0OnClearTemporaryOverride by mutableStateOf<((Offset) -> Unit)?>(null)
     var tab0LeftPillHidden by mutableStateOf(false)
     var tab0LeftPillVisibilityProvider by mutableStateOf<(() -> Float)?>(null)
     var tab0OnLeftAnchorBounds by mutableStateOf<((Rect) -> Unit)?>(null)

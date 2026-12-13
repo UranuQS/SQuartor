@@ -66,8 +66,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.squartor.reader.LocalHomeShelfMorphState
-import com.squartor.reader.MorphCoverAnchor
 import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.drawHeroSlotPrebakedShadow
 import com.squartor.reader.resolveHeroSlotShadowConfig
@@ -79,7 +77,6 @@ import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
-import com.squartor.reader.ui.glass.LocalPagerTransitioningState
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
@@ -318,15 +315,11 @@ internal fun ContinueHeroCard(
                         .padding(pad),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val heroMorphState = LocalHomeShelfMorphState.current
-                    val heroPagerTransState = LocalPagerTransitioningState.current
                     Box(
                         modifier = Modifier
                             .size(width = coverWidth, height = coverHeight)
                             .graphicsLayer {
-                                val morphHidden = heroMorphState?.isActiveState?.value == true &&
-                                    displayBook.id in heroMorphState.flyingTab0BookIds
-                                alpha = if (morphHidden) 0f else heroSlotAlpha(displayBook.id)
+                                alpha = heroSlotAlpha(displayBook.id)
                             }
                             .drawBehind {
                                 if (!heroCoverPowerSave) {
@@ -345,25 +338,6 @@ internal fun ContinueHeroCard(
                             }
                             .onPlaced { coords ->
                                 coverCoordsMap[displayBook.id] = coords
-                                if (heroMorphState != null && coords.isAttached) {
-                                    val isSettled = !heroMorphState.isActiveState.value &&
-                                        heroPagerTransState?.value != true
-                                    val existing = heroMorphState.tab0HeroCover
-                                    val rect = if (isSettled) {
-                                        coords.unclippedBoundsInRoot()
-                                    } else {
-                                        existing?.boundsInRoot ?: coords.unclippedBoundsInRoot()
-                                    }
-                                    if (!rect.isEmpty && rect.left >= -4f && rect.top >= -4f) {
-                                        heroMorphState.tab0HeroCover = MorphCoverAnchor(
-                                            book = displayBook,
-                                            boundsInRoot = rect,
-                                            cornerRadiusDp = coverCorner.value,
-                                            isHero = true,
-                                            coords = coords,
-                                        )
-                                    }
-                                }
                             },
                     ) {
                         BookCoverView(

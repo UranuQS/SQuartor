@@ -489,7 +489,6 @@ internal fun SharedTopLeftTitlePill(
 
     val minPillPx = with(density) { topPillHeight.toPx().coerceAtLeast(1f) }
     val slideSpanPx = with(density) { 10.dp.toPx() }
-    val chevronSlidePx = with(density) { 6.dp.toPx() }
     val maxBadgeWidthPx = with(density) { 112.dp.roundToPx() }
     val maxTab2LeftWidthPx = (windowWidthPx - with(density) { (40.dp + 8.dp + 122.dp).toPx() })
         .coerceAtLeast(with(density) { 160.dp.toPx() })

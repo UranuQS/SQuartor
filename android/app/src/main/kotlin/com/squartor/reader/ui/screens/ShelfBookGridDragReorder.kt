@@ -60,14 +60,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import com.squartor.reader.LocalHomeShelfMorphState
-import com.squartor.reader.ShelfMorphCoverAnchor
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ShelfBookBlock
-import com.squartor.reader.ui.glass.LocalPagerTransitioningState
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
-import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.state.BookImportArrival
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -1133,34 +1129,9 @@ internal fun ShelfBookGridPage(
 
                 val blockSelected = block.books.all { it.id in selectedBookIds }
                 val partiallySelected = !blockSelected && block.books.any { it.id in selectedBookIds }
-                val shelfMorphState = LocalHomeShelfMorphState.current
-                val shelfPagerTransState = LocalPagerTransitioningState.current
-                val onCoverPlacedItem = remember(block.key, trackCoords, shelfMorphState, shelfPagerTransState, block) {
+                val onCoverPlacedItem = remember(block.key, trackCoords, block) {
                     if (trackCoords) {
-                        { coords: LayoutCoordinates ->
-                            onBlockPlaced(block, coords)
-                            if (shelfMorphState != null && coords.isAttached) {
-                                val isSettled = !shelfMorphState.isActiveState.value &&
-                                    shelfPagerTransState?.value != true
-                                val existing = shelfMorphState.tab1VisibleCovers[block.key]
-                                val rect = if (isSettled) {
-                                    coords.unclippedBoundsInRoot()
-                                } else {
-                                    existing?.boundsInRoot ?: coords.unclippedBoundsInRoot()
-                                }
-                                if (!rect.isEmpty && rect.left >= -4f && rect.top >= -4f) {
-                                    val lead = block.books.first()
-                                    shelfMorphState.tab1VisibleCovers[block.key] = ShelfMorphCoverAnchor(
-                                        blockKey = block.key,
-                                        leadBook = lead,
-                                        bookIds = block.books.mapTo(HashSet()) { it.id },
-                                        boundsInRoot = rect,
-                                        cornerRadiusDp = 10f,
-                                        coords = coords,
-                                    )
-                                }
-                            }
-                        }
+                        { coords: LayoutCoordinates -> onBlockPlaced(block, coords) }
                     } else {
                         null
                     }

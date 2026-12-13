@@ -64,7 +64,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.squartor.reader.LocalHomeShelfMorphState
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.ShelfBookBlock
@@ -176,7 +175,6 @@ internal fun ShelfUnifiedTrayBookCell(
     } else {
         lerpColor(Color.White, chromaticCoverAccent ?: Color.White, 0.32f).copy(alpha = 0.56f)
     }
-    val cellMorphState = LocalHomeShelfMorphState.current
 
     Column(
         modifier = modifier
@@ -201,9 +199,6 @@ internal fun ShelfUnifiedTrayBookCell(
                 .fillMaxWidth()
                 .weight(1f)
                 .drawBehind {
-                    val morphHidden = cellMorphState?.isActiveState?.value == true &&
-                        block.key in cellMorphState.flyingTab1BlockKeys
-                    if (morphHidden) return@drawBehind
                     val slotAlpha = if (volumeCount > 1) {
                         if (activeSeriesOverlayKeyState?.value == block.key) {
                             seriesSlotAlpha().coerceIn(0f, 1f)
@@ -287,9 +282,6 @@ internal fun ShelfUnifiedTrayBookCell(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawWithContent {
-                        val morphHidden = cellMorphState?.isActiveState?.value == true &&
-                            block.key in cellMorphState.flyingTab1BlockKeys
-                        if (morphHidden) return@drawWithContent
                         val slotAlpha = if (volumeCount > 1) {
                             if (activeSeriesOverlayKeyState?.value == block.key) {
                                 seriesSlotAlpha().coerceIn(0f, 1f)

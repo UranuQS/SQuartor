@@ -43,15 +43,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.squartor.reader.LocalHomeShelfMorphState
-import com.squartor.reader.MorphCoverAnchor
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.cleanBookTitle
 import com.squartor.reader.ui.glass.BookCoverView
 import com.squartor.reader.ui.glass.CoverAssetCache
 import com.squartor.reader.ui.glass.LocalHeroBookSlotAlpha
-import com.squartor.reader.ui.glass.LocalPagerTransitioningState
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import kotlin.math.abs
@@ -172,38 +169,15 @@ internal fun RecentVerticalBookCard(
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val recentMorphState = LocalHomeShelfMorphState.current
-        val recentPagerTransState = LocalPagerTransitioningState.current
         Box(
             modifier = Modifier
                 .size(width = coverW, height = coverH)
                 .graphicsLayer {
-                    val morphHidden = recentMorphState?.isActiveState?.value == true &&
-                        book.id in recentMorphState.flyingTab0BookIds
-                    alpha = if (morphHidden) 0f else heroSlotAlpha(book.id)
+                    alpha = heroSlotAlpha(book.id)
                 }
                 .clip(coverShape)
                 .onPlaced { coords ->
                     coverCoordsHolder[0] = coords
-                    if (registerMorphAnchor && recentMorphState != null && coords.isAttached) {
-                        val isSettled = !recentMorphState.isActiveState.value &&
-                            recentPagerTransState?.value != true
-                        val existing = recentMorphState.tab0RecentCovers[book.id]
-                        val rect = if (isSettled) {
-                            coords.unclippedBoundsInRoot()
-                        } else {
-                            existing?.boundsInRoot ?: coords.unclippedBoundsInRoot()
-                        }
-                        if (!rect.isEmpty && rect.left >= -4f && rect.top >= -4f) {
-                            recentMorphState.tab0RecentCovers[book.id] = MorphCoverAnchor(
-                                book = book,
-                                boundsInRoot = rect,
-                                cornerRadiusDp = coverCorner.value,
-                                isHero = false,
-                                coords = coords,
-                            )
-                        }
-                    }
                 },
         ) {
             BookCoverView(

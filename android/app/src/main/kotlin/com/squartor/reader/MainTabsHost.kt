@@ -502,7 +502,6 @@ internal fun MainTabsStageContent(
     val latestIsSyncing by rememberUpdatedState(isSyncing)
     val latestSyncFeedbackMessage by rememberUpdatedState(syncFeedbackMessage)
     val latestIsHomeWaterfallActive by rememberUpdatedState(isHomeWaterfallActive)
-    val latestRequireTabDockBackdrop by rememberUpdatedState(requireTabDockBackdrop)
     val latestButtonFadeProgress by rememberUpdatedState(buttonFadeProgress)
     val latestPickBookFiles by rememberUpdatedState(onPickBookFiles)
     val latestPickBookFolder by rememberUpdatedState(onPickBookFolder)

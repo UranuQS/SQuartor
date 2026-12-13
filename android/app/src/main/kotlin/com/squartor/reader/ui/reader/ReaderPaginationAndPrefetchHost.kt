@@ -468,8 +468,6 @@ internal fun rememberReaderPaginationPipeline(
     )
 
     val composedPages = chapterPagesMap[currentChapterIndex] ?: emptyList()
-    val prevChapterPages = if (currentChapterIndex > 0) chapterPagesMap[currentChapterIndex - 1] else null
-    val nextChapterPages = if (currentChapterIndex < chapterCount - 1) chapterPagesMap[currentChapterIndex + 1] else null
 
     // Direct full-book 1:1 pager for single-page-per-chapter manga/comics:
     // Eliminates the 3-slot [prev, curr, next] HorizontalPager edge wall so rapid consecutive

@@ -11,7 +11,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
@@ -54,17 +53,10 @@ object CoverAssetCache {
 
     internal val waterfallSharpTileCache = LruCache<String, Bitmap>(80)
 
-    internal val blurredCache = LruCache<String, ImageBitmap>(60)
-
-    internal val rawSharpBitmapCache = LruCache<String, Bitmap>(40)
-
-    internal val rawHazeBitmapCache = LruCache<String, Bitmap>(40)
-
     internal val colorCache = ConcurrentHashMap<String, Color>()
 
     internal val secondaryColorCache = ConcurrentHashMap<String, Color>()
 
-    internal val triColorCache = ConcurrentHashMap<String, Triple<Color, Color, Color>>()
     // O(1) per-book Compose reactivity: each bookId owns an isolated MutableIntState so loading or
     // extracting colors for Book B NEVER invalidates composables observing Book A (replaces 3 global
     // SnapshotStateMaps whose writes invalidated every reader in O(N^2) cascades!).
@@ -242,34 +234,12 @@ object CoverAssetCache {
         return if (weightSum > 1e-6f) (lumSum / weightSum).coerceIn(0f, 1f) else grid[4]
     }
 
-    fun getBlurred(bookId: String): ImageBitmap? = blurredCache.get(bookId) ?: run {
-        val raw = rawCoverBitmapCache.get(bookId) ?: return null
-        val lightBlurredBmp = createLightBlurredBitmap(raw, 180, 270)
-        rawSharpBitmapCache.put(bookId, lightBlurredBmp)
-        lightBlurredBmp.asImageBitmap().also { blurredCache.put(bookId, it) }
-    }
-
     fun getRawCoverBitmap(bookId: String): Bitmap? = rawCoverBitmapCache.get(bookId)
 
     fun getWaterfallSharpTile(bookId: String): Bitmap? = waterfallSharpTileCache.get(bookId)
 
-    fun getWaterfallHazeTile(bookId: String): Bitmap? = waterfallSharpTileCache.get(bookId)
-
-    fun getRawSharpBackdrop(bookId: String): Bitmap? = rawSharpBitmapCache.get(bookId) ?: run {
-        val raw = rawCoverBitmapCache.get(bookId) ?: return null
-        createLightBlurredBitmap(raw, 180, 270).also {
-            rawSharpBitmapCache.put(bookId, it)
-            blurredCache.put(bookId, it.asImageBitmap())
-        }
-    }
-
-    fun getRawHazeBackdrop(bookId: String): Bitmap? = rawHazeBitmapCache.get(bookId) ?: run {
-        val raw = rawCoverBitmapCache.get(bookId) ?: return null
-        createSmoothBlurredBitmap(raw, 96, 144).also { rawHazeBitmapCache.put(bookId, it) }
-    }
-
     internal fun getRawSharpOrCoverBitmap(bookId: String): Bitmap? =
-        rawSharpBitmapCache.get(bookId) ?: rawCoverBitmapCache.get(bookId)
+        rawCoverBitmapCache.get(bookId)
 
     internal fun buildWaterfallGradientMapLut(
         cShadow: Color,
@@ -408,13 +378,7 @@ object CoverAssetCache {
     fun trimMemory(level: Int) {
         if (level < 15) return
         AmbientWaterfallRenderer.evictScreenBackdrops()
-        if (level < 20) {
-            blurredCache.trimToSize(16)
-            return
-        }
-        blurredCache.evictAll()
-        rawSharpBitmapCache.evictAll()
-        rawHazeBitmapCache.evictAll()
+        if (level < 20) return
         AmbientWaterfallRenderer.evictWaterfallGradientCaches()
         if (level >= 40) {
             rawCoverBitmapCache.trimToSize(20)
@@ -432,14 +396,10 @@ object CoverAssetCache {
         rawCoverBitmapCache.remove(bookId)
         waterfallSharpTileCache.remove(bookId)
         AmbientWaterfallRenderer.invalidateWaterfallGradientTilesForBook(bookId)
-        blurredCache.remove(bookId)
-        rawSharpBitmapCache.remove(bookId)
-        rawHazeBitmapCache.remove(bookId)
         if (!prevPath.isNullOrBlank()) {
             val prevKey = "$bookId|$prevPath|$COLOR_ALGO_VERSION"
             colorCache.remove(prevKey)
             secondaryColorCache.remove(prevKey)
-            triColorCache.remove(prevKey)
         }
         rawCoverAspectByBookId.remove(bookId)
         coverLuminanceGridByBookId.remove(bookId)
@@ -499,15 +459,6 @@ object CoverAssetCache {
         observeBookVersion(book.id)
         val cKey = colorCacheKey(book)
         return secondaryColorCache[cKey] ?: colorCache[cKey] ?: fallback
-    }
-
-    fun getDominantTriColors(book: BookEntry?, palette: AppPalette): Triple<Color, Color, Color> {
-        if (book != null && !book.coverPath.isNullOrBlank()) {
-            observeBookVersion(book.id)
-            val cached = triColorCache[colorCacheKey(book)]
-            if (cached != null) return cached
-        }
-        return Triple(palette.primary, palette.primarySoft, palette.accentText)
     }
 
     suspend fun ensureLoaded(book: BookEntry) {

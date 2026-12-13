@@ -102,7 +102,6 @@ import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.findPreBlurredBackdrop
 import com.squartor.reader.ui.glass.ios27DockRestingPillColorFor
-import com.squartor.reader.ui.glass.ios27DockRestingPillStrokeColorFor
 import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.vitroFingerSpotlight
 import io.github.itshedimisawi.vitro.GlassBackdrop
@@ -303,12 +302,6 @@ internal fun StatsBottomPeriodCapsule(
     }
     val darkBaseRestPillFill = remember(appPalette.primary, appPalette.primarySoft, blurLevel) {
         ios27DockRestingPillColorFor(palette = appPalette, blurLevel = blurLevel, isDark = true, isPhotoWall = false)
-    }
-    val lightRestPillStroke = remember(appPalette.primary) {
-        ios27DockRestingPillStrokeColorFor(palette = appPalette, isDark = false, isPhotoWall = false)
-    }
-    val darkRestPillStroke = remember(appPalette.primary) {
-        ios27DockRestingPillStrokeColorFor(palette = appPalette, isDark = true, isPhotoWall = true)
     }
     val lightInactiveInk = Color(0xFF3A3D4A)
     val darkInactiveInk = Color.White.copy(alpha = 0.84f)

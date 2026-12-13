@@ -399,7 +399,6 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
         tabTransitionCoordinator.driveTabSelection(
             selectedTabState = selectedTabState,
             onBeforeStartTransition = { fromTab, toTab ->
-                homeShelfMorphState.clearSnapshot()
                 // 切页开始前原子冻结双端 tabEpoch 与瀑布流 versionTick，杜绝滑动中途后台封面解码触发重录或闪帧
                 tabTransitionCoordinator.freezeTransitionEpochs(
                     fromTab = fromTab,
@@ -508,7 +507,6 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                     (targetTab in 0..3 && !toValidBitmap && (!toCache.hasRecorded || toCache.recordedEpoch != toEpoch || toCache.recordedRevision != toCache.dirtyRevision))
             },
             onTransitionCompleted = { _, _ ->
-                homeShelfMorphState.clearSnapshot()
                 waterfallSlideCache.frozenTickForTransition = -1
                 // 静置切页间保持 waterfallSlideLayer 暖缓存（不因落位 Tab 2/3 立即销毁 FBO），
                 // 仅在进全屏阅读器、深浅切换或封面变更时由下方 snapshotFlow 统一释放，显著压低 3->0 / 2->0 返回首帧录制尖峰。

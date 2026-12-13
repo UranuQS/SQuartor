@@ -14,7 +14,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -80,7 +79,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -185,10 +183,6 @@ fun ShelfScreen(
     val latestIsVisibleParam = rememberUpdatedState(isVisible)
     val resolvedIsVisibleState = remember(isVisibleState) {
         isVisibleState ?: latestIsVisibleParam
-    }
-    val latestRequireDockBackdropParam = rememberUpdatedState(requireDockBackdrop)
-    val resolvedRequireDockBackdropState = remember(requireDockBackdropState) {
-        requireDockBackdropState ?: latestRequireDockBackdropParam
     }
     val haptics = LocalHapticFeedback.current
     val readingStyle = LocalReadingStyle.current
@@ -309,18 +303,9 @@ fun ShelfScreen(
     val seriesTileCoverCoords = remember { mutableMapOf<String, LayoutCoordinates>() }
     val seriesModalViewportCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
 
-    val shelfOrderCooldownState = remember { mutableStateOf(false) }
     val shelfEffectiveSuspendBlurState = remember(resolvedSuspendChromeBlurState) {
         derivedStateOf {
             resolvedSuspendChromeBlurState.value
-        }
-    }
-    val shelfPrefetchBusyProvider = remember {
-        {
-            resolvedIsReaderOverlayActiveState.value ||
-                activeSeriesBlockKeyState.value != null ||
-                retainedSeriesBlockState.value != null ||
-                shelfOrderCooldownState.value
         }
     }
     DisposableEffect(onRegisterSeriesDismiss) {
@@ -910,25 +895,6 @@ fun ShelfScreen(
         }
     }
 
-    val sortedOrderSignature = remember(sortedBlocks) {
-        buildString {
-            for (b in sortedBlocks) {
-                append(b.key)
-                append('|')
-            }
-        }
-    }
-    var lastSortedOrderSignature by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(sortedOrderSignature) {
-        val prev = lastSortedOrderSignature
-        lastSortedOrderSignature = sortedOrderSignature
-        if (prev != null && prev != sortedOrderSignature) {
-            shelfOrderCooldownState.value = true
-            delay(560L)
-            shelfOrderCooldownState.value = false
-        }
-    }
-
     fun toggleBlockSelection(block: ShelfBookBlock) {
         batchDeleteArmed = false
         val ids = block.books.map { it.id }.toSet()
@@ -971,16 +937,6 @@ fun ShelfScreen(
     val dockBottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(bottomInset)
     val dockPillTopFromBottom = dockBottom + 62.dp + 12.dp + 44.dp
     val bottomClearanceDp = dockPillTopFromBottom + 12.dp
-    val gridContentPadding = remember(topEdgeClearance, bottomClearanceDp) {
-        object : PaddingValues {
-            override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 16.dp
-            override fun calculateTopPadding() =
-                topEdgeClearance + 4.dp + searchSlotHeightDp * searchExpandAnim.value.coerceIn(0f, 1f)
-            override fun calculateRightPadding(layoutDirection: LayoutDirection) = 16.dp
-            override fun calculateBottomPadding() =
-                bottomClearanceDp + searchSlotHeightDp * searchExpandAnim.value.coerceIn(0f, 1f)
-        }
-    }
     val accentOnGlass = com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette)
 
     // Omit sortMode from ShelfTabSwitchKey so switching sort order updates the active pager IN-PLACE
@@ -1002,7 +958,6 @@ fun ShelfScreen(
     }
     val latestSortedBlocksState = rememberUpdatedState(sortedBlocks)
     val latestShelfSwitchKeyState = rememberUpdatedState(shelfSwitchKey)
-    val readSeriesBoundsT = remember { { activeSeriesBoundsT.floatValue } }
     val readSeriesSlotAlpha = remember {
         {
             if (seriesLiveState.dismissedByDoubleBack && resolvedIsReaderOverlayActiveState.value) {
@@ -1024,13 +979,6 @@ fun ShelfScreen(
     val suspendShelfChromeBlurState = remember(resolvedSuspendChromeBlurState) {
         derivedStateOf {
             resolvedSuspendChromeBlurState.value
-        }
-    }
-    val suppressGridPlacementState = remember(resolvedIsReaderOverlayActiveState) {
-        derivedStateOf {
-            resolvedIsReaderOverlayActiveState.value ||
-                activeSeriesBlockState.value != null ||
-                retainedSeriesBlockState.value != null
         }
     }
     // Keep screenBackdrop permanently attached when !powerSave so transitions between tabs never

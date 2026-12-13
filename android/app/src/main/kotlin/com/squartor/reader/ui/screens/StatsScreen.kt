@@ -650,7 +650,6 @@ fun StatsScreen(
     val miniDockOverflowPadDp = 18.dp
     val miniDockOuterBottomPad = (mainDockTopFromBottom + dockGapDp - miniDockOverflowPadDp).coerceAtLeast(0.dp)
     val miniDockVisibleTopFromBottom = mainDockTopFromBottom + dockGapDp + miniDockHeightDp
-    val expandedStatsSheetBottomClearance = miniDockVisibleTopFromBottom + dockGapDp
     val pureAllMiniDockBottom = mainDockBottom
     val activeMiniDockBottomDp = if (isPureAllShowcase) pureAllMiniDockBottom else (mainDockTopFromBottom + dockGapDp)
     val activeMiniDockTopClearanceDp = activeMiniDockBottomDp + miniDockHeightDp + dockGapDp
@@ -695,7 +694,6 @@ fun StatsScreen(
 
     val activeSpine = selectedSpineIndex?.let { snapshot.spines.getOrNull(it) }
     val scrubbedBookIds = activeSpine?.bookIds?.takeIf { it.isNotEmpty() }
-    val displayHeroSeconds = activeSpine?.totalSeconds ?: snapshot.totalSeconds
 
     val navigatePeriod: (Int) -> Unit = { delta ->
         if (granularity != StatsGranularity.All) {
@@ -1107,7 +1105,6 @@ fun StatsScreen(
         }
     }
     val annotationsCanvasBg = if (isDark) palette.unifiedDarkCanvas else palette.background
-    val stageBackdropBaseColor = annotationsCanvasBg
 
     val latestOnOpenBookCb by rememberUpdatedState(onOpenBook)
     val latestOnOpenAnnotationCb by rememberUpdatedState(onOpenAnnotation)

@@ -73,19 +73,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.squartor.reader.LocalHomeShelfMorphState
-import com.squartor.reader.ShelfMorphCoverAnchor
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.DEFAULT_SHELF_NAME
 import com.squartor.reader.model.ShelfBookBlock
 import com.squartor.reader.ui.glass.EdgeVeilKind
 import com.squartor.reader.ui.glass.GlassPressTier
-import com.squartor.reader.ui.glass.LocalPagerTransitioningState
 import com.squartor.reader.ui.glass.ScrollEdgeSpec
 import com.squartor.reader.ui.glass.glassPressable
 import com.squartor.reader.ui.glass.scrollEdgeVeil
-import com.squartor.reader.ui.glass.unclippedBoundsInRoot
 import com.squartor.reader.ui.state.BookImportArrival
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import kotlin.math.ceil
@@ -280,18 +276,6 @@ internal fun ShelfBookGridPager(
                 useTanhOverscroll = true,
             ),
     ) {
-        val shelfHomeMorphState = LocalHomeShelfMorphState.current
-        if (isActiveRenderTarget && shelfHomeMorphState != null) {
-            val settledPageBlocks = pages.getOrNull(handle.settledPage.coerceIn(0, maxPageIndex)).orEmpty()
-            LaunchedEffect(settledPageBlocks, shelfHomeMorphState) {
-                if (!shelfHomeMorphState.isActiveState.value) {
-                    val keepKeys = settledPageBlocks.mapTo(HashSet()) { it.key }
-                    val staleKeys = shelfHomeMorphState.tab1VisibleCovers.keys.filter { it !in keepKeys }
-                    staleKeys.forEach { shelfHomeMorphState.tab1VisibleCovers.remove(it) }
-                }
-            }
-        }
-
         val visiblePageRange by remember(maxPageIndex) {
             derivedStateOf {
                 val pos = pagePosAnim.value
@@ -740,30 +724,6 @@ internal fun ShelfGridContinuousScroll(
     val basePageTopDp = (row4OpticalTopDp - stackHeadroomDp - (rowCellHeightDp + continuousRowGapDp) * 3f)
         .coerceAtLeast(topStartDp)
     val searchShiftDp = searchSlotHeightDp * searchExpandFractionProvider().coerceIn(0f, 1f)
-    val shelfMorphState = LocalHomeShelfMorphState.current
-    val shelfPagerTransState = LocalPagerTransitioningState.current
-    val liveTileCoords = remember { HashMap<String, Pair<ShelfBookBlock, LayoutCoordinates>>() }
-
-    LaunchedEffect(gridState.isScrollInProgress, isActiveRenderTarget, shelfMorphState) {
-        if (!gridState.isScrollInProgress && isActiveRenderTarget && shelfMorphState != null && !shelfMorphState.isActiveState.value) {
-            for ((key, entry) in liveTileCoords) {
-                val (blk, coords) = entry
-                if (!coords.isAttached) continue
-                val rect = coords.unclippedBoundsInRoot()
-                if (!rect.isEmpty && rect.left >= -4f && rect.top >= -4f) {
-                    val lead = blk.books.firstOrNull() ?: continue
-                    shelfMorphState.tab1VisibleCovers[key] = ShelfMorphCoverAnchor(
-                        blockKey = key,
-                        leadBook = lead,
-                        bookIds = blk.books.mapTo(HashSet()) { it.id },
-                        boundsInRoot = rect,
-                        cornerRadiusDp = 10f,
-                        coords = coords,
-                    )
-                }
-            }
-        }
-    }
 
     val prevGridIndexByKey = remember { HashMap<String, Int>() }
     val jumpedUpGridKeys = remember { androidx.compose.runtime.mutableStateMapOf<String, Long>() }
@@ -841,35 +801,9 @@ internal fun ShelfGridContinuousScroll(
         ) { block ->
             val blockSelected = block.books.isNotEmpty() && block.books.all { it.id in selectedBookIds }
             val partiallySelected = !blockSelected && block.books.any { it.id in selectedBookIds }
-            val cachedBookIds = remember(block) { block.books.mapTo(HashSet()) { it.id } }
-            val onCoverPlacedItem = remember(block.key, isActiveRenderTarget, shelfMorphState, shelfPagerTransState, block, cachedBookIds) {
+            val onCoverPlacedItem = remember(block.key, isActiveRenderTarget, block) {
                 if (isActiveRenderTarget) {
-                    { coords: LayoutCoordinates ->
-                        onBlockPlaced(block, coords)
-                        liveTileCoords[block.key] = block to coords
-                        // 快速惯性滚动期跳过 15 格全树矩阵 unclippedBoundsInRoot() 与对象分配；停稳后由 LaunchedEffect 一次同步
-                        if (shelfMorphState != null && coords.isAttached && !gridState.isScrollInProgress) {
-                            val isSettled = !shelfMorphState.isActiveState.value &&
-                                shelfPagerTransState?.value != true
-                            val existing = shelfMorphState.tab1VisibleCovers[block.key]
-                            val rect = if (isSettled) {
-                                coords.unclippedBoundsInRoot()
-                            } else {
-                                existing?.boundsInRoot ?: coords.unclippedBoundsInRoot()
-                            }
-                            if (!rect.isEmpty && rect.left >= -4f && rect.top >= -4f) {
-                                val lead = block.books.first()
-                                shelfMorphState.tab1VisibleCovers[block.key] = ShelfMorphCoverAnchor(
-                                    blockKey = block.key,
-                                    leadBook = lead,
-                                    bookIds = cachedBookIds,
-                                    boundsInRoot = rect,
-                                    cornerRadiusDp = 10f,
-                                    coords = coords,
-                                )
-                            }
-                        }
-                    }
+                    { coords: LayoutCoordinates -> onBlockPlaced(block, coords) }
                 } else {
                     null
                 }

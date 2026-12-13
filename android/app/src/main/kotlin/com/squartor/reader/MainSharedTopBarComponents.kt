@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
@@ -153,9 +152,6 @@ internal fun BoxScope.SharedTopChromeBar(
     val activeChromeTabState = remember(selectedTabState) {
         derivedStateOf { selectedTabState.value.coerceIn(0, 3) }
     }
-    val isShelfTabState = remember(activeChromeTabState) {
-        derivedStateOf { activeChromeTabState.value == 1 }
-    }
 
     val barTargetShown by remember(visibleState, topRowSlidingState) {
         derivedStateOf { visibleState.value || topRowSlidingState.value }
@@ -222,7 +218,6 @@ internal fun BoxScope.SharedTopChromeBar(
     val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
     val topBarTopPxState = remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
     val topBarRootHeightPxState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    val fallbackTopBarTopPx = with(LocalDensity.current) { (topInset + 10.dp).toPx() }
     val isTopBar3DFlipState = remember(
         powerSave,
         isTabPagerTransitioningState,

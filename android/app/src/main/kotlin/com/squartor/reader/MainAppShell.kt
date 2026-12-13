@@ -70,7 +70,6 @@ import com.squartor.reader.ui.glass.LocalRootHandlesBottomAmbient
 import com.squartor.reader.ui.glass.LocalRootHandlesStatusBarScrim
 import com.squartor.reader.ui.glass.LocalRootHandlesTopWaterfall
 import com.squartor.reader.ui.glass.LocalRootModalHost
-import com.squartor.reader.ui.glass.LocalSharedWaterfallKyantBackdrop
 import com.squartor.reader.ui.glass.LocalSharedWaterfallVitroBackdrop
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
@@ -386,13 +385,6 @@ internal fun SQuartorRootApp(
     val sharedWaterfallLayer = remember(sharedWaterfallVitroBackdrop) {
         extractVitroBackdropLayer(sharedWaterfallVitroBackdrop)
     }
-    val sharedWaterfallKyantBackdrop = remember(sharedWaterfallLayer, sharedWaterfallCoordsState) {
-        if (sharedWaterfallLayer != null) {
-            SharedLayerKyantBackdrop(sharedWaterfallLayer, sharedWaterfallCoordsState)
-        } else {
-            com.kyant.backdrop.backdrops.emptyBackdrop()
-        }
-    }
     val homeTabBackdrop = rememberGlassBackdrop()
     val shelfTabBackdrop = rememberGlassBackdrop()
     val statsTabBackdrop = rememberGlassBackdrop()
@@ -408,7 +400,6 @@ internal fun SQuartorRootApp(
     val labLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur
     val labPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale
     val labDualBandLists = com.squartor.reader.ui.glass.RenderPerfLabState.dualBandPreBlurOnLists
-    val labFastModalBlit = com.squartor.reader.ui.glass.RenderPerfLabState.fastModalSheetBlit
     val useRealtimeBackdrop = !isPowerSave && effectiveSurfaceMaterial.usesRealtimeBackdrop
     val sharedPreBlurDownsampleScale = resolvePreBlurDownsampleScale(
         blurLevel = glassReadingStyle.glassBlurLevel,
@@ -858,13 +849,6 @@ internal fun SQuartorRootApp(
         ),
         LocalRootHandlesTopWaterfall provides true,
         LocalRootHandlesStatusBarScrim provides true,
-        LocalSharedWaterfallKyantBackdrop provides (
-            if (useRealtimeBackdrop && effectiveSurfaceMaterial.usesDynamicDropletShaders && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                sharedWaterfallKyantBackdrop
-            } else {
-                null
-            }
-        ),
         LocalSharedWaterfallVitroBackdrop provides activeWaterfallGlassBackdrop,
         LocalVitroPopoverHost provides chromeState.popoverHostState,
         LocalRootModalHost provides rootModalHostState,

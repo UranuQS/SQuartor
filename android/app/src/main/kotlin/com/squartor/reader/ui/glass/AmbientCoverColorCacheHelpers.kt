@@ -321,13 +321,9 @@ internal fun CoverAssetCache.invalidateBookCachesIfPathChanged(book: BookEntry) 
         rawCoverBitmapCache.remove(book.id)
         waterfallSharpTileCache.remove(book.id)
         AmbientWaterfallRenderer.invalidateWaterfallGradientTilesForBook(book.id)
-        blurredCache.remove(book.id)
-        rawSharpBitmapCache.remove(book.id)
-        rawHazeBitmapCache.remove(book.id)
         val prevKey = "${book.id}|$prevPath|$COLOR_ALGO_VERSION"
         colorCache.remove(prevKey)
         secondaryColorCache.remove(prevKey)
-        triColorCache.remove(prevKey)
         rawCoverAspectByBookId.remove(book.id)
         coverLuminanceGridByBookId.remove(book.id)
     }
@@ -391,8 +387,7 @@ internal fun CoverAssetCache.isBookCached(book: BookEntry, includeExtendedAssets
     if (!isThumbSharp(book.id, existingThumb)) return false
     val cKey = colorCacheKey(book)
     return waterfallSharpTileCache.get(book.id) != null &&
-        colorCache.containsKey(cKey) &&
-        triColorCache.containsKey(cKey)
+        colorCache.containsKey(cKey)
 }
 
 internal suspend fun CoverAssetCache.loadWaterfallTileOnly(book: BookEntry): Boolean {
@@ -532,8 +527,7 @@ internal suspend fun CoverAssetCache.loadInternal(
     val hasSharpThumb = hasThumb && isThumbSharp(book.id, existingThumb)
     if (hasSharpThumb &&
         waterfallSharpTileCache.get(book.id) != null &&
-        colorCache.containsKey(cKey) &&
-        triColorCache.containsKey(cKey)
+        colorCache.containsKey(cKey)
     ) {
         return false
     }
@@ -661,19 +655,12 @@ internal suspend fun CoverAssetCache.loadInternal(
                     secondaryColorCache[cKey] = pair.second
                 }
             }
-            val extractedTriad = if (triColorCache.containsKey(cKey)) {
-                triColorCache[cKey]
-            } else {
-                extractDominantTriColor(bmp)?.also { triad ->
-                    triColorCache[cKey] = triad
-                }
-            }
             publishLoadedBookState(
                 bookId = book.id,
                 bumpTick = bumpTick,
                 includeHomeTick = isHomeRelevant,
                 includeWaterfallTick = storedNewTile,
-                forceTick = storedNewThumb || storedNewTile || extractedPair != null || extractedTriad != null,
+                forceTick = storedNewThumb || storedNewTile || extractedPair != null,
             )
             true
         } catch (_: Throwable) {
@@ -684,23 +671,4 @@ internal suspend fun CoverAssetCache.loadInternal(
     }
     newDeferred.complete(loaded)
     return loaded
-}
-
-internal fun CoverAssetCache.createLightBlurredBitmap(source: Bitmap, targetW: Int, targetH: Int): Bitmap {
-    // 多级双线性金字塔降采样再升采样，无需 CPU 像素模糊循环即可得到丝滑冷暖色场
-    val step1 = Bitmap.createScaledBitmap(source, 54, 81, true)
-    val step2 = Bitmap.createScaledBitmap(step1, 20, 30, true)
-    val out = Bitmap.createScaledBitmap(step2, targetW, targetH, true)
-    if (step1 !== source && step1 !== out) step1.recycle()
-    if (step2 !== step1 && step2 !== source && step2 !== out) step2.recycle()
-    return out
-}
-
-internal fun CoverAssetCache.createSmoothBlurredBitmap(source: Bitmap, targetW: Int, targetH: Int): Bitmap {
-    val step1 = Bitmap.createScaledBitmap(source, 32, 48, true)
-    val step2 = Bitmap.createScaledBitmap(step1, 10, 15, true)
-    val out = Bitmap.createScaledBitmap(step2, targetW, targetH, true)
-    if (step1 !== source && step1 !== out) step1.recycle()
-    if (step2 !== step1 && step2 !== source && step2 !== out) step2.recycle()
-    return out
 }

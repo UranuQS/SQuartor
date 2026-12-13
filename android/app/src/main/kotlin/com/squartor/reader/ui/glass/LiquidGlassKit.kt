@@ -160,8 +160,6 @@ val LocalRootHandlesBottomAmbient = staticCompositionLocalOf { false }
 
 val LocalRootHandlesTopWaterfall = staticCompositionLocalOf { false }
 
-val LocalSharedWaterfallKyantBackdrop = compositionLocalOf<com.kyant.backdrop.Backdrop?> { null }
-
 val LocalSharedWaterfallVitroBackdrop = compositionLocalOf<GlassBackdrop?> { null }
 
 enum class HeroLandingSlotKind {

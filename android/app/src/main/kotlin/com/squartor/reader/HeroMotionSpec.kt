@@ -59,8 +59,6 @@ internal object HeroMotionSpec {
     const val MAX_RETIRING_HERO_FLIGHTS = 2
 
     const val BACKDROP_MAX_BLUR_DP = 22f
-    const val BACKDROP_MIN_SCALE = 0.938f
-    const val BACKDROP_CLOSE_BLUR_CLEAR_T = 0.06f
 
     const val OPEN_MOUNT_READER_DELAY_MS = 24L
     const val REVEAL_BURST_HOLD_MS = 28L
@@ -432,7 +430,6 @@ internal object HeroSeriesModalEdgeFadeHolder {
  * - 供 Hero [0.8] 与 Phase 2 系列 `hull(T)` 共用。
  */
 internal object PrebakedOuterShadow {
-    internal const val BITMAP_SIZE = 128
     internal const val OUTER_PAD = 36
     internal const val INNER_R = 16
     private const val PILL_NORM_INNER_R = 48
