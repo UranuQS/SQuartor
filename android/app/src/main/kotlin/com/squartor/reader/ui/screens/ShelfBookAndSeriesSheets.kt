@@ -35,7 +35,6 @@ import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Replay
@@ -58,7 +57,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -68,7 +66,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -92,96 +89,20 @@ import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.InWindowVitroBottomSheet
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
-import com.squartor.reader.ui.glass.VitroGlassPopoverItem
-import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.glassPressable
 import io.github.itshedimisawi.vitro.GlassBackdrop
 
 @Composable
 internal fun ShelfSeriesVolumeAndRenameDialogs(
-    seriesActionTargetBookState: MutableState<BookEntry?>,
-    seriesActionAnchorRectState: MutableState<Rect?>,
     renamingSeriesBlock: ShelfBookBlock?,
     onDismissRename: () -> Unit,
-    parentBlock: ShelfBookBlock?,
     palette: AppPalette,
     activeScreenBackdrop: GlassBackdrop?,
-    seriesTileCoverCoords: Map<String, LayoutCoordinates>,
     activeSeriesBlockKeyState: MutableState<String?>,
-    seriesReorderModeState: MutableState<Boolean>,
-    onLaunchBook: (BookEntry, Rect?) -> Unit,
-    onEditBook: (BookEntry) -> Unit,
-    onRemoveFromSeries: (String) -> Unit,
-    onRestartReading: (String) -> Unit = {},
     onGroupSeries: (Set<String>, String) -> Unit,
-    onActionMenuPresentingChanged: (Boolean) -> Unit = {},
-    onActionMenuOrbVisibilityChanged: (Float) -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
     val effectiveBackdrop = if (LocalPowerSaveMode.current || !LocalSurfaceMaterialMode.current.usesRealtimeBackdrop) null else activeScreenBackdrop
-    var lastActionVolume by remember { mutableStateOf<BookEntry?>(null) }
-    val currentActionVolume = seriesActionTargetBookState.value
-    if (currentActionVolume != null) {
-        lastActionVolume = currentActionVolume
-    }
-    // Single Volume Action Compact Morphing Vitro Popover (anchors directly to tile `...` glass orb)
-    val volumeMenuItems = remember(lastActionVolume, parentBlock?.books?.size, palette.isLight, haptics) {
-        val actionVolume = lastActionVolume ?: return@remember emptyList()
-        buildList {
-            if (actionVolume.isFinished) {
-                add(
-                    VitroGlassPopoverItem(
-                        label = "重新阅读",
-                        icon = Icons.Rounded.Replay,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            seriesActionTargetBookState.value = null
-                            onRestartReading(actionVolume.id)
-                        },
-                    ),
-                )
-            }
-            add(
-                VitroGlassPopoverItem(
-                    label = "编辑书籍信息",
-                    icon = Icons.Rounded.Edit,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        seriesActionTargetBookState.value = null
-                        onEditBook(actionVolume)
-                    },
-                ),
-            )
-            add(
-                VitroGlassPopoverItem(
-                    label = "移出当前系列",
-                    icon = Icons.Rounded.DeleteOutline,
-                    tint = Color(0xFFEF4444),
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        seriesActionTargetBookState.value = null
-                        onRemoveFromSeries(actionVolume.id)
-                        if ((parentBlock?.books?.size ?: 0) <= 2) {
-                            activeSeriesBlockKeyState.value = null
-                        }
-                    },
-                ),
-            )
-        }
-    }
-    VitroGlassPopoverMenu(
-        visible = currentActionVolume != null && volumeMenuItems.isNotEmpty(),
-        anchorBoundsInRoot = seriesActionAnchorRectState.value,
-        items = volumeMenuItems,
-        palette = palette,
-        onDismiss = { seriesActionTargetBookState.value = null },
-        backdrop = effectiveBackdrop,
-        width = 184.dp,
-        anchorCornerDp = 12.dp,
-        anchorIcon = null,
-        onPresentingChanged = onActionMenuPresentingChanged,
-        onOrbVisibilityChanged = onActionMenuOrbVisibilityChanged,
-    )
 
     var lastRenamingBlock by remember { mutableStateOf<ShelfBookBlock?>(null) }
     if (renamingSeriesBlock != null) {

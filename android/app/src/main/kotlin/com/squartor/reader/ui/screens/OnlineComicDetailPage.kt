@@ -491,8 +491,8 @@ internal fun OnlineComicDetailFullScreenContent(
                                 }
                                 // Sub-pixel card-landing handoff (within ~1.2dp total height / <0.6dp per edge):
                                 // eliminates both the visible ~24px snap caused by cutting off at 0.012f AND any
-                                // multi-hundred-ms asymptotic tail where a Row-4 cover lingers above Mini-Dock.
-                                if (!isOrbContainerMorph && !isCoverlessRowContainerMorph && pNow <= 0.0018f) {
+                                // multi-hundred-ms asymptotic tail where a Row-4 cover or coverless curtain lingers.
+                                if (!isOrbContainerMorph && pNow <= 0.0018f) {
                                     handoffEarly = true
                                     springJob.cancel()
                                     break
@@ -1540,6 +1540,40 @@ internal fun OnlineComicDetailFullScreenContent(
             )
         }
         // [0.9] Exact OnlineBrowseCards resting slot ambient glow handoff for ShelfList / ShelfGrid3 launches
+        val landingBottomFadeHeightPx = if (launch.landingBottomFadeActive && !launch.launchedOverReader) {
+            with(density) { (navBottom + if (!isDark) 146.dp else 188.dp).toPx() }
+        } else {
+            0f
+        }
+        val landingBottomFadePeakAlpha = if (launch.landingBottomFadeActive && !launch.launchedOverReader) {
+            if (!isDark) 0.74f else 0.92f
+        } else {
+            0f
+        }
+        val landingBottomFadeColor = if (!isDark) Color.White else palette.unifiedCanvasBackground
+        val landingBottomFadeBrush = remember(
+            landingBottomFadeHeightPx,
+            landingBottomFadePeakAlpha,
+            landingBottomFadeColor,
+            windowHeightPx,
+            isDark,
+        ) {
+            if (landingBottomFadeHeightPx > 1f && landingBottomFadePeakAlpha > 0.002f) {
+                val weights = if (!isDark) UNIFIED_BOTTOM_FADE_LIGHT_WEIGHTS else UNIFIED_BOTTOM_FADE_DARK_WEIGHTS
+                val stops = Array(UNIFIED_BOTTOM_FADE_POSITIONS.size) { i ->
+                    UNIFIED_BOTTOM_FADE_POSITIONS[i] to landingBottomFadeColor.copy(
+                        alpha = (landingBottomFadePeakAlpha * weights[i]).coerceIn(0f, 1f),
+                    )
+                }
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colorStops = stops,
+                    startY = (windowHeightPx - landingBottomFadeHeightPx).coerceAtLeast(0f),
+                    endY = windowHeightPx,
+                )
+            } else {
+                null
+            }
+        }
         if (!powerSave &&
             originContainer != null &&
             !suppressCloseHeroFlight &&
@@ -1554,6 +1588,9 @@ internal fun OnlineComicDetailFullScreenContent(
                 isDark = isDark,
                 heroProgress = heroProgress,
                 resolveCoverBoxState = resolveCoverBoxState,
+                bottomFadeScrimHeightPx = landingBottomFadeHeightPx,
+                bottomFadeScrimPeakAlpha = landingBottomFadePeakAlpha,
+                restingSlotAlpha = launch.restingSlotAlpha,
             )
         }
 
@@ -1671,7 +1708,7 @@ internal fun OnlineComicDetailFullScreenContent(
                             val curBottom = lerp(sr.bottom, windowHeightPx, pNow)
                             val strokePx = 0.65.dp.toPx().coerceAtLeast(1f)
                             val insetT = heroFlightSmoothstep01((pNow / 0.35f).coerceIn(0f, 1f))
-                            val hInsetPx = lerp(20.dp.toPx(), 0f, insetT)
+                            val hInsetPx = lerp(16.dp.toPx(), 0f, insetT)
                             val lineWidth = (size.width - hInsetPx * 2f).coerceAtLeast(0f)
                             if (lineWidth > 1f) {
                                 val midBoost = kotlin.math.sin(pNow * Math.PI).toFloat().coerceIn(0f, 1f)
@@ -1722,17 +1759,21 @@ internal fun OnlineComicDetailFullScreenContent(
                             val cH = coverDrawScratch[HeroGeo.CARD_H]
                             val cRad = coverDrawScratch[HeroGeo.CARD_CORNER]
                             if (cW > 2f && cH > 2f) {
-                                val creaseW = 6.dp.toPx().coerceAtMost(cW)
-                                if (creaseW > 0.5f) {
-                                    drawImage(
-                                        image = SpineCreaseBitmapCache.get(!isDark),
-                                        dstOffset = IntOffset(cLeft.roundToInt(), cTop.roundToInt()),
-                                        dstSize = IntSize(
-                                            width = creaseW.roundToInt().coerceAtLeast(1),
-                                            height = cH.roundToInt().coerceAtLeast(1),
-                                        ),
-                                        alpha = chromeReveal,
-                                    )
+                                // Only local Shelf cards (`sourceBookId != null`) render SpineCreaseBitmapCache;
+                                // Discovery OnlineBrowseCards render only the 0.7dp hairline rim with zero 3D spine crease.
+                                if (launch.sourceBookId != null) {
+                                    val creaseW = 6.dp.toPx().coerceAtMost(cW)
+                                    if (creaseW > 0.5f) {
+                                        drawImage(
+                                            image = SpineCreaseBitmapCache.get(!isDark),
+                                            dstOffset = IntOffset(cLeft.roundToInt(), cTop.roundToInt()),
+                                            dstSize = IntSize(
+                                                width = creaseW.roundToInt().coerceAtLeast(1),
+                                                height = cH.roundToInt().coerceAtLeast(1),
+                                            ),
+                                            alpha = chromeReveal,
+                                        )
+                                    }
                                 }
                                 val strokePx = 0.7.dp.toPx().coerceAtLeast(1f)
                                 val half = strokePx * 0.5f
@@ -1751,6 +1792,27 @@ internal fun OnlineComicDetailFullScreenContent(
                                     ),
                                     style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx),
                                 )
+                            }
+                        }
+                        // Smoothly blend Discovery bottom-band cards into Tab 0's UnifiedBottomDockFadeScrim
+                        // and peeking-page dim alpha before unmount so Row-4 / peeking covers never snap brightness!
+                        if (pNow < 0.36f && (landingBottomFadeBrush != null || launch.restingSlotAlpha < 0.99f)) {
+                            val veilBlend = heroFlightSmoothstep01((1f - pNow / 0.36f).coerceIn(0f, 1f))
+                            if (veilBlend > 0.003f) {
+                                val peekDimAlpha = ((1f - launch.restingSlotAlpha.coerceIn(0f, 1f)) * veilBlend)
+                                    .coerceIn(0f, 0.85f)
+                                if (peekDimAlpha > 0.003f) {
+                                    drawRect(color = landingBottomFadeColor.copy(alpha = peekDimAlpha))
+                                }
+                                if (landingBottomFadeBrush != null && landingBottomFadeHeightPx > 1f) {
+                                    val scrimTop = (size.height - landingBottomFadeHeightPx).coerceAtLeast(0f)
+                                    drawRect(
+                                        brush = landingBottomFadeBrush,
+                                        topLeft = Offset(0f, scrimTop),
+                                        size = Size(size.width, (size.height - scrimTop).coerceAtLeast(0f)),
+                                        alpha = veilBlend,
+                                    )
+                                }
                             }
                         }
                     }

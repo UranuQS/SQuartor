@@ -720,11 +720,12 @@ internal fun OnlineBrowseFeedGridView(
     }
 
     // Scheme 5B: Breadcrumb lives in the top-left capsule (`‹ Komiic | 8本`), so ALL 3 feeds
-    // (Explore, Tag Category, Single-Source Drill-Down) share pixel-identical Shelf alignment!
-    val effectiveTopPadding = when {
-        columnsCount == 3 && !isSingleSearch -> metrics.continuousGridTopDp + metrics.searchShiftDp
-        columnsCount == 3 && isSingleSearch -> metrics.continuousGridTopDp
-        else -> if (isSingleSearch) metrics.listTopDividerDp else (metrics.listTopDividerDp + metrics.searchShiftDp)
+    // (Explore, Tag Category, Single-Source Drill-Down) share pixel-identical Shelf alignment
+    // and shift cleanly beneath the floating search bar whenever `searchExpanded` is active.
+    val effectiveTopPadding = if (columnsCount == 3) {
+        metrics.continuousGridTopDp + metrics.searchShiftDp
+    } else {
+        metrics.listTopDividerDp + metrics.searchShiftDp
     }
     val horizontalFeedPadding = 16.dp
     val continuousTopVeilSpec = remember(metrics.topInset) { shelfTopScrollEdgeSpec(metrics.topInset) }
@@ -790,6 +791,7 @@ internal fun OnlineBrowseFeedGridView(
         isCoverlessRowLaunch: Boolean = false,
         showCoverlessSourceBadge: Boolean = false,
         coverlessSlotHeightDp: Dp? = null,
+        restingSlotAlpha: Float = 1f,
     ) {
         // Ignore accidental taps on scrolled-up cards whose center is obscured behind the top chrome
         // overlay (prevents ghost opens behind the top capsules & Hero closing over the status bar).
@@ -808,6 +810,10 @@ internal fun OnlineBrowseFeedGridView(
             columnsCount == 3 -> com.squartor.reader.ui.glass.HeroLandingSlotKind.ShelfGrid3
             else -> com.squartor.reader.ui.glass.HeroLandingSlotKind.ShelfList
         }
+        val landingBottomFadeActive = !searchExpanded &&
+            !isSingleSearch &&
+            sharedTopChromeHost?.mainDockScrollHidden != true &&
+            com.squartor.reader.ui.glass.RenderPerfLabState.listBottomScrollFade
         onLaunchComicDetail(
             ActiveOnlineComicLaunch(
                 summary = comic,
@@ -822,6 +828,8 @@ internal fun OnlineBrowseFeedGridView(
                 showCoverlessSourceBadge = showCoverlessSourceBadge,
                 coverlessSlotHeightDp = coverlessSlotHeightDp,
                 topChromeClearancePx = topChromeTapGuardYPx,
+                landingBottomFadeActive = landingBottomFadeActive,
+                restingSlotAlpha = restingSlotAlpha,
             ),
         )
     }

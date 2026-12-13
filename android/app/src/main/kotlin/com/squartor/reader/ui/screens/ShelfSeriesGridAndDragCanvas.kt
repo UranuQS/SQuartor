@@ -445,7 +445,6 @@ internal fun ShelfSeriesGridAndDragCanvas(
     floatingTopClearanceDp: Dp,
     subModalUiState: SeriesSubModalUiState,
     activeSeriesBlockKeyState: MutableState<String?>,
-    seriesActionTargetBookState: MutableState<BookEntry?>,
     seriesModalViewportCoords: Array<LayoutCoordinates?>,
     seriesLiveState: SeriesModalLiveHolder,
     palette: AppPalette,
@@ -456,6 +455,8 @@ internal fun ShelfSeriesGridAndDragCanvas(
 ) {
     val modalDensity = LocalDensity.current
     val isReorderMode = subModalUiState.seriesReorderModeState.value
+    val isManageMode = subModalUiState.seriesManageModeState.value
+    val selectedVolumeIds = subModalUiState.selectedVolumeIdsState.value
 
     val isModalContentScrolled by remember(drawerBlockKey, seriesDrawerGridMode) {
         derivedStateOf {
@@ -525,8 +526,6 @@ internal fun ShelfSeriesGridAndDragCanvas(
                 useGrid = useGrid,
                 morphState = morphState,
                 topHeaderFadeModifier = topHeaderFadeModifier,
-                subModalUiState = subModalUiState,
-                seriesActionTargetBookState = seriesActionTargetBookState,
                 palette = palette,
                 accentOnGlass = accentOnGlass,
             )
@@ -534,6 +533,8 @@ internal fun ShelfSeriesGridAndDragCanvas(
             SeriesModalGridBranch(
                 isSeriesOpen = isSeriesOpen,
                 isReorderMode = isReorderMode,
+                isManageMode = isManageMode,
+                selectedVolumeIds = selectedVolumeIds,
                 morphState = morphState,
                 reorderState = reorderState,
                 modalGridState = modalGridState,
@@ -542,7 +543,6 @@ internal fun ShelfSeriesGridAndDragCanvas(
                 topHeaderFadeModifier = topHeaderFadeModifier,
                 subModalUiState = subModalUiState,
                 activeSeriesBlockKeyState = activeSeriesBlockKeyState,
-                seriesActionTargetBookState = seriesActionTargetBookState,
                 seriesModalViewportCoords = seriesModalViewportCoords,
                 palette = palette,
                 accentOnGlass = accentOnGlass,
@@ -552,12 +552,15 @@ internal fun ShelfSeriesGridAndDragCanvas(
             SeriesModalListBranch(
                 isSeriesOpen = isSeriesOpen,
                 isReorderMode = isReorderMode,
+                isManageMode = isManageMode,
+                selectedVolumeIds = selectedVolumeIds,
                 morphState = morphState,
                 reorderState = reorderState,
                 modalListState = modalListState,
                 floatingTopClearanceDp = floatingTopClearanceDp,
                 dragContainerModifier = dragContainerModifier,
                 topHeaderFadeModifier = topHeaderFadeModifier,
+                subModalUiState = subModalUiState,
                 activeSeriesBlockKeyState = activeSeriesBlockKeyState,
                 seriesModalViewportCoords = seriesModalViewportCoords,
                 palette = palette,
@@ -575,8 +578,6 @@ private fun SeriesModalClosingChromeBranch(
     useGrid: Boolean,
     morphState: SeriesMorphState,
     topHeaderFadeModifier: Modifier,
-    subModalUiState: SeriesSubModalUiState,
-    seriesActionTargetBookState: MutableState<BookEntry?>,
     palette: AppPalette,
     accentOnGlass: Color,
 ) {
@@ -616,7 +617,6 @@ private fun SeriesModalClosingChromeBranch(
                         onHandlePlaced = null,
                         onCoverPlaced = null,
                         onOpen = { _ -> },
-                        onOpenActions = { _ -> },
                         skipCoverAndAnimationsForClosing = true,
                     )
                 } else {
@@ -810,6 +810,8 @@ private fun Modifier.seriesDragReorderPointerInput(
 private fun SeriesModalGridBranch(
     isSeriesOpen: Boolean,
     isReorderMode: Boolean,
+    isManageMode: Boolean,
+    selectedVolumeIds: Set<String>,
     morphState: SeriesMorphState,
     reorderState: SeriesDragReorderState,
     modalGridState: LazyGridState,
@@ -818,7 +820,6 @@ private fun SeriesModalGridBranch(
     topHeaderFadeModifier: Modifier,
     subModalUiState: SeriesSubModalUiState,
     activeSeriesBlockKeyState: MutableState<String?>,
-    seriesActionTargetBookState: MutableState<BookEntry?>,
     seriesModalViewportCoords: Array<LayoutCoordinates?>,
     palette: AppPalette,
     accentOnGlass: Color,
@@ -826,7 +827,6 @@ private fun SeriesModalGridBranch(
 ) {
     val gridDensity = LocalDensity.current
     val minVisibleCoverPx = with(gridDensity) { 28.dp.toPx() }
-    val badgeEdgeGuardPx = with(gridDensity) { 4.dp.toPx() }
     val latestOnLaunchBook by rememberUpdatedState(onLaunchBook)
     val workingBooks = reorderState.workingBooks
     val draggedBookId = reorderState.draggedBookId
@@ -847,7 +847,7 @@ private fun SeriesModalGridBranch(
                 start = 16.dp,
                 end = 16.dp,
                 top = floatingTopClearanceDp,
-                bottom = 16.dp,
+                bottom = if (isManageMode) 84.dp else 16.dp,
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -855,6 +855,7 @@ private fun SeriesModalGridBranch(
         ) {
             items(workingBooks, key = { it.id }) { volume ->
                 val isHiddenInSlot = draggedBookId == volume.id || settlingBookId == volume.id
+                val isSelected = volume.id in selectedVolumeIds
                 val onCoverPlacedVolume = remember(volume.id, morphState) {
                     { coords: LayoutCoordinates ->
                         morphState.recordCoverTileCoords(volume.id, coords, activeSeriesBlockKeyState)
@@ -871,9 +872,9 @@ private fun SeriesModalGridBranch(
                         reorderState.recordHandleBounds(volume.id, coords)
                     }
                 }
-                val onOpenVolume = remember(volume, isSeriesOpen, isReorderMode, minVisibleCoverPx) {
+                val onOpenVolume = remember(volume, isSeriesOpen, isReorderMode, isManageMode, minVisibleCoverPx) {
                     { bounds: Rect? ->
-                        if (isSeriesOpen && !isReorderMode) {
+                        if (isSeriesOpen && !isReorderMode && !isManageMode) {
                             // Ignore accidental taps on barely-peeking clipped bottom/top rows faded out by scrollEdgeVeil
                             val vp = seriesModalViewportCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
                             val visibleH = if (vp != null && bounds != null) {
@@ -888,21 +889,17 @@ private fun SeriesModalGridBranch(
                         }
                     }
                 }
-                val onOpenVolumeActions = remember(volume, isSeriesOpen, isReorderMode, subModalUiState, badgeEdgeGuardPx) {
-                    { anchorRect: Rect? ->
+                val onToggleSelectVolume = remember(volume.id, isSeriesOpen, isReorderMode, subModalUiState) {
+                    {
                         if (isSeriesOpen && !isReorderMode) {
-                            val vp = seriesModalViewportCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
-                            val badgeInsideViewport = vp == null || anchorRect == null || (
-                                anchorRect.top >= vp.top + badgeEdgeGuardPx &&
-                                    anchorRect.bottom <= vp.bottom - badgeEdgeGuardPx
-                                )
-                            if (badgeInsideViewport) {
-                                subModalUiState.openBookActions(
-                                    book = volume,
-                                    anchorRect = anchorRect,
-                                    seriesActionTargetBookState = seriesActionTargetBookState,
-                                )
-                            }
+                            subModalUiState.toggleVolumeSelection(volume.id)
+                        }
+                    }
+                }
+                val onLongPressManageVolume = remember(volume.id, isSeriesOpen, isReorderMode, subModalUiState) {
+                    {
+                        if (isSeriesOpen && !isReorderMode) {
+                            subModalUiState.enterManageMode(volume.id)
                         }
                     }
                 }
@@ -934,13 +931,16 @@ private fun SeriesModalGridBranch(
                         coverAlphaProvider = volumeCoverAlphaProvider,
                         chromeAlphaProvider = volumeChromeAlphaProvider,
                         isReorderMode = isReorderMode,
+                        isManageMode = isManageMode,
+                        isSelected = isSelected,
                         isDragged = isHiddenInSlot,
                         interactive = isSeriesOpen,
                         dragHandleModifier = Modifier,
                         onHandlePlaced = onHandlePlacedVolume,
                         onCoverPlaced = onCoverPlacedVolume,
                         onOpen = onOpenVolume,
-                        onOpenActions = onOpenVolumeActions,
+                        onToggleSelect = onToggleSelectVolume,
+                        onLongPressManage = onLongPressManageVolume,
                     )
                 }
             }
@@ -1011,7 +1011,6 @@ private fun BoxScope.SeriesFloatingDraggedGridTile(
             onHandlePlaced = null,
             onCoverPlaced = null,
             onOpen = { _ -> },
-            onOpenActions = { _ -> },
         )
     }
 }
@@ -1021,12 +1020,15 @@ private fun BoxScope.SeriesFloatingDraggedGridTile(
 private fun SeriesModalListBranch(
     isSeriesOpen: Boolean,
     isReorderMode: Boolean,
+    isManageMode: Boolean,
+    selectedVolumeIds: Set<String>,
     morphState: SeriesMorphState,
     reorderState: SeriesDragReorderState,
     modalListState: LazyListState,
     floatingTopClearanceDp: Dp,
     dragContainerModifier: Modifier,
     topHeaderFadeModifier: Modifier,
+    subModalUiState: SeriesSubModalUiState,
     activeSeriesBlockKeyState: MutableState<String?>,
     seriesModalViewportCoords: Array<LayoutCoordinates?>,
     palette: AppPalette,
@@ -1057,7 +1059,7 @@ private fun SeriesModalListBranch(
                 start = 16.dp,
                 end = 16.dp,
                 top = floatingTopClearanceDp,
-                bottom = 16.dp,
+                bottom = if (isManageMode) 84.dp else 16.dp,
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -1065,6 +1067,7 @@ private fun SeriesModalListBranch(
         ) {
             itemsIndexed(workingBooks, key = { _, volume -> volume.id }) { index, volume ->
                 val isHiddenInSlot = draggedBookId == volume.id || settlingBookId == volume.id
+                val isSelected = volume.id in selectedVolumeIds
                 val dismissIfSmall = workingBooks.size <= 2
                 val onCoverPlacedVolume = remember(volume.id, morphState) {
                     { coords: LayoutCoordinates ->
@@ -1082,9 +1085,9 @@ private fun SeriesModalListBranch(
                         reorderState.recordHandleBounds(volume.id, coords)
                     }
                 }
-                val onOpenVolume = remember(volume, isSeriesOpen, isReorderMode, minVisibleRowPx) {
+                val onOpenVolume = remember(volume, isSeriesOpen, isReorderMode, isManageMode, minVisibleRowPx) {
                     { bounds: Rect? ->
-                        if (isSeriesOpen && !isReorderMode) {
+                        if (isSeriesOpen && !isReorderMode && !isManageMode) {
                             val vp = seriesModalViewportCoords[0]?.takeIf { it.isAttached }?.boundsInRoot()
                             val visibleH = if (vp != null && bounds != null) {
                                 min(bounds.bottom, vp.bottom) - maxOf(bounds.top, vp.top)
@@ -1112,6 +1115,20 @@ private fun SeriesModalListBranch(
                             if (dismissIfSmall) {
                                 activeSeriesBlockKeyState.value = null
                             }
+                        }
+                    }
+                }
+                val onToggleSelectVolume = remember(volume.id, isSeriesOpen, isReorderMode, subModalUiState) {
+                    {
+                        if (isSeriesOpen && !isReorderMode) {
+                            subModalUiState.toggleVolumeSelection(volume.id)
+                        }
+                    }
+                }
+                val onLongPressManageVolume = remember(volume.id, isSeriesOpen, isReorderMode, subModalUiState) {
+                    {
+                        if (isSeriesOpen && !isReorderMode) {
+                            subModalUiState.enterManageMode(volume.id)
                         }
                     }
                 }
@@ -1143,6 +1160,8 @@ private fun SeriesModalListBranch(
                         coverAlphaProvider = volumeCoverAlphaProvider,
                         chromeAlphaProvider = volumeChromeAlphaProvider,
                         isReorderMode = isReorderMode,
+                        isManageMode = isManageMode,
+                        isSelected = isSelected,
                         isDragged = isHiddenInSlot,
                         interactive = isSeriesOpen,
                         showDivider = index < workingBooks.lastIndex && !isHiddenInSlot,
@@ -1152,6 +1171,8 @@ private fun SeriesModalListBranch(
                         onOpen = onOpenVolume,
                         onEditMeta = onEditMetaVolume,
                         onRemoveFromSeries = onRemoveVolume,
+                        onToggleSelect = onToggleSelectVolume,
+                        onLongPressManage = onLongPressManageVolume,
                     )
                 }
             }

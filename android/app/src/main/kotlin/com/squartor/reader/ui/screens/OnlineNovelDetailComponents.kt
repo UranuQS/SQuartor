@@ -295,7 +295,7 @@ internal fun OnlineNovelTextOnlyRowPreview(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (slotHeightDp != null) Modifier.height(slotHeightDp) else Modifier)
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
     ) {
         OnlineNovelTextOnlyRowBody(
             comic = summary,

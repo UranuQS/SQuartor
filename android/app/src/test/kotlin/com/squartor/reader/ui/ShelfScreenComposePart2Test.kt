@@ -20,13 +20,16 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.down
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.moveBy
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -701,7 +704,7 @@ class ShelfScreenComposePart2Test {
     }
 
     @Test
-    fun seriesVolumeOrbPressAndClickShowsTwoItemPopoverWithoutCrash() {
+    fun seriesManageModeSupportsMultiSelectActionsAndScrimDismissWithoutNestedPopover() {
         val books = listOf(
             BookEntry(
                 id = "sv1",
@@ -724,13 +727,28 @@ class ShelfScreenComposePart2Test {
                 bookDir = "/tmp/sv2",
                 sourcePath = "/tmp/sv2.epub",
                 importedAtMillis = 1_700_000_000_000L,
-                progress = 0.25,
+                progress = 0.55,
                 seriesOverride = "星尘物语",
                 seriesOrder = 2,
                 chapters = listOf(ReaderChapter(title = "第一章", href = "c1.xhtml", filePath = "c1.xhtml")),
             ),
+            BookEntry(
+                id = "sv3",
+                title = "星尘物语 第三卷",
+                author = "作者甲",
+                format = BookFormat.epub,
+                bookDir = "/tmp/sv3",
+                sourcePath = "/tmp/sv3.epub",
+                importedAtMillis = 1_700_000_000_000L,
+                progress = 0.10,
+                seriesOverride = "星尘物语",
+                seriesOrder = 3,
+                chapters = listOf(ReaderChapter(title = "第一章", href = "c1.xhtml", filePath = "c1.xhtml")),
+            ),
         )
         val palette = ReadingStyle(appTheme = AppThemeId.blue).resolvePalette(isLight = false)
+        val restartedIds = mutableListOf<String>()
+        val removedIds = mutableListOf<String>()
 
         composeRule.setContent {
             val backdrop = rememberGlassBackdrop()
@@ -753,7 +771,8 @@ class ShelfScreenComposePart2Test {
                         onMoveBooksToShelf = { _, _ -> },
                         onGroupSeries = { _, _ -> },
                         onReorderSeriesBooks = {},
-                        onRemoveFromSeries = {},
+                        onRemoveFromSeries = { removedIds.add(it) },
+                        onRestartReading = { restartedIds.add(it) },
                         onUpdateBookMeta = { _, _, _, _ -> },
                         onAddShelf = {},
                         onDeleteShelf = {},
@@ -768,17 +787,45 @@ class ShelfScreenComposePart2Test {
         composeRule.mainClock.advanceTimeBy(450L)
         composeRule.waitForIdle()
 
-        // Cover artwork stays unobstructed while each volume's status row exposes a lightweight
-        // monochrome `⋯` button ("分卷操作") that opens the borderless Liquid Glass context menu.
-        val actionBtnNode = composeRule.onAllNodesWithContentDescription("分卷操作").onFirst().assertIsDisplayed()
-        actionBtnNode.performClick()
-        composeRule.mainClock.advanceTimeBy(400L)
+        // S-A removes per-tile `⋯` ("分卷操作") buttons and nested Liquid Glass popovers completely.
+        composeRule.onAllNodesWithContentDescription("分卷操作").assertCountEquals(0)
+        composeRule.onNodeWithText("管理").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("编辑书籍信息").assertIsDisplayed()
-        composeRule.onNodeWithText("移出当前系列").assertIsDisplayed()
-        composeRule.onAllNodesWithText("开始阅读").assertCountEquals(0)
-        composeRule.onAllNodesWithText("继续阅读").assertCountEquals(0)
+        composeRule.onNodeWithText("完成").assertIsDisplayed()
+        composeRule.onNodeWithText("编辑信息").assertIsDisplayed()
+        composeRule.onNodeWithText("从头读").assertIsDisplayed()
+        composeRule.onNodeWithText("移出").assertIsDisplayed()
+
+        // Select two volumes in manage mode and batch-restart them via the in-card bottom bar.
+        composeRule.onAllNodesWithText("星尘物语 第一卷").onLast().performClick()
+        composeRule.onAllNodesWithText("星尘物语 第二卷").onLast().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("已选 2 卷 · 点封面多选").assertIsDisplayed()
+        composeRule.onNodeWithText("移出 (2)").assertIsDisplayed()
+        composeRule.onNodeWithText("从头读").performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        assertEquals(listOf("sv1", "sv2"), restartedIds)
+
+        // Long-pressing a volume directly enters manage mode with that volume pre-selected.
+        composeRule.onAllNodesWithText("星尘物语 第三卷").onLast().performTouchInput { longClick() }
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("已选 1 卷 · 点封面多选").assertIsDisplayed()
+        composeRule.onNodeWithText("移出 (1)").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        assertEquals(listOf("sv3"), removedIds)
+
+        // Tapping the top dark scrim outside the centered Series card dismisses the modal cleanly.
+        composeRule.onRoot().performTouchInput {
+            click(Offset(x = width * 0.5f, y = 24f))
+        }
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("管理").assertCountEquals(0)
     }
 
     @Test

@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.squartor.reader.PrebakedOuterShadow
 import com.squartor.reader.extractVitroBackdropLayer
 import com.squartor.reader.model.AppPalette
@@ -128,6 +129,7 @@ internal fun ShelfSeriesModalOverlay(
             seriesModalViewportCoords[0] = null
             seriesLiveState.openTileRects.clear()
             subModalUiState.seriesReorderModeState.value = false
+            subModalUiState.exitManageMode()
             seriesActionTargetBookState.value = null
             activeSeriesBoundsT.floatValue = 0f
             activeSeriesSlotAlpha.floatValue = 0f
@@ -142,6 +144,7 @@ internal fun ShelfSeriesModalOverlay(
                 seriesModalViewportCoords[0] = null
                 seriesLiveState.openTileRects.clear()
                 subModalUiState.seriesReorderModeState.value = false
+                subModalUiState.exitManageMode()
                 seriesActionTargetBookState.value = null
             }
         }
@@ -156,10 +159,10 @@ internal fun ShelfSeriesModalOverlay(
         val isSeriesOpen = activeSeriesBlock != null
         val dismissedDuringReaderCloseState = remember(activeRetainedKey) { mutableStateOf(false) }
 
-        // Composite backdrop for in-modal book action popover (`编辑书籍信息 / 移出当前系列`) and rename dialog:
+        // Composite backdrop for the in-modal Liquid Glass series rename bottom sheet:
         // merges outer Shelf backdrop + rendered Series Modal covers so Liquid Glass refracts the series books
         // instead of punching straight through to the Shelf grid underneath. Zero VRAM when dismissed.
-        val seriesDialogBackdropActive = subModalUiState.isDialogBackdropActive(seriesActionTargetBookState.value)
+        val seriesDialogBackdropActive = subModalUiState.isDialogBackdropActive()
         val seriesModalCaptureLayer = rememberGraphicsLayer()
         val seriesModalOriginInRootRef = remember { arrayOf(Offset.Zero) }
         val (seriesDialogCompositeLayer, seriesDialogCompositeBackdrop) = rememberCompositeVitroBackdrop(
@@ -194,13 +197,20 @@ internal fun ShelfSeriesModalOverlay(
         LaunchedEffect(isSeriesOpen, activeSeriesBlockKeyState.value) {
             if (!isSeriesOpen) {
                 subModalUiState.seriesReorderModeState.value = false
+                subModalUiState.exitManageMode()
                 if (retainedSeriesBlockState.value == null) {
                     seriesTileCoverCoords.clear()
                 }
             }
         }
         BackHandler(enabled = isSeriesOpen) {
-            activeSeriesBlockKeyState.value = null
+            if (subModalUiState.seriesManageModeState.value) {
+                subModalUiState.exitManageMode()
+            } else if (subModalUiState.seriesReorderModeState.value) {
+                subModalUiState.seriesReorderModeState.value = false
+            } else {
+                activeSeriesBlockKeyState.value = null
+            }
         }
         BackHandler(enabled = !isSeriesOpen && retainedSeriesBlock != null) {
             // Absorb extra rapid back presses while SeriesModal gather animation completes.
@@ -211,6 +221,9 @@ internal fun ShelfSeriesModalOverlay(
             key(retainedSeriesBlock.key) {
             val drawerBlock = retainedSeriesBlock
             seriesLiveState.activeLeadBook = drawerBlock.books.firstOrNull()
+            LaunchedEffect(drawerBlock.books) {
+                subModalUiState.retainValidSelections(drawerBlock.books.mapTo(HashSet()) { it.id })
+            }
             val configuration = LocalConfiguration.current
             val density = LocalDensity.current
             val readingStyle = LocalReadingStyle.current
@@ -327,6 +340,11 @@ internal fun ShelfSeriesModalOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    // Elevate strictly above MainSharedTopChromeSlot (0f), MainStatsMiniDockSlot (0f),
+                    // and MainBottomNavigationDockSlot (0f) so top/bottom dark scrim taps always dismiss
+                    // cleanly and never get swallowed or overlapped by surrounding bars, while staying below
+                    // Recent/Updates pages (28f), VitroPopoverOverlayHost (29f), and Rename sheet (62f).
+                    .zIndex(24f)
                     .onPlaced { coords ->
                         val pos = coords.positionInRoot()
                         seriesModalOriginInRootRef[0] = pos
@@ -335,19 +353,12 @@ internal fun ShelfSeriesModalOverlay(
                         }
                     }
                     .drawWithContent {
-                        // Read reactive dialog/orb states in draw phase so capture stays frame-accurate
-                        // whenever the action popover opens, dismisses, or hides the anchor `...` orb.
-                        val captureActive = (
-                            seriesActionTargetBookState.value != null ||
-                                subModalUiState.seriesActionPresentingState.value ||
-                                subModalUiState.renamingSeriesBlockState.value != null
-                            ) &&
+                        val captureActive = subModalUiState.renamingSeriesBlockState.value != null &&
                             activeScreenBackdrop != null &&
                             seriesDialogCompositeBackdrop != null &&
                             outerShelfBackdropLayer != null &&
                             !powerSave
-                        val orbVisRead = subModalUiState.seriesActionOrbVisibilityState.floatValue
-                        if (captureActive && orbVisRead >= 0f) {
+                        if (captureActive) {
                             val wPx = size.width.roundToInt()
                             val hPx = size.height.roundToInt()
                             if (wPx > 1 && hPx > 1) {
@@ -655,7 +666,6 @@ internal fun ShelfSeriesModalOverlay(
                                     headerRowHeightPxState = headerRowHeightPxState,
                                     subModalUiState = subModalUiState,
                                     activeSeriesBlockKeyState = activeSeriesBlockKeyState,
-                                    seriesActionTargetBookState = seriesActionTargetBookState,
                                     seriesModalViewportCoords = seriesModalViewportCoords,
                                     seriesLiveState = seriesLiveState,
                                     palette = palette,
@@ -663,6 +673,7 @@ internal fun ShelfSeriesModalOverlay(
                                     powerSave = powerSave,
                                     onReorderSeriesBooks = onReorderSeriesBooks,
                                     onRemoveFromSeries = onRemoveFromSeries,
+                                    onRestartReading = onRestartReading,
                                     onLaunchBook = onLaunchBook,
                                     onEditBook = onEditBook,
                                 )
@@ -790,22 +801,14 @@ internal fun ShelfSeriesModalOverlay(
         }
 
         ShelfSeriesSubModalsHost(
-            seriesActionTargetBookState = seriesActionTargetBookState,
             subModalUiState = subModalUiState,
-            activeSeriesBlock = activeSeriesBlock,
             retainedSeriesBlock = retainedSeriesBlock,
-            seriesDrawerGridMode = seriesDrawerGridMode,
             seriesDialogBackdropActive = seriesDialogBackdropActive,
             seriesDialogCompositeBackdrop = seriesDialogCompositeBackdrop,
             activeScreenBackdrop = activeScreenBackdrop,
-            seriesTileCoverCoords = seriesTileCoverCoords,
             activeSeriesBlockKeyState = activeSeriesBlockKeyState,
             palette = palette,
             powerSave = powerSave,
-            onLaunchBook = onLaunchBook,
-            onEditBook = onEditBook,
-            onRemoveFromSeries = onRemoveFromSeries,
-            onRestartReading = onRestartReading,
             onGroupSeries = onGroupSeries,
         )
     }
@@ -824,7 +827,6 @@ private fun ShelfSeriesModalPanelContent(
     headerRowHeightPxState: MutableFloatState,
     subModalUiState: SeriesSubModalUiState,
     activeSeriesBlockKeyState: MutableState<String?>,
-    seriesActionTargetBookState: MutableState<BookEntry?>,
     seriesModalViewportCoords: Array<LayoutCoordinates?>,
     seriesLiveState: SeriesModalLiveHolder,
     palette: AppPalette,
@@ -832,6 +834,7 @@ private fun ShelfSeriesModalPanelContent(
     powerSave: Boolean,
     onReorderSeriesBooks: (List<String>) -> Unit,
     onRemoveFromSeries: (String) -> Unit,
+    onRestartReading: (String) -> Unit,
     onLaunchBook: (BookEntry, Rect?, HeroLandingSlotKind) -> Unit,
     onEditBook: (BookEntry) -> Unit,
 ) {
@@ -875,7 +878,6 @@ private fun ShelfSeriesModalPanelContent(
                 floatingTopClearanceDp = floatingTopClearanceDp,
                 subModalUiState = subModalUiState,
                 activeSeriesBlockKeyState = activeSeriesBlockKeyState,
-                seriesActionTargetBookState = seriesActionTargetBookState,
                 seriesModalViewportCoords = seriesModalViewportCoords,
                 seriesLiveState = seriesLiveState,
                 palette = palette,
@@ -897,6 +899,17 @@ private fun ShelfSeriesModalPanelContent(
                 palette = palette,
                 accentOnGlass = accentOnGlass,
                 modifier = Modifier.align(Alignment.TopCenter),
+            )
+            ShelfSeriesManageBottomBar(
+                visible = isSeriesOpen && subModalUiState.seriesManageModeState.value,
+                workingBooks = reorderState.workingBooks,
+                subModalUiState = subModalUiState,
+                activeSeriesBlockKeyState = activeSeriesBlockKeyState,
+                palette = palette,
+                onEditBook = onEditBook,
+                onRestartReading = onRestartReading,
+                onRemoveFromSeries = onRemoveFromSeries,
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
     }

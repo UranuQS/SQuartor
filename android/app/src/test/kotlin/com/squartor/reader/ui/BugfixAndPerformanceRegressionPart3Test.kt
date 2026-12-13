@@ -291,7 +291,6 @@ class BugfixAndPerformanceRegressionPart3Test {
                         accentOnGlass = palette.primary,
                         interactive = interactiveState,
                         onOpen = { seriesABookOpened++ },
-                        onOpenActions = {},
                     )
                 }
             }

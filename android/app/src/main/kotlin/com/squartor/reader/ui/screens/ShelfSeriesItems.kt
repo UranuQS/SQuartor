@@ -8,7 +8,6 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -25,10 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,10 +36,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
@@ -50,12 +47,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +68,8 @@ internal fun SeriesVolumeGridTile(
     coverAlphaProvider: () -> Float = { 1f },
     chromeAlphaProvider: () -> Float = { 1f },
     isReorderMode: Boolean = false,
+    isManageMode: Boolean = false,
+    isSelected: Boolean = false,
     isDragged: Boolean = false,
     interactive: Boolean = true,
     dragHighlightProgress: Float = if (isDragged) 1f else 0f,
@@ -83,15 +77,14 @@ internal fun SeriesVolumeGridTile(
     onHandlePlaced: ((LayoutCoordinates) -> Unit)? = null,
     onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
     onOpen: (Rect?) -> Unit,
-    onOpenActions: (Rect?) -> Unit,
+    onToggleSelect: () -> Unit = {},
+    onLongPressManage: () -> Unit = {},
     skipCoverAndAnimationsForClosing: Boolean = false,
 ) {
     val isLight = palette.isLight
     val haptics = LocalHapticFeedback.current
-    val tileDensity = LocalDensity.current
     val progressPct = com.squartor.reader.model.formatReadingProgressPercent(book.progress, book.isFinished)
     val coverCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
-    val actionIconCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
     val currentCoverAlphaProvider by rememberUpdatedState(coverAlphaProvider)
     val currentChromeAlphaProvider by rememberUpdatedState(chromeAlphaProvider)
@@ -107,6 +100,15 @@ internal fun SeriesVolumeGridTile(
             label = "seriesGridReorderProgress",
         ).value
     }
+    val manageProgress = if (skipCoverAndAnimationsForClosing) {
+        0f
+    } else {
+        animateFloatAsState(
+            targetValue = if (isManageMode) 1f else 0f,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "seriesGridManageProgress",
+        ).value
+    }
     val hl = dragHighlightProgress.coerceIn(0f, 1f)
     val normalHairline = if (isLight) {
         Color.Black.copy(alpha = 0.08f)
@@ -114,8 +116,13 @@ internal fun SeriesVolumeGridTile(
         Color.White.copy(alpha = 0.14f)
     }
     val reorderHairline = accentOnGlass.copy(alpha = 0.36f + 0.49f * hl)
-    val hairline = lerpColor(normalHairline, reorderHairline, reorderProgress.coerceIn(0f, 1f))
-    val borderWidthDp = (0.5f + 0.5f * reorderProgress + 0.5f * hl * reorderProgress).dp
+    val baseHairline = lerpColor(normalHairline, reorderHairline, reorderProgress.coerceIn(0f, 1f))
+    val hairline = if (isManageMode && isSelected) palette.primary else baseHairline
+    val borderWidthDp = if (isManageMode && isSelected) {
+        1.8.dp
+    } else {
+        (0.5f + 0.5f * reorderProgress + 0.5f * hl * reorderProgress).dp
+    }
     val tileInteraction = remember { MutableInteractionSource() }
 
     Column(
@@ -128,23 +135,22 @@ internal fun SeriesVolumeGridTile(
                     Modifier.combinedClickable(
                         interactionSource = tileInteraction,
                         indication = null,
-                        onClick = { onOpen(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
-                        onLongClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val coverRect = coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
-                            val anchor = if (coverRect != null) {
-                                val halfPx = with(tileDensity) { 18.dp.toPx() }
-                                val anchorCy = coverRect.top + kotlin.math.min(coverRect.height * 0.36f, with(tileDensity) { 52.dp.toPx() })
-                                Rect(
-                                    left = coverRect.center.x - halfPx,
-                                    top = anchorCy - halfPx,
-                                    right = coverRect.center.x + halfPx,
-                                    bottom = anchorCy + halfPx,
-                                )
+                        onClick = {
+                            if (isManageMode) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleSelect()
                             } else {
-                                null
+                                onOpen(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot())
                             }
-                            onOpenActions(anchor)
+                        },
+                        onLongClick = {
+                            if (isManageMode) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleSelect()
+                            } else {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongPressManage()
+                            }
                         },
                     )
                 },
@@ -222,6 +228,39 @@ internal fun SeriesVolumeGridTile(
                     }
                 }
             }
+            if (!skipCoverAndAnimationsForClosing && manageProgress > 0.01f && reorderProgress < 0.05f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(20.dp)
+                        .graphicsLayer {
+                            alpha = (manageProgress * currentChromeAlphaProvider()).coerceIn(0f, 1f)
+                            val s = 0.78f + 0.22f * manageProgress
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .clip(CircleShape)
+                        .background(
+                            if (isSelected) palette.primary else Color.Black.copy(alpha = 0.42f),
+                        )
+                        .border(
+                            width = 1.6.dp,
+                            color = Color.White.copy(alpha = 0.94f),
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "已选中",
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                }
+            }
             val hasProgress = book.progress > 0.0 || book.isFinished
             if (!skipCoverAndAnimationsForClosing && hasProgress) {
                 val latestCoverAlpha by rememberUpdatedState(coverAlpha)
@@ -275,64 +314,23 @@ internal fun SeriesVolumeGridTile(
                 else -> "未读"
             }
             val statusInProgress = !book.isFinished && progressPct in 1..99
-            Row(
+            Text(
+                text = statusText,
+                color = if (statusInProgress) {
+                    accentOnGlass
+                } else {
+                    palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
+                },
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = statusText,
-                    color = if (statusInProgress) {
-                        accentOnGlass
-                    } else {
-                        palette.text.copy(alpha = if (isLight) 0.56f else 0.64f)
-                    },
-                    fontSize = 10.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (!skipCoverAndAnimationsForClosing && !isReorderMode) {
-                    val actionIconInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        contentAlignment = Alignment.CenterEnd,
-                        modifier = Modifier
-                            .size(width = 24.dp, height = 18.dp)
-                            .onPlaced { actionIconCoordsHolder[0] = it }
-                            .then(
-                                if (interactive) {
-                                    Modifier
-                                        .semantics {
-                                            role = Role.Button
-                                            contentDescription = "分卷操作"
-                                        }
-                                        .clickable(
-                                            interactionSource = actionIconInteraction,
-                                            indication = null,
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                val anchor = actionIconCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
-                                                    ?: coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()
-                                                onOpenActions(anchor)
-                                            },
-                                        )
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreHoriz,
-                            contentDescription = null,
-                            tint = palette.text.copy(alpha = if (isLight) 0.44f else 0.52f),
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                }
-            }
+            )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SeriesVolumeRow(
     book: BookEntry,
@@ -342,6 +340,8 @@ internal fun SeriesVolumeRow(
     coverAlphaProvider: () -> Float = { 1f },
     chromeAlphaProvider: () -> Float = { 1f },
     isReorderMode: Boolean = false,
+    isManageMode: Boolean = false,
+    isSelected: Boolean = false,
     isDragged: Boolean = false,
     interactive: Boolean = true,
     dragHighlightProgress: Float = if (isDragged) 1f else 0f,
@@ -352,8 +352,11 @@ internal fun SeriesVolumeRow(
     onOpen: (Rect?) -> Unit,
     onEditMeta: () -> Unit,
     onRemoveFromSeries: () -> Unit,
+    onToggleSelect: () -> Unit = {},
+    onLongPressManage: () -> Unit = {},
 ) {
     val isLight = palette.isLight
+    val haptics = LocalHapticFeedback.current
     val progressPct = com.squartor.reader.model.formatReadingProgressPercent(book.progress, book.isFinished)
     val coverCoordsHolder = remember(book.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val heroSlotAlpha = LocalHeroBookSlotAlpha.current
@@ -369,20 +372,32 @@ internal fun SeriesVolumeRow(
         animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         label = "seriesRowReorderProgress",
     )
+    val manageProgress by animateFloatAsState(
+        targetValue = if (isManageMode) 1f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "seriesRowManageProgress",
+    )
     val hl = dragHighlightProgress.coerceIn(0f, 1f)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (hl > 0.005f) {
-                    val baseDragBg = if (isLight) Color.White else Color(0xFF282B36)
-                    val bgAlpha = (if (isLight) 0.88f else 0.90f) * hl
-                    Modifier
-                        .background(baseDragBg.copy(alpha = bgAlpha), rowShape)
-                        .border(width = 1.dp, color = accentOnGlass.copy(alpha = 0.72f * hl), shape = rowShape)
-                } else {
-                    Modifier
+                when {
+                    hl > 0.005f -> {
+                        val baseDragBg = if (isLight) Color.White else Color(0xFF282B36)
+                        val bgAlpha = (if (isLight) 0.88f else 0.90f) * hl
+                        Modifier
+                            .background(baseDragBg.copy(alpha = bgAlpha), rowShape)
+                            .border(width = 1.dp, color = accentOnGlass.copy(alpha = 0.72f * hl), shape = rowShape)
+                    }
+                    isManageMode && isSelected -> {
+                        Modifier.background(
+                            palette.primary.copy(alpha = if (isLight) 0.08f else 0.14f),
+                            rowShape,
+                        )
+                    }
+                    else -> Modifier
                 },
             ),
     ) {
@@ -393,10 +408,26 @@ internal fun SeriesVolumeRow(
                     if (!interactive || isReorderMode) {
                         Modifier
                     } else {
-                        Modifier.clickable(
+                        Modifier.combinedClickable(
                             interactionSource = rowInteraction,
                             indication = null,
-                            onClick = { onOpen(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot()) },
+                            onClick = {
+                                if (isManageMode) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleSelect()
+                                } else {
+                                    onOpen(coverCoordsHolder[0]?.takeIf { it.isAttached }?.unclippedBoundsInRoot())
+                                }
+                            },
+                            onLongClick = {
+                                if (isManageMode) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleSelect()
+                                } else {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onLongPressManage()
+                                }
+                            },
                         )
                     },
                 )
@@ -500,18 +531,65 @@ internal fun SeriesVolumeRow(
                     )
                 }
             }
-            if (reorderProgress < 0.99f) {
+            if (manageProgress > 0.01f && reorderProgress < 0.05f) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .graphicsLayer {
+                            alpha = manageProgress.coerceIn(0f, 1f)
+                            val s = 0.82f + 0.18f * manageProgress
+                            scaleX = s
+                            scaleY = s
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) {
+                                    palette.primary
+                                } else if (isLight) {
+                                    Color.Black.copy(alpha = 0.05f)
+                                } else {
+                                    Color.White.copy(alpha = 0.08f)
+                                },
+                            )
+                            .border(
+                                width = 1.5.dp,
+                                color = if (isSelected) {
+                                    palette.primary
+                                } else {
+                                    palette.text.copy(alpha = if (isLight) 0.28f else 0.36f)
+                                },
+                                shape = CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "已选中",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            val normalActionsVisibility = (1f - maxOf(reorderProgress, manageProgress)).coerceIn(0f, 1f)
+            if (normalActionsVisibility > 0.01f) {
                 Row(
                     modifier = Modifier.graphicsLayer {
-                        val v = (1f - reorderProgress).coerceIn(0f, 1f)
-                        alpha = v
-                        val s = 0.86f + 0.14f * v
+                        alpha = normalActionsVisibility
+                        val s = 0.86f + 0.14f * normalActionsVisibility
                         scaleX = s
                         scaleY = s
                     },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (interactive && !isReorderMode) {
+                    if (interactive && !isReorderMode && !isManageMode) {
                         IconButton(
                             onClick = onEditMeta,
                             modifier = Modifier.size(34.dp),

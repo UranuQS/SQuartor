@@ -81,6 +81,7 @@ internal fun OnlineBrowseVerticalSnapPager(
         isCoverlessRowLaunch: Boolean,
         showCoverlessSourceBadge: Boolean,
         coverlessSlotHeightDp: Dp?,
+        restingSlotAlpha: Float,
     ) -> Unit,
     onLoadNextRemotePage: () -> Unit,
 ) {
@@ -243,7 +244,9 @@ internal fun OnlineBrowseVerticalSnapPager(
                                                                 heroSlotAlphaProvider = heroSlotAlphaProvider,
                                                                 liveCoverRects = liveComicCoverRects,
                                                                 onSelect = { originRect, coverBmp ->
-                                                                    onOpenItem(comic, slotVal, originRect, coverBmp, null, true, true, false, false, null)
+                                                                    val belowNow = (pageIdx.toFloat() - pagePosAnim.value).coerceIn(0f, 1f)
+                                                                    val slotAlpha = (1f - 0.30f * belowNow).coerceIn(0.4f, 1f)
+                                                                    onOpenItem(comic, slotVal, originRect, coverBmp, null, true, true, false, false, null, slotAlpha)
                                                                 },
                                                             )
                                                         }
@@ -324,6 +327,8 @@ internal fun OnlineBrowseVerticalSnapPager(
                                                 liveRowRects = liveComicCoverRects,
                                                 slotHeightDp = rowHeightDp,
                                                 onSelect = { rowRect ->
+                                                    val belowNow = (pageIdx.toFloat() - pagePosAnim.value).coerceIn(0f, 1f)
+                                                    val slotAlpha = (1f - 0.30f * belowNow).coerceIn(0.4f, 1f)
                                                     onOpenItem(
                                                         comic,
                                                         slotVal,
@@ -335,6 +340,7 @@ internal fun OnlineBrowseVerticalSnapPager(
                                                         true,
                                                         false,
                                                         rowHeightDp,
+                                                        slotAlpha,
                                                     )
                                                 },
                                             )
@@ -356,7 +362,9 @@ internal fun OnlineBrowseVerticalSnapPager(
                                                 heroSlotAlphaProvider = heroSlotAlphaProvider,
                                                 liveCoverRects = liveComicCoverRects,
                                                 onSelect = { originRect, coverBmp ->
-                                                    onOpenItem(comic, slotVal, originRect, coverBmp, null, true, true, false, false, null)
+                                                    val belowNow = (pageIdx.toFloat() - pagePosAnim.value).coerceIn(0f, 1f)
+                                                    val slotAlpha = (1f - 0.30f * belowNow).coerceIn(0.4f, 1f)
+                                                    onOpenItem(comic, slotVal, originRect, coverBmp, null, true, true, false, false, null, slotAlpha)
                                                 },
                                             )
                                         }

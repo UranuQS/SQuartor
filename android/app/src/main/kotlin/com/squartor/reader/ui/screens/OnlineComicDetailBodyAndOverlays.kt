@@ -272,6 +272,20 @@ internal fun OnlineComicDetailMainBody(
     var pagerSettleJob by remember(summaryKey) { mutableStateOf<Job?>(null) }
     var containerTopInRootPx by remember(summaryKey) { mutableFloatStateOf(0f) }
     var dividerBottomInRootPx by remember(summaryKey) { mutableFloatStateOf(0f) }
+    // Keeps `scrollToItem(1, 0)` un-clamped when switching tabs while scrolled past the header
+    // even if the target tab (e.g. a 26-chapter manga) is shorter than one screen height;
+    // automatically clears once the user scrolls back up to index 0 (offscreen -> 0px visual jump).
+    var pinLowerTabAtTop by remember(summaryKey) { mutableStateOf(false) }
+
+    LaunchedEffect(summaryKey, lazyListState) {
+        snapshotFlow { lazyListState.firstVisibleItemIndex == 0 }
+            .distinctUntilChanged()
+            .collect { atHeader ->
+                if (atHeader && pinLowerTabAtTop) {
+                    pinLowerTabAtTop = false
+                }
+            }
+    }
 
     val isShowingDualLowerPanes by remember(summaryKey, showCommentsTab) {
         derivedStateOf {
@@ -434,6 +448,9 @@ internal fun OnlineComicDetailMainBody(
             ) {
                 latestOnFetchCommentsPage(1, false)
             }
+            if (targetTab != latestEffectiveLowerTab && lazyListState.firstVisibleItemIndex >= 1) {
+                pinLowerTabAtTop = true
+            }
             pagerSettleJob?.cancel()
             pagerSettleJob = scope.launch {
                 isHorizontalTabAnimating = true
@@ -451,6 +468,7 @@ internal fun OnlineComicDetailMainBody(
                     }
                     if (targetTab != latestEffectiveLowerTab) {
                         if (lazyListState.firstVisibleItemIndex >= 1) {
+                            pinLowerTabAtTop = true
                             // Land item 1 flush at y=0 (matching `overlayTopPx = 0f` during the swipe)
                             // so index 0's CTA/tab header never flashes down behind the status bar.
                             lazyListState.scrollToItem(
@@ -467,16 +485,18 @@ internal fun OnlineComicDetailMainBody(
         }
     }
 
-    val isLowerTabHeaderOffScreen by remember(summaryKey, lazyListState, topVisibleThresholdPx) {
-        derivedStateOf {
+    LaunchedEffect(summaryKey, lazyListState, topVisibleThresholdPx, lowerTabBridge) {
+        val bridge = lowerTabBridge ?: return@LaunchedEffect
+        snapshotFlow {
             lazyListState.firstVisibleItemIndex >= 1 ||
                 (dividerBottomInRootPx > 0f && dividerBottomInRootPx <= topVisibleThresholdPx)
+        }.distinctUntilChanged().collect { offScreen ->
+            bridge.tabHeaderOffScreenState.value = offScreen
         }
     }
     SideEffect {
         lowerTabBridge?.let { bridge ->
             bridge.showCommentsTabState.value = showCommentsTab
-            bridge.tabHeaderOffScreenState.value = isLowerTabHeaderOffScreen
             bridge.progressProvider = { lowerPagerProgress.value }
             bridge.onSelectTab = { targetTab -> animateToLowerTab(targetTab, 0f) }
         }
@@ -526,6 +546,9 @@ internal fun OnlineComicDetailMainBody(
                                 break
                             }
                             horizontalLocked = true
+                            if (lazyListState.firstVisibleItemIndex >= 1) {
+                                pinLowerTabAtTop = true
+                            }
                             pagerSettleJob?.cancel()
                             isHorizontalTabAnimating = false
                             isHorizontalTabDragging = true
@@ -790,6 +813,13 @@ internal fun OnlineComicDetailMainBody(
                 onLoadMoreComments = { if (!isLightNovel) onFetchCommentsPage(commentsPage + 1, true) },
                 onStartReading = onStartReading,
             )
+            if (pinLowerTabAtTop) {
+                item(key = "lower_scroll_pin_fill") {
+                    androidx.compose.foundation.layout.Spacer(
+                        modifier = Modifier.height(with(density) { windowHeightPx.toDp() }),
+                    )
+                }
+            }
         }
 
         if (isShowingDualLowerPanes) {
@@ -1014,6 +1044,9 @@ internal fun OnlineComicDetailSlotAmbientGlowLayer(
     isDark: Boolean,
     heroProgress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     resolveCoverBoxState: (FloatArray) -> Boolean,
+    bottomFadeScrimHeightPx: Float = 0f,
+    bottomFadeScrimPeakAlpha: Float = 0f,
+    restingSlotAlpha: Float = 1f,
 ) {
     val slotGlowBitmap = remember { ShelfBookGlowBitmapCache.get() }
     val shelfExtractedCoverColor = remember(
@@ -1070,6 +1103,19 @@ internal fun OnlineComicDetailSlotAmbientGlowLayer(
                 val glowRadius = h * (if (isGrid3Slot) 0.64f else 0.72f)
                 val centerX = left + w * 0.50f
                 val centerY = top + h * (if (isGrid3Slot) 0.54f else 0.52f)
+                val bottomScrimA = if (bottomFadeScrimHeightPx > 1f && bottomFadeScrimPeakAlpha > 0.002f) {
+                    computeUnifiedBottomDockFadeAlphaAtY(
+                        yPx = centerY,
+                        screenHeightPx = size.height,
+                        scrimHeightPx = bottomFadeScrimHeightPx,
+                        peakAlpha = bottomFadeScrimPeakAlpha,
+                        isLight = !isDark,
+                    )
+                } else {
+                    0f
+                }
+                val effectiveAlpha = (alpha * restingSlotAlpha.coerceIn(0f, 1f) * (1f - bottomScrimA)).coerceIn(0f, 1f)
+                if (effectiveAlpha <= 0.002f) return@drawBehind
                 val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
                 drawImage(
                     image = slotGlowBitmap,
@@ -1078,7 +1124,7 @@ internal fun OnlineComicDetailSlotAmbientGlowLayer(
                         (centerY - glowRadius).roundToInt(),
                     ),
                     dstSize = IntSize(diameterPx, diameterPx),
-                    alpha = alpha,
+                    alpha = effectiveAlpha,
                     colorFilter = slotGlowColorFilter,
                 )
             },
