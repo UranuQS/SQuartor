@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,100 +83,62 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
+@Stable
+internal class OnlineDetailBodyThemeBundle(
+    val canvasBg: Color,
+    val auraPrimary: Color,
+    val auraSecondary: Color,
+    val isDark: Boolean,
+    val palette: AppPalette,
+    val comicPalette: AppPalette,
+    val accent: Color,
+    val accentOnGlass: Color,
+    val primarySolidBg: Color,
+    val ctaInk: Color,
+    val chipGlassBg: Color,
+    val rimCol: Color,
+)
+
+@Stable
+private class OnlineDetailMainBodyDerived(
+    val novelComments: List<VeneraComicComment>,
+    val showCommentsTab: Boolean,
+    val effectiveLowerTab: Int,
+    val rawChapters: List<com.squartor.reader.comic.VeneraComicChapter>,
+    val dividerInk: Color,
+    val novelSections: List<NovelDirectorySection>,
+    val chapterGroups: List<ComicChapterGroup>,
+    val safeGroupIdx: Int,
+    val chapters: List<com.squartor.reader.comic.VeneraComicChapter>,
+    val totalRanges: Int,
+    val safeRangeIdx: Int,
+    val rangeLabels: List<String>,
+    val visibleChapters: List<com.squartor.reader.comic.VeneraComicChapter>,
+    val visibleChapterRows: List<List<com.squartor.reader.comic.VeneraComicChapter>>,
+    val chapterBodyState: String,
+    val chapterIndexLookup: Map<Pair<String, String>, Int>,
+    val tileCurrentFill: Color,
+    val tileActiveBg: Color,
+    val tileActiveBorder: Color,
+)
+
 @Composable
-internal fun OnlineComicDetailMainBody(
-    summaryKey: String,
-    summary: VeneraComicSummary,
-    launch: ActiveOnlineComicLaunch,
+private fun rememberOnlineDetailMainBodyDerived(
     loadedDetails: VeneraComicDetails?,
     novelDetails: com.squartor.reader.novel.OnlineNovelDetails?,
     novelSummary: com.squartor.reader.novel.OnlineNovelSummary?,
     isLightNovel: Boolean,
-    repo: VeneraSourceRepository,
     novelRepo: com.squartor.reader.novel.LegadoSourceRepository?,
-    flipHost: HomeSearchFlipHost?,
-    deterministicHeroBookId: String,
-    lazyListState: androidx.compose.foundation.lazy.LazyListState,
-    coverBmp: Bitmap?,
-    initiallyCachedCover: Boolean,
-    coverLoadFailed: Boolean,
-    displayTitle: String,
-    displayAuthor: String,
-    displayUpdateTime: String,
-    topInset: androidx.compose.ui.unit.Dp,
-    navBottom: androidx.compose.ui.unit.Dp,
-    heroCoverWidthDp: androidx.compose.ui.unit.Dp,
-    windowWidthPx: Float,
-    windowHeightPx: Float,
-    canvasBg: Color,
-    auraPrimary: Color,
-    auraSecondary: Color,
-    isDark: Boolean,
-    palette: AppPalette,
-    comicPalette: AppPalette,
-    accent: Color,
-    accentOnGlass: Color,
-    primarySolidBg: Color,
-    ctaInk: Color,
-    chipGlassBg: Color,
-    rimCol: Color,
-    powerSave: Boolean,
-    suppressCloseHeroFlight: Boolean,
-    isClosing: Boolean,
-    isReaderOpen: Boolean,
-    heroOpenSettled: Boolean,
-    heroProgress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
-    measuredTargetRectRef: Array<Rect?>,
-    readerHeroSlotAlpha: (String) -> Float,
-    heroAnnotationSlotAlpha: (String) -> Float,
-    detailContentRevealAlphaState: androidx.compose.runtime.State<Float>,
-    taggedItems: List<Pair<String, String>>,
-    inShelf: Boolean,
-    actionBusy: Boolean,
-    pendingAutoStartReading: Boolean,
-    effectiveCurrentChapterIndex: Int?,
-    resumeChapterTitle: String?,
-    synopsisExpanded: Boolean,
-    onToggleSynopsis: () -> Unit,
-    onOpenShelfSheet: () -> Unit,
-    onTagCopied: (String) -> Unit,
-    onComicTagClicked: (sourceKey: String, namespace: String, tag: String) -> Unit,
     sourceSupportsComments: Boolean,
     commentsSupported: Boolean,
     activeLowerTab: Int,
-    onSelectLowerTab: (Int) -> Unit,
     reverseChapters: Boolean,
-    onReverseChaptersChange: (Boolean) -> Unit,
-    reverseComments: Boolean,
-    onReverseCommentsChange: (Boolean) -> Unit,
     selectedGroupIndex: Int,
-    onSelectedGroupIndexChange: (Int) -> Unit,
     selectedRangeIndex: Int,
-    onSelectedRangeIndexChange: (Int) -> Unit,
     loading: Boolean,
     errorMsg: String?,
-    detailSettledForComments: Boolean,
-    commentsList: List<VeneraComicComment>,
-    commentsLoading: Boolean,
-    commentsLoadingMore: Boolean,
-    commentsError: String?,
-    commentsLoadMoreError: String?,
-    commentsPage: Int,
-    commentsMaxPage: Int,
-    expandedNovelSectionIds: Set<String>,
-    everExpandedNovelSectionIds: Set<String>,
-    onToggleNovelSectionExpanded: (String, Boolean) -> Unit,
-    lastLaunchedFromChapterTile: Boolean,
-    chapterTileBoundsMap: HashMap<Int, Rect>,
-    onRetryDetail: () -> Unit,
-    onFetchCommentsPage: (Int, Boolean) -> Unit,
-    onStartReading: (Int, Rect?, com.squartor.reader.ui.glass.AnnotationHeroCardSpec?) -> Unit,
-    lowerTabBridge: OnlineDetailLowerTabBridge? = null,
-) {
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val haptics = LocalHapticFeedback.current
-
+    theme: OnlineDetailBodyThemeBundle,
+): OnlineDetailMainBodyDerived {
     val novelComments = novelDetails?.comments.orEmpty()
     val novelSourceSupportsComments = remember(isLightNovel, novelSummary?.sourceUrl, novelRepo) {
         isLightNovel && novelSummary != null && novelRepo?.sourceSupportsComments(novelSummary.sourceUrl) == true
@@ -187,7 +150,7 @@ internal fun OnlineComicDetailMainBody(
     }
     val effectiveLowerTab = if (showCommentsTab) activeLowerTab else 0
     val rawChapters = loadedDetails?.chapters.orEmpty()
-    val dividerInk = palette.text.copy(alpha = if (isDark) 0.10f else 0.075f)
+    val dividerInk = theme.palette.text.copy(alpha = if (theme.isDark) 0.10f else 0.075f)
     val novelSections = remember(isLightNovel, novelDetails?.chapters, reverseChapters) {
         if (isLightNovel) {
             partitionNovelDirectory(novelDetails?.chapters.orEmpty(), reverseChapters)
@@ -254,29 +217,86 @@ internal fun OnlineComicDetailMainBody(
             }
         }
     }
-    val tileCurrentFill = remember(isDark, accent) {
-        accent.copy(alpha = if (isDark) 0.24f else 0.14f)
+    val tileCurrentFill = remember(theme.isDark, theme.accent) {
+        theme.accent.copy(alpha = if (theme.isDark) 0.24f else 0.14f)
     }
-    val tileActiveBg = remember(tileCurrentFill, canvasBg) {
-        tileCurrentFill.compositeOver(canvasBg)
+    val tileActiveBg = remember(tileCurrentFill, theme.canvasBg) {
+        tileCurrentFill.compositeOver(theme.canvasBg)
     }
-    val tileActiveBorder = remember(isDark, accent) {
-        accent.copy(alpha = if (isDark) 0.56f else 0.42f)
+    val tileActiveBorder = remember(theme.isDark, theme.accent) {
+        theme.accent.copy(alpha = if (theme.isDark) 0.56f else 0.42f)
     }
+    return OnlineDetailMainBodyDerived(
+        novelComments = novelComments,
+        showCommentsTab = showCommentsTab,
+        effectiveLowerTab = effectiveLowerTab,
+        rawChapters = rawChapters,
+        dividerInk = dividerInk,
+        novelSections = novelSections,
+        chapterGroups = chapterGroups,
+        safeGroupIdx = safeGroupIdx,
+        chapters = chapters,
+        totalRanges = totalRanges,
+        safeRangeIdx = safeRangeIdx,
+        rangeLabels = rangeLabels,
+        visibleChapters = visibleChapters,
+        visibleChapterRows = visibleChapterRows,
+        chapterBodyState = chapterBodyState,
+        chapterIndexLookup = chapterIndexLookup,
+        tileCurrentFill = tileCurrentFill,
+        tileActiveBg = tileActiveBg,
+        tileActiveBorder = tileActiveBorder,
+    )
+}
+
+@Stable
+private class OnlineDetailLowerTabController(
+    val lowerBodyAlpha: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    val lowerBodyOffsetX: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    val lowerPagerProgress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    val containerTopInRootPxState: androidx.compose.runtime.MutableFloatState,
+    val dividerBottomInRootPxState: androidx.compose.runtime.MutableFloatState,
+    val pinLowerTabAtTopState: androidx.compose.runtime.MutableState<Boolean>,
+    val isShowingDualLowerPanesState: androidx.compose.runtime.State<Boolean>,
+    val animateToLowerTab: (Int, Float) -> Unit,
+    val lowerContinuousSwipeModifier: Modifier,
+)
+
+@Composable
+private fun rememberOnlineDetailLowerTabController(
+    summaryKey: String,
+    lazyListState: androidx.compose.foundation.lazy.LazyListState,
+    topVisibleThresholdPx: Float,
+    windowWidthPx: Float,
+    isLightNovel: Boolean,
+    powerSave: Boolean,
+    derived: OnlineDetailMainBodyDerived,
+    reverseChapters: Boolean,
+    detailSettledForComments: Boolean,
+    commentsList: List<VeneraComicComment>,
+    commentsLoading: Boolean,
+    commentsError: String?,
+    onSelectLowerTab: (Int) -> Unit,
+    onFetchCommentsPage: (Int, Boolean) -> Unit,
+    lowerTabBridge: OnlineDetailLowerTabBridge?,
+): OnlineDetailLowerTabController {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
 
     val lowerBodyAlpha = remember(summaryKey) { Animatable(1f) }
     val lowerBodyOffsetX = remember(summaryKey) { Animatable(0f) }
-    val lowerPagerProgress = remember(summaryKey) { Animatable(effectiveLowerTab.toFloat()) }
+    val lowerPagerProgress = remember(summaryKey) { Animatable(derived.effectiveLowerTab.toFloat()) }
     var isHorizontalTabDragging by remember(summaryKey) { mutableStateOf(false) }
     var isHorizontalTabAnimating by remember(summaryKey) { mutableStateOf(false) }
     var pagerSettleJob by remember(summaryKey) { mutableStateOf<Job?>(null) }
-    var containerTopInRootPx by remember(summaryKey) { mutableFloatStateOf(0f) }
-    var dividerBottomInRootPx by remember(summaryKey) { mutableFloatStateOf(0f) }
+    val containerTopInRootPxState = remember(summaryKey) { mutableFloatStateOf(0f) }
+    val dividerBottomInRootPxState = remember(summaryKey) { mutableFloatStateOf(0f) }
     // Keeps `scrollToItem(1, -topBarClearance)` un-clamped when switching tabs while scrolled past
     // the header even if the target tab (e.g. a 1-volume manga) is shorter than one screen height;
     // clears ONLY once the user has scrolled all the way to the top (`index == 0 && offset <= 2`)
     // where the bottom spacer is 100% offscreen (0.0px jump instead of mid-scroll clamping teleport!).
-    var pinLowerTabAtTop by remember(summaryKey) { mutableStateOf(false) }
+    val pinLowerTabAtTopState = remember(summaryKey) { mutableStateOf(false) }
 
     LaunchedEffect(summaryKey, lazyListState) {
         snapshotFlow {
@@ -285,15 +305,15 @@ internal fun OnlineComicDetailMainBody(
         }
             .distinctUntilChanged()
             .collect { atVeryTop ->
-                if (atVeryTop && pinLowerTabAtTop) {
-                    pinLowerTabAtTop = false
+                if (atVeryTop && pinLowerTabAtTopState.value) {
+                    pinLowerTabAtTopState.value = false
                 }
             }
     }
 
-    val isShowingDualLowerPanes by remember(summaryKey, showCommentsTab) {
+    val isShowingDualLowerPanesState = remember(summaryKey, derived.showCommentsTab) {
         derivedStateOf {
-            showCommentsTab && (
+            derived.showCommentsTab && (
                 isHorizontalTabDragging ||
                     isHorizontalTabAnimating ||
                     lowerPagerProgress.value in 0.002f..0.998f
@@ -301,19 +321,19 @@ internal fun OnlineComicDetailMainBody(
         }
     }
 
-    LaunchedEffect(effectiveLowerTab, showCommentsTab) {
-        val target = if (showCommentsTab) effectiveLowerTab.toFloat() else 0f
+    LaunchedEffect(derived.effectiveLowerTab, derived.showCommentsTab) {
+        val target = if (derived.showCommentsTab) derived.effectiveLowerTab.toFloat() else 0f
         if (!isHorizontalTabDragging && !isHorizontalTabAnimating && lowerPagerProgress.value != target) {
             lowerPagerProgress.snapTo(target)
         }
     }
 
-    LaunchedEffect(summaryKey, showCommentsTab, isLightNovel, detailSettledForComments) {
+    LaunchedEffect(summaryKey, derived.showCommentsTab, isLightNovel, detailSettledForComments) {
         snapshotFlow { lowerPagerProgress.value > 0.03f }
             .distinctUntilChanged()
             .collect { peekingComments ->
                 if (peekingComments &&
-                    showCommentsTab &&
+                    derived.showCommentsTab &&
                     !isLightNovel &&
                     detailSettledForComments &&
                     !commentsLoading &&
@@ -326,27 +346,33 @@ internal fun OnlineComicDetailMainBody(
     }
 
     val prevLowerStateRef = remember(summaryKey) {
-        arrayOf<Any?>(chapterBodyState, safeGroupIdx, safeRangeIdx, reverseChapters)
+        arrayOf<Any?>(derived.chapterBodyState, derived.safeGroupIdx, derived.safeRangeIdx, reverseChapters)
     }
-    LaunchedEffect(chapterBodyState, safeGroupIdx, safeRangeIdx, reverseChapters, powerSave) {
+    LaunchedEffect(derived.chapterBodyState, derived.safeGroupIdx, derived.safeRangeIdx, reverseChapters, powerSave) {
         val prevBody = prevLowerStateRef[0] as String
         val prevGrp = prevLowerStateRef[1] as Int
         val prevRng = prevLowerStateRef[2] as Int
         val prevRev = prevLowerStateRef[3] as Boolean
-        prevLowerStateRef[0] = chapterBodyState
-        prevLowerStateRef[1] = safeGroupIdx
-        prevLowerStateRef[2] = safeRangeIdx
+        prevLowerStateRef[0] = derived.chapterBodyState
+        prevLowerStateRef[1] = derived.safeGroupIdx
+        prevLowerStateRef[2] = derived.safeRangeIdx
         prevLowerStateRef[3] = reverseChapters
         if (powerSave) {
             lowerBodyAlpha.snapTo(1f)
             lowerBodyOffsetX.snapTo(0f)
             return@LaunchedEffect
         }
-        val rangeOrGroupChanged = prevGrp != safeGroupIdx || prevRng != safeRangeIdx || prevRev != reverseChapters
-        val loadChanged = prevBody != chapterBodyState
+        val rangeOrGroupChanged = prevGrp != derived.safeGroupIdx ||
+            prevRng != derived.safeRangeIdx ||
+            prevRev != reverseChapters
+        val loadChanged = prevBody != derived.chapterBodyState
         if (!rangeOrGroupChanged && !loadChanged) return@LaunchedEffect
         val slidePx = if (rangeOrGroupChanged) {
-            val fwd = if (safeGroupIdx != prevGrp) safeGroupIdx >= prevGrp else safeRangeIdx >= prevRng
+            val fwd = if (derived.safeGroupIdx != prevGrp) {
+                derived.safeGroupIdx >= prevGrp
+            } else {
+                derived.safeRangeIdx >= prevRng
+            }
             (if (fwd) 1f else -1f) * (windowWidthPx * 0.10f)
         } else {
             0f
@@ -370,65 +396,8 @@ internal fun OnlineComicDetailMainBody(
         }
     }
 
-    var lastSyncedChapterIdx by remember(summaryKey) { mutableStateOf(effectiveCurrentChapterIndex) }
-    LaunchedEffect(effectiveCurrentChapterIndex, chapterGroups.size, reverseChapters) {
-        val curIdx = effectiveCurrentChapterIndex ?: return@LaunchedEffect
-        if (curIdx == lastSyncedChapterIdx) return@LaunchedEffect
-        for (gIdx in chapterGroups.indices) {
-            val gList = chapterGroups[gIdx].chapters
-            val ordered = if (reverseChapters) gList.asReversed() else gList
-            val pos = ordered.indexOfFirst { it.index == curIdx }
-            if (pos >= 0) {
-                val rIdx = pos / CHAPTER_RANGE_SIZE
-                if (selectedGroupIndex != gIdx) {
-                    onSelectedGroupIndexChange(gIdx)
-                }
-                if (selectedRangeIndex != rIdx) {
-                    onSelectedRangeIndexChange(rIdx)
-                }
-                lastSyncedChapterIdx = curIdx
-                break
-            }
-        }
-    }
-
-    val topVisibleThresholdPx = with(density) { (topInset + 54.dp).toPx() }
-    LaunchedEffect(isReaderOpen, effectiveCurrentChapterIndex, safeGroupIdx, safeRangeIdx, lastLaunchedFromChapterTile, visibleChapters.size) {
-        if (!isReaderOpen || !lastLaunchedFromChapterTile) return@LaunchedEffect
-        val curIdx = effectiveCurrentChapterIndex ?: return@LaunchedEffect
-        val posInVisible = visibleChapters.indexOfFirst { it.index == curIdx }
-        if (posInVisible < 0) return@LaunchedEffect
-        val existingRect = chapterTileBoundsMap[curIdx]
-        val offScreen = existingRect == null ||
-            existingRect.bottom <= topVisibleThresholdPx + 24f ||
-            existingRect.top >= windowHeightPx - 48f
-        if (offScreen) {
-            val targetRowIndex = (if (!isLightNovel) 2 else 1) + (posInVisible / 3)
-            lazyListState.scrollToItem(
-                index = targetRowIndex,
-                scrollOffset = -(windowHeightPx * 0.48f).roundToInt(),
-            )
-        }
-    }
-
-    OnlineComicDetailChapterCloseRetargetRegistration(
-        flipHost = flipHost,
-        launchedOverReader = launch.launchedOverReader,
-        summaryKey = summaryKey,
-        deterministicHeroBookId = deterministicHeroBookId,
-        visibleChapters = visibleChapters,
-        chapterIndexLookup = chapterIndexLookup,
-        chapterTileBoundsMap = chapterTileBoundsMap,
-        topVisibleThresholdPx = topVisibleThresholdPx,
-        windowHeightPx = windowHeightPx,
-        accent = accent,
-        accentOnGlass = accentOnGlass,
-        canvasBg = canvasBg,
-        isDark = isDark,
-    )
-
-    val latestShowCommentsTab by rememberUpdatedState(showCommentsTab)
-    val latestEffectiveLowerTab by rememberUpdatedState(effectiveLowerTab)
+    val latestShowCommentsTab by rememberUpdatedState(derived.showCommentsTab)
+    val latestEffectiveLowerTab by rememberUpdatedState(derived.effectiveLowerTab)
     val latestWindowWidthPx by rememberUpdatedState(windowWidthPx)
     val latestTopVisibleThresholdPx by rememberUpdatedState(topVisibleThresholdPx)
     val latestPowerSave by rememberUpdatedState(powerSave)
@@ -452,10 +421,11 @@ internal fun OnlineComicDetailMainBody(
             ) {
                 latestOnFetchCommentsPage(1, false)
             }
+            val divBottom = dividerBottomInRootPxState.floatValue
             val isPastTabHeaderNow = lazyListState.firstVisibleItemIndex >= 1 ||
-                (dividerBottomInRootPx > 0f && dividerBottomInRootPx <= latestTopVisibleThresholdPx + 2f)
+                (divBottom > 0f && divBottom <= latestTopVisibleThresholdPx + 2f)
             if (targetTab != latestEffectiveLowerTab && isPastTabHeaderNow) {
-                pinLowerTabAtTop = true
+                pinLowerTabAtTopState.value = true
             }
             pagerSettleJob?.cancel()
             pagerSettleJob = scope.launch {
@@ -473,10 +443,11 @@ internal fun OnlineComicDetailMainBody(
                         )
                     }
                     if (targetTab != latestEffectiveLowerTab) {
+                        val divBottomAtSettle = dividerBottomInRootPxState.floatValue
                         val pastHeaderAtSettle = lazyListState.firstVisibleItemIndex >= 1 ||
-                            (dividerBottomInRootPx > 0f && dividerBottomInRootPx <= latestTopVisibleThresholdPx + 2f)
+                            (divBottomAtSettle > 0f && divBottomAtSettle <= latestTopVisibleThresholdPx + 2f)
                         if (pastHeaderAtSettle) {
-                            pinLowerTabAtTop = true
+                            pinLowerTabAtTopState.value = true
                             // Land item 1 cleanly below the floating top bar (matching `overlayTopPx`
                             // during the horizontal slide) so volume filters/chapters never collide
                             // with the status bar or back button and transition with 0.0px vertical shift!
@@ -497,15 +468,16 @@ internal fun OnlineComicDetailMainBody(
     LaunchedEffect(summaryKey, lazyListState, topVisibleThresholdPx, lowerTabBridge) {
         val bridge = lowerTabBridge ?: return@LaunchedEffect
         snapshotFlow {
+            val divBottom = dividerBottomInRootPxState.floatValue
             lazyListState.firstVisibleItemIndex >= 1 ||
-                (dividerBottomInRootPx > 0f && dividerBottomInRootPx <= topVisibleThresholdPx + 2f)
+                (divBottom > 0f && divBottom <= topVisibleThresholdPx + 2f)
         }.distinctUntilChanged().collect { offScreen ->
             bridge.tabHeaderOffScreenState.value = offScreen
         }
     }
     SideEffect {
         lowerTabBridge?.let { bridge ->
-            bridge.showCommentsTabState.value = showCommentsTab
+            bridge.showCommentsTabState.value = derived.showCommentsTab
             bridge.progressProvider = { lowerPagerProgress.value }
             bridge.onSelectTab = { targetTab -> animateToLowerTab(targetTab, 0f) }
         }
@@ -522,8 +494,9 @@ internal fun OnlineComicDetailMainBody(
             if (down.position.x < edgeBackGuardPx || down.position.x > size.width - edgeBackGuardPx) {
                 return@awaitEachGesture
             }
-            if (lazyListState.firstVisibleItemIndex == 0 && dividerBottomInRootPx > 0f) {
-                val dividerLocalY = dividerBottomInRootPx - containerTopInRootPx
+            val divBottomNow = dividerBottomInRootPxState.floatValue
+            if (lazyListState.firstVisibleItemIndex == 0 && divBottomNow > 0f) {
+                val dividerLocalY = divBottomNow - containerTopInRootPxState.floatValue
                 if (down.position.y < dividerLocalY - tabHeaderTouchAllowancePx) {
                     return@awaitEachGesture
                 }
@@ -555,10 +528,11 @@ internal fun OnlineComicDetailMainBody(
                                 break
                             }
                             horizontalLocked = true
+                            val divBottomLock = dividerBottomInRootPxState.floatValue
                             if (lazyListState.firstVisibleItemIndex >= 1 ||
-                                (dividerBottomInRootPx > 0f && dividerBottomInRootPx <= latestTopVisibleThresholdPx + 2f)
+                                (divBottomLock > 0f && divBottomLock <= latestTopVisibleThresholdPx + 2f)
                             ) {
-                                pinLowerTabAtTop = true
+                                pinLowerTabAtTopState.value = true
                             }
                             pagerSettleJob?.cancel()
                             isHorizontalTabAnimating = false
@@ -603,7 +577,312 @@ internal fun OnlineComicDetailMainBody(
         }
     }
 
-    val activeSourceComments = if (isLightNovel) novelComments else commentsList
+    return remember(
+        lowerBodyAlpha,
+        lowerBodyOffsetX,
+        lowerPagerProgress,
+        containerTopInRootPxState,
+        dividerBottomInRootPxState,
+        pinLowerTabAtTopState,
+        isShowingDualLowerPanesState,
+        animateToLowerTab,
+        lowerContinuousSwipeModifier,
+    ) {
+        OnlineDetailLowerTabController(
+            lowerBodyAlpha = lowerBodyAlpha,
+            lowerBodyOffsetX = lowerBodyOffsetX,
+            lowerPagerProgress = lowerPagerProgress,
+            containerTopInRootPxState = containerTopInRootPxState,
+            dividerBottomInRootPxState = dividerBottomInRootPxState,
+            pinLowerTabAtTopState = pinLowerTabAtTopState,
+            isShowingDualLowerPanesState = isShowingDualLowerPanesState,
+            animateToLowerTab = animateToLowerTab,
+            lowerContinuousSwipeModifier = lowerContinuousSwipeModifier,
+        )
+    }
+}
+
+@Composable
+private fun OnlineDetailDualLowerPanesOverlay(
+    summaryKey: String,
+    summary: VeneraComicSummary,
+    novelSummary: com.squartor.reader.novel.OnlineNovelSummary?,
+    isLightNovel: Boolean,
+    repo: VeneraSourceRepository,
+    novelRepo: com.squartor.reader.novel.LegadoSourceRepository?,
+    lazyListState: androidx.compose.foundation.lazy.LazyListState,
+    topVisibleThresholdPx: Float,
+    windowWidthPx: Float,
+    derived: OnlineDetailMainBodyDerived,
+    pagerCtrl: OnlineDetailLowerTabController,
+    commentAnalysis: OnlineCommentThreadAnalysis,
+    loading: Boolean,
+    detailSettledForComments: Boolean,
+    commentsLoading: Boolean,
+    commentsError: String?,
+    errorMsg: String?,
+    effectiveCurrentChapterIndex: Int?,
+    detailContentRevealAlphaState: androidx.compose.runtime.State<Float>,
+    theme: OnlineDetailBodyThemeBundle,
+    powerSave: Boolean,
+) {
+    val density = LocalDensity.current
+    val divBottom = pagerCtrl.dividerBottomInRootPxState.floatValue
+    val overlayTopPx = if (lazyListState.firstVisibleItemIndex == 0 && divBottom > 0f) {
+        (divBottom - pagerCtrl.containerTopInRootPxState.floatValue).coerceAtLeast(topVisibleThresholdPx)
+    } else {
+        topVisibleThresholdPx
+    }
+    val overlayTopDp = with(density) { overlayTopPx.toDp() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = overlayTopDp)
+            .clipToBounds(),
+    ) {
+        if (derived.effectiveLowerTab == 0) {
+            OnlineDetailIncomingCommentsPreview(
+                isLightNovel = isLightNovel,
+                sourceKey = summary.sourceKey,
+                repo = repo,
+                novelRepo = novelRepo,
+                novelSourceUrl = novelSummary?.sourceUrl,
+                commentAnalysis = commentAnalysis,
+                loading = loading,
+                detailSettledForComments = detailSettledForComments,
+                commentsLoading = commentsLoading,
+                commentsError = commentsError,
+                comicPalette = theme.comicPalette,
+                accent = theme.accent,
+                accentOnGlass = theme.accentOnGlass,
+                dividerInk = derived.dividerInk,
+                isDark = theme.isDark,
+                powerSave = powerSave,
+                modifier = Modifier.graphicsLayer {
+                    val p = pagerCtrl.lowerPagerProgress.value.coerceIn(0f, 1f)
+                    translationX = (1f - p) * windowWidthPx
+                    alpha = detailContentRevealAlphaState.value
+                },
+            )
+        } else {
+            OnlineDetailIncomingChaptersPreview(
+                isLightNovel = isLightNovel,
+                chapterBodyState = derived.chapterBodyState,
+                summaryKey = summaryKey,
+                chapterGroups = derived.chapterGroups,
+                safeGroupIdx = derived.safeGroupIdx,
+                totalRanges = derived.totalRanges,
+                safeRangeIdx = derived.safeRangeIdx,
+                rangeLabels = derived.rangeLabels,
+                visibleChapterRows = derived.visibleChapterRows,
+                novelSections = derived.novelSections,
+                chapterIndexLookup = derived.chapterIndexLookup,
+                effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
+                errorMsg = errorMsg,
+                palette = theme.palette,
+                canvasBg = theme.canvasBg,
+                accent = theme.accent,
+                accentOnGlass = theme.accentOnGlass,
+                chipGlassBg = theme.chipGlassBg,
+                rimCol = theme.rimCol,
+                tileCurrentFill = derived.tileCurrentFill,
+                tileActiveBg = derived.tileActiveBg,
+                tileActiveBorder = derived.tileActiveBorder,
+                dividerInk = derived.dividerInk,
+                isDark = theme.isDark,
+                powerSave = powerSave,
+                modifier = Modifier.graphicsLayer {
+                    val p = pagerCtrl.lowerPagerProgress.value.coerceIn(0f, 1f)
+                    translationX = -p * windowWidthPx
+                    alpha = detailContentRevealAlphaState.value
+                },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun OnlineComicDetailMainBody(
+    summaryKey: String,
+    summary: VeneraComicSummary,
+    launch: ActiveOnlineComicLaunch,
+    loadedDetails: VeneraComicDetails?,
+    novelDetails: com.squartor.reader.novel.OnlineNovelDetails?,
+    novelSummary: com.squartor.reader.novel.OnlineNovelSummary?,
+    isLightNovel: Boolean,
+    repo: VeneraSourceRepository,
+    novelRepo: com.squartor.reader.novel.LegadoSourceRepository?,
+    flipHost: HomeSearchFlipHost?,
+    deterministicHeroBookId: String,
+    lazyListState: androidx.compose.foundation.lazy.LazyListState,
+    coverBmp: Bitmap?,
+    initiallyCachedCover: Boolean,
+    coverLoadFailed: Boolean,
+    displayTitle: String,
+    displayAuthor: String,
+    displayUpdateTime: String,
+    topInset: androidx.compose.ui.unit.Dp,
+    navBottom: androidx.compose.ui.unit.Dp,
+    heroCoverWidthDp: androidx.compose.ui.unit.Dp,
+    windowWidthPx: Float,
+    windowHeightPx: Float,
+    theme: OnlineDetailBodyThemeBundle,
+    powerSave: Boolean,
+    suppressCloseHeroFlight: Boolean,
+    isClosing: Boolean,
+    isReaderOpen: Boolean,
+    heroOpenSettled: Boolean,
+    heroProgress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    measuredTargetRectRef: Array<Rect?>,
+    readerHeroSlotAlpha: (String) -> Float,
+    heroAnnotationSlotAlpha: (String) -> Float,
+    detailContentRevealAlphaState: androidx.compose.runtime.State<Float>,
+    taggedItems: List<Pair<String, String>>,
+    inShelf: Boolean,
+    actionBusy: Boolean,
+    pendingAutoStartReading: Boolean,
+    effectiveCurrentChapterIndex: Int?,
+    resumeChapterTitle: String?,
+    synopsisExpanded: Boolean,
+    onToggleSynopsis: () -> Unit,
+    onOpenShelfSheet: () -> Unit,
+    onTagCopied: (String) -> Unit,
+    onComicTagClicked: (sourceKey: String, namespace: String, tag: String) -> Unit,
+    sourceSupportsComments: Boolean,
+    commentsSupported: Boolean,
+    activeLowerTab: Int,
+    onSelectLowerTab: (Int) -> Unit,
+    reverseChapters: Boolean,
+    onReverseChaptersChange: (Boolean) -> Unit,
+    reverseComments: Boolean,
+    onReverseCommentsChange: (Boolean) -> Unit,
+    selectedGroupIndex: Int,
+    onSelectedGroupIndexChange: (Int) -> Unit,
+    selectedRangeIndex: Int,
+    onSelectedRangeIndexChange: (Int) -> Unit,
+    loading: Boolean,
+    errorMsg: String?,
+    detailSettledForComments: Boolean,
+    commentsList: List<VeneraComicComment>,
+    commentsLoading: Boolean,
+    commentsLoadingMore: Boolean,
+    commentsError: String?,
+    commentsLoadMoreError: String?,
+    commentsPage: Int,
+    commentsMaxPage: Int,
+    expandedNovelSectionIds: Set<String>,
+    everExpandedNovelSectionIds: Set<String>,
+    onToggleNovelSectionExpanded: (String, Boolean) -> Unit,
+    lastLaunchedFromChapterTile: Boolean,
+    chapterTileBoundsMap: HashMap<Int, Rect>,
+    onRetryDetail: () -> Unit,
+    onFetchCommentsPage: (Int, Boolean) -> Unit,
+    onStartReading: (Int, Rect?, com.squartor.reader.ui.glass.AnnotationHeroCardSpec?) -> Unit,
+    lowerTabBridge: OnlineDetailLowerTabBridge? = null,
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val topVisibleThresholdPx = with(density) { (topInset + 54.dp).toPx() }
+
+    val derived = rememberOnlineDetailMainBodyDerived(
+        loadedDetails = loadedDetails,
+        novelDetails = novelDetails,
+        novelSummary = novelSummary,
+        isLightNovel = isLightNovel,
+        novelRepo = novelRepo,
+        sourceSupportsComments = sourceSupportsComments,
+        commentsSupported = commentsSupported,
+        activeLowerTab = activeLowerTab,
+        reverseChapters = reverseChapters,
+        selectedGroupIndex = selectedGroupIndex,
+        selectedRangeIndex = selectedRangeIndex,
+        loading = loading,
+        errorMsg = errorMsg,
+        theme = theme,
+    )
+
+    val pagerCtrl = rememberOnlineDetailLowerTabController(
+        summaryKey = summaryKey,
+        lazyListState = lazyListState,
+        topVisibleThresholdPx = topVisibleThresholdPx,
+        windowWidthPx = windowWidthPx,
+        isLightNovel = isLightNovel,
+        powerSave = powerSave,
+        derived = derived,
+        reverseChapters = reverseChapters,
+        detailSettledForComments = detailSettledForComments,
+        commentsList = commentsList,
+        commentsLoading = commentsLoading,
+        commentsError = commentsError,
+        onSelectLowerTab = onSelectLowerTab,
+        onFetchCommentsPage = onFetchCommentsPage,
+        lowerTabBridge = lowerTabBridge,
+    )
+
+    var lastSyncedChapterIdx by remember(summaryKey) { mutableStateOf(effectiveCurrentChapterIndex) }
+    LaunchedEffect(effectiveCurrentChapterIndex, derived.chapterGroups.size, reverseChapters) {
+        val curIdx = effectiveCurrentChapterIndex ?: return@LaunchedEffect
+        if (curIdx == lastSyncedChapterIdx) return@LaunchedEffect
+        for (gIdx in derived.chapterGroups.indices) {
+            val gList = derived.chapterGroups[gIdx].chapters
+            val ordered = if (reverseChapters) gList.asReversed() else gList
+            val pos = ordered.indexOfFirst { it.index == curIdx }
+            if (pos >= 0) {
+                val rIdx = pos / CHAPTER_RANGE_SIZE
+                if (selectedGroupIndex != gIdx) {
+                    onSelectedGroupIndexChange(gIdx)
+                }
+                if (selectedRangeIndex != rIdx) {
+                    onSelectedRangeIndexChange(rIdx)
+                }
+                lastSyncedChapterIdx = curIdx
+                break
+            }
+        }
+    }
+
+    LaunchedEffect(
+        isReaderOpen,
+        effectiveCurrentChapterIndex,
+        derived.safeGroupIdx,
+        derived.safeRangeIdx,
+        lastLaunchedFromChapterTile,
+        derived.visibleChapters.size,
+    ) {
+        if (!isReaderOpen || !lastLaunchedFromChapterTile) return@LaunchedEffect
+        val curIdx = effectiveCurrentChapterIndex ?: return@LaunchedEffect
+        val posInVisible = derived.visibleChapters.indexOfFirst { it.index == curIdx }
+        if (posInVisible < 0) return@LaunchedEffect
+        val existingRect = chapterTileBoundsMap[curIdx]
+        val offScreen = existingRect == null ||
+            existingRect.bottom <= topVisibleThresholdPx + 24f ||
+            existingRect.top >= windowHeightPx - 48f
+        if (offScreen) {
+            val targetRowIndex = (if (!isLightNovel) 2 else 1) + (posInVisible / 3)
+            lazyListState.scrollToItem(
+                index = targetRowIndex,
+                scrollOffset = -(windowHeightPx * 0.48f).roundToInt(),
+            )
+        }
+    }
+
+    OnlineComicDetailChapterCloseRetargetRegistration(
+        flipHost = flipHost,
+        launchedOverReader = launch.launchedOverReader,
+        summaryKey = summaryKey,
+        deterministicHeroBookId = deterministicHeroBookId,
+        visibleChapters = derived.visibleChapters,
+        chapterIndexLookup = derived.chapterIndexLookup,
+        chapterTileBoundsMap = chapterTileBoundsMap,
+        topVisibleThresholdPx = topVisibleThresholdPx,
+        windowHeightPx = windowHeightPx,
+        accent = theme.accent,
+        accentOnGlass = theme.accentOnGlass,
+        canvasBg = theme.canvasBg,
+        isDark = theme.isDark,
+    )
+
+    val activeSourceComments = if (isLightNovel) derived.novelComments else commentsList
     val commentAnalysis = rememberOnlineCommentThreadAnalysis(
         comments = activeSourceComments,
         reverseComments = reverseComments,
@@ -614,7 +893,7 @@ internal fun OnlineComicDetailMainBody(
 
     LaunchedEffect(
         lazyListState,
-        effectiveLowerTab,
+        derived.effectiveLowerTab,
         isLightNovel,
         commentsPage,
         commentsMaxPage,
@@ -623,7 +902,7 @@ internal fun OnlineComicDetailMainBody(
         commentsLoadMoreError,
         commentsList.size,
     ) {
-        if (effectiveLowerTab != 1 ||
+        if (derived.effectiveLowerTab != 1 ||
             isLightNovel ||
             commentsLoading ||
             commentsLoadingMore ||
@@ -646,8 +925,8 @@ internal fun OnlineComicDetailMainBody(
     }
 
     val activeLowerPagerOffsetXProvider: () -> Float = {
-        val p = if (showCommentsTab) lowerPagerProgress.value.coerceIn(0f, 1f) else 0f
-        if (effectiveLowerTab == 0) {
+        val p = if (derived.showCommentsTab) pagerCtrl.lowerPagerProgress.value.coerceIn(0f, 1f) else 0f
+        if (derived.effectiveLowerTab == 0) {
             -p * windowWidthPx
         } else {
             (1f - p) * windowWidthPx
@@ -658,9 +937,9 @@ internal fun OnlineComicDetailMainBody(
         modifier = Modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
-                containerTopInRootPx = coords.positionInRoot().y
+                pagerCtrl.containerTopInRootPxState.floatValue = coords.positionInRoot().y
             }
-            .then(lowerContinuousSwipeModifier),
+            .then(pagerCtrl.lowerContinuousSwipeModifier),
     ) {
         LazyColumn(
             state = lazyListState,
@@ -683,11 +962,11 @@ internal fun OnlineComicDetailMainBody(
                     displayUpdateTime = displayUpdateTime,
                     topInset = topInset,
                     heroCoverWidthDp = heroCoverWidthDp,
-                    canvasBg = canvasBg,
-                    auraPrimary = auraPrimary,
-                    auraSecondary = auraSecondary,
-                    isDark = isDark,
-                    palette = palette,
+                    canvasBg = theme.canvasBg,
+                    auraPrimary = theme.auraPrimary,
+                    auraSecondary = theme.auraSecondary,
+                    isDark = theme.isDark,
+                    palette = theme.palette,
                     suppressCloseHeroFlight = suppressCloseHeroFlight,
                     isHeroSettledForMeasure = { !isClosing && heroProgress.value >= 0.999f },
                     onMeasuredTargetRect = { measuredTargetRectRef[0] = it },
@@ -707,8 +986,8 @@ internal fun OnlineComicDetailMainBody(
                     },
                     detailContentRevealAlphaProvider = { detailContentRevealAlphaState.value },
                     taggedItems = taggedItems,
-                    chipGlassBg = chipGlassBg,
-                    rimCol = rimCol,
+                    chipGlassBg = theme.chipGlassBg,
+                    rimCol = theme.rimCol,
                     onTagCopied = onTagCopied,
                     onComicTagClicked = onComicTagClicked,
                     inShelf = inShelf,
@@ -721,18 +1000,18 @@ internal fun OnlineComicDetailMainBody(
                     onOpenShelfSheet = onOpenShelfSheet,
                     onStartReadingClick = { chIdx -> onStartReading(chIdx, null, null) },
                     powerSave = powerSave,
-                    accentOnGlass = accentOnGlass,
-                    primarySolidBg = primarySolidBg,
-                    showCommentsTab = showCommentsTab,
-                    lowerPagerProgressProvider = { lowerPagerProgress.value },
-                    rawChaptersCount = rawChapters.size,
-                    chaptersCount = chapters.size,
+                    accentOnGlass = theme.accentOnGlass,
+                    primarySolidBg = theme.primarySolidBg,
+                    showCommentsTab = derived.showCommentsTab,
+                    lowerPagerProgressProvider = { pagerCtrl.lowerPagerProgress.value },
+                    rawChaptersCount = derived.rawChapters.size,
+                    chaptersCount = derived.chapters.size,
                     reverseChapters = reverseChapters,
                     reverseComments = reverseComments,
-                    accent = accent,
-                    dividerInk = dividerInk,
-                    onDividerBottomInRootChanged = { dividerBottomInRootPx = it },
-                    onSelectLowerTab = { targetTab -> animateToLowerTab(targetTab, 0f) },
+                    accent = theme.accent,
+                    dividerInk = derived.dividerInk,
+                    onDividerBottomInRootChanged = { pagerCtrl.dividerBottomInRootPxState.floatValue = it },
+                    onSelectLowerTab = { targetTab -> pagerCtrl.animateToLowerTab(targetTab, 0f) },
                     onToggleSortForTab = { tab ->
                         if (tab == 0) {
                             onReverseChaptersChange(!reverseChapters)
@@ -745,8 +1024,8 @@ internal fun OnlineComicDetailMainBody(
             }
 
             onlineDetailLowerBodyItems(
-                effectiveLowerTab = effectiveLowerTab,
-                chapterBodyState = chapterBodyState,
+                effectiveLowerTab = derived.effectiveLowerTab,
+                chapterBodyState = derived.chapterBodyState,
                 isLightNovel = isLightNovel,
                 summaryKey = summaryKey,
                 sourceKey = summary.sourceKey,
@@ -754,7 +1033,7 @@ internal fun OnlineComicDetailMainBody(
                 novelRepo = novelRepo,
                 novelSourceUrl = novelSummary?.sourceUrl,
                 novelDetails = novelDetails,
-                novelSections = novelSections,
+                novelSections = derived.novelSections,
                 commentAnalysis = commentAnalysis,
                 highlightedCommentIdx = highlightedCommentIdx,
                 onJumpToParentComment = { targetIdx ->
@@ -782,37 +1061,37 @@ internal fun OnlineComicDetailMainBody(
                 errorMsg = errorMsg,
                 heroOpenSettled = heroOpenSettled,
                 reverseChapters = reverseChapters,
-                chapterGroups = chapterGroups,
-                totalRanges = totalRanges,
-                rangeLabels = rangeLabels,
+                chapterGroups = derived.chapterGroups,
+                totalRanges = derived.totalRanges,
+                rangeLabels = derived.rangeLabels,
                 expandedNovelSectionIds = expandedNovelSectionIds,
                 everExpandedNovelSectionIds = everExpandedNovelSectionIds,
                 onToggleNovelSectionExpanded = onToggleNovelSectionExpanded,
                 effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
                 actionBusy = actionBusy,
-                visibleChapterRows = visibleChapterRows,
-                safeGroupIdx = safeGroupIdx,
-                safeRangeIdx = safeRangeIdx,
-                chapterIndexLookup = chapterIndexLookup,
+                visibleChapterRows = derived.visibleChapterRows,
+                safeGroupIdx = derived.safeGroupIdx,
+                safeRangeIdx = derived.safeRangeIdx,
+                chapterIndexLookup = derived.chapterIndexLookup,
                 chapterTileBoundsMap = chapterTileBoundsMap,
                 heroAnnotationSlotAlpha = heroAnnotationSlotAlpha,
                 lowerPagerOffsetXProvider = activeLowerPagerOffsetXProvider,
                 lowerRevealAlphaProvider = { detailContentRevealAlphaState.value },
-                lowerBodyAlphaProvider = { lowerBodyAlpha.value * detailContentRevealAlphaState.value },
-                lowerBodyOffsetXProvider = { activeLowerPagerOffsetXProvider() + lowerBodyOffsetX.value },
-                palette = palette,
-                comicPalette = comicPalette,
-                canvasBg = canvasBg,
-                accent = accent,
-                accentOnGlass = accentOnGlass,
-                ctaInk = ctaInk,
-                chipGlassBg = chipGlassBg,
-                rimCol = rimCol,
-                tileCurrentFill = tileCurrentFill,
-                tileActiveBg = tileActiveBg,
-                tileActiveBorder = tileActiveBorder,
-                dividerInk = dividerInk,
-                isDark = isDark,
+                lowerBodyAlphaProvider = { pagerCtrl.lowerBodyAlpha.value * detailContentRevealAlphaState.value },
+                lowerBodyOffsetXProvider = { activeLowerPagerOffsetXProvider() + pagerCtrl.lowerBodyOffsetX.value },
+                palette = theme.palette,
+                comicPalette = theme.comicPalette,
+                canvasBg = theme.canvasBg,
+                accent = theme.accent,
+                accentOnGlass = theme.accentOnGlass,
+                ctaInk = theme.ctaInk,
+                chipGlassBg = theme.chipGlassBg,
+                rimCol = theme.rimCol,
+                tileCurrentFill = derived.tileCurrentFill,
+                tileActiveBg = derived.tileActiveBg,
+                tileActiveBorder = derived.tileActiveBorder,
+                dividerInk = derived.dividerInk,
+                isDark = theme.isDark,
                 powerSave = powerSave,
                 onSelectGroup = { gIdx ->
                     onSelectedGroupIndexChange(gIdx)
@@ -824,7 +1103,7 @@ internal fun OnlineComicDetailMainBody(
                 onLoadMoreComments = { if (!isLightNovel) onFetchCommentsPage(commentsPage + 1, true) },
                 onStartReading = onStartReading,
             )
-            if (pinLowerTabAtTop) {
+            if (pagerCtrl.pinLowerTabAtTopState.value) {
                 item(key = "lower_scroll_pin_fill") {
                     androidx.compose.foundation.layout.Spacer(
                         modifier = Modifier.height(with(density) { windowHeightPx.toDp() }),
@@ -833,78 +1112,30 @@ internal fun OnlineComicDetailMainBody(
             }
         }
 
-        if (isShowingDualLowerPanes) {
-            val overlayTopPx = if (lazyListState.firstVisibleItemIndex == 0 && dividerBottomInRootPx > 0f) {
-                (dividerBottomInRootPx - containerTopInRootPx).coerceAtLeast(topVisibleThresholdPx)
-            } else {
-                topVisibleThresholdPx
-            }
-            val overlayTopDp = with(density) { overlayTopPx.toDp() }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = overlayTopDp)
-                    .clipToBounds(),
-            ) {
-                if (effectiveLowerTab == 0) {
-                    OnlineDetailIncomingCommentsPreview(
-                        isLightNovel = isLightNovel,
-                        sourceKey = summary.sourceKey,
-                        repo = repo,
-                        novelRepo = novelRepo,
-                        novelSourceUrl = novelSummary?.sourceUrl,
-                        commentAnalysis = commentAnalysis,
-                        loading = loading,
-                        detailSettledForComments = detailSettledForComments,
-                        commentsLoading = commentsLoading,
-                        commentsError = commentsError,
-                        comicPalette = comicPalette,
-                        accent = accent,
-                        accentOnGlass = accentOnGlass,
-                        dividerInk = dividerInk,
-                        isDark = isDark,
-                        powerSave = powerSave,
-                        modifier = Modifier.graphicsLayer {
-                            val p = lowerPagerProgress.value.coerceIn(0f, 1f)
-                            translationX = (1f - p) * windowWidthPx
-                            alpha = detailContentRevealAlphaState.value
-                        },
-                    )
-                } else {
-                    OnlineDetailIncomingChaptersPreview(
-                        isLightNovel = isLightNovel,
-                        chapterBodyState = chapterBodyState,
-                        summaryKey = summaryKey,
-                        chapterGroups = chapterGroups,
-                        safeGroupIdx = safeGroupIdx,
-                        totalRanges = totalRanges,
-                        safeRangeIdx = safeRangeIdx,
-                        rangeLabels = rangeLabels,
-                        visibleChapterRows = visibleChapterRows,
-                        novelSections = novelSections,
-                        chapterIndexLookup = chapterIndexLookup,
-                        effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
-                        errorMsg = errorMsg,
-                        palette = palette,
-                        canvasBg = canvasBg,
-                        accent = accent,
-                        accentOnGlass = accentOnGlass,
-                        chipGlassBg = chipGlassBg,
-                        rimCol = rimCol,
-                        tileCurrentFill = tileCurrentFill,
-                        tileActiveBg = tileActiveBg,
-                        tileActiveBorder = tileActiveBorder,
-                        dividerInk = dividerInk,
-                        isDark = isDark,
-                        powerSave = powerSave,
-                        modifier = Modifier.graphicsLayer {
-                            val p = lowerPagerProgress.value.coerceIn(0f, 1f)
-                            translationX = -p * windowWidthPx
-                            alpha = detailContentRevealAlphaState.value
-                        },
-                    )
-                }
-            }
+        if (pagerCtrl.isShowingDualLowerPanesState.value) {
+            OnlineDetailDualLowerPanesOverlay(
+                summaryKey = summaryKey,
+                summary = summary,
+                novelSummary = novelSummary,
+                isLightNovel = isLightNovel,
+                repo = repo,
+                novelRepo = novelRepo,
+                lazyListState = lazyListState,
+                topVisibleThresholdPx = topVisibleThresholdPx,
+                windowWidthPx = windowWidthPx,
+                derived = derived,
+                pagerCtrl = pagerCtrl,
+                commentAnalysis = commentAnalysis,
+                loading = loading,
+                detailSettledForComments = detailSettledForComments,
+                commentsLoading = commentsLoading,
+                commentsError = commentsError,
+                errorMsg = errorMsg,
+                effectiveCurrentChapterIndex = effectiveCurrentChapterIndex,
+                detailContentRevealAlphaState = detailContentRevealAlphaState,
+                theme = theme,
+                powerSave = powerSave,
+            )
         }
     }
 }
