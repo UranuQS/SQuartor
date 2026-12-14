@@ -1278,5 +1278,15 @@ class BugfixAndPerformanceRegressionPart3Test {
                 assertEquals(orbGap, orbLeft - pillRight, 0.001f)
             }
         }
+        // Decoupled popover close re-bud: pill stays locked at -26dp while orb buds smoothly from pill's right cap
+        val tucked = com.squartor.reader.ui.screens.computeMiniDockNextOrbLayout(
+            pillWidthDp = pillW,
+            orbReveal = 1f,
+            orbSizeDp = orbSize,
+            orbGapDp = orbGap,
+            orbVisualReveal = 0f,
+        )
+        assertEquals(-(orbSize + orbGap) * 0.5f, tucked.pillShiftXDp, 0.001f)
+        assertEquals(tucked.pillShiftXDp + pillW * 0.5f - orbSize * 0.5f, tucked.orbCenterOffsetXDp, 0.001f)
     }
 }

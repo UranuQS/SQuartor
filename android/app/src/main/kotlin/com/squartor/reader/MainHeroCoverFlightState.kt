@@ -942,7 +942,7 @@ internal fun RetiringHeroFlightOverlayLayer(
                                 book = flight.book,
                                 palette = palette,
                                 isCompact = startCardWDp < 72.dp || startCardHDp < 96.dp,
-                                isLarge = startCardWDp >= 132.dp,
+                                isLarge = flight.slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.ComicDetailCover,
                             )
                         }
                     }

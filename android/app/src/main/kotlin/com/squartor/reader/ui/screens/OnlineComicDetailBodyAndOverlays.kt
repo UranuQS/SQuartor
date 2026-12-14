@@ -1451,28 +1451,40 @@ internal fun OnlineComicDetailFlightOverlays(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                // Match source slot's exact resting dp dimensions & typography 1:1 (OnlineBrowseCards /
-                // OnlineBrowseListRows) so typographic title lines NEVER reflow on exit landing handoff.
+                // Match source slot's exact resting dp dimensions & typography 1:1 (BookCoverView /
+                // OnlineBrowseCards / OnlineBrowseListRows) so typographic title lines NEVER reflow on exit handoff.
                 val startRect = resolveLiveStartRect()
                 val slotBaseWDp = with(density) { startRect.width.coerceAtLeast(48f).toDp() }
                 val slotBaseHDp = with(density) { startRect.height.coerceAtLeast(64f).toDp() }
                 val baseCoverWPx = with(density) { slotBaseWDp.toPx().coerceAtLeast(1f) }
                 val baseCoverHPx = with(density) { slotBaseHDp.toPx().coerceAtLeast(1f) }
-                val useDetailTypography = launch.sourceSlotKind == HeroLandingSlotKind.ComicDetailCover ||
-                    launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowHero
-                val isCompactRecent = launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowRecent
+                val isDetailCoverSlot = launch.sourceSlotKind == HeroLandingSlotKind.ComicDetailCover
+                val isBookCoverViewSlot = launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowHero ||
+                    launch.sourceSlotKind == HeroLandingSlotKind.ReadingNowRecent
+                val isCompactBookCover = isBookCoverViewSlot && (slotBaseWDp < 72.dp || slotBaseHDp < 96.dp)
+                val isOnlineListSlot = !isBookCoverViewSlot && launch.sourceSlotKind == HeroLandingSlotKind.ShelfList
                 val typoFontSize = when {
-                    useDetailTypography -> 13.5.sp
-                    isCompactRecent -> 11.sp
+                    isDetailCoverSlot -> 13.5.sp
+                    isBookCoverViewSlot -> if (isCompactBookCover) 10.sp else 12.sp
+                    isOnlineListSlot -> 11.sp
                     else -> 11.5.sp
                 }
                 val typoLineHeight = when {
-                    useDetailTypography -> 18.5.sp
-                    isCompactRecent -> 15.sp
+                    isDetailCoverSlot -> 18.5.sp
+                    isBookCoverViewSlot -> if (isCompactBookCover) 13.5.sp else 16.5.sp
+                    isOnlineListSlot -> 15.sp
                     else -> 16.sp
                 }
-                val typoMaxLines = if (useDetailTypography) 4 else 3
-                val typoPadding = if (useDetailTypography) 12.dp else 8.dp
+                val typoMaxLines = when {
+                    isDetailCoverSlot -> 4
+                    isBookCoverViewSlot -> if (isCompactBookCover) 2 else 4
+                    else -> 3
+                }
+                val typoPadding = when {
+                    isDetailCoverSlot -> 12.dp
+                    isBookCoverViewSlot -> if (isCompactBookCover) 6.dp else 9.dp
+                    else -> 8.dp
+                }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize(),
@@ -1489,6 +1501,7 @@ internal fun OnlineComicDetailFlightOverlays(
                             title = existingInShelf?.title ?: novelSummary?.title ?: summary.title,
                             author = existingInShelf?.author ?: novelSummary?.author ?: summary.subtitle,
                             palette = palette,
+                            isCompact = isCompactBookCover,
                             fontSize = typoFontSize,
                             lineHeight = typoLineHeight,
                             maxLines = typoMaxLines,

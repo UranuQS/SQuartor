@@ -145,6 +145,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 
 internal const val MINI_DOCK_CLEAN_LIGHT_VEIL_ALPHA: Float = 0.28f
 
@@ -221,15 +222,17 @@ internal fun computeMiniDockNextOrbLayout(
     orbReveal: Float,
     orbSizeDp: Float = MINI_DOCK_NEXT_ORB_SIZE.value,
     orbGapDp: Float = MINI_DOCK_NEXT_ORB_GAP.value,
+    orbVisualReveal: Float = orbReveal,
 ): MiniDockNextOrbLayout {
-    val r = orbReveal.coerceIn(0f, 1f)
+    val rPill = orbReveal.coerceIn(0f, 1f)
+    val rOrb = orbVisualReveal.coerceIn(0f, 1f)
     val orbRadius = orbSizeDp * 0.5f
     val pitch = orbSizeDp + orbGapDp
-    val pillShiftX = -pitch * 0.5f * r
+    val pillShiftX = -pitch * 0.5f * rPill
     val pillRight = pillShiftX + pillWidthDp * 0.5f
-    // Starts concentric with the pill's right semicircular cap (`pillRight - orbRadius`) at r=0 and
-    // buds smoothly outward to `pillRight + orbGapDp + orbRadius` at r=1, keeping `(pillLeft + orbRight) / 2 == 0`!
-    val orbCenterX = (pillRight - orbRadius) + pitch * r
+    // Starts concentric with the pill's right semicircular cap (`pillRight - orbRadius`) at rOrb=0 and
+    // buds smoothly outward to `pillRight + orbGapDp + orbRadius` at rOrb=1; when rPill == rOrb, `(pillLeft + orbRight) / 2 == 0`!
+    val orbCenterX = (pillRight - orbRadius) + pitch * rOrb
     return MiniDockNextOrbLayout(
         pillShiftXDp = pillShiftX,
         orbCenterOffsetXDp = orbCenterX,
@@ -1088,12 +1091,25 @@ internal fun UnifiedFloatingBottomMiniDock(
     val isolatedFallbackBackdrop = rememberIsolatedVitroBackdrop(if (agslHolder != null) null else backdrop)
 
     val nextOrbRevealAnim = remember { Animatable(0f) }
+    val nextOrbPopoverBudAnim = remember { Animatable(1f) }
+    val discoveryPopoverHiddenState = remember(settledModeState, isTabPagerTransitioningState) {
+        derivedStateOf {
+            settledModeState.value == UnifiedMiniDockMode.Discovery &&
+                !isTabPagerTransitioningState.value &&
+                minOf(discoveryLeftVisProvider(), discoveryCenterVisProvider()).coerceIn(0f, 1f) < 0.5f
+        }
+    }
     val showNextOrbTarget = settledModeState.value == UnifiedMiniDockMode.Discovery &&
         !isTabPagerTransitioningState.value &&
         !globallySuppressedState.value &&
         discoveryShowNextOrb &&
         discoveryHasNext
-    LaunchedEffect(showNextOrbTarget, powerSave, isTabPagerTransitioningState.value) {
+    LaunchedEffect(showNextOrbTarget, discoveryPopoverHiddenState.value, powerSave, isTabPagerTransitioningState.value) {
+        // Freeze pill shift while a Discovery popover is open/collapsing so the popover always
+        // lands back onto the exact resting `fullMiniDockRect` without horizontal drift.
+        if (discoveryPopoverHiddenState.value && !isTabPagerTransitioningState.value) {
+            return@LaunchedEffect
+        }
         val target = if (showNextOrbTarget) 1f else 0f
         if (powerSave || isTabPagerTransitioningState.value) {
             nextOrbRevealAnim.snapTo(target)
@@ -1108,6 +1124,32 @@ internal fun UnifiedFloatingBottomMiniDock(
             )
         }
     }
+    LaunchedEffect(discoveryPopoverHiddenState.value, showNextOrbTarget, powerSave) {
+        if (discoveryPopoverHiddenState.value) {
+            // Keep orb tucked inside pill while popover owns the anchor so close handoff has 0 orb flash!
+            nextOrbPopoverBudAnim.snapTo(0f)
+        } else if (showNextOrbTarget) {
+            if (powerSave || nextOrbRevealAnim.value <= 0.5f) {
+                nextOrbPopoverBudAnim.snapTo(1f)
+            } else if (nextOrbPopoverBudAnim.value < 0.998f) {
+                // Smoothly liquid-bud the `( › )` orb right back out of the pill's right cap after popover settle!
+                nextOrbPopoverBudAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.80f,
+                        stiffness = 400f,
+                        visibilityThreshold = 0.002f,
+                    ),
+                )
+            }
+        } else {
+            // User switched page inside popover: keep orb hidden while pill glides back to center, then re-arm.
+            if (nextOrbRevealAnim.value > 0.01f) {
+                snapshotFlow { nextOrbRevealAnim.value <= 0.01f }.first { it }
+            }
+            nextOrbPopoverBudAnim.snapTo(1f)
+        }
+    }
     fun evalNextOrbReveal(): Float =
         if (settledModeState.value == UnifiedMiniDockMode.Discovery &&
             !isTabPagerTransitioningState.value &&
@@ -1117,6 +1159,8 @@ internal fun UnifiedFloatingBottomMiniDock(
         } else {
             0f
         }
+    fun evalNextOrbVisualReveal(): Float =
+        (evalNextOrbReveal() * nextOrbPopoverBudAnim.value.coerceIn(0f, 1f)).coerceIn(0f, 1f)
     fun evalDiscoveryPillShiftXPx(): Float {
         val r = evalNextOrbReveal()
         if (r <= 0.0005f) return 0f
@@ -1144,7 +1188,7 @@ internal fun UnifiedFloatingBottomMiniDock(
             settledModeState.value == UnifiedMiniDockMode.Discovery &&
                 !isTabPagerTransitioningState.value &&
                 !globallySuppressedState.value &&
-                nextOrbRevealAnim.value > 0.005f
+                (nextOrbRevealAnim.value * nextOrbPopoverBudAnim.value) > 0.005f
         }
     }
 
@@ -1153,8 +1197,8 @@ internal fun UnifiedFloatingBottomMiniDock(
         miniDockGlassGeo.centerZeroLayoutPill = true
         miniDockGlassGeo.zeroLayoutOrbFullRadiusDp = MINI_DOCK_NEXT_ORB_SIZE.value * 0.5f
         miniDockGlassGeo.zeroLayoutOrbFollowPillRightEdge = true
-        miniDockGlassGeo.orbVisibleProvider = { evalNextOrbReveal() > 0.01f }
-        miniDockGlassGeo.zeroLayoutOrbRevealProvider = { evalNextOrbReveal() }
+        miniDockGlassGeo.orbVisibleProvider = { evalNextOrbVisualReveal() > 0.01f }
+        miniDockGlassGeo.zeroLayoutOrbRevealProvider = { evalNextOrbVisualReveal() }
         miniDockGlassGeo.zeroLayoutOrbGapPxProvider = { with(density) { MINI_DOCK_NEXT_ORB_GAP.toPx() } }
         miniDockGlassGeo.orbScaleProvider = { nextOrbPressScale }
         miniDockGlassGeo.zeroLayoutPillWidthPxProvider = { with(density) { evalLiveWidthDp().dp.toPx() } }
@@ -1535,16 +1579,18 @@ internal fun UnifiedFloatingBottomMiniDock(
                                 modifier = Modifier
                                     .size(MINI_DOCK_NEXT_ORB_SIZE)
                                     .graphicsLayer {
-                                        val r = evalNextOrbReveal()
+                                        val rPill = evalNextOrbReveal()
+                                        val rOrb = evalNextOrbVisualReveal()
                                         val orbLayout = computeMiniDockNextOrbLayout(
                                             pillWidthDp = evalLiveWidthDp(),
-                                            orbReveal = r,
+                                            orbReveal = rPill,
+                                            orbVisualReveal = rOrb,
                                         )
                                         translationX = orbLayout.orbCenterOffsetXDp.dp.toPx()
-                                        val sc = (0.72f + 0.28f * r) * nextOrbPressScale
+                                        val sc = (0.72f + 0.28f * rOrb) * nextOrbPressScale
                                         scaleX = sc
                                         scaleY = sc
-                                        alpha = smoothStep(((r - 0.18f) / 0.55f).coerceIn(0f, 1f)) * evalDiscoveryPopoverVis()
+                                        alpha = smoothStep(((rOrb - 0.18f) / 0.55f).coerceIn(0f, 1f)) * evalDiscoveryPopoverVis()
                                     }
                                     .ios27GlassSurface(
                                         shape = CircleShape,
@@ -1765,17 +1811,20 @@ internal fun UnifiedFloatingBottomMiniDock(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(MINI_DOCK_NEXT_ORB_SIZE)
+                                // `.offset` MUST precede `.size` so the 44dp hit-test bounds shift with the orb!
                                 .offset {
-                                    val r = evalNextOrbReveal()
+                                    val rPill = evalNextOrbReveal()
+                                    val rOrb = evalNextOrbVisualReveal()
                                     val orbLayout = computeMiniDockNextOrbLayout(
                                         pillWidthDp = evalLiveWidthDp(),
-                                        orbReveal = r,
+                                        orbReveal = rPill,
+                                        orbVisualReveal = rOrb,
                                     )
                                     IntOffset(orbLayout.orbCenterOffsetXDp.dp.toPx().roundToInt(), 0)
                                 }
+                                .size(MINI_DOCK_NEXT_ORB_SIZE)
                                 .graphicsLayer {
-                                    val r = evalNextOrbReveal()
+                                    val r = evalNextOrbVisualReveal()
                                     val sc = (0.60f + 0.40f * smoothStep(((r - 0.18f) / 0.82f).coerceIn(0f, 1f))) * nextOrbPressScale
                                     scaleX = sc
                                     scaleY = sc
@@ -1788,7 +1837,7 @@ internal fun UnifiedFloatingBottomMiniDock(
                                     role = Role.Button,
                                     onClickLabel = "下一页",
                                     onClick = {
-                                        if (evalNextOrbReveal() > 0.45f && evalDiscoveryPopoverVis() > 0.5f && discoveryHasNext && !discoveryLoading) {
+                                        if (evalNextOrbVisualReveal() > 0.45f && evalDiscoveryPopoverVis() > 0.5f && discoveryHasNext && !discoveryLoading) {
                                             onDiscoveryNextPage()
                                         }
                                     },

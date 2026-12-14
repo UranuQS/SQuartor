@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -596,7 +597,13 @@ internal fun OnlineDetailIncomingCommentsPreview(
     }
     val activeCommentsError = if (isLightNovel) null else commentsError
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    // Measure preview Column with unbounded height (clipped cleanly by parent `.clipToBounds()`)
+    // so partially visible bottom comment rows never get squashed to 0px and pop in on LazyColumn handoff.
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .wrapContentHeight(align = Alignment.Top, unbounded = true),
+    ) {
         if (displayedComments.isEmpty()) {
             OnlineComicCommentsNonListState(
                 loading = isCommentsLoading,
@@ -673,7 +680,11 @@ internal fun OnlineDetailIncomingChaptersPreview(
     powerSave: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .wrapContentHeight(align = Alignment.Top, unbounded = true),
+    ) {
         if (!isLightNovel) {
             OnlineDetailChapterFilterControls(
                 chapterGroups = chapterGroups,
