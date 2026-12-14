@@ -1362,6 +1362,9 @@ fun StatsScreen(
                                             drawDualFaceFlipBottomGlow(flipVisuals)
                                         }
                                     }
+                                    if (flipCache.front.recorded) {
+                                        adaptiveChromeHost?.frontFaceSnapshotLayer = flipCache.front.layer
+                                    }
                                 },
                         ) {
                             AnimatedContent(
@@ -1476,6 +1479,7 @@ fun StatsScreen(
                                             drawDualFaceFlipTopSkylight(flipVisuals)
                                             drawDualFaceFlipBottomGlow(flipVisuals)
                                         }
+                                        val wasDirtyOrUnrecorded = !flipCache.back.recorded || flipCache.back.dirty
                                         drawDualFaceFlipCachedFace(
                                             progress = wallFlipProgressState.value,
                                             isFrontFace = false,
@@ -1487,6 +1491,12 @@ fun StatsScreen(
                                             drawRect(statsCanvasBg)
                                             drawDualFaceFlipTopSkylight(flipVisuals)
                                             drawDualFaceFlipBottomGlow(flipVisuals)
+                                        }
+                                        if (flipCache.back.recorded && adaptiveChromeHost != null) {
+                                            adaptiveChromeHost.backFaceSnapshotLayer = flipCache.back.layer
+                                            if (wasDirtyOrUnrecorded) {
+                                                adaptiveChromeHost.backFaceSnapshotRevision++
+                                            }
                                         }
                                     },
                             ) {
@@ -1538,18 +1548,6 @@ fun StatsScreen(
                                     isAnnotationsWallActive = isAnnotationsWall,
                                 )
                             }
-                            val annotTransitBadge = adaptiveChromeHost?.annotationsSummaryBadgeState?.value
-                                ?.takeIf { it.isNotBlank() }
-                            val annotTransitIcons = remember(sharedTopChromeHost?.tab2AnnotationsActionItems) {
-                                sharedTopChromeHost?.tab2AnnotationsActionItems?.map { it.icon }.orEmpty()
-                            }
-                            com.squartor.reader.DualFaceBackSheetTransitTopBar(
-                                progressState = wallFlipProgressState,
-                                palette = palette,
-                                title = "批注",
-                                subtitle = annotTransitBadge,
-                                rightIcons = annotTransitIcons,
-                            )
                             Spacer(
                                 modifier = Modifier
                                     .fillMaxSize()

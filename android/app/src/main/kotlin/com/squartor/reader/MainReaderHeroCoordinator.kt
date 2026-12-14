@@ -128,10 +128,12 @@ internal class MainReaderHeroState(
     val launchedChapterOverrideState: MutableState<Pair<String, Int>?>,
     val openSessionNonceState: MutableIntState,
     val launchOriginTabState: MutableIntState,
+    val launchRestingSlotAlphaState: MutableFloatState,
     val retiringHeroFlights: SnapshotStateList<RetiringHeroFlight>,
     val shelfBookBoundsResolverState: MutableState<((String) -> Rect?)?>,
     val shelfIsGrid3State: MutableState<Boolean>,
     val shelfClosingAlphaResolverState: MutableState<((String) -> Float)?>,
+    val shelfSlotRestingAlphaResolverState: MutableState<((String) -> Float)?>,
     val shelfClipBoundsResolverState: MutableState<((String) -> Rect?)?>,
     val shelfSeriesLeadBookResolverState: MutableState<((String) -> BookEntry?)?>,
     val launchedFromSeriesSheetState: MutableState<Boolean>,
@@ -180,6 +182,7 @@ internal fun rememberMainReaderHeroCoordinator(
     val openSessionNonceState = remember { mutableIntStateOf(0) }
     val pendingAnnotationSpecRef = remember { arrayOfNulls<AnnotationHeroCardSpec>(1) }
     val launchOriginTabState = remember { mutableIntStateOf(chromeState.selectedTabState.intValue) }
+    val launchRestingSlotAlphaState = remember { mutableFloatStateOf(1f) }
     val suppressCloseHeroOnceState = remember { mutableStateOf(false) }
     val isFadeClosingToDetailState = remember { mutableStateOf(false) }
     val retiringHeroFlights = remember { mutableStateListOf<RetiringHeroFlight>() }
@@ -191,6 +194,7 @@ internal fun rememberMainReaderHeroCoordinator(
     val shelfBookBoundsResolverState = remember { mutableStateOf<((String) -> Rect?)?>(null) }
     val shelfIsGrid3State = remember { mutableStateOf(false) }
     val shelfClosingAlphaResolverState = remember { mutableStateOf<((String) -> Float)?>(null) }
+    val shelfSlotRestingAlphaResolverState = remember { mutableStateOf<((String) -> Float)?>(null) }
     val shelfClipBoundsResolverState = remember { mutableStateOf<((String) -> Rect?)?>(null) }
     val shelfSeriesLeadBookResolverState = remember { mutableStateOf<((String) -> BookEntry?)?>(null) }
     val launchedFromSeriesSheetState = remember { mutableStateOf(false) }
@@ -744,6 +748,15 @@ internal fun rememberMainReaderHeroCoordinator(
         openSessionNonceState.intValue += 1
         launchOriginTabState.intValue = selectedTabState.intValue
         launchedFromSeriesSheetState.value = selectedTabState.intValue == 1 && shelfSeriesSheetOpenState.value
+        launchRestingSlotAlphaState.floatValue = if (
+            selectedTabState.intValue == 1 &&
+            !shelfSeriesSheetOpenState.value &&
+            (effectiveSlotKind == HeroLandingSlotKind.ShelfGrid3 || effectiveSlotKind == HeroLandingSlotKind.ShelfList)
+        ) {
+            (shelfSlotRestingAlphaResolverState.value?.invoke(book.id) ?: 1f).coerceIn(0.4f, 1f)
+        } else {
+            1f
+        }
         lastTrackedBookIdRef[0] = book.id
         lastTrackedTimeMsRef[0] = SystemClock.uptimeMillis()
         chromeState.dismissOverlaysForBookOpen()
@@ -775,6 +788,9 @@ internal fun rememberMainReaderHeroCoordinator(
         activeReaderBookIdState.value = book.id
         launchOriginTabState.intValue = selectedTabState.intValue
         launchedFromSeriesSheetState.value = selectedTabState.intValue == 1 && shelfSeriesSheetOpenState.value
+        if (!recentlyTracked) {
+            launchRestingSlotAlphaState.floatValue = 1f
+        }
         chromeState.dismissOverlaysForBookOpen()
         viewModel.openBook(book, previewOnly = previewOnly)
     }
@@ -840,8 +856,8 @@ internal fun rememberMainReaderHeroCoordinator(
     chromeState.homeSearchFlipHost.readerOnlyHeroSlotAlphaProvider = readerOnlyHeroSlotAlphaProvider
     val heroSlotAlphaProvider = remember {
         { bookId: String ->
-            val suppressRetiringHide = chromeState.homeSearchFlipHost.suppressRetiringHideDuringFreezeRef[0]
             val detailHost = chromeState.homeSearchFlipHost
+            val suppressRetiringHide = detailHost.suppressRetiringHideDuringFreezeRef[0]
             val hasActiveDetailOverlay = detailHost.detailPageOverlayContentState.value != null ||
                 detailHost.standaloneDetailLaunchState.value != null
             val hiddenByDetailHero = (hasActiveDetailOverlay && detailHost.detailHeroBookIdState.value == bookId) ||
@@ -1023,10 +1039,12 @@ internal fun rememberMainReaderHeroCoordinator(
             launchedChapterOverrideState = launchedChapterOverrideState,
             openSessionNonceState = openSessionNonceState,
             launchOriginTabState = launchOriginTabState,
+            launchRestingSlotAlphaState = launchRestingSlotAlphaState,
             retiringHeroFlights = retiringHeroFlights,
             shelfBookBoundsResolverState = shelfBookBoundsResolverState,
             shelfIsGrid3State = shelfIsGrid3State,
             shelfClosingAlphaResolverState = shelfClosingAlphaResolverState,
+            shelfSlotRestingAlphaResolverState = shelfSlotRestingAlphaResolverState,
             shelfClipBoundsResolverState = shelfClipBoundsResolverState,
             shelfSeriesLeadBookResolverState = shelfSeriesLeadBookResolverState,
             launchedFromSeriesSheetState = launchedFromSeriesSheetState,

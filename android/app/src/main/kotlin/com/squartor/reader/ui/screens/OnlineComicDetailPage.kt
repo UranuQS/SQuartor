@@ -52,6 +52,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -282,25 +283,18 @@ internal fun OnlineComicDetailFullScreenContent(
         explicitOriginContainer != null &&
         (launch.isCoverlessRowLaunch || (launch.initialCoverBitmap == null && summary.cover.isBlank()))
 
-    // Because the real Bottom Docks (`z=66f`) now live physically ABOVE Detail (`z=65f`) and glide
-    // smoothly off-screen as Detail opens (`0..0.28`), keeping the resting bottom-band cover visible
-    // inside `rootBackdrop` guarantees 0.00 RGB Liquid Glass refraction parity on Frame 0 & Unmount
-    // while our 100% solid opaque Hero card completely covers `originRect` across `p in [0, 1]`!
-    val keepBottomBandRestingSlotVisible = launch.landingBottomFadeActive &&
-        !launch.launchedOverReader &&
-        !isOrbContainerMorph &&
-        !isCoverlessRowContainerMorph &&
-        (launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
-            launch.sourceSlotKind == HeroLandingSlotKind.ShelfList) &&
-        launch.originRect != Rect.Zero &&
-        launch.originRect.bottom > (
-            windowHeightPx - with(density) { (navBottom + if (!isDark) 146.dp else 188.dp).toPx() } + 2f
-            )
-
-    // Keep the resting slot hidden stably across Open -> Settled -> Close (1:1 LocalHeroBookSlotAlpha
-    // for local books) and release ONCE when fully closed (`closing && prog <= 0.002f`) or disposed.
-    // Avoiding mid-flight `heroSlotGlowAlpha` mutations and `null <-> summaryKey` flips keeps
-    // `heroUnifiedSharpLayer` (1080x2400 Offscreen FBO) 100% clean with ZERO re-rasterization spikes!
+    // Hide the resting cover slot stably across Open -> Settled -> Close (`skipForHeroFreeze` already
+    // freezes `rootPreBlur` BEFORE Frame-0 slot hide, so elevated Bottom Docks retain 0.00 RGB glass
+    // refraction while eliminating any duplicate resting-cover peek behind lifting List/Grid3 cards!).
+    val liveHeroProgressProvider = remember(summaryKey) {
+        { if (suppressCloseHeroFlight) 0f else heroProgress.value.coerceIn(0f, 1f) }
+    }
+    SideEffect {
+        val host = flipHost
+        if (host != null && host.activeDetailLaunchIdState.longValue == latestLaunchId.value) {
+            host.activeDetailHeroProgressProvider = liveHeroProgressProvider
+        }
+    }
     DisposableEffect(summaryKey, flipHost) {
         onDispose {
             // Only clear shared hero slot/backdrop state if this instance is STILL the active launch;
@@ -309,18 +303,24 @@ internal fun OnlineComicDetailFullScreenContent(
             if (stillActive) {
                 onHeroSlotStateChanged(null, 1f)
                 flipHost?.detailHeroBackdropDepthState?.floatValue = 0f
+                if (flipHost?.activeDetailHeroProgressProvider === liveHeroProgressProvider) {
+                    flipHost.activeDetailHeroProgressProvider = null
+                }
                 flipHost?.activeDetailAuraPrimaryState?.value = null
+                if (flipHost?.activeDetailBackdropCoverPatchState?.value?.launchId == latestLaunchId.value) {
+                    flipHost.activeDetailBackdropCoverPatchState.value = null
+                }
             }
         }
     }
     val localFlipHostForOrb = LocalHomeSearchFlipHost.current
-    LaunchedEffect(summaryKey, flipHost, localFlipHostForOrb, keepBottomBandRestingSlotVisible) {
+    LaunchedEffect(summaryKey, flipHost, localFlipHostForOrb) {
         var lastPublishedKey: String? = "__unset__"
         snapshotFlow { Triple(heroProgress.value, isClosing, suppressCloseHeroFlight) }.collect { (prog, closing, cleanFade) ->
             flipHost?.detailHeroBackdropDepthState?.floatValue = if (cleanFade) 0f else prog.coerceIn(0f, 1f)
             // Keep the resting slot hidden throughout closing until onDismissFinished() atomically
             // clears BOTH detailHeroBookIdState and detailPageOverlayContentState in the same frame!
-            val nextKey: String? = if (cleanFade || launch.originRect == Rect.Zero || keepBottomBandRestingSlotVisible) {
+            val nextKey: String? = if (cleanFade || launch.originRect == Rect.Zero) {
                 null
             } else {
                 summaryKey
@@ -348,21 +348,19 @@ internal fun OnlineComicDetailFullScreenContent(
             mountDetailContent = true
             heroProgress.snapTo(1f)
             detailRevealAnim.snapTo(1f)
-            if (launch.originRect == Rect.Zero || keepBottomBandRestingSlotVisible) {
+            if (launch.originRect == Rect.Zero) {
                 onHeroSlotStateChanged(null, 1f)
             }
             return@LaunchedEffect
         }
-        if (launch.originRect != Rect.Zero && !keepBottomBandRestingSlotVisible) {
+        if (launch.originRect != Rect.Zero) {
             onHeroSlotStateChanged(summaryKey, 0f)
-        } else if (keepBottomBandRestingSlotVisible) {
-            onHeroSlotStateChanged(null, 1f)
         }
         if (powerSave || launch.originRect == Rect.Zero) {
             mountDetailContent = true
             heroProgress.snapTo(1f)
             detailRevealAnim.snapTo(1f)
-            if (launch.originRect == Rect.Zero || keepBottomBandRestingSlotVisible) {
+            if (launch.originRect == Rect.Zero) {
                 onHeroSlotStateChanged(null, 1f)
             }
         } else {
@@ -394,7 +392,7 @@ internal fun OnlineComicDetailFullScreenContent(
     // after Detail's Frame-1 composition commits and BEFORE Frame-1 draw) so the Browse Face row
     // stays visible on Frame 0 and swaps 1:1 with OnlineNovelTextOnlyRowPreview on Frame 1 draw!
     SideEffect {
-        if (!suppressCloseHeroFlight && launch.originRect != Rect.Zero && !keepBottomBandRestingSlotVisible) {
+        if (!suppressCloseHeroFlight && launch.originRect != Rect.Zero) {
             onHeroSlotStateChanged(summaryKey, 0f)
         }
     }
@@ -455,9 +453,7 @@ internal fun OnlineComicDetailFullScreenContent(
                     detailRevealAnim.snapTo(0f)
                 }
             } else {
-                if (!keepBottomBandRestingSlotVisible) {
-                    onHeroSlotStateChanged(summaryKey, 0f)
-                }
+                onHeroSlotStateChanged(summaryKey, 0f)
                 if (powerSave) {
                     heroProgress.snapTo(0f)
                     detailRevealAnim.snapTo(0f)
@@ -566,7 +562,13 @@ internal fun OnlineComicDetailFullScreenContent(
                 // Atomic single-frame handoff: clear overlay mount AND restore resting card slot in the
                 // exact same snapshot so flying glow & resting glow NEVER overlap for even 1 frame!
                 flipHost?.detailHeroBackdropDepthState?.floatValue = 0f
+                if (flipHost?.activeDetailHeroProgressProvider === liveHeroProgressProvider) {
+                    flipHost.activeDetailHeroProgressProvider = null
+                }
                 flipHost?.detailPageOverlayContentState?.value = null
+                if (flipHost?.activeDetailBackdropCoverPatchState?.value?.launchId == closingLaunchId) {
+                    flipHost.activeDetailBackdropCoverPatchState.value = null
+                }
                 onHeroSlotStateChanged(null, 1f)
                 onDismissFinished()
             }
@@ -712,6 +714,31 @@ internal fun OnlineComicDetailFullScreenContent(
         val bmp = coverBmp
         if (bmp != null && !bmp.isRecycled) {
             onCoverUpdated(bmp)
+            val host = flipHost
+            if (host != null &&
+                host.activeDetailLaunchIdState.longValue == launch.launchId &&
+                host.activeDetailBackdropCoverPatchState.value == null &&
+                !launch.skipOpenHeroAnimation &&
+                !isCoverlessRowContainerMorph &&
+                launch.originRect.width >= 8f &&
+                launch.originRect.height >= 8f
+            ) {
+                val cornerPx = HeroMotionSpec.resolveHeroStartCornerPx(
+                    slotKind = launch.sourceSlotKind,
+                    srcRect = launch.originRect,
+                    density = density,
+                )
+                host.activeDetailBackdropCoverPatchState.value =
+                    com.squartor.reader.ui.glass.HeroBackdropCoverPatch(
+                        key = summaryKey,
+                        launchId = launch.launchId,
+                        rectInRoot = launch.originRect,
+                        imageBitmap = bmp.asImageBitmap(),
+                        cornerRadiusPx = cornerPx,
+                        restingAlpha = launch.restingSlotAlpha.coerceIn(0.4f, 1f),
+                        isOnlineCard = launch.sourceBookId == null,
+                    )
+            }
         }
     }
 
@@ -1297,12 +1324,21 @@ internal fun OnlineComicDetailFullScreenContent(
     }
     val landingFadeVisuals = rememberOnlineDetailLandingBottomFadeVisuals(
         landingBottomFadeActive = launch.landingBottomFadeActive && !launch.launchedOverReader,
+        useShelfSpec = launch.landingBottomFadeUseShelfSpec,
         isDark = isDark,
         navBottom = navBottom,
         windowWidthPx = windowWidthPx,
         windowHeightPx = windowHeightPx,
         unifiedCanvasBackground = palette.unifiedCanvasBackground,
     )
+    val resolveActiveRestingSlotAlpha: () -> Float = {
+        val srcId = launch.sourceBookId
+        if (isClosing && launch.landingBottomFadeUseShelfSpec && srcId != null) {
+            (flipHost?.shelfSlotRestingAlphaResolver?.invoke(srcId) ?: launch.restingSlotAlpha).coerceIn(0.4f, 1f)
+        } else {
+            launch.restingSlotAlpha.coerceIn(0.4f, 1f)
+        }
+    }
     val latestResolveCoverBoxState = rememberUpdatedState(resolveCoverBoxState)
     val cardShapeScratch = remember { FloatArray(HERO_GEOMETRY_SIZE) }
     val heroCardBoundsShape = remember {
@@ -1417,6 +1453,7 @@ internal fun OnlineComicDetailFullScreenContent(
                     slotGlowColor = latestSlotGlowColor.value,
                     slotGlowPeakAlpha = latestSlotGlowPeakAlpha.value,
                     isDark = latestIsDark.value,
+                    restingSlotAlpha = launch.restingSlotAlpha.coerceIn(0.4f, 1f),
                     progress = pNow,
                     velocity = heroProgress.velocity,
                     coverAlpha = computeOnlineComicCoverOverlayAlpha(p = pNow, closing = true),
@@ -1546,26 +1583,32 @@ internal fun OnlineComicDetailFullScreenContent(
                         heroFlightSmoothstep01(((pNow - 0.06f) / 0.18f).coerceIn(0f, 1f))
                     } else if (isClosing && launch.sourceBookId != null && flipHost?.detailHeroBookIdState?.value != launch.sourceBookId) {
                         0f
-                    } else if (keepBottomBandRestingSlotVisible && pNow < 0.22f) {
-                        heroFlightSmoothstep01(((pNow - 0.015f) / 0.185f).coerceIn(0f, 1f))
                     } else if (
-                        landingFadeVisuals.landingBottomFadeHeightPx > 1f &&
-                        pNow < 0.22f &&
+                        (landingFadeVisuals.landingBottomFadeHeightPx > 1f || resolveActiveRestingSlotAlpha() < 0.99f) &&
                         (launch.sourceSlotKind == HeroLandingSlotKind.ShelfList ||
                             launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3)
                     ) {
-                        val sr = resolveLiveStartRect()
-                        val bottomScrimA = computeUnifiedBottomDockFadeAlphaAtY(
-                            yPx = sr.center.y,
-                            screenHeightPx = windowHeightPx,
-                            scrimHeightPx = landingFadeVisuals.landingBottomFadeHeightPx,
-                            peakAlpha = landingFadeVisuals.landingBottomFadePeakAlpha,
-                            isLight = !isDark,
-                        )
-                        val dockOverlap = (launch.landingMainDockVisible && sr.bottom > landingFadeVisuals.fallbackMainDockPillRect.top)
-                        val baseAtRest = if (dockOverlap) 0f else (1f - bottomScrimA).coerceIn(0f, 1f)
-                        val liftT = heroFlightSmoothstep01((pNow / 0.22f).coerceIn(0f, 1f))
-                        lerp(baseAtRest, 1f, liftT) * lerp(launch.restingSlotAlpha.coerceIn(0f, 1f), 1f, liftT)
+                        val veilBlend = computeBottomBandLandingVeilBlend(progress = pNow, closing = isClosing)
+                        if (veilBlend <= 0.003f) {
+                            1f
+                        } else {
+                            val sr = resolveLiveStartRect()
+                            val bottomScrimA = if (landingFadeVisuals.landingBottomFadeHeightPx > 1f) {
+                                computeUnifiedBottomDockFadeAlphaAtY(
+                                    yPx = sr.center.y,
+                                    screenHeightPx = windowHeightPx,
+                                    scrimHeightPx = landingFadeVisuals.landingBottomFadeHeightPx,
+                                    peakAlpha = landingFadeVisuals.landingBottomFadePeakAlpha,
+                                    isLight = !isDark,
+                                )
+                            } else {
+                                0f
+                            }
+                            val dockOverlap = launch.landingMainDockVisible && sr.bottom > landingFadeVisuals.fallbackMainDockPillRect.top
+                            val baseAtRest = if (dockOverlap) 0f else (1f - bottomScrimA).coerceIn(0f, 1f)
+                            val liftT = (1f - veilBlend).coerceIn(0f, 1f)
+                            lerp(baseAtRest, 1f, liftT) * lerp(resolveActiveRestingSlotAlpha(), 1f, liftT)
+                        }
                     } else {
                         1f
                     }
@@ -1589,7 +1632,6 @@ internal fun OnlineComicDetailFullScreenContent(
         }
         // [0.9] Exact OnlineBrowseCards resting slot ambient glow handoff for ShelfList / ShelfGrid3 launches
         if (!powerSave &&
-            !keepBottomBandRestingSlotVisible &&
             originContainer != null &&
             !suppressCloseHeroFlight &&
             !isCoverlessRowContainerMorph &&
@@ -1606,6 +1648,7 @@ internal fun OnlineComicDetailFullScreenContent(
                 bottomFadeScrimHeightPx = landingFadeVisuals.landingBottomFadeHeightPx,
                 bottomFadeScrimPeakAlpha = landingFadeVisuals.landingBottomFadePeakAlpha,
                 restingSlotAlpha = launch.restingSlotAlpha,
+                restingSlotAlphaProvider = resolveActiveRestingSlotAlpha,
             )
         }
 
@@ -1811,15 +1854,19 @@ internal fun OnlineComicDetailFullScreenContent(
                                 )
                             }
                         }
-                        // Smoothly blend Discovery bottom-band cards into Tab 0's UnifiedBottomDockFadeScrim
-                        // and peeking-page dim alpha at rest/landing with 100% solid un-sliced Hero covers.
-                        if (pNow < 0.24f && (landingFadeVisuals.landingBottomFadeBrush != null || launch.restingSlotAlpha < 0.99f)) {
-                            val veilBlend = heroFlightSmoothstep01((1f - ((pNow - 0.004f) / 0.216f).coerceIn(0f, 1f)))
+                        // Smoothly blend Discovery & Shelf Row-4 bottom-band cards into UnifiedBottomDockFadeScrim
+                        // and peeking-page dim (`alpha = 0.70f` over exact `canvasBg`) across ~115ms Open / ~150ms Close
+                        // so 4th-row cards brighten & re-dim organically with 0.00 RGB snap on Frame 0 & Unmount!
+                        val restSlotAlpha = resolveActiveRestingSlotAlpha()
+                        if (landingFadeVisuals.landingBottomFadeBrush != null || restSlotAlpha < 0.99f) {
+                            val veilBlend = computeBottomBandLandingVeilBlend(
+                                progress = pNow,
+                                closing = isClosing,
+                            )
                             if (veilBlend > 0.003f) {
-                                val peekDimAlpha = ((1f - launch.restingSlotAlpha.coerceIn(0f, 1f)) * veilBlend)
-                                    .coerceIn(0f, 0.85f)
+                                val peekDimAlpha = ((1f - restSlotAlpha) * veilBlend).coerceIn(0f, 0.85f)
                                 if (peekDimAlpha > 0.003f) {
-                                    drawRect(color = landingFadeVisuals.landingBottomFadeColor.copy(alpha = peekDimAlpha))
+                                    drawRect(color = canvasBg.copy(alpha = peekDimAlpha))
                                 }
                                 val fadeBrush = landingFadeVisuals.landingBottomFadeBrush
                                 if (fadeBrush != null && landingFadeVisuals.landingBottomFadeHeightPx > 1f) {
@@ -2089,6 +2136,7 @@ private class OnlineDetailLandingBottomFadeVisuals(
 @Composable
 private fun rememberOnlineDetailLandingBottomFadeVisuals(
     landingBottomFadeActive: Boolean,
+    useShelfSpec: Boolean,
     isDark: Boolean,
     navBottom: androidx.compose.ui.unit.Dp,
     windowWidthPx: Float,
@@ -2096,17 +2144,18 @@ private fun rememberOnlineDetailLandingBottomFadeVisuals(
     unifiedCanvasBackground: Color,
 ): OnlineDetailLandingBottomFadeVisuals {
     val density = LocalDensity.current
+    val (specColor, specPeak, specExtraDp) = resolveUnifiedBottomDockFadeSpec(
+        useShelfSpec = useShelfSpec,
+        isLight = !isDark,
+        unifiedCanvasBackground = unifiedCanvasBackground,
+    )
     val landingBottomFadeHeightPx = if (landingBottomFadeActive) {
-        with(density) { (navBottom + if (!isDark) 146.dp else 188.dp).toPx() }
+        with(density) { (navBottom + specExtraDp.dp).toPx() }
     } else {
         0f
     }
-    val landingBottomFadePeakAlpha = if (landingBottomFadeActive) {
-        if (!isDark) 0.74f else 0.92f
-    } else {
-        0f
-    }
-    val landingBottomFadeColor = if (!isDark) Color.White else unifiedCanvasBackground
+    val landingBottomFadePeakAlpha = if (landingBottomFadeActive) specPeak else 0f
+    val landingBottomFadeColor = specColor
     val fallbackMainDockPillRect = remember(windowWidthPx, windowHeightPx, navBottom, density) {
         val marginPx = with(density) { 20.dp.toPx() }
         val barHPx = with(density) { 62.dp.toPx() }

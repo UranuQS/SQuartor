@@ -1127,6 +1127,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
     val latestFallback by rememberUpdatedState(fallbackColorProvider)
     val latestFallbackBorder by rememberUpdatedState(fallbackBorderColor)
     val latestSuspended by rememberUpdatedState(suspended)
+    val dockFlipCoordCtx = LocalDualFaceFlipCoordContext.current
 
     val dockLayer = rememberGraphicsLayer()
     val drawCache = remember { DockFusedAgslDrawCache() }
@@ -1226,7 +1227,7 @@ internal fun Modifier.trueRefractionFusedDockGlass(
                 bCoords.isAttached &&
                 drawContext.canvas.nativeCanvas.isHardwareAccelerated
             val rowRelInBackdrop = if (canRefract) {
-                runCatching { bCoords.localPositionOf(rCoords, Offset.Zero) }.getOrNull()
+                resolveBackdropSampleOrigin(bCoords, rCoords, dockFlipCoordCtx)
                     ?.takeIf { it.x.isFinite() && it.y.isFinite() }
             } else {
                 null

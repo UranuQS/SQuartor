@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -28,8 +29,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -39,6 +43,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -76,6 +81,7 @@ import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.LocalVitroPopoverHost
 import com.squartor.reader.ui.glass.RootModalOverlayHost
 import com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp
+import com.squartor.reader.ui.glass.drawHeroBackdropCoverPatches
 import com.squartor.reader.ui.glass.rememberRootModalHostState
 import com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop
 import com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale
@@ -574,12 +580,25 @@ internal fun SQuartorRootApp(
                     ).show()
                 } else {
                     val host = chromeState.homeSearchFlipHost
+                    val fromShelfTab = selectedTabState.intValue == 1 && !chromeState.shelfSeriesSheetOpenState.value
+                    val restingAlpha = if (fromShelfTab &&
+                        (slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.ShelfGrid3 ||
+                            slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.ShelfList)
+                    ) {
+                        (heroState.shelfSlotRestingAlphaResolverState.value?.invoke(book.id) ?: 1f).coerceIn(0.4f, 1f)
+                    } else {
+                        1f
+                    }
                     val unifiedSummary = novelSummary.toUnifiedFeedSummary()
                     host.pendingOpenDetailSummaryState.value = unifiedSummary
                     host.pendingOpenDetailNovelSummaryState.value = novelSummary
                     host.pendingOpenDetailOriginRectState.value = sourceRect
                     host.pendingOpenDetailSourceBookIdState.value = book.id
                     host.pendingOpenDetailSlotKindState.value = slotKind
+                    host.pendingOpenDetailLandingBottomFadeActiveState.value =
+                        fromShelfTab && com.squartor.reader.ui.glass.RenderPerfLabState.listBottomScrollFade
+                    host.pendingOpenDetailLandingBottomFadeShelfSpecState.value = fromShelfTab
+                    host.pendingOpenDetailRestingSlotAlphaState.floatValue = restingAlpha
                     val initialBmp = CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
                         ?: CoverAssetCache.getRawCoverBitmap(book.id)
                         ?: com.squartor.reader.novel.LegadoSourceRepository.getInstance(context)
@@ -594,6 +613,23 @@ internal fun SQuartorRootApp(
                     }
                     host.pendingOpenDetailInitialCoverState.value = initialBmp
                     host.pendingOpenDetailInstantState.value = false
+                    if (initialBmp != null &&
+                        !initialBmp.isRecycled &&
+                        sourceRect != null &&
+                        sourceRect.width >= 8f &&
+                        sourceRect.height >= 8f
+                    ) {
+                        host.activeDetailBackdropCoverPatchState.value =
+                            com.squartor.reader.ui.glass.HeroBackdropCoverPatch(
+                                key = "${unifiedSummary.sourceKey}::${unifiedSummary.id}",
+                                launchId = 0L,
+                                rectInRoot = sourceRect,
+                                imageBitmap = initialBmp.asImageBitmap(),
+                                cornerRadiusPx = HeroMotionSpec.resolveHeroStartCornerPx(slotKind, sourceRect, baseDensity),
+                                restingAlpha = restingAlpha,
+                                isOnlineCard = false,
+                            )
+                    }
                     host.pendingOpenDetailTokenState.intValue += 1
                 }
             } else {
@@ -610,11 +646,24 @@ internal fun SQuartorRootApp(
                     ).show()
                 } else {
                     val host = chromeState.homeSearchFlipHost
+                    val fromShelfTab = selectedTabState.intValue == 1 && !chromeState.shelfSeriesSheetOpenState.value
+                    val restingAlpha = if (fromShelfTab &&
+                        (slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.ShelfGrid3 ||
+                            slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.ShelfList)
+                    ) {
+                        (heroState.shelfSlotRestingAlphaResolverState.value?.invoke(book.id) ?: 1f).coerceIn(0.4f, 1f)
+                    } else {
+                        1f
+                    }
                     host.pendingOpenDetailSummaryState.value = onlineSummary
                     host.pendingOpenDetailNovelSummaryState.value = null
                     host.pendingOpenDetailOriginRectState.value = sourceRect
                     host.pendingOpenDetailSourceBookIdState.value = book.id
                     host.pendingOpenDetailSlotKindState.value = slotKind
+                    host.pendingOpenDetailLandingBottomFadeActiveState.value =
+                        fromShelfTab && com.squartor.reader.ui.glass.RenderPerfLabState.listBottomScrollFade
+                    host.pendingOpenDetailLandingBottomFadeShelfSpecState.value = fromShelfTab
+                    host.pendingOpenDetailRestingSlotAlphaState.floatValue = restingAlpha
                     // Let OnlineComicDetailFullScreenContent arm detailHeroBookIdState once its
                     // Hero flight layer actually mounts at p=0f, avoiding a 1-2 frame blank cover flash on tap.
                     val initialBmp = CoverAssetCache.getThumb(book.id)?.asAndroidBitmap()
@@ -629,6 +678,23 @@ internal fun SQuartorRootApp(
                     }
                     host.pendingOpenDetailInitialCoverState.value = initialBmp
                     host.pendingOpenDetailInstantState.value = false
+                    if (initialBmp != null &&
+                        !initialBmp.isRecycled &&
+                        sourceRect != null &&
+                        sourceRect.width >= 8f &&
+                        sourceRect.height >= 8f
+                    ) {
+                        host.activeDetailBackdropCoverPatchState.value =
+                            com.squartor.reader.ui.glass.HeroBackdropCoverPatch(
+                                key = "${onlineSummary.sourceKey}::${onlineSummary.id}",
+                                launchId = 0L,
+                                rectInRoot = sourceRect,
+                                imageBitmap = initialBmp.asImageBitmap(),
+                                cornerRadiusPx = HeroMotionSpec.resolveHeroStartCornerPx(slotKind, sourceRect, baseDensity),
+                                restingAlpha = restingAlpha,
+                                isOnlineCard = false,
+                            )
+                    }
                     host.pendingOpenDetailTokenState.intValue += 1
                 }
             }
@@ -1149,6 +1215,8 @@ internal fun SQuartorRootApp(
 
                         val needRootBackdrop = useRealtimeBackdrop
                         val activeDockBackdrop = activeRootGlassBackdrop
+                        chromeState.homeSearchFlipHost.shelfSlotRestingAlphaResolver =
+                            heroState.shelfSlotRestingAlphaResolverState.value
                         val audiobookScrollCompactConnection = rememberAudiobookScrollCompactConnection(
                             audiobookDockCompactState = chromeState.audiobookDockCompactState,
                             selectedTabState = selectedTabState,
@@ -1168,6 +1236,7 @@ internal fun SQuartorRootApp(
                                 var wasHomeFlipping = false
                                 var wasHomeFlipPastMidpoint = false
                                 var wasHomeSearchFace = false
+                                var wasStatsFlipping = false
                                 var wasSettingsSubPageActive = false
                                 var wasAnyMiddleOverlayOpen = false
                             }
@@ -1199,6 +1268,164 @@ internal fun SQuartorRootApp(
                             (sharedPreBlurFullResDp * 100f).roundToInt().toLong()) * 31L +
                             System.identityHashCode(displayTabBooks).toLong()) * 31L +
                             startupPreload.homeCoverBurstGen.toLong()
+                        val isHeroBackdropFreezeActive = remember(heroState, chromeState, isTabPagerTransitioningState) {
+                            {
+                                val detailHost = chromeState.homeSearchFlipHost
+                                val hasHero = heroState.retainedReaderBookIdState.value != null ||
+                                    heroState.retiringHeroFlights.isNotEmpty() ||
+                                    detailHost.detailPageOverlayContentState.value != null ||
+                                    detailHost.detailHeroBookIdState.value != null ||
+                                    detailHost.pendingOpenDetailSummaryState.value != null ||
+                                    detailHost.activeDetailBackdropCoverPatchState.value != null ||
+                                    detailHost.retiringDetailFlights.isNotEmpty()
+                                val isDoubleBackSeriesClosing = heroState.retainedReaderBookIdState.value != null &&
+                                    heroState.activeReaderBookIdState.value == null &&
+                                    heroState.launchedFromSeriesSheetState.value &&
+                                    !chromeState.shelfSeriesSheetOpenState.value
+                                hasHero && !isTabPagerTransitioningState.value && !isDoubleBackSeriesClosing
+                            }
+                        }
+                        val heroPatchScratchList = remember {
+                            ArrayList<com.squartor.reader.ui.glass.HeroBackdropCoverPatch>(4)
+                        }
+                        val heroPatchDrawCache = remember {
+                            com.squartor.reader.ui.glass.HeroBackdropPatchDrawCache()
+                        }
+                        val directFreezeBackdropVersionRef = remember { longArrayOf(0L) }
+                        val navBottomInsetDp = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
+                        fun collectActiveHeroBackdropPatches(): List<com.squartor.reader.ui.glass.HeroBackdropCoverPatch> {
+                            heroPatchScratchList.clear()
+                            if (isTabPagerTransitioningState.value) return heroPatchScratchList
+                            val detailHost = chromeState.homeSearchFlipHost
+                            detailHost.activeDetailBackdropCoverPatchState.value?.let { patch ->
+                                if (patch.rectInRoot.width >= 8f && patch.rectInRoot.height >= 8f) {
+                                    heroPatchScratchList.add(patch)
+                                }
+                            }
+                            val retiringDetails = detailHost.retiringDetailFlights
+                            for (i in retiringDetails.indices) {
+                                val f = retiringDetails[i]
+                                val img = f.coverImageBitmap ?: continue
+                                if (f.originRect.width >= 8f && f.originRect.height >= 8f) {
+                                    heroPatchScratchList.add(
+                                        com.squartor.reader.ui.glass.HeroBackdropCoverPatch(
+                                            key = f.summaryKey,
+                                            launchId = f.flightId,
+                                            rectInRoot = f.originRect,
+                                            imageBitmap = img,
+                                            cornerRadiusPx = f.startCornerPx,
+                                            restingAlpha = f.restingSlotAlpha.coerceIn(0.4f, 1f),
+                                            isOnlineCard = f.sourceBookId == null,
+                                        ),
+                                    )
+                                }
+                            }
+                            val retainedId = heroState.retainedReaderBookIdState.value
+                            val launchRect = heroState.launchSourceRectState.value
+                            val launchSlot = heroState.launchSlotKindState.value
+                            if (retainedId != null &&
+                                launchRect != null &&
+                                launchRect.width >= 8f &&
+                                launchRect.height >= 8f &&
+                                launchSlot != com.squartor.reader.ui.glass.HeroLandingSlotKind.AnnotationCard &&
+                                !heroState.isFadeClosingToDetailState.value &&
+                                !heroState.launchedFromSeriesSheetState.value
+                            ) {
+                                val thumb = CoverAssetCache.getThumb(retainedId)
+                                if (thumb != null) {
+                                    val restA = if (settledDisplayTabState.intValue == 1) {
+                                        (heroState.shelfSlotRestingAlphaResolverState.value?.invoke(retainedId) ?: 1f)
+                                            .coerceIn(0.4f, 1f)
+                                    } else {
+                                        1f
+                                    }
+                                    heroPatchScratchList.add(
+                                        com.squartor.reader.ui.glass.HeroBackdropCoverPatch(
+                                            key = "reader:$retainedId",
+                                            launchId = heroState.openSessionNonceState.intValue.toLong(),
+                                            rectInRoot = launchRect,
+                                            imageBitmap = thumb,
+                                            cornerRadiusPx = HeroMotionSpec.resolveHeroStartCornerPx(launchSlot, launchRect, rootDensity),
+                                            restingAlpha = restA,
+                                            isOnlineCard = false,
+                                        ),
+                                    )
+                                }
+                            }
+                            val retiringReaders = heroState.retiringHeroFlights
+                            for (i in retiringReaders.indices) {
+                                val f = retiringReaders[i]
+                                if (f.slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.AnnotationCard) continue
+                                if (f.startRect.width < 8f || f.startRect.height < 8f) continue
+                                val thumb = CoverAssetCache.getThumb(f.book.id) ?: continue
+                                val restA = if (f.originTabIndex == 1) {
+                                    (heroState.shelfSlotRestingAlphaResolverState.value?.invoke(f.book.id) ?: 1f)
+                                        .coerceIn(0.4f, 1f)
+                                } else {
+                                    1f
+                                }
+                                heroPatchScratchList.add(
+                                    com.squartor.reader.ui.glass.HeroBackdropCoverPatch(
+                                        key = "retiringReader:${f.book.id}",
+                                        launchId = f.flightId,
+                                        rectInRoot = f.startRect,
+                                        imageBitmap = thumb,
+                                        cornerRadiusPx = f.startCornerPx,
+                                        restingAlpha = restA,
+                                        isOnlineCard = false,
+                                    ),
+                                )
+                            }
+                            return heroPatchScratchList
+                        }
+                        fun DrawScope.drawActiveHeroBackdropPatches(
+                            patches: List<com.squartor.reader.ui.glass.HeroBackdropCoverPatch>,
+                            rootCoords: LayoutCoordinates?,
+                        ) {
+                            if (patches.isEmpty()) return
+                            val rootOrigin = rootCoords?.takeIf { it.isAttached }?.positionInRoot() ?: Offset.Zero
+                            val rootH = rootCoords?.takeIf { it.isAttached }?.size?.height?.toFloat()
+                                ?.takeIf { it > 1f }
+                                ?: size.height
+                            val tab = settledDisplayTabState.intValue
+                            val fadeEnabled = com.squartor.reader.ui.glass.RenderPerfLabState.listBottomScrollFade &&
+                                !hideDockState.value &&
+                                !readerFullyOpaqueState.value &&
+                                !chromeState.showStatsDetailState.value &&
+                                !chromeState.showImportPageState.value &&
+                                !chromeState.settingsSubPageOpenState.value
+                            val shelfBg = palette.unifiedCanvasBackground
+                            val (fadeColor, fadePeak) = if (!fadeEnabled) {
+                                Color.Transparent to 0f
+                            } else {
+                                when (tab) {
+                                    0 -> (if (isLight) Color.White else shelfBg) to (if (isLight) 0.74f else 0.92f)
+                                    1 -> shelfBg to (if (isLight) 0.80f else 0.95f)
+                                    2 -> {
+                                        val flipP = chromeState.statsAdaptiveChromeHost.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
+                                        val landT = ((flipP - 0.72f) / 0.28f).coerceIn(0f, 1f)
+                                        val smoothLand = landT * landT * (3f - 2f * landT)
+                                        (if (isLight) palette.background else shelfBg) to
+                                            androidx.compose.ui.util.lerp(0f, if (isLight) 0.74f else 0.93f, smoothLand)
+                                    }
+                                    else -> Color.Transparent to 0f
+                                }
+                            }
+                            val fadeHeightPx = with(rootDensity) { (navBottomInsetDp + if (isLight) 146.dp else 188.dp).toPx() }
+                            val rimWidthPx = with(rootDensity) { 0.7.dp.toPx() }
+                            drawHeroBackdropCoverPatches(
+                                patches = patches,
+                                cache = heroPatchDrawCache,
+                                rootOriginOffset = rootOrigin,
+                                rootHeightPx = rootH,
+                                canvasBgColor = shelfBg,
+                                isLight = isLight,
+                                bottomFadeColor = fadeColor,
+                                bottomFadePeakAlpha = fadePeak,
+                                bottomFadeHeightPx = fadeHeightPx,
+                                rimWidthPx = rimWidthPx,
+                            )
+                        }
                         CompositionLocalProvider(
                             LocalDockOffscreenHiddenState provides chromeState.dockOffscreenHiddenState,
                             LocalRootHandlesBottomAmbient provides true,
@@ -1227,7 +1454,8 @@ internal fun SQuartorRootApp(
                                         recordBackdropProvider = {
                                             val isTabTransitioning = isTabPagerTransitioningState.value && !isThemeRevealingState.value
                                             val isHomeSearchActiveOrFlipping =
-                                                chromeState.homeSearchFlipHost.flipProgressState.floatValue > 0.0015f
+                                                chromeState.homeSearchFlipHost.flipProgressState.floatValue >
+                                                    com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
                                             val isSettledTab0 = !isTabTransitioning &&
                                                 settledDisplayTabState.intValue == 0 &&
                                                 !isThemeRevealingState.value &&
@@ -1261,27 +1489,41 @@ internal fun SQuartorRootApp(
                                             // bottom Dock strip: skipping redundant `rootBackdrop` recording once
                                             // bottom strip is cached prevents HWUI from dirty-cascading and
                                             // re-blurring the bottom Dock strip on every 36Hz waterfall tick!
-                                            val tab0BottomSig = commonRootPreBlurSig * 31L +
-                                                stageVisualInteractionTickState.intValue.toLong()
+                                            val curHeroPatchSig = com.squartor.reader.ui.glass.computeHeroBackdropPatchSignature(
+                                                collectActiveHeroBackdropPatches(),
+                                            )
+                                            val heroPatchDirty = curHeroPatchSig != rootPreBlur.bakedHeroPatchSignature
+                                            val tab0BottomSig = (commonRootPreBlurSig * 31L +
+                                                stageVisualInteractionTickState.intValue.toLong()) * 31L +
+                                                curHeroPatchSig
                                             val skipForTab0CachedBottom = isSettledTab0 &&
                                                 useSharedPreBlur &&
                                                 !anyMiddleOverlayOpen &&
                                                 !chromeState.isRecentRowInteractingState.value &&
+                                                !heroPatchDirty &&
                                                 rootPreBlur.isTab0BottomCached(tab0BottomSig)
-                                            val isDoubleBackSeriesClosingNow = heroState.retainedReaderBookIdState.value != null &&
-                                                heroState.activeReaderBookIdState.value == null &&
-                                                heroState.launchedFromSeriesSheetState.value &&
-                                                !chromeState.shelfSeriesSheetOpenState.value
-                                            val skipForHeroFreeze = (
-                                                heroState.retainedReaderBookIdState.value != null ||
-                                                    chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
-                                                    chromeState.homeSearchFlipHost.retiringDetailFlights.isNotEmpty()
-                                                ) &&
-                                                !isTabPagerTransitioningState.value &&
-                                                !isDoubleBackSeriesClosingNow &&
+                                            val skipForHeroFreeze = isHeroBackdropFreezeActive() &&
                                                 useSharedPreBlur &&
-                                                rootPreBlur.hasBaked
+                                                rootPreBlur.hasBaked &&
+                                                !heroPatchDirty
                                             !skipForSettingsSub && !skipForTab3StaticGlow && !skipForTab0CachedBottom && !skipForHeroFreeze
+                                        },
+                                        freezeDirectBackdropOffscreenProvider = {
+                                            !useSharedPreBlur && isHeroBackdropFreezeActive()
+                                        },
+                                        freezeDirectBackdropPatchSigProvider = {
+                                            com.squartor.reader.ui.glass.computeHeroBackdropPatchSignature(
+                                                collectActiveHeroBackdropPatches(),
+                                            )
+                                        },
+                                        onDrawFrozenDirectBackdropOverlay = {
+                                            val patches = collectActiveHeroBackdropPatches()
+                                            if (patches.isNotEmpty()) {
+                                                drawActiveHeroBackdropPatches(patches, rootBackdropCoordsState.value)
+                                            }
+                                        },
+                                        onFrozenDirectBackdropRecorded = {
+                                            directFreezeBackdropVersionRef[0]++
                                         },
                                         modifier = Modifier
                                             .onGloballyPositioned { coords ->
@@ -1291,18 +1533,16 @@ internal fun SQuartorRootApp(
                                             }
                                             .drawWithContent {
                                                 this@drawWithContent.drawContent()
-                                                val isDoubleBackSeriesClosing = heroState.retainedReaderBookIdState.value != null &&
-                                                    heroState.activeReaderBookIdState.value == null &&
-                                                    heroState.launchedFromSeriesSheetState.value &&
-                                                    !chromeState.shelfSeriesSheetOpenState.value
-                                                val heroFreezeCapturing = (
-                                                    heroState.retainedReaderBookIdState.value != null ||
-                                                        chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
-                                                        chromeState.homeSearchFlipHost.retiringDetailFlights.isNotEmpty()
-                                                    ) &&
-                                                    !isTabPagerTransitioningState.value &&
-                                                    !isDoubleBackSeriesClosing
-                                                if (useSharedPreBlur && needRootBackdrop && !(heroFreezeCapturing && rootPreBlur.hasBaked)) {
+                                                val heroFreezeCapturing = isHeroBackdropFreezeActive()
+                                                val activeHeroPatches = collectActiveHeroBackdropPatches()
+                                                val curHeroPatchSig = com.squartor.reader.ui.glass.computeHeroBackdropPatchSignature(
+                                                    activeHeroPatches,
+                                                )
+                                                val heroPatchDirty = curHeroPatchSig != rootPreBlur.bakedHeroPatchSignature
+                                                if (useSharedPreBlur &&
+                                                    needRootBackdrop &&
+                                                    (!(heroFreezeCapturing && rootPreBlur.hasBaked) || heroPatchDirty)
+                                                ) {
                                                     val fullBlurPx = sharedPreBlurFullResDp.dp.toPx()
                                                     val curFolderImportPresenting = chromeState.folderImportPresentingState.value ||
                                                         folderScanPreview != null
@@ -1316,8 +1556,14 @@ internal fun SQuartorRootApp(
                                                         rootModalHostState.entries.isNotEmpty() ||
                                                         heroState.audiobookSourceCapsuleAlphaState.floatValue < 0.99f
                                                     val isTabTransitioning = isTabPagerTransitioningState.value && !isThemeRevealingState.value
+                                                    val homeFlipTPre = chromeState.homeSearchFlipHost.flipProgressState.floatValue
+                                                    val isHomeFlipInFlight = !isTabTransitioning &&
+                                                        settledDisplayTabState.intValue == 0 &&
+                                                        !isThemeRevealingState.value &&
+                                                        homeFlipTPre in
+                                                            com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
                                                     val isHomeSearchActiveOrFlipping =
-                                                        chromeState.homeSearchFlipHost.flipProgressState.floatValue > 0.0015f
+                                                        homeFlipTPre > com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
                                                     val isSettledTab0 = !isTabTransitioning &&
                                                         settledDisplayTabState.intValue == 0 &&
                                                         !isThemeRevealingState.value &&
@@ -1389,6 +1635,11 @@ internal fun SQuartorRootApp(
                                                     modalOverlayBakeTracker.lastPopoverCount = curPopoverCount
                                                     modalOverlayBakeTracker.lastPanelCount = curPanelCount
                                                     modalOverlayBakeTracker.wasAddMenuOpen = curAddMenuOpen
+                                                    val heroPatchOverlay: (DrawScope.() -> Unit)? = if (activeHeroPatches.isNotEmpty()) {
+                                                        { drawActiveHeroBackdropPatches(activeHeroPatches, rootCoords) }
+                                                    } else {
+                                                        null
+                                                    }
                                                     when {
                                                         anyMiddleOverlayOpen -> {
                                                             // Freeze static background blur once while SeriesSheet or scrimmed
@@ -1413,16 +1664,27 @@ internal fun SQuartorRootApp(
                                                                 downsampleScale = sharedPreBlurDownsampleScale,
                                                                 sourceCoords = rootCoords,
                                                                 minBakeIntervalMs = when {
+                                                                    heroPatchDirty -> 0L
                                                                     freezeStaticModalBg -> 60_000L
                                                                     isSettledTab0 -> WATERFALL_MIN_BAKE_INTERVAL_MS
                                                                     else -> 48L
                                                                 },
                                                                 contentSignature = modalOverlaySig,
+                                                                heroPatchSignature = curHeroPatchSig,
+                                                                bottomBandOverlay = heroPatchOverlay,
                                                             )
                                                         }
-                                                        isSettledTab0 &&
+                                                        (isSettledTab0 || isHomeFlipInFlight) &&
                                                             waterfallPreBlur.matchesBlurConfig(fullBlurPx, sharedPreBlurDownsampleScale) -> {
-                                                            val bottomSig = commonSig * 31L + stageVisualInteractionTickState.intValue.toLong()
+                                                            // Keep Front `在读` top capsules locked to pure live `waterfallPreBlur`
+                                                            // throughout T1 vertical sheet glide (0 rising-sheet white bleed!) while
+                                                            // `forceRefreshBottom = isHomeFlipInFlight` keeps Bottom Docks refracting
+                                                            // the rising Back sheet live on every frame!
+                                                            if (isHomeFlipInFlight) {
+                                                                modalOverlayBakeTracker.wasHomeFlipping = true
+                                                            }
+                                                            val bottomSig = (commonSig * 31L + stageVisualInteractionTickState.intValue.toLong()) * 31L +
+                                                                curHeroPatchSig
                                                             rootPreBlur.bakeTab0Composite(
                                                                 drawScope = this,
                                                                 sourceBackdrop = rootBackdrop,
@@ -1435,8 +1697,12 @@ internal fun SQuartorRootApp(
                                                                     156.dp.toPx()
                                                                 },
                                                                 bottomStripSignature = bottomSig,
-                                                                forceRefreshBottom = chromeState.isRecentRowInteractingState.value,
+                                                                forceRefreshBottom = isHomeFlipInFlight ||
+                                                                    chromeState.isRecentRowInteractingState.value ||
+                                                                    heroPatchDirty,
                                                                 sourceCoords = rootCoords,
+                                                                heroPatchSignature = curHeroPatchSig,
+                                                                bottomBandOverlay = heroPatchOverlay,
                                                             )
                                                         }
                                                         isSettledTab3 -> {
@@ -1475,12 +1741,15 @@ internal fun SQuartorRootApp(
                                                             // both scrolling and tab slides (zero blur jump on tab landing!);
                                                             // during Stats 320ms 3D wall flip, pace dual-band re-bakes to ~40Hz so
                                                             // the 3D card itself runs full 144/185Hz with zero redundant wall replays.
-                                                            val statsFlipActive = !isTabTransitioning &&
+                                                            val statsFlipTNow = chromeState.statsAdaptiveChromeHost.wallFlipProgressState.floatValue
+                                                            val statsFlipInFlight = !isTabTransitioning &&
                                                                 settledDisplayTabState.intValue == 2 &&
-                                                                (
-                                                                    chromeState.statsAdaptiveChromeHost.wallFlipProgressState.floatValue in 0.005f..0.995f ||
-                                                                        statsTransitionRunningState.value
-                                                                    )
+                                                                statsFlipTNow in
+                                                                    com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
+                                                            val statsFlipActive = statsFlipInFlight ||
+                                                                (!isTabTransitioning && settledDisplayTabState.intValue == 2 && statsTransitionRunningState.value)
+                                                            val statsFlipJustSettled = modalOverlayBakeTracker.wasStatsFlipping && !statsFlipInFlight
+                                                            modalOverlayBakeTracker.wasStatsFlipping = statsFlipInFlight
                                                             val homeFlipTNow = chromeState.homeSearchFlipHost.flipProgressState.floatValue
                                                             val homeFlipActive = !isTabTransitioning &&
                                                                 settledDisplayTabState.intValue == 0 &&
@@ -1499,6 +1768,7 @@ internal fun SQuartorRootApp(
                                                             if (homeFlipJustCrossedMidpoint ||
                                                                 homeFlipJustSettled ||
                                                                 homeSearchFaceChanged ||
+                                                                statsFlipJustSettled ||
                                                                 justExitedSettingsSubPage ||
                                                                 justClosedMiddleOverlay
                                                             ) {
@@ -1528,15 +1798,24 @@ internal fun SQuartorRootApp(
                                                                 sourceCoords = rootCoords,
                                                                 skipBlurForFastSlide = false,
                                                                 minBakeIntervalMs = when {
-                                                                    homeFlipJustCrossedMidpoint ||
+                                                                    heroPatchDirty ||
+                                                                        homeFlipJustCrossedMidpoint ||
                                                                         homeFlipJustSettled ||
                                                                         homeSearchFaceChanged ||
+                                                                        statsFlipJustSettled ||
                                                                         justExitedSettingsSubPage ||
                                                                         justClosedMiddleOverlay -> 0L
                                                                     homeFlipActive || isTabTransitioning -> 48L
                                                                     statsFlipActive -> 32L
                                                                     else -> 28L
                                                                 },
+                                                                topBandSourceLayerOverride = if (statsFlipInFlight) {
+                                                                    chromeState.statsAdaptiveChromeHost.frontFaceSnapshotLayer
+                                                                } else {
+                                                                    null
+                                                                },
+                                                                heroPatchSignature = curHeroPatchSig,
+                                                                bottomBandOverlay = heroPatchOverlay,
                                                             )
                                                         }
                                                         else -> {
@@ -1546,6 +1825,8 @@ internal fun SQuartorRootApp(
                                                                 fullResBlurPx = fullBlurPx,
                                                                 downsampleScale = sharedPreBlurDownsampleScale,
                                                                 sourceCoords = rootCoords,
+                                                                heroPatchSignature = curHeroPatchSig,
+                                                                bottomBandOverlay = heroPatchOverlay,
                                                             )
                                                         }
                                                     }
@@ -1652,6 +1933,7 @@ internal fun SQuartorRootApp(
                                                 shelfDismissSeriesRef = chromeState.shelfDismissSeriesRef,
                                                 shelfBookBoundsResolverState = heroState.shelfBookBoundsResolverState,
                                                 shelfClosingAlphaResolverState = heroState.shelfClosingAlphaResolverState,
+                                                shelfSlotRestingAlphaResolverState = heroState.shelfSlotRestingAlphaResolverState,
                                                 shelfClipBoundsResolverState = heroState.shelfClipBoundsResolverState,
                                                 shelfSeriesLeadBookResolverState = heroState.shelfSeriesLeadBookResolverState,
                                                 shelfIsGrid3State = heroState.shelfIsGrid3State,
@@ -1749,74 +2031,86 @@ internal fun SQuartorRootApp(
                                     )
                                 },
                             )
-                        }
 
-                        // 在线漫画详情页槽位（zIndex = 65f）：位于统一模糊景深容器之上、底部真实物理浮层 Dock (66f) 之下，
-                        // 使底排书卡 100% 实心完整从主 Dock / Mini-Dock 背后自然滑出，同时 Dock 顺势下滑让位，零透洞、零裁切、零突变！
-                        MainOnlineComicDetailSlot(
-                            homeSearchFlipHost = chromeState.homeSearchFlipHost,
-                            palette = palette,
-                            libraryBooks = displayTabBooks,
-                            availableShelves = shelves,
-                            selectedTabState = chromeState.selectedTabState,
-                        )
+                            // 在线漫画详情页槽位（zIndex = 65f）：位于统一模糊景深容器之上、底部真实物理浮层 Dock (66f) 之下，
+                            // 使底排书卡 100% 实心完整从主 Dock / Mini-Dock 背后自然滑出，同时 Dock 顺势下滑让位，零透洞、零裁切、零突变！
+                            MainOnlineComicDetailSlot(
+                                homeSearchFlipHost = chromeState.homeSearchFlipHost,
+                                palette = palette,
+                                libraryBooks = displayTabBooks,
+                                availableShelves = shelves,
+                                selectedTabState = chromeState.selectedTabState,
+                            )
 
-                        // 真实物理前置底部 Dock (z=66f) + Popover 叠加宿主 (z=69f)：严格高于 Detail (65f)、低于阅读器 Hero (70f)
-                        val heroDockRetreatDepthProvider = remember(chromeState.homeSearchFlipHost, heroState) {
-                            {
-                                val detailHost = chromeState.homeSearchFlipHost
-                                val hasOpenDetail = detailHost.detailPageOverlayContentState.value != null ||
-                                    detailHost.standaloneDetailLaunchState.value != null
-                                val primaryDetailDepth = if (hasOpenDetail) {
-                                    detailHost.detailHeroBackdropDepthState.floatValue.coerceIn(0f, 1f)
-                                } else {
-                                    0f
+                            // 真实物理前置底部 Dock (z=66f) + Popover 叠加宿主 (z=69f)：严格高于 Detail (65f)、低于阅读器 Hero (70f)，
+                            // 同步直读 activeDetailHeroProgressProvider（0 帧延迟），且与上方舞台共享 LocalDockOffscreenHiddenState！
+                            val heroDockRetreatDepthProvider = remember(chromeState.homeSearchFlipHost, heroState) {
+                                {
+                                    val detailHost = chromeState.homeSearchFlipHost
+                                    val hasOpenDetail = detailHost.detailPageOverlayContentState.value != null ||
+                                        detailHost.standaloneDetailLaunchState.value != null
+                                    val primaryDetailDepth = if (hasOpenDetail) {
+                                        (detailHost.activeDetailHeroProgressProvider?.invoke()
+                                            ?: detailHost.detailHeroBackdropDepthState.floatValue).coerceIn(0f, 1f)
+                                    } else {
+                                        0f
+                                    }
+                                    var retiringDetailDepth = 0f
+                                    val retiringDetails = detailHost.retiringDetailFlights
+                                    for (i in retiringDetails.indices) {
+                                        val d = retiringDetails[i].progress.value.coerceIn(0f, 1f)
+                                        if (d > retiringDetailDepth) retiringDetailDepth = d
+                                    }
+                                    val readerDepth = if (heroState.retainedReaderBookIdState.value != null) {
+                                        ((heroState.heroExpandX.value + heroState.heroExpandY.value) * 0.5f).coerceIn(0f, 1f)
+                                    } else {
+                                        0f
+                                    }
+                                    var retiringReaderDepth = 0f
+                                    val retiringReaders = heroState.retiringHeroFlights
+                                    for (i in retiringReaders.indices) {
+                                        val d = retiringReaders[i].backdropDepth.value.coerceIn(0f, 1f)
+                                        if (d > retiringReaderDepth) retiringReaderDepth = d
+                                    }
+                                    maxOf(primaryDetailDepth, retiringDetailDepth, readerDepth, retiringReaderDepth).coerceIn(0f, 1f)
                                 }
-                                var retiringDetailDepth = 0f
-                                val retiringDetails = detailHost.retiringDetailFlights
-                                for (i in retiringDetails.indices) {
-                                    val d = retiringDetails[i].progress.value.coerceIn(0f, 1f)
-                                    if (d > retiringDetailDepth) retiringDetailDepth = d
-                                }
-                                val readerDepth = if (heroState.retainedReaderBookIdState.value != null) {
-                                    ((heroState.heroExpandX.value + heroState.heroExpandY.value) * 0.5f).coerceIn(0f, 1f)
-                                } else {
-                                    0f
-                                }
-                                maxOf(primaryDetailDepth, retiringDetailDepth, readerDepth).coerceIn(0f, 1f)
                             }
+                            MainChromeAndSubpagesHost(
+                                viewModel = viewModel,
+                                chromeState = chromeState,
+                                heroState = heroState,
+                                style = style,
+                                palette = palette,
+                                isLight = isLight,
+                                isPowerSave = isPowerSave,
+                                needRootBackdrop = needRootBackdrop,
+                                rootBackdrop = rootBackdrop,
+                                activeDockBackdrop = activeDockBackdrop,
+                                shelves = shelves,
+                                displayTabBooks = displayTabBooks,
+                                displayTabDailyTotals = displayTabDailyTotals,
+                                displayTabStats = displayTabStats,
+                                importActivity = importActivity,
+                                importInProgress = importInProgress,
+                                importProgress = importProgress,
+                                importJustCompleted = importJustCompleted,
+                                errorMessage = errorMessage,
+                                hideDockState = hideDockState,
+                                dockOffscreenSettledState = dockOffscreenSettledState,
+                                stableOpenBook = heroState.stableOpenBook,
+                                onPickBookFiles = onPickBookFiles,
+                                onPickBookFolder = onPickBookFolder,
+                                folderScanPreview = folderScanPreview,
+                                onConfirmFolderImport = onConfirmFolderImport,
+                                renderTopChromeAndSubpages = false,
+                                renderBottomDocksAndPopovers = true,
+                                heroDockRetreatDepthProvider = heroDockRetreatDepthProvider,
+                                isHeroDockFreezeActiveProvider = isHeroBackdropFreezeActive,
+                                dockBackdropVersionProvider = {
+                                    if (useSharedPreBlur) rootPreBlur.bakeVersion else directFreezeBackdropVersionRef[0]
+                                },
+                            )
                         }
-                        MainChromeAndSubpagesHost(
-                            viewModel = viewModel,
-                            chromeState = chromeState,
-                            heroState = heroState,
-                            style = style,
-                            palette = palette,
-                            isLight = isLight,
-                            isPowerSave = isPowerSave,
-                            needRootBackdrop = needRootBackdrop,
-                            rootBackdrop = rootBackdrop,
-                            activeDockBackdrop = activeDockBackdrop,
-                            shelves = shelves,
-                            displayTabBooks = displayTabBooks,
-                            displayTabDailyTotals = displayTabDailyTotals,
-                            displayTabStats = displayTabStats,
-                            importActivity = importActivity,
-                            importInProgress = importInProgress,
-                            importProgress = importProgress,
-                            importJustCompleted = importJustCompleted,
-                            errorMessage = errorMessage,
-                            hideDockState = hideDockState,
-                            dockOffscreenSettledState = dockOffscreenSettledState,
-                            stableOpenBook = heroState.stableOpenBook,
-                            onPickBookFiles = onPickBookFiles,
-                            onPickBookFolder = onPickBookFolder,
-                            folderScanPreview = folderScanPreview,
-                            onConfirmFolderImport = onConfirmFolderImport,
-                            renderTopChromeAndSubpages = false,
-                            renderBottomDocksAndPopovers = true,
-                            heroDockRetreatDepthProvider = heroDockRetreatDepthProvider,
-                        )
 
                         MainReaderHeroOverlayHost(
                             viewModel = viewModel,

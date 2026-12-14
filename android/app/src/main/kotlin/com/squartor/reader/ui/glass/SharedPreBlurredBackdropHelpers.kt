@@ -1,6 +1,9 @@
 package com.squartor.reader.ui.glass
 
+import android.graphics.LinearGradient as AndroidLinearGradient
+import android.graphics.Paint as AndroidPaint
 import android.graphics.RuntimeShader
+import android.graphics.Shader as AndroidShader
 import android.os.Build
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
@@ -12,33 +15,43 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.squartor.reader.model.SurfaceMaterialMode
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 internal fun rememberSharedPreBlurredVitroBackdrop(
@@ -357,4 +370,206 @@ fun rememberWaterfallTransitionShader(
         state.shader.setFloatUniform("uIsDark", if (isLight) 0f else 1f)
     }
     return state
+}
+
+/**
+ * Self-contained resting cover patch repainted inside `rootPreBlur` (and 0%-blur `rootBackdrop`)
+ * over the exact [rectInRoot] of a book/comic whose resting slot is hidden during Hero flight.
+ * Because Android HWUI propagates child `RenderNode` invalidations up through `srcLayer` into
+ * `Offscreen` `bakedLayer`, repainting the leaf bitmap + resting alpha + bottom scroll-edge fade
+ * directly inside the blur/backdrop DisplayList keeps elevated Bottom Dock glass 100% immune to
+ * black-hole drops on Open Frame 0 and bright flashes on Close unmount (`0.0 RGB` delta!).
+ */
+internal data class HeroBackdropCoverPatch(
+    val key: String,
+    val launchId: Long = 0L,
+    val rectInRoot: Rect,
+    val imageBitmap: ImageBitmap,
+    val cornerRadiusPx: Float,
+    val restingAlpha: Float = 1f,
+    val isOnlineCard: Boolean = false,
+)
+
+internal fun computeHeroBackdropPatchSignature(patches: List<HeroBackdropCoverPatch>): Long {
+    if (patches.isEmpty()) return 0L
+    var h = 1125899906842597L
+    for (i in patches.indices) {
+        val p = patches[i]
+        h = h * 31L + p.key.hashCode().toLong()
+        h = h * 31L + p.launchId
+        h = h * 31L + (p.rectInRoot.left * 2f).roundToInt().toLong()
+        h = h * 31L + (p.rectInRoot.top * 2f).roundToInt().toLong()
+        h = h * 31L + (p.rectInRoot.right * 2f).roundToInt().toLong()
+        h = h * 31L + (p.rectInRoot.bottom * 2f).roundToInt().toLong()
+        h = h * 31L + (p.cornerRadiusPx * 4f).roundToInt().toLong()
+        h = h * 31L + (p.restingAlpha * 1000f).roundToInt().toLong()
+        h = h * 31L + System.identityHashCode(p.imageBitmap).toLong()
+        h = h * 31L + if (p.isOnlineCard) 1L else 0L
+    }
+    return if (h == 0L) 1L else h
+}
+
+internal class HeroBackdropPatchDrawCache {
+    val clipPath: Path = Path()
+    var fadeColor: Color = Color.Unspecified
+    var fadePeak: Float = -1f
+    var fadeTopY: Float = Float.NaN
+    var fadeBottomY: Float = Float.NaN
+    var fadeIsLight: Boolean? = null
+    val fadePaint: AndroidPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.DITHER_FLAG).apply {
+        isDither = true
+        style = AndroidPaint.Style.FILL
+    }
+    val positions: FloatArray = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
+    val lightWeights: FloatArray = floatArrayOf(0.00f, 0.045f, 0.135f, 0.275f, 0.455f, 0.655f, 0.835f, 0.955f, 1.00f)
+    val darkWeights: FloatArray = floatArrayOf(0.00f, 0.08f, 0.24f, 0.48f, 0.72f, 0.88f, 0.96f, 0.99f, 1.00f)
+    val colors: IntArray = IntArray(9)
+    var rimStrokeWidthPx: Float = -1f
+    var rimStroke: Stroke? = null
+}
+
+internal fun DrawScope.drawHeroBackdropCoverPatches(
+    patches: List<HeroBackdropCoverPatch>,
+    cache: HeroBackdropPatchDrawCache,
+    rootOriginOffset: Offset,
+    rootHeightPx: Float,
+    canvasBgColor: Color,
+    isLight: Boolean,
+    bottomFadeColor: Color,
+    bottomFadePeakAlpha: Float,
+    bottomFadeHeightPx: Float,
+    rimWidthPx: Float,
+) {
+    if (patches.isEmpty() || rootHeightPx <= 1f) return
+    val placeholderBg = if (isLight) Color.Black.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.06f)
+    val rimBaseColor = if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.17f)
+    val safeRimWidthPx = rimWidthPx.coerceAtLeast(1f)
+    val rimStroke = cache.rimStroke?.takeIf { abs(cache.rimStrokeWidthPx - safeRimWidthPx) < 0.05f }
+        ?: Stroke(width = safeRimWidthPx).also {
+            cache.rimStroke = it
+            cache.rimStrokeWidthPx = safeRimWidthPx
+        }
+    val hasBottomFade = bottomFadePeakAlpha > 0.004f && bottomFadeHeightPx > 1f
+    val fadeTopY = (rootHeightPx - bottomFadeHeightPx).coerceAtLeast(0f)
+    if (hasBottomFade) {
+        if (cache.fadePaint.shader == null ||
+            cache.fadeColor != bottomFadeColor ||
+            cache.fadeIsLight != isLight ||
+            abs(cache.fadePeak - bottomFadePeakAlpha) >= 0.002f ||
+            cache.fadeTopY.isNaN() ||
+            abs(cache.fadeTopY - fadeTopY) >= 0.5f ||
+            abs(cache.fadeBottomY - rootHeightPx) >= 0.5f
+        ) {
+            val weights = if (isLight) cache.lightWeights else cache.darkWeights
+            for (i in cache.colors.indices) {
+                cache.colors[i] = bottomFadeColor.copy(alpha = bottomFadePeakAlpha * weights[i]).toArgb()
+            }
+            cache.fadePaint.shader = AndroidLinearGradient(
+                0f,
+                fadeTopY,
+                0f,
+                rootHeightPx,
+                cache.colors,
+                cache.positions,
+                AndroidShader.TileMode.CLAMP,
+            )
+            cache.fadeColor = bottomFadeColor
+            cache.fadePeak = bottomFadePeakAlpha
+            cache.fadeTopY = fadeTopY
+            cache.fadeBottomY = rootHeightPx
+            cache.fadeIsLight = isLight
+        }
+    }
+
+    for (i in patches.indices) {
+        val patch = patches[i]
+        val img = patch.imageBitmap
+        val imgW = img.width
+        val imgH = img.height
+        if (imgW <= 0 || imgH <= 0) continue
+        val left = patch.rectInRoot.left - rootOriginOffset.x
+        val top = patch.rectInRoot.top - rootOriginOffset.y
+        val width = patch.rectInRoot.width
+        val height = patch.rectInRoot.height
+        if (width < 4f || height < 4f) continue
+        val right = left + width
+        val bottom = top + height
+        val cornerPx = patch.cornerRadiusPx.coerceIn(0f, minOf(width, height) * 0.5f)
+        val restingAlpha = patch.restingAlpha.coerceIn(0f, 1f)
+        if (restingAlpha <= 0.002f) continue
+
+        cache.clipPath.rewind()
+        cache.clipPath.addRoundRect(
+            RoundRect(
+                left = left,
+                top = top,
+                right = right,
+                bottom = bottom,
+                cornerRadius = CornerRadius(cornerPx, cornerPx),
+            ),
+        )
+        clipPath(cache.clipPath) {
+            // 1. Restore exact clean canvas backing inside the hidden slot before painting the cover
+            drawRect(
+                color = canvasBgColor,
+                topLeft = Offset(left, top),
+                size = Size(width, height),
+            )
+            if (patch.isOnlineCard) {
+                drawRect(
+                    color = placeholderBg.copy(alpha = placeholderBg.alpha * restingAlpha),
+                    topLeft = Offset(left, top),
+                    size = Size(width, height),
+                )
+            }
+            // 2. Center-cropped (`ContentScale.Crop`) cover bitmap matching OnlineComicCoverImage & BookCover 1:1
+            val imgAspect = imgW.toFloat() / imgH.toFloat()
+            val dstAspect = width / height
+            val srcX: Int
+            val srcY: Int
+            val srcW: Int
+            val srcH: Int
+            if (imgAspect > dstAspect) {
+                srcH = imgH
+                srcW = (imgH * dstAspect).roundToInt().coerceIn(1, imgW)
+                srcX = ((imgW - srcW) / 2).coerceAtLeast(0)
+                srcY = 0
+            } else {
+                srcW = imgW
+                srcH = (imgW / dstAspect).roundToInt().coerceIn(1, imgH)
+                srcX = 0
+                srcY = ((imgH - srcH) / 2).coerceAtLeast(0)
+            }
+            drawImage(
+                image = img,
+                srcOffset = IntOffset(srcX, srcY),
+                srcSize = IntSize(srcW, srcH),
+                dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+                dstSize = IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1)),
+                alpha = restingAlpha,
+                filterQuality = FilterQuality.Low,
+            )
+            // 3. Hairline cover rim border matching OnlineComicGridCard / ShelfBookGridTile
+            drawRoundRect(
+                color = rimBaseColor.copy(alpha = rimBaseColor.alpha * restingAlpha),
+                topLeft = Offset(left, top),
+                size = Size(width, height),
+                cornerRadius = CornerRadius(cornerPx, cornerPx),
+                style = rimStroke,
+            )
+            // 4. Re-apply MainListBottomScrollEdgeFadeHost's exact 9-stop dithered gradient strictly inside the slot
+            if (hasBottomFade && bottom > fadeTopY) {
+                val fadeDrawTop = maxOf(top, fadeTopY)
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRect(
+                        left,
+                        fadeDrawTop,
+                        right,
+                        bottom,
+                        cache.fadePaint,
+                    )
+                }
+            }
+        }
+    }
 }

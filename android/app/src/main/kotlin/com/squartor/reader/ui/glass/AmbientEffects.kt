@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MonotonicFrameClock
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -48,6 +50,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -365,6 +368,10 @@ internal fun IsolatedAmbientGlassContainer(
     skipTopBackgroundFill: Boolean = false,
     fillFullHeightBackdropAlpha: () -> Float = { 0f },
     recordBackdropProvider: () -> Boolean = { true },
+    freezeDirectBackdropOffscreenProvider: () -> Boolean = { false },
+    freezeDirectBackdropPatchSigProvider: () -> Long = { 0L },
+    onDrawFrozenDirectBackdropOverlay: (androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit)? = null,
+    onFrozenDirectBackdropRecorded: (() -> Unit)? = null,
     ambientBackground: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
@@ -377,6 +384,24 @@ internal fun IsolatedAmbientGlassContainer(
     val contentLayer = if (captureToLayer) rememberGraphicsLayer() else null
     val sharedDirectBackdropLayer = remember(backdrop, isolateBottomGlow) {
         if (backdrop != null && !isolateBottomGlow) com.squartor.reader.extractVitroBackdropLayer(backdrop) else null
+    }
+    val heroDirectFreezeState = remember(sharedDirectBackdropLayer) {
+        object {
+            var recorded = false
+            var size = IntSize.Zero
+            var patchSig = Long.MIN_VALUE
+            fun release() {
+                if (recorded) {
+                    recorded = false
+                    size = IntSize.Zero
+                    patchSig = Long.MIN_VALUE
+                    sharedDirectBackdropLayer?.compositingStrategy = LayerCompositingStrategy.Auto
+                }
+            }
+        }
+    }
+    DisposableEffect(sharedDirectBackdropLayer) {
+        onDispose { heroDirectFreezeState.release() }
     }
     val topFadeHeightCache = remember { floatArrayOf(-1f) }
     val topFadeBrushCache = remember(paletteBackgroundColor) { arrayOfNulls<Brush>(1) }
@@ -391,17 +416,44 @@ internal fun IsolatedAmbientGlassContainer(
                                 writeAttachedVitroBackdropCoordinates(backdrop, coords)
                             }
                             .drawWithContent {
-                                if (recordBackdropProvider()) {
+                                if (freezeDirectBackdropOffscreenProvider()) {
+                                    // 0%-blur Liquid Glass Hero freeze: rasterize ONE Offscreen snapshot of
+                                    // `sharedDirectBackdropLayer` + Hero cover patch overlay so elevated
+                                    // Bottom Docks NEVER refract an empty black hole on Open Frame 0 or
+                                    // flash `+15 RGB` on Close unmount; immediately release to Auto at rest!
                                     val w = size.width.toInt().coerceAtLeast(1)
                                     val h = size.height.toInt().coerceAtLeast(1)
-                                    sharedDirectBackdropLayer.record(
-                                        size = androidx.compose.ui.unit.IntSize(w, h),
+                                    val sz = IntSize(w, h)
+                                    val curPatchSig = freezeDirectBackdropPatchSigProvider()
+                                    if (!heroDirectFreezeState.recorded ||
+                                        heroDirectFreezeState.size != sz ||
+                                        heroDirectFreezeState.patchSig != curPatchSig
                                     ) {
+                                        sharedDirectBackdropLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                                        sharedDirectBackdropLayer.record(size = sz) {
+                                            this@drawWithContent.drawContent()
+                                            onDrawFrozenDirectBackdropOverlay?.invoke(this)
+                                        }
+                                        heroDirectFreezeState.recorded = true
+                                        heroDirectFreezeState.size = sz
+                                        heroDirectFreezeState.patchSig = curPatchSig
+                                        onFrozenDirectBackdropRecorded?.invoke()
+                                    }
+                                    this@drawWithContent.drawContent()
+                                } else {
+                                    heroDirectFreezeState.release()
+                                    if (recordBackdropProvider()) {
+                                        val w = size.width.toInt().coerceAtLeast(1)
+                                        val h = size.height.toInt().coerceAtLeast(1)
+                                        sharedDirectBackdropLayer.record(
+                                            size = IntSize(w, h),
+                                        ) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                        drawLayer(sharedDirectBackdropLayer)
+                                    } else {
                                         this@drawWithContent.drawContent()
                                     }
-                                    drawLayer(sharedDirectBackdropLayer)
-                                } else {
-                                    this@drawWithContent.drawContent()
                                 }
                             }
                     } else {

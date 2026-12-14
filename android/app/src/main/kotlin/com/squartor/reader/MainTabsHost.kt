@@ -395,6 +395,7 @@ internal fun MainTabsStageContent(
     shelfDismissSeriesRef: Array<(() -> Unit)?>,
     shelfBookBoundsResolverState: MutableState<((String) -> Rect?)?>,
     shelfClosingAlphaResolverState: MutableState<((String) -> Float)?>,
+    shelfSlotRestingAlphaResolverState: MutableState<((String) -> Float)?> = remember { mutableStateOf(null) },
     shelfClipBoundsResolverState: MutableState<((String) -> Rect?)?>,
     shelfSeriesLeadBookResolverState: MutableState<((String) -> BookEntry?)?>,
     shelfIsGrid3State: MutableState<Boolean>,
@@ -903,6 +904,7 @@ internal fun MainTabsStageContent(
             onRegisterSeriesDismiss = { dismiss -> shelfDismissSeriesRef[0] = dismiss },
             onRegisterBoundsResolver = { resolver -> shelfBookBoundsResolverState.value = resolver },
             onRegisterClosingAlphaResolver = { resolver -> shelfClosingAlphaResolverState.value = resolver },
+            onRegisterSlotRestingAlphaResolver = { resolver -> shelfSlotRestingAlphaResolverState.value = resolver },
             onRegisterClipBoundsResolver = { resolver -> shelfClipBoundsResolverState.value = resolver },
             onRegisterSeriesLeadBookResolver = { resolver -> shelfSeriesLeadBookResolverState.value = resolver },
             onVisualStateChanged = {

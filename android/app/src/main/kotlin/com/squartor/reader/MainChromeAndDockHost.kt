@@ -634,6 +634,8 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
     renderTopChromeAndSubpages: Boolean = true,
     renderBottomDocksAndPopovers: Boolean = true,
     heroDockRetreatDepthProvider: (() -> Float)? = null,
+    isHeroDockFreezeActiveProvider: (() -> Boolean)? = null,
+    dockBackdropVersionProvider: (() -> Long)? = null,
 ) {
     // Dismiss `+` popover menu cleanly whenever Stats Tab 2 enters pure `All` showcase mode
     // or Discovery/Shelf continuous scroll hides the Main Dock.
@@ -730,6 +732,8 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
         renderTopChromeAndSubpages = renderTopChromeAndSubpages,
         renderBottomDocksAndPopovers = renderBottomDocksAndPopovers,
         heroDockRetreatDepthProvider = heroDockRetreatDepthProvider,
+        isHeroDockFreezeActiveProvider = isHeroDockFreezeActiveProvider,
+        dockBackdropVersionProvider = dockBackdropVersionProvider,
     )
 }
 

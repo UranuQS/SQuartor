@@ -729,6 +729,7 @@ internal fun HeroBackdropShelfGlowAndStackLayer(
     heroExpandY: Animatable<Float, AnimationVector1D>,
     resolveHeroCoverCompositeAlpha: () -> Float,
     resolveCoverBoxState: (FloatArray) -> Boolean,
+    resolveBottomFadeAttenuation: () -> Float = { 1f },
 ) {
     val stackBackFill = remember(shelfGlowAccent, isLight) {
         val base = shelfGlowAccent ?: if (isLight) Color(0xFF94A3B8) else Color(0xFF64748B)
@@ -787,6 +788,7 @@ internal fun HeroBackdropShelfGlowAndStackLayer(
                 val glowCx = curLeft + curW * 0.50f
                 val glowCy = curTop + curH * (if (isGrid3Landing) 0.54f else 0.52f)
                 val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
+                val glowAttenuation = resolveBottomFadeAttenuation().coerceIn(0f, 1f)
                 drawImage(
                     image = heroGlowBitmap,
                     dstOffset = IntOffset(
@@ -794,7 +796,7 @@ internal fun HeroBackdropShelfGlowAndStackLayer(
                         (glowCy - glowRadius).roundToInt(),
                     ),
                     dstSize = IntSize(diameterPx, diameterPx),
-                    alpha = (peakAlpha * chromeReveal).coerceIn(0f, 1f),
+                    alpha = (peakAlpha * chromeReveal * glowAttenuation).coerceIn(0f, 1f),
                     colorFilter = heroGlowColorFilter,
                 )
                 if (isDoubleBackSeriesClosing) {

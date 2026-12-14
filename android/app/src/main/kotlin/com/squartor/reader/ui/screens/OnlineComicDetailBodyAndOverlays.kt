@@ -1289,6 +1289,7 @@ internal fun OnlineComicDetailSlotAmbientGlowLayer(
     bottomFadeScrimHeightPx: Float = 0f,
     bottomFadeScrimPeakAlpha: Float = 0f,
     restingSlotAlpha: Float = 1f,
+    restingSlotAlphaProvider: () -> Float = { restingSlotAlpha },
 ) {
     val slotGlowBitmap = remember { ShelfBookGlowBitmapCache.get() }
     val shelfExtractedCoverColor = remember(
@@ -1356,7 +1357,7 @@ internal fun OnlineComicDetailSlotAmbientGlowLayer(
                 } else {
                     0f
                 }
-                val effectiveAlpha = (alpha * restingSlotAlpha.coerceIn(0f, 1f) * (1f - bottomScrimA)).coerceIn(0f, 1f)
+                val effectiveAlpha = (alpha * restingSlotAlphaProvider().coerceIn(0f, 1f) * (1f - bottomScrimA)).coerceIn(0f, 1f)
                 if (effectiveAlpha <= 0.002f) return@drawBehind
                 val diameterPx = (glowRadius * 2f).roundToInt().coerceAtLeast(1)
                 drawImage(

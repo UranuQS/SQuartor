@@ -133,17 +133,26 @@ private val hasAutoCheckedUpdatesThisProcess = AtomicBoolean(false)
 internal fun computeHeroBottomDockRetreatSlide(depth: Float): Float {
     val d = depth.coerceIn(0f, 1f)
     if (d <= 0.002f) return 0f
-    if (d >= 0.28f) return 1f
-    val x = ((d - 0.002f) / 0.278f).coerceIn(0f, 1f)
+    if (d >= 0.16f) return 1f
+    val x = ((d - 0.002f) / 0.158f).coerceIn(0f, 1f)
     return x * x * (3f - 2f * x)
 }
 
 internal fun computeHeroBottomDockRetreatAlpha(depth: Float): Float {
     val d = depth.coerceIn(0f, 1f)
     if (d <= 0.14f) return 1f
-    if (d >= 0.28f) return 0f
-    val x = ((d - 0.14f) / 0.14f).coerceIn(0f, 1f)
+    if (d >= 0.18f) return 0f
+    val x = ((d - 0.14f) / 0.04f).coerceIn(0f, 1f)
     return 1f - x * x * (3f - 2f * x)
+}
+
+internal fun computeHeroBottomDockRetreatDim(depth: Float, isLight: Boolean): Float {
+    val d = depth.coerceIn(0f, 1f)
+    if (d <= 0.002f) return 0f
+    val x = ((d - 0.002f) / 0.158f).coerceIn(0f, 1f)
+    val smooth = x * x * (3f - 2f * x)
+    val peak = if (isLight) 0.10f else 0.24f
+    return (smooth * peak).coerceIn(0f, 0.35f)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -208,6 +217,8 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     renderTopChromeAndSubpages: Boolean = true,
     renderBottomDocksAndPopovers: Boolean = true,
     heroDockRetreatDepthProvider: (() -> Float)? = null,
+    isHeroDockFreezeActiveProvider: (() -> Boolean)? = null,
+    dockBackdropVersionProvider: (() -> Long)? = null,
 ) {
     if (renderTopChromeAndSubpages) {
     val lastStorageRefreshMsState = remember { mutableLongStateOf(0L) }
@@ -737,10 +748,40 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     }
 
     val docksRetreatedOffscreenState = remember(heroDockRetreatDepthProvider) {
-        derivedStateOf { (heroDockRetreatDepthProvider?.invoke() ?: 0f) >= 0.30f }
+        derivedStateOf { (heroDockRetreatDepthProvider?.invoke() ?: 0f) >= 0.19f }
+    }
+    // Single-shot Offscreen transit snapshot strictly during Hero open/close (released to Auto at rest,
+    // 0 idle VRAM): captures the resting Big Dock + Mini-Dock at `translationY = 0` over the already-frozen
+    // `rootBackdrop` / `rootPreBlur` (with resting Row-4 covers intact), eliminating BOTH 0%-blur Vitro
+    // coordinate drift/smear AND black-hole flashes while applying smooth depth-matched dimming during transit!
+    val dockHeroTransitLayer = rememberGraphicsLayer()
+    val dockHeroTransitState = remember {
+        object {
+            var recorded = false
+            var size = IntSize.Zero
+            var light = false
+            var tab = -1
+            var lastGain = 1f
+            var lastBackdropVersion = Long.MIN_VALUE
+            fun release() {
+                if (recorded) {
+                    recorded = false
+                    size = IntSize.Zero
+                    lastGain = 1f
+                    lastBackdropVersion = Long.MIN_VALUE
+                    dockHeroTransitLayer.colorFilter = null
+                    dockHeroTransitLayer.alpha = 1f
+                    dockHeroTransitLayer.translationY = 0f
+                    dockHeroTransitLayer.compositingStrategy = LayerCompositingStrategy.Auto
+                }
+            }
+        }
+    }
+    DisposableEffect(dockHeroTransitLayer) {
+        onDispose { dockHeroTransitState.release() }
     }
     // 物理前置底部 Dock 浮层（zIndex = 66f）：严格高于在线详情页 (65f)、低于 Popover (69f) 与阅读器 (70f)，
-    // 详情页 / 阅读器展开时顺势向下滑出屏外让位、关闭时顺势滑回盖在落位书卡上，彻底根除一切假遮罩与层级突跳！
+    // 详情页 / 阅读器展开与归位期间由单层 Offscreen GPU 纹理顺势下滑/回场并同步景深压暗，零黑洞闪跳、零玻璃漂移、零层级突跳！
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -756,13 +797,69 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                         placeable.place(0, 0)
                     }
                 }
-            }
-            .graphicsLayer {
+            },
+    ) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithContent {
                 val depth = heroDockRetreatDepthProvider?.invoke() ?: 0f
+                val heroFreeze = isHeroDockFreezeActiveProvider?.invoke() ?: (depth > 0.002f)
+                val useTransitLayer = !isTabPagerTransitioningState.value &&
+                    (heroFreeze || depth > 0.002f)
+                if (!useTransitLayer) {
+                    dockHeroTransitState.release()
+                    drawContent()
+                    return@drawWithContent
+                }
+                val wPx = size.width.roundToInt()
+                val hPx = size.height.roundToInt()
+                if (wPx <= 0 || hPx <= 0) {
+                    drawContent()
+                    return@drawWithContent
+                }
+                val sz = IntSize(wPx, hPx)
+                val curTab = selectedTabState.intValue
+                val curBackdropVer = dockBackdropVersionProvider?.invoke() ?: 0L
+                if (!dockHeroTransitState.recorded ||
+                    dockHeroTransitState.size != sz ||
+                    dockHeroTransitState.light != isLight ||
+                    dockHeroTransitState.tab != curTab ||
+                    dockHeroTransitState.lastBackdropVersion != curBackdropVer
+                ) {
+                    dockHeroTransitLayer.compositingStrategy = LayerCompositingStrategy.Offscreen
+                    dockHeroTransitLayer.colorFilter = null
+                    dockHeroTransitLayer.alpha = 1f
+                    dockHeroTransitLayer.translationY = 0f
+                    dockHeroTransitLayer.record(size = sz) {
+                        this@drawWithContent.drawContent()
+                    }
+                    dockHeroTransitState.recorded = true
+                    dockHeroTransitState.size = sz
+                    dockHeroTransitState.light = isLight
+                    dockHeroTransitState.tab = curTab
+                    dockHeroTransitState.lastGain = 1f
+                    dockHeroTransitState.lastBackdropVersion = curBackdropVer
+                }
                 val slideT = computeHeroBottomDockRetreatSlide(depth)
                 val fadeA = computeHeroBottomDockRetreatAlpha(depth)
-                translationY = 150.dp.toPx() * slideT
-                alpha = fadeA
+                val dimFrac = computeHeroBottomDockRetreatDim(depth, isLight)
+                val gain = (1f - dimFrac).coerceIn(0.65f, 1f)
+                if (kotlin.math.abs(gain - dockHeroTransitState.lastGain) > 0.002f) {
+                    dockHeroTransitLayer.colorFilter = if (gain >= 0.998f) {
+                        null
+                    } else {
+                        androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                            androidx.compose.ui.graphics.ColorMatrix().apply {
+                                setToScale(gain, gain, gain, 1f)
+                            },
+                        )
+                    }
+                    dockHeroTransitState.lastGain = gain
+                }
+                dockHeroTransitLayer.alpha = fadeA
+                dockHeroTransitLayer.translationY = 176.dp.toPx() * slideT
+                drawLayer(dockHeroTransitLayer)
             },
     ) {
     val sharedChevronHost = com.squartor.reader.ui.screens.LocalSharedPagerChevronHost.current
@@ -828,6 +925,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         dockOriginInRootRef = dockOriginInRootRef,
         dockCaptureValidRef = dockCaptureValidRef,
     )
+    }
     }
 
     // 根级 Vitro Popover 叠加宿主：位于 .glassBackdrop(rootBackdrop) 容器之外，严格高于 Detail (65f) 与 Dock (66f)

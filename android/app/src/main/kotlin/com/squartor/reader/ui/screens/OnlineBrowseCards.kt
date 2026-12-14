@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -312,8 +313,9 @@ internal fun OnlineComicGridCard(
                             }
                         }
                     }
-                    .graphicsLayer {
-                        alpha = heroSlotAlphaProvider(comicKey).coerceIn(0f, 1f)
+                    .drawWithContent {
+                        if (heroSlotAlphaProvider(comicKey) <= 0.002f) return@drawWithContent
+                        drawContent()
                     }
                     .clip(coverShape)
                     .background(placeholderBg)
@@ -620,8 +622,9 @@ internal fun OnlineComicListRow(
                                 }
                             }
                         }
-                        .graphicsLayer {
-                            alpha = heroSlotAlphaProvider(comicKey).coerceIn(0f, 1f)
+                        .drawWithContent {
+                            if (heroSlotAlphaProvider(comicKey) <= 0.002f) return@drawWithContent
+                            drawContent()
                         }
                         .clip(coverShape)
                         .background(placeholderBg)

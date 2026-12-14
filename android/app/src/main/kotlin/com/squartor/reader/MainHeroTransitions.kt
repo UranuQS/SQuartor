@@ -10,8 +10,13 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -27,10 +32,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -223,6 +232,7 @@ private fun rememberHeroReaderSessionCallbacks(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MainReaderHeroOverlay(
     viewModel: AppViewModel,
@@ -241,6 +251,7 @@ internal fun MainReaderHeroOverlay(
     launchAnnotationJumpTargetState: MutableState<AnnotationJumpTarget?>? = null,
     launchedChapterOverrideState: MutableState<Pair<String, Int>?>? = null,
     launchOriginTabState: IntState,
+    launchRestingSlotAlphaState: FloatState = remember { mutableFloatStateOf(1f) },
     tabCoord: TabTransitionCoordinator,
     launchedFromSeriesSheetState: State<Boolean>,
     selectedTabState: IntState,
@@ -250,6 +261,7 @@ internal fun MainReaderHeroOverlay(
     shelfDismissSeriesRef: Array<(() -> Unit)?>,
     shelfBookBoundsResolverState: State<((String) -> Rect?)?>,
     shelfClosingAlphaResolverState: State<((String) -> Float)?>,
+    shelfSlotRestingAlphaResolverState: State<((String) -> Float)?> = remember { mutableStateOf(null) },
     shelfClipBoundsResolverState: State<((String) -> Rect?)?>,
     shelfSeriesLeadBookResolverState: State<((String) -> BookEntry?)?>,
     shelfIsGrid3State: State<Boolean>,
@@ -932,6 +944,100 @@ internal fun MainReaderHeroOverlay(
                     readingNowAmbientColor = slotAmbientColor,
                 )
             }
+            // Tab 1 Shelf Row-4 bottom-band dimming model (exact 1:1 mirror of ShelfBookGridPager's
+            // `alpha = 0.70f` peeking next page + MainListBottomScrollEdgeFadeHost 0.80f Light / 0.95f Dark):
+            // eliminates the instant Frame-0 bright flash and landing dark snap on 4th-row local books!
+            val shelfNavBottomDp = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
+            val shelfCanvasBg = palette.unifiedCanvasBackground
+            val isShelfBottomBandLanding = launchOriginTabState.intValue == 1 &&
+                !launchedFromSeriesSheetState.value &&
+                !shelfSeriesSheetOpenState.value &&
+                (effectiveLandingSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
+                    effectiveLandingSlotKind == HeroLandingSlotKind.ShelfList) &&
+                com.squartor.reader.ui.glass.RenderPerfLabState.listBottomScrollFade
+            val (shelfFadeColor, shelfFadePeakAlpha, shelfFadeExtraDp) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
+                useShelfSpec = true,
+                isLight = isLight,
+                unifiedCanvasBackground = shelfCanvasBg,
+            )
+            val shelfBottomFadeHeightPx = if (isShelfBottomBandLanding) {
+                with(rootDensity) { (shelfNavBottomDp + shelfFadeExtraDp.dp).toPx() }
+            } else {
+                0f
+            }
+            val shelfMainDockTopPx = remember(screenH, shelfNavBottomDp, rootDensity) {
+                val barHPx = with(rootDensity) { 62.dp.toPx() }
+                val dockBottomPx = with(rootDensity) {
+                    com.squartor.reader.ui.glass.computeMainDockBottomDp(shelfNavBottomDp).toPx()
+                }
+                (screenH - dockBottomPx - barHPx).coerceAtLeast(0f)
+            }
+            val shelfBottomFadeBrush = remember(
+                isShelfBottomBandLanding,
+                shelfBottomFadeHeightPx,
+                shelfFadeColor,
+                shelfFadePeakAlpha,
+                screenH,
+                isLight,
+            ) {
+                if (isShelfBottomBandLanding && shelfBottomFadeHeightPx > 1f) {
+                    val weights = if (isLight) {
+                        com.squartor.reader.ui.screens.UNIFIED_BOTTOM_FADE_LIGHT_WEIGHTS
+                    } else {
+                        com.squartor.reader.ui.screens.UNIFIED_BOTTOM_FADE_DARK_WEIGHTS
+                    }
+                    val stops = Array(com.squartor.reader.ui.screens.UNIFIED_BOTTOM_FADE_POSITIONS.size) { i ->
+                        com.squartor.reader.ui.screens.UNIFIED_BOTTOM_FADE_POSITIONS[i] to shelfFadeColor.copy(
+                            alpha = (shelfFadePeakAlpha * weights[i]).coerceIn(0f, 1f),
+                        )
+                    }
+                    Brush.verticalGradient(
+                        colorStops = stops,
+                        startY = (screenH - shelfBottomFadeHeightPx).coerceAtLeast(0f),
+                        endY = screenH,
+                    )
+                } else {
+                    null
+                }
+            }
+            val resolveShelfRestingSlotAlpha: () -> Float = {
+                if (!isShelfBottomBandLanding) {
+                    1f
+                } else if (activeReaderBookIdState.value == null) {
+                    (shelfSlotRestingAlphaResolverState.value?.invoke(effectiveLandingBook.id)
+                        ?: launchRestingSlotAlphaState.floatValue).coerceIn(0.4f, 1f)
+                } else {
+                    launchRestingSlotAlphaState.floatValue.coerceIn(0.4f, 1f)
+                }
+            }
+            val resolveShelfShadowAndGlowAttenuation: (Boolean) -> Float = { suppressWhenDockOverlaps ->
+                if (!isShelfBottomBandLanding) {
+                    1f
+                } else {
+                    val tAvg = ((heroExpandX.value + heroExpandY.value) * 0.5f).coerceIn(0f, 1f)
+                    val veilBlend = com.squartor.reader.ui.screens.computeBottomBandLandingVeilBlend(
+                        progress = tAvg,
+                        closing = activeReaderBookIdState.value == null,
+                    )
+                    if (veilBlend <= 0.003f) {
+                        1f
+                    } else {
+                        val sr = resolveLiveStartRect()
+                        val bottomScrimA = com.squartor.reader.ui.screens.computeUnifiedBottomDockFadeAlphaAtY(
+                            yPx = sr.center.y,
+                            screenHeightPx = screenH,
+                            scrimHeightPx = shelfBottomFadeHeightPx,
+                            peakAlpha = shelfFadePeakAlpha,
+                            isLight = isLight,
+                        )
+                        val dockOverlap = suppressWhenDockOverlaps && sr.bottom > shelfMainDockTopPx
+                        val baseAtRest = if (dockOverlap) 0f else (1f - bottomScrimA).coerceIn(0f, 1f)
+                        val restAlpha = resolveShelfRestingSlotAlpha()
+                        val liftT = (1f - veilBlend).coerceIn(0f, 1f)
+                        heroFlightLerpFloat(baseAtRest * restAlpha, 1f, liftT)
+                    }
+                }
+            }
 
             // [0.8] 预烘焙纯外缘柔和投影九宫格（置于外框卡片之下）
             if (!heroPowerSave && (!launchedFromSeriesSheetState.value || isDoubleBackSeriesClosing)) {
@@ -944,7 +1050,9 @@ internal fun MainReaderHeroOverlay(
                     slotShadowConfig = slotShadowConfig,
                     heroExpandX = heroExpandX,
                     heroExpandY = heroExpandY,
-                    resolveCloseSeriesStackFade = resolveCloseSeriesStackFade,
+                    resolveCloseSeriesStackFade = {
+                        resolveCloseSeriesStackFade() * resolveShelfShadowAndGlowAttenuation(true)
+                    },
                     resolveCoverBoxState = resolveCoverBoxState,
                     resolveLandingClipRect = if (effectiveLandingSlotKind == HeroLandingSlotKind.ReadingNowHero) {
                         {
@@ -981,6 +1089,7 @@ internal fun MainReaderHeroOverlay(
                     heroExpandY = heroExpandY,
                     resolveHeroCoverCompositeAlpha = resolveHeroCoverCompositeAlpha,
                     resolveCoverBoxState = resolveCoverBoxState,
+                    resolveBottomFadeAttenuation = { resolveShelfShadowAndGlowAttenuation(false) },
                 )
             }
 
@@ -1211,6 +1320,47 @@ internal fun MainReaderHeroOverlay(
                 resolveCoverBoxState = resolveCoverBoxState,
                 resolveHeroSeriesClipRect = resolveHeroSeriesClipRect,
             )
+
+            // [2.6] Tab 1 书架底排第四行平滑压暗渐隐层（置于封面 + 边框/进度条之上，与底部 Dock 渐隐与 0.70 露头透明度 1:1 像素对齐）
+            if (isShelfBottomBandLanding) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(2.1f)
+                        .graphicsLayer {
+                            val tx = heroExpandX.value.coerceIn(0f, 1f)
+                            val ty = heroExpandY.value.coerceIn(0f, 1f)
+                            val fullyExpanded = tx >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD &&
+                                ty >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
+                            shape = if (fullyExpanded) RectangleShape else heroCardBoundsShape
+                            clip = !fullyExpanded
+                        }
+                        .drawBehind {
+                            val tx = heroExpandX.value.coerceIn(0f, 1f)
+                            val ty = heroExpandY.value.coerceIn(0f, 1f)
+                            val tAvg = ((tx + ty) * 0.5f).coerceIn(0f, 1f)
+                            val veilBlend = com.squartor.reader.ui.screens.computeBottomBandLandingVeilBlend(
+                                progress = tAvg,
+                                closing = activeReaderBookIdState.value == null,
+                            )
+                            if (veilBlend <= 0.003f) return@drawBehind
+                            val restAlpha = resolveShelfRestingSlotAlpha()
+                            val peekDimAlpha = ((1f - restAlpha) * veilBlend).coerceIn(0f, 0.85f)
+                            if (peekDimAlpha > 0.003f) {
+                                drawRect(color = shelfCanvasBg.copy(alpha = peekDimAlpha))
+                            }
+                            if (shelfBottomFadeBrush != null && shelfBottomFadeHeightPx > 1f) {
+                                val scrimTop = (size.height - shelfBottomFadeHeightPx).coerceAtLeast(0f)
+                                drawRect(
+                                    brush = shelfBottomFadeBrush,
+                                    topLeft = Offset(0f, scrimTop),
+                                    size = Size(size.width, (size.height - scrimTop).coerceAtLeast(0f)),
+                                    alpha = veilBlend,
+                                )
+                            }
+                        },
+                )
+            }
         } else {
             // 无封面/无起跳矩形回退过渡（底层已由 MainAppShell 统一承担高斯模糊与微缩景深）
             HeroFallbackReaderTransitionLayer(

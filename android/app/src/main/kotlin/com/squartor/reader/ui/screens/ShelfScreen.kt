@@ -153,6 +153,7 @@ fun ShelfScreen(
     requireDockBackdropState: State<Boolean>? = null,
     onRegisterBoundsResolver: (((String) -> Rect?) -> Unit)? = null,
     onRegisterClosingAlphaResolver: (((String) -> Float) -> Unit)? = null,
+    onRegisterSlotRestingAlphaResolver: (((String) -> Float) -> Unit)? = null,
     onRegisterClipBoundsResolver: (((String) -> Rect?) -> Unit)? = null,
     onRegisterSeriesLeadBookResolver: (((String) -> BookEntry?) -> Unit)? = null,
     isBooksLoading: Boolean = false,
@@ -913,6 +914,38 @@ fun ShelfScreen(
     val currentGridPagerHandle = tabPagerHandles.getOrPut(currentTabCacheKey) { ShelfBookGridPagerHandle() }
     val currentListPagerHandle = tabListPagerHandles.getOrPut(currentTabCacheKey) { ShelfBookGridPagerHandle() }
     val currentPagerHandle = if (viewMode == ShelfViewMode.ListView) currentListPagerHandle else currentGridPagerHandle
+    val latestSortedBlocksForAlpha by rememberUpdatedState(sortedBlocks)
+    val latestViewModeForAlpha by rememberUpdatedState(viewMode)
+    val latestBrowseModeForAlpha by rememberUpdatedState(browseMode)
+    val latestGridHandleForAlpha by rememberUpdatedState(currentGridPagerHandle)
+    val latestListHandleForAlpha by rememberUpdatedState(currentListPagerHandle)
+    DisposableEffect(onRegisterSlotRestingAlphaResolver) {
+        onRegisterSlotRestingAlphaResolver?.invoke { bookId ->
+            if (activeSeriesBlockKeyState.value != null ||
+                latestBrowseModeForAlpha == ShelfBrowseMode.ContinuousScroll
+            ) {
+                1f
+            } else {
+                val slotsPerPage = if (latestViewModeForAlpha == ShelfViewMode.Grid3) 9 else 3
+                val activeHandle = if (latestViewModeForAlpha == ShelfViewMode.Grid3) {
+                    latestGridHandleForAlpha
+                } else {
+                    latestListHandleForAlpha
+                }
+                val idx = latestSortedBlocksForAlpha.indexOfFirst { block ->
+                    block.books.any { it.id == bookId }
+                }
+                if (idx < 0) {
+                    1f
+                } else {
+                    val pageIdx = idx / slotsPerPage
+                    val below = (pageIdx - activeHandle.settledPage).coerceIn(0, 1).toFloat()
+                    (1f - 0.30f * below).coerceIn(0.4f, 1f)
+                }
+            }
+        }
+        onDispose { }
+    }
     var gridFilterResetInitialized by remember { mutableStateOf(false) }
     LaunchedEffect(sortMode, searchQuery, selectedShelf) {
         if (!gridFilterResetInitialized) {

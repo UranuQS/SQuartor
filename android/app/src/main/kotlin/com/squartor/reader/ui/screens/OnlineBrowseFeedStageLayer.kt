@@ -744,6 +744,9 @@ internal fun OnlineBrowsePendingRequestsEffects(
             ?: HeroLandingSlotKind.Other
         val sourceCover = flipHost?.pendingOpenDetailInitialCoverState?.value
         val instant = flipHost?.pendingOpenDetailInstantState?.value == true
+        val landingBottomFadeActive = flipHost?.pendingOpenDetailLandingBottomFadeActiveState?.value == true
+        val landingBottomFadeShelfSpec = flipHost?.pendingOpenDetailLandingBottomFadeShelfSpecState?.value == true
+        val restingSlotAlpha = (flipHost?.pendingOpenDetailRestingSlotAlphaState?.floatValue ?: 1f).coerceIn(0.4f, 1f)
         if (pendingOpenDetailToken > 0 && targetSummary != null) {
             flipHost.pendingOpenDetailSummaryState.value = null
             flipHost.pendingOpenDetailNovelSummaryState.value = null
@@ -752,6 +755,9 @@ internal fun OnlineBrowsePendingRequestsEffects(
             flipHost.pendingOpenDetailSlotKindState.value = HeroLandingSlotKind.Other
             flipHost.pendingOpenDetailInitialCoverState.value = null
             flipHost.pendingOpenDetailInstantState.value = false
+            flipHost.pendingOpenDetailLandingBottomFadeActiveState.value = false
+            flipHost.pendingOpenDetailLandingBottomFadeShelfSpecState.value = false
+            flipHost.pendingOpenDetailRestingSlotAlphaState.floatValue = 1f
             val cachedCover = sourceCover ?: if (targetNovelSummary != null) {
                 LegadoSourceRepository.getInstance(context)
                     .getCachedCoverBitmap(targetNovelSummary.sourceUrl, targetNovelSummary.coverUrl)
@@ -767,6 +773,10 @@ internal fun OnlineBrowsePendingRequestsEffects(
                     sourceBookId = sourceBookId,
                     sourceSlotKind = sourceSlotKind,
                     novelSummary = targetNovelSummary,
+                    landingBottomFadeActive = landingBottomFadeActive,
+                    landingBottomFadeUseShelfSpec = landingBottomFadeShelfSpec,
+                    landingMainDockVisible = landingBottomFadeActive,
+                    restingSlotAlpha = restingSlotAlpha,
                 ),
             )
         }

@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -381,7 +382,10 @@ internal fun OnlineNovelTextOnlyListRow(
                     val s = pressScaleAnim.value
                     scaleX = s
                     scaleY = s
-                    alpha = heroSlotAlphaProvider(comicKey).coerceIn(0f, 1f)
+                }
+                .drawWithContent {
+                    if (heroSlotAlphaProvider(comicKey) <= 0.002f) return@drawWithContent
+                    drawContent()
                 }
                 .padding(vertical = if (slotHeightDp != null) 8.dp else 13.dp),
         )
@@ -392,8 +396,9 @@ internal fun OnlineNovelTextOnlyListRow(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .height(0.65.dp)
-                    .graphicsLayer {
-                        alpha = heroSlotAlphaProvider(comicKey).coerceIn(0f, 1f)
+                    .drawWithContent {
+                        if (heroSlotAlphaProvider(comicKey) <= 0.002f) return@drawWithContent
+                        drawContent()
                     }
                     .background(dividerColor),
             )
@@ -523,8 +528,9 @@ internal fun OnlineComicHorizontalSearchCard(
                             }
                         }
                     }
-                    .graphicsLayer {
-                        alpha = heroSlotAlphaProvider(comicKey).coerceIn(0f, 1f)
+                    .drawWithContent {
+                        if (heroSlotAlphaProvider(comicKey) <= 0.002f) return@drawWithContent
+                        drawContent()
                     }
                     .clip(coverShape)
                     .background(placeholderBg)

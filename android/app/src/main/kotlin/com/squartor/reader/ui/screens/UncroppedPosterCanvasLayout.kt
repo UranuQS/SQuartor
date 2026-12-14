@@ -278,6 +278,10 @@ class StatsAdaptiveChromeHost {
     val annotationsSummaryBadgeState: MutableState<String> = mutableStateOf("")
     /** TopRight export action published by `StatsScreen` while viewing `AnnotationsWall`. */
     var onExportAnnotationsMarkdown: (() -> Unit)? = null
+    /** Latest full-res Front/Back face GPU layers (`flipCache.front/back.layer`) for zero-bleed T1 top bar AGSL glass. */
+    internal var frontFaceSnapshotLayer: androidx.compose.ui.graphics.layer.GraphicsLayer? = null
+    internal var backFaceSnapshotLayer: androidx.compose.ui.graphics.layer.GraphicsLayer? = null
+    internal var backFaceSnapshotRevision: Int = 0
 
     fun toggleWallFace() {
         wallFaceState.value = if (wallFaceState.value == StatsWallFace.PosterWall) {

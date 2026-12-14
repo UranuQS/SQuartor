@@ -32,10 +32,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -48,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -59,6 +63,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -66,14 +71,23 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
+import com.squartor.reader.ui.glass.LocalPreBlurredVitroBackdrops
 import com.squartor.reader.ui.glass.LocalReadingStyle
+import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.squartor.reader.ui.glass.computeSharedPreBlurFullResDp
 import com.squartor.reader.ui.glass.ios27GlassSurface
+import com.squartor.reader.ui.glass.rememberSharedPreBlurredVitroBackdrop
+import com.squartor.reader.ui.glass.resolvePreBlurDownsampleScale
 import io.github.itshedimisawi.vitro.GlassBackdrop
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -533,34 +547,129 @@ internal fun BoxScope.SharedTopChromeBar(
     }
     }
     }
+
+    // Live AGSL Liquid Glass transit top capsules for the rising/descending Back sheet (`发现` / `批注墙`):
+    // Rendered strictly OUTSIDE `rootBackdrop` (0 RenderNode cycle, 0 rootPreBlur pollution!) and
+    // strictly BELOW the `z = 66f` floating Bottom Docks, clipped to the rising sheet's exact `32dp`
+    // top arch and baked from `flipCache.back.layer`'s top 224dp band with identical blur sigma ->
+    // 0.00 RGB Liquid Glass handoff parity with settled `SharedTopChromeBar` on both Light & Dark modes!
+    if (isTopBar3DFlipState.value && (activeChromeTabState.value == 0 || activeChromeTabState.value == 2)) {
+        val activeTab = activeChromeTabState.value
+        val isTab0Transit = activeTab == 0
+        val transitBrowseMode = homeSearchFlipHost?.browseModeState?.value
+            ?: com.squartor.reader.ui.screens.OnlineBrowseMode.Comic
+        val transitIsNovel = transitBrowseMode == com.squartor.reader.ui.screens.OnlineBrowseMode.LightNovel
+        val transitTitle = if (isTab0Transit) {
+            if (transitIsNovel) "轻小说" else "漫画"
+        } else {
+            "批注"
+        }
+        val transitSubtitle = if (isTab0Transit) {
+            homeSearchFlipHost?.selectedSourceLabelState?.value?.ifBlank { "全部书源" } ?: "全部书源"
+        } else {
+            statsAdaptiveChrome?.annotationsSummaryBadgeState?.value?.takeIf { it.isNotBlank() }
+        }
+        val transitBothExt = homeSearchFlipHost?.onlineComicEnabledState?.value == true &&
+            homeSearchFlipHost.onlineNovelEnabledState.value == true
+        val transitRightIcons = if (isTab0Transit) {
+            remember(transitIsNovel, transitBothExt) {
+                buildList {
+                    add(Icons.Rounded.Search)
+                    if (transitBothExt) {
+                        add(if (transitIsNovel) Icons.AutoMirrored.Rounded.MenuBook else Icons.Rounded.Extension)
+                    }
+                    add(Icons.Rounded.MoreHoriz)
+                }
+            }
+        } else {
+            remember(host.tab2AnnotationsActionItems) {
+                host.tab2AnnotationsActionItems.map { it.icon }
+            }
+        }
+        val transitDotColor = if (isTab0Transit) {
+            host.tab0AccentColor.takeIf { it != androidx.compose.ui.graphics.Color.Unspecified }
+                ?: com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette)
+        } else {
+            com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette)
+        }
+        DualFaceBackSheetTransitTopBar(
+            progressProvider = { resolveActiveDualFaceFlipProgress() },
+            backFaceSnapshotLayerProvider = {
+                if (isTab0Transit) homeSearchFlipHost?.backFaceSnapshotLayer else statsAdaptiveChrome?.backFaceSnapshotLayer
+            },
+            backFaceSnapshotRevisionProvider = {
+                if (isTab0Transit) (homeSearchFlipHost?.backFaceSnapshotRevision ?: 0) else (statsAdaptiveChrome?.backFaceSnapshotRevision ?: 0)
+            },
+            palette = palette,
+            readingStyle = readingStyle,
+            topInset = topInset,
+            dotColor = transitDotColor,
+            title = transitTitle,
+            subtitle = transitSubtitle,
+            isStatsBack = !isTab0Transit,
+            rightIcons = transitRightIcons,
+        )
+    }
 }
 
 /**
- * 1:1 visual twin of settled Back-face top capsules (`发现` or `批注墙`), rendered strictly inside
- * the rising/descending Back sheet during T1 vertical Sheet Deck flight (`t in REST_LOW..REST_HIGH`).
- * Because it lives inside the Back sheet itself:
- * 1) It glides 1:1 with the new page and automatically tucks behind the floating Bottom Dock;
- * 2) Live `SharedTopChromeBar` never swaps to a bitmap snapshot at `t = 0`, eliminating all Front
- *    capsule pop/flashing while receding;
- * 3) Hands off seamlessly to live `SharedTopChromeBar` once the sheet lands (`t >= REST_HIGH`).
+ * 1:1 live AGSL Liquid Glass twin of settled Back-face top capsules (`漫画/轻小说` or `批注墙`),
+ * hosted as a sibling inside `SharedTopChromeBar` (OUTSIDE `rootBackdrop`, BELOW `z = 66f` Bottom Docks).
+ * - Clipped strictly to the rising Back sheet's exact `32dp -> 0dp` rounded top arch (`ClipOp.Intersect`);
+ * - Glides 1:1 with `translationY = (1 - t) * rootH`, naturally tucking behind the Bottom Docks;
+ * - Bakes ONLY the top `224dp` strip from `flipCache.back.layer` once per flip at identical blur sigma
+ *   and locks `backdropSampleRectProvider` to resting `(x, topInset + 10dp)` coordinates -> 0.00 RGB
+ *   glass/rim/shadow/width handoff parity with live `SharedTopChromeBar` on both Open landing & Close Frame 0!
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DualFaceBackSheetTransitTopBar(
-    progressState: State<Float>,
+    progressProvider: () -> Float,
+    backFaceSnapshotLayerProvider: () -> androidx.compose.ui.graphics.layer.GraphicsLayer?,
+    backFaceSnapshotRevisionProvider: () -> Int,
     palette: AppPalette,
+    readingStyle: com.squartor.reader.model.ReadingStyle,
+    topInset: androidx.compose.ui.unit.Dp,
+    dotColor: androidx.compose.ui.graphics.Color,
     title: String,
     subtitle: String?,
+    isStatsBack: Boolean,
     rightIcons: List<androidx.compose.ui.graphics.vector.ImageVector>,
     modifier: Modifier = Modifier,
 ) {
-    val readingStyle = LocalReadingStyle.current
     val isLight = palette.isLight
-    val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
-    val cutoutTop = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
-    val topInset = maxOf(statusTop, cutoutTop)
+    val powerSave = LocalPowerSaveMode.current
+    val surfaceMaterial = LocalSurfaceMaterialMode.current
+    val isRobolectric = remember { "robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true) }
+    val useRealtimeBackGlass = !powerSave &&
+        !isRobolectric &&
+        surfaceMaterial.usesRealtimeBackdrop &&
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+    val backTopPreBlur = rememberSharedPreBlurredVitroBackdrop(enabled = useRealtimeBackGlass)
+    val parentPreBlurredHolders = LocalPreBlurredVitroBackdrops.current
+    val combinedPreBlurredHolders = remember(parentPreBlurredHolders, backTopPreBlur, useRealtimeBackGlass) {
+        if (useRealtimeBackGlass && backTopPreBlur.backdrop != null) {
+            parentPreBlurredHolders + backTopPreBlur
+        } else {
+            parentPreBlurredHolders
+        }
+    }
+    val labLiquidPreBlur = com.squartor.reader.ui.glass.RenderPerfLabState.liquidSharedPreBlur
+    val labPreBlurScale = com.squartor.reader.ui.glass.RenderPerfLabState.preBlurResolution.scale
+    val blurDownsampleScale = resolvePreBlurDownsampleScale(
+        blurLevel = readingStyle.glassBlurLevel,
+        material = surfaceMaterial,
+        enableLiquidPreBlur = labLiquidPreBlur,
+        liquidPreBlurScale = labPreBlurScale,
+    )
+    val blurFullResDp = computeSharedPreBlurFullResDp(
+        blurLevel = readingStyle.glassBlurLevel,
+        material = surfaceMaterial,
+        enableLiquidPreBlur = labLiquidPreBlur,
+    )
+
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
     val baseTextStyle = androidx.compose.material3.LocalTextStyle.current
-    val dotColor = com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette)
     val subInk = palette.text.copy(alpha = if (isLight) 0.84f else 0.82f)
     val dividerColor = palette.text.copy(alpha = if (isLight) 0.20f else 0.22f)
     val chevronInk = palette.text.copy(alpha = if (isLight) 0.68f else 0.72f)
@@ -578,125 +687,252 @@ internal fun DualFaceBackSheetTransitTopBar(
             ),
         )
     }
-    val badgeStyle = remember(baseTextStyle, textHalo) {
-        baseTextStyle.merge(
-            androidx.compose.ui.text.TextStyle(
-                fontSize = 12.5.sp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                shadow = textHalo,
-                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
-            ),
-        )
-    }
-    val isShownState = remember(progressState) {
-        derivedStateOf {
-            val t = progressState.value.coerceIn(0f, 1f)
-            t in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
+    val badgeStyle = remember(baseTextStyle, textHalo, isStatsBack) {
+        if (isStatsBack) {
+            baseTextStyle.merge(
+                androidx.compose.ui.text.TextStyle(
+                    fontSize = 12.5.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        } else {
+            baseTextStyle.merge(
+                androidx.compose.ui.text.TextStyle(
+                    fontSize = 12.5.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                    shadow = textHalo,
+                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
         }
     }
-    if (!isShownState.value) return
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = topInset + 10.dp, start = 16.dp, end = 16.dp)
-            .height(44.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+    val titleSlotDp = remember(textMeasurer, density, titleStyle, title) {
+        val w0 = textMeasurer.measure("在读", style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val w1 = textMeasurer.measure("书架", style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val w2 = textMeasurer.measure("统计", style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val w3 = textMeasurer.measure("设置", style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val wt = textMeasurer.measure(title, style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        with(density) { maxOf(w0, w1, w2, w3, wt).toDp() }
+    }
+
+    val transitClipPath = remember { androidx.compose.ui.graphics.Path() }
+    val hostCoordsRef = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    val hostWidthPxRef = remember { floatArrayOf(0f) }
+    val leftPillSizePxRef = remember { floatArrayOf(0f, 0f) }
+    val rightPillSizePxRef = remember { floatArrayOf(0f, 0f) }
+    val topBarRestYPx = with(density) { (topInset + 10.dp).toPx() }
+    val horizontalPadPx = with(density) { 16.dp.toPx() }
+    val pillHeightPx = with(density) { 44.dp.toPx() }
+    val activeTransitBackdrop = if (useRealtimeBackGlass) backTopPreBlur.backdrop else null
+
+    CompositionLocalProvider(
+        LocalPreBlurredVitroBackdrops provides combinedPreBlurredHolders,
     ) {
-        // Left title + subtitle pill
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .height(44.dp)
-                .ios27GlassSurface(
-                    shape = androidx.compose.foundation.shape.CircleShape,
-                    palette = palette,
-                    style = readingStyle,
-                    variant = com.squartor.reader.ui.glass.Ios27GlassVariant.Chrome,
-                    backdrop = null,
-                    isInteractive = false,
-                    showContrastBorder = false,
-                    shadowScale = 1f,
-                    suspendVitroBlur = true,
-                    showFingerHighlight = false,
-                )
-                .padding(start = 15.5.dp, end = 11.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
-                    .drawWithContent { drawCircle(color = dotColor) },
-            )
-            Spacer(modifier = Modifier.width(7.5.dp))
-            androidx.compose.material3.Text(
-                text = title,
-                color = palette.text,
-                style = titleStyle,
-                maxLines = 1,
-                softWrap = false,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(13.dp)
-                        .drawWithContent { drawRect(color = dividerColor) },
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                androidx.compose.material3.Text(
-                    text = subtitle,
-                    color = subInk,
-                    style = badgeStyle,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                androidx.compose.material3.Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = null,
-                    tint = chevronInk,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        // Right action capsule
-        if (rightIcons.isNotEmpty()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
-                modifier = Modifier
-                    .height(44.dp)
-                    .ios27GlassSurface(
-                        shape = androidx.compose.foundation.shape.CircleShape,
-                        palette = palette,
-                        style = readingStyle,
-                        variant = com.squartor.reader.ui.glass.Ios27GlassVariant.Chrome,
-                        backdrop = null,
-                        isInteractive = false,
-                        showContrastBorder = false,
-                        shadowScale = 1f,
-                        suspendVitroBlur = true,
-                        showFingerHighlight = false,
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    hostCoordsRef[0] = coords
+                    hostWidthPxRef[0] = coords.size.width.toFloat()
+                    if (useRealtimeBackGlass) {
+                        backTopPreBlur.attachSourceCoords(coords = coords)
+                    }
+                }
+                .drawWithContent {
+                    val t = progressProvider().coerceIn(0f, 1f)
+                    if (t !in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
+                        return@drawWithContent
+                    }
+                    if (useRealtimeBackGlass) {
+                        val backLayer = backFaceSnapshotLayerProvider()
+                        if (backLayer != null) {
+                            val rev = backFaceSnapshotRevisionProvider().toLong()
+                            val sig = (((if (isLight) 1L else 0L) * 31L + palette.primary.toArgb().toLong()) * 31L +
+                                (if (isStatsBack) 2L else 0L)) * 31L + rev
+                            backTopPreBlur.bakeTopBandFromLayer(
+                                drawScope = this,
+                                sourceLayer = backLayer,
+                                fullResBlurPx = blurFullResDp.dp.toPx(),
+                                downsampleScale = blurDownsampleScale,
+                                topBandPx = 224.dp.toPx(),
+                                sourceCoords = hostCoordsRef[0],
+                                contentSignature = sig,
+                            )
+                        }
+                    }
+                    val sheetTopY = com.squartor.reader.ui.glass.computeDualFaceRisingSheetClipTopPx(t, size.height)
+                    val cornerR = com.squartor.reader.ui.glass.computeDualFaceRisingSheetCornerRadiusPx(t, this.density)
+                    transitClipPath.rewind()
+                    transitClipPath.addRoundRect(
+                        RoundRect(
+                            left = 0f,
+                            top = sheetTopY,
+                            right = size.width,
+                            bottom = size.height,
+                            topLeftCornerRadius = CornerRadius(cornerR, cornerR),
+                            topRightCornerRadius = CornerRadius(cornerR, cornerR),
+                            bottomRightCornerRadius = CornerRadius.Zero,
+                            bottomLeftCornerRadius = CornerRadius.Zero,
+                        ),
                     )
-                    .padding(horizontal = 4.dp),
-            ) {
-                rightIcons.forEach { vec ->
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(40.dp),
+                    clipPath(
+                        path = transitClipPath,
+                        clipOp = androidx.compose.ui.graphics.ClipOp.Intersect,
                     ) {
-                        androidx.compose.material3.Icon(
-                            imageVector = vec,
-                            contentDescription = null,
-                            tint = palette.text,
-                            modifier = Modifier.size(20.dp),
+                        this@drawWithContent.drawContent()
+                    }
+                },
+        ) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val t = progressProvider().coerceIn(0f, 1f)
+                        val rootH = hostCoordsRef[0]?.size?.height?.toFloat()?.takeIf { it > 1f }
+                            ?: size.height
+                        translationY = com.squartor.reader.ui.glass.computeDualFaceRisingSheetClipTopPx(t, rootH)
+                    }
+                    .padding(top = topInset + 10.dp, start = 16.dp, end = 16.dp)
+                    .height(44.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                // Left title + subtitle live AGSL Liquid Glass capsule
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .height(44.dp)
+                        .onSizeChanged { sz ->
+                            leftPillSizePxRef[0] = sz.width.toFloat()
+                            leftPillSizePxRef[1] = sz.height.toFloat()
+                        }
+                        .ios27GlassSurface(
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            palette = palette,
+                            style = readingStyle,
+                            variant = com.squartor.reader.ui.glass.Ios27GlassVariant.Chrome,
+                            backdrop = activeTransitBackdrop,
+                            isInteractive = false,
+                            showContrastBorder = false,
+                            shadowScale = 1f,
+                            suspendVitroBlur = activeTransitBackdrop == null,
+                            showFingerHighlight = false,
+                            backdropSampleRectProvider = { _ ->
+                                val w = leftPillSizePxRef[0].coerceAtLeast(pillHeightPx)
+                                val h = leftPillSizePxRef[1].coerceAtLeast(pillHeightPx)
+                                Rect(
+                                    left = horizontalPadPx,
+                                    top = topBarRestYPx,
+                                    right = horizontalPadPx + w,
+                                    bottom = topBarRestYPx + h,
+                                )
+                            },
                         )
+                        .padding(start = 15.5.dp, end = 11.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .drawWithContent { drawCircle(color = dotColor) },
+                    )
+                    Spacer(modifier = Modifier.width(7.5.dp))
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier.width(titleSlotDp),
+                    ) {
+                        androidx.compose.material3.Text(
+                            text = title,
+                            color = palette.text,
+                            style = titleStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    if (!subtitle.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(11.dp)
+                                .drawWithContent { drawRect(color = dividerColor) },
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        androidx.compose.material3.Text(
+                            text = subtitle,
+                            color = subInk,
+                            style = badgeStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .widthIn(max = 112.dp),
+                        )
+                        Spacer(modifier = Modifier.width(if (isStatsBack) 2.dp else 3.dp))
+                        androidx.compose.material3.Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = chevronInk,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                // Right action live AGSL Liquid Glass capsule
+                if (rightIcons.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+                        modifier = Modifier
+                            .height(44.dp)
+                            .onSizeChanged { sz ->
+                                rightPillSizePxRef[0] = sz.width.toFloat()
+                                rightPillSizePxRef[1] = sz.height.toFloat()
+                            }
+                            .ios27GlassSurface(
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                palette = palette,
+                                style = readingStyle,
+                                variant = com.squartor.reader.ui.glass.Ios27GlassVariant.Chrome,
+                                backdrop = activeTransitBackdrop,
+                                isInteractive = false,
+                                showContrastBorder = false,
+                                shadowScale = 1f,
+                                suspendVitroBlur = activeTransitBackdrop == null,
+                                showFingerHighlight = false,
+                                backdropSampleRectProvider = { _ ->
+                                    val w = rightPillSizePxRef[0].coerceAtLeast(pillHeightPx)
+                                    val h = rightPillSizePxRef[1].coerceAtLeast(pillHeightPx)
+                                    val hostW = hostWidthPxRef[0].coerceAtLeast(w + horizontalPadPx * 2f)
+                                    val left = (hostW - horizontalPadPx - w).coerceAtLeast(0f)
+                                    Rect(
+                                        left = left,
+                                        top = topBarRestYPx,
+                                        right = left + w,
+                                        bottom = topBarRestYPx + h,
+                                    )
+                                },
+                            )
+                            .padding(horizontal = 4.dp),
+                    ) {
+                        rightIcons.forEach { vec ->
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                androidx.compose.material3.Icon(
+                                    imageVector = vec,
+                                    contentDescription = null,
+                                    tint = palette.text,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

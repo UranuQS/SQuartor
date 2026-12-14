@@ -47,6 +47,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalContext
@@ -95,6 +96,7 @@ internal fun ReadingNowOnlineComicSearchFace(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
@@ -240,6 +242,37 @@ internal fun ReadingNowOnlineComicSearchFace(
             heroAirborneKeyState.value = nextKey
         }
         flipHost?.activeDetailLaunchIdState?.longValue = effectiveLaunch.launchId
+        // Synchronously publish the resting cover patch BEFORE Frame 0 draws so `rootPreBlur`
+        // (and 0%-blur `rootBackdrop`) repaints the exact cover + Row-4 alpha + bottom scroll fade
+        // into the Dock backdrop on the exact frame the underlying card hides (`0.0 RGB` delta!).
+        val patchBmp = effectiveLaunch.initialCoverBitmap?.takeIf { !it.isRecycled }
+        val patchRect = effectiveLaunch.originRect
+        if (flipHost != null) {
+            flipHost.activeDetailBackdropCoverPatchState.value =
+                if (!effectiveLaunch.skipOpenHeroAnimation &&
+                    !effectiveLaunch.isCoverlessRowLaunch &&
+                    patchBmp != null &&
+                    patchRect.width >= 8f &&
+                    patchRect.height >= 8f
+                ) {
+                    val cornerPx = com.squartor.reader.HeroMotionSpec.resolveHeroStartCornerPx(
+                        slotKind = effectiveLaunch.sourceSlotKind,
+                        srcRect = patchRect,
+                        density = density,
+                    )
+                    com.squartor.reader.ui.glass.HeroBackdropCoverPatch(
+                        key = nextKey,
+                        launchId = effectiveLaunch.launchId,
+                        rectInRoot = patchRect,
+                        imageBitmap = patchBmp.asImageBitmap(),
+                        cornerRadiusPx = cornerPx,
+                        restingAlpha = effectiveLaunch.restingSlotAlpha.coerceIn(0.4f, 1f),
+                        isOnlineCard = effectiveLaunch.sourceBookId == null,
+                    )
+                } else {
+                    null
+                }
+        }
         activeComicLaunch = effectiveLaunch
     }
 
@@ -1992,6 +2025,7 @@ internal fun ReadingNowOnlineComicSearchFace(
             heroAirborneKeyState.value = null
             flipHost?.detailHeroBookIdState?.value = null
             flipHost?.detailHeroBackdropDepthState?.floatValue = 0f
+            flipHost?.activeDetailBackdropCoverPatchState?.value = null
         },
     )
 }

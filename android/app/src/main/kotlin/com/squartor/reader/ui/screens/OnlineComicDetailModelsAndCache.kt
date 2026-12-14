@@ -81,8 +81,10 @@ internal data class ActiveOnlineComicLaunch(
     val coverlessSlotHeightDp: androidx.compose.ui.unit.Dp? = null,
     /** Bottom Y (px) of the floating top chrome / search bar for smooth landing clip when partially scrolled behind chrome. */
     val topChromeClearancePx: Float = 0f,
-    /** True when the underlying feed has Tab 0's UnifiedBottomDockFadeScrim active over bottom-band cards. */
+    /** True when the underlying feed has UnifiedBottomDockFadeScrim active over bottom-band cards. */
     val landingBottomFadeActive: Boolean = false,
+    /** True when launched from Tab 1 Shelf (uses Shelf's 0.80f Light / 0.95f Dark bottom-fade spec instead of Tab 0). */
+    val landingBottomFadeUseShelfSpec: Boolean = false,
     /** True when the full-width 62.dp Main Navigation Dock is visible at the bottom (false when scrolled hidden). */
     val landingMainDockVisible: Boolean = false,
     /** Resting slot alpha in the underlying feed (e.g. 0.70f for peeking next-page cards in vertical snap pager). */
@@ -109,6 +111,7 @@ internal data class LiveOnlineComicDetailFlightSnapshot(
     val slotGlowColor: Color = Color.Unspecified,
     val slotGlowPeakAlpha: Float = 0f,
     val isDark: Boolean,
+    val restingSlotAlpha: Float = 1f,
     val progress: Float,
     val velocity: Float,
     val coverAlpha: Float,
@@ -132,10 +135,14 @@ internal class RetiringOnlineComicDetailFlight(
     val slotGlowColor: Color = Color.Unspecified,
     val slotGlowPeakAlpha: Float = 0f,
     val isDark: Boolean,
+    val restingSlotAlpha: Float = 1f,
     val progress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     val coverAlpha: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     var animJob: kotlinx.coroutines.Job? = null,
-)
+) {
+    val coverImageBitmap: androidx.compose.ui.graphics.ImageBitmap? =
+        coverBitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
+}
 
 /**
  * Zero-allocation, touch-transparent parallel retiring flight overlay for Online Comic Details
@@ -404,6 +411,44 @@ internal fun computeCoverlessCurtainTopPx(
 internal val UNIFIED_BOTTOM_FADE_POSITIONS = floatArrayOf(0.00f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.84f, 0.94f, 1.00f)
 internal val UNIFIED_BOTTOM_FADE_LIGHT_WEIGHTS = floatArrayOf(0.00f, 0.045f, 0.135f, 0.275f, 0.455f, 0.655f, 0.835f, 0.955f, 1.00f)
 internal val UNIFIED_BOTTOM_FADE_DARK_WEIGHTS = floatArrayOf(0.00f, 0.08f, 0.24f, 0.48f, 0.72f, 0.88f, 0.96f, 0.99f, 1.00f)
+
+/**
+ * Exact 1:1 spec mirror of `MainListBottomScrollEdgeFadeHost` (`MainThemeAppearanceHelpers.kt`)
+ * for both Tab 0 Discovery (`useShelfSpec = false`) and Tab 1 Shelf (`useShelfSpec = true`):
+ * returns `(fadeColor, peakAlpha, extraHeightDp)`.
+ */
+internal fun resolveUnifiedBottomDockFadeSpec(
+    useShelfSpec: Boolean,
+    isLight: Boolean,
+    unifiedCanvasBackground: Color,
+): Triple<Color, Float, Float> {
+    val extraHeightDp = if (isLight) 146f else 188f
+    return if (useShelfSpec) {
+        Triple(unifiedCanvasBackground, if (isLight) 0.80f else 0.95f, extraHeightDp)
+    } else {
+        Triple(if (isLight) Color.White else unifiedCanvasBackground, if (isLight) 0.74f else 0.92f, extraHeightDp)
+    }
+}
+
+/**
+ * Smooth progress-bound blend `[0..1]` for Row-4 peeking-page dim (`alpha = 0.70f`) and
+ * `MainListBottomScrollEdgeFadeHost` scrim during Hero open/close flights:
+ * - Equals `1f` strictly at rest (`p <= 0.001f`) for 0.00 RGB Frame-0 & Unmount parity;
+ * - Dissolves gradually across `0.001..0.44` (~115ms) on Open instead of a 3-frame flash;
+ * - Re-darkens smoothly across `0.52..0.001` (~150ms) on Close as the card descends into Row 4.
+ */
+internal fun computeBottomBandLandingVeilBlend(
+    progress: Float,
+    closing: Boolean,
+): Float {
+    val p = progress.coerceIn(0f, 1f)
+    val span = if (closing) 0.52f else 0.44f
+    if (p <= 0.001f) return 1f
+    if (p >= span) return 0f
+    val u = ((p - 0.001f) / (span - 0.001f)).coerceIn(0f, 1f)
+    val smooth = u * u * (3f - 2f * u)
+    return (1f - smooth).coerceIn(0f, 1f)
+}
 
 /**
  * Evaluates Tab 0's exact 9-stop S-curve UnifiedBottomDockFadeScrim alpha at root Y coordinate [yPx]

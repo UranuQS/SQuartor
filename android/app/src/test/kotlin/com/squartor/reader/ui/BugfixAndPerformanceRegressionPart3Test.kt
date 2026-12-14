@@ -1057,10 +1057,99 @@ class BugfixAndPerformanceRegressionPart3Test {
     fun heroBottomDockRetreat_glidesOffscreenPhysicallyAboveDetailCard() {
         assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatSlide(0f), 0.001f)
         assertEquals(1f, com.squartor.reader.computeHeroBottomDockRetreatAlpha(0f), 0.001f)
-        assertTrue(com.squartor.reader.computeHeroBottomDockRetreatSlide(0.14f) in 0.4f..0.6f)
+        assertTrue(com.squartor.reader.computeHeroBottomDockRetreatSlide(0.08f) in 0.4f..0.6f)
         assertEquals(1f, com.squartor.reader.computeHeroBottomDockRetreatAlpha(0.14f), 0.001f)
-        assertEquals(1f, com.squartor.reader.computeHeroBottomDockRetreatSlide(0.28f), 0.001f)
-        assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatAlpha(0.28f), 0.001f)
+        assertEquals(1f, com.squartor.reader.computeHeroBottomDockRetreatSlide(0.16f), 0.001f)
+        assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatAlpha(0.18f), 0.001f)
         assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatAlpha(1f), 0.001f)
+        assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatDim(0f, isLight = false), 0.001f)
+        assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatDim(0f, isLight = true), 0.001f)
+        assertTrue(com.squartor.reader.computeHeroBottomDockRetreatDim(0.08f, isLight = false) in 0.08f..0.16f)
+        assertEquals(0.24f, com.squartor.reader.computeHeroBottomDockRetreatDim(0.16f, isLight = false), 0.001f)
+        assertEquals(0.10f, com.squartor.reader.computeHeroBottomDockRetreatDim(0.16f, isLight = true), 0.001f)
+    }
+
+    @Test
+    fun bottomBandLandingVeil_matchesRestOnFrame0AndDissolvesSmoothlyAcrossShelfAndDiscovery() {
+        // Frame 0 & unmount parity = 1f; Open dissolves smoothly over ~115ms (0..0.44); Close dims smoothly over 0.52..0
+        assertEquals(1f, com.squartor.reader.ui.screens.computeBottomBandLandingVeilBlend(0f, closing = false), 0.001f)
+        assertEquals(1f, com.squartor.reader.ui.screens.computeBottomBandLandingVeilBlend(0f, closing = true), 0.001f)
+        assertTrue(com.squartor.reader.ui.screens.computeBottomBandLandingVeilBlend(0.22f, closing = false) in 0.45f..0.55f)
+        assertEquals(0f, com.squartor.reader.ui.screens.computeBottomBandLandingVeilBlend(0.45f, closing = false), 0.001f)
+        assertTrue(com.squartor.reader.ui.screens.computeBottomBandLandingVeilBlend(0.26f, closing = true) in 0.45f..0.55f)
+        assertEquals(0f, com.squartor.reader.ui.screens.computeBottomBandLandingVeilBlend(0.55f, closing = true), 0.001f)
+
+        val lightCanvas = androidx.compose.ui.graphics.Color(0xFFF6F5FA)
+        val darkCanvas = androidx.compose.ui.graphics.Color(0xFF121318)
+        val (dLightCol, dLightPeak, dLightH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
+            useShelfSpec = false,
+            isLight = true,
+            unifiedCanvasBackground = lightCanvas,
+        )
+        assertEquals(androidx.compose.ui.graphics.Color.White, dLightCol)
+        assertEquals(0.74f, dLightPeak, 0.001f)
+        assertEquals(146f, dLightH, 0.01f)
+
+        val (sLightCol, sLightPeak, sLightH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
+            useShelfSpec = true,
+            isLight = true,
+            unifiedCanvasBackground = lightCanvas,
+        )
+        assertEquals(lightCanvas, sLightCol)
+        assertEquals(0.80f, sLightPeak, 0.001f)
+        assertEquals(146f, sLightH, 0.01f)
+
+        val (sDarkCol, sDarkPeak, sDarkH) = com.squartor.reader.ui.screens.resolveUnifiedBottomDockFadeSpec(
+            useShelfSpec = true,
+            isLight = false,
+            unifiedCanvasBackground = darkCanvas,
+        )
+        assertEquals(darkCanvas, sDarkCol)
+        assertEquals(0.95f, sDarkPeak, 0.001f)
+        assertEquals(188f, sDarkH, 0.01f)
+    }
+
+    @Test
+    fun heroBackdropCoverPatchSignature_tracksEmptyAndChangesDeterministically() {
+        assertEquals(0L, com.squartor.reader.ui.glass.computeHeroBackdropPatchSignature(emptyList()))
+        val dummyImg = object : androidx.compose.ui.graphics.ImageBitmap {
+            override val width: Int = 8
+            override val height: Int = 8
+            override val config: androidx.compose.ui.graphics.ImageBitmapConfig =
+                androidx.compose.ui.graphics.ImageBitmapConfig.Argb8888
+            override val colorSpace: androidx.compose.ui.graphics.colorspace.ColorSpace =
+                androidx.compose.ui.graphics.colorspace.ColorSpaces.Srgb
+            override val hasAlpha: Boolean = true
+            override fun readPixels(
+                buffer: IntArray,
+                startX: Int,
+                startY: Int,
+                width: Int,
+                height: Int,
+                bufferOffset: Int,
+                stride: Int,
+            ) = Unit
+            override fun prepareToDraw() = Unit
+        }
+        val p1 = com.squartor.reader.ui.glass.HeroBackdropCoverPatch(
+            key = "komiic::101",
+            launchId = 1L,
+            rectInRoot = androidx.compose.ui.geometry.Rect(44f, 1980f, 360f, 2400f),
+            imageBitmap = dummyImg,
+            cornerRadiusPx = 30f,
+            restingAlpha = 0.70f,
+            isOnlineCard = true,
+        )
+        val sig1 = com.squartor.reader.ui.glass.computeHeroBackdropPatchSignature(listOf(p1))
+        assertTrue(sig1 != 0L)
+        assertEquals(sig1, com.squartor.reader.ui.glass.computeHeroBackdropPatchSignature(listOf(p1)))
+        val sigAlphaChanged = com.squartor.reader.ui.glass.computeHeroBackdropPatchSignature(
+            listOf(p1.copy(restingAlpha = 1.0f)),
+        )
+        assertTrue(sigAlphaChanged != sig1)
+        val sigRectChanged = com.squartor.reader.ui.glass.computeHeroBackdropPatchSignature(
+            listOf(p1.copy(rectInRoot = androidx.compose.ui.geometry.Rect(380f, 1980f, 696f, 2400f))),
+        )
+        assertTrue(sigRectChanged != sig1)
     }
 }

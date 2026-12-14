@@ -159,7 +159,12 @@ class HomeSearchFlipHost(
     /** Bitmap already displayed by the source card, reused by Detail's flight layer on Frame 0. */
     val pendingOpenDetailInitialCoverState = mutableStateOf<Bitmap?>(null)
     val pendingOpenDetailInstantState = mutableStateOf(false)
+    val pendingOpenDetailLandingBottomFadeActiveState = mutableStateOf(false)
+    val pendingOpenDetailLandingBottomFadeShelfSpecState = mutableStateOf(false)
+    val pendingOpenDetailRestingSlotAlphaState = mutableFloatStateOf(1f)
     val pendingOpenDetailTokenState = mutableIntStateOf(0)
+    /** Live Tab-1 Shelf resting slot alpha resolver (`0.70f` for peeking Row 4, `1f` otherwise). */
+    internal var shelfSlotRestingAlphaResolver: ((String) -> Float)? = null
 
     /**
      * Active Detail Hero source slot. Shared with LocalHeroBookSlotAlpha so every library card hides exactly once.
@@ -181,6 +186,14 @@ class HomeSearchFlipHost(
      * rapid Book A -> Book B switches NEVER bake a black hole for Book A into Book B's frozen backdrop.
      */
     internal val suppressRetiringHideDuringFreezeRef = BooleanArray(1)
+    /**
+     * Self-contained resting cover patch for the active Online Comic/Novel Detail Hero flight:
+     * repainted inside `rootPreBlur` (and 0%-blur `rootBackdrop`) over the hidden card's exact
+     * resting rect + Row-4 dim alpha + bottom scroll-edge fade gradient so Bottom Dock glass
+     * never develops a HWUI dirty-propagation black hole on Open Frame 0 or flashes on Close landing!
+     */
+    internal val activeDetailBackdropCoverPatchState =
+        mutableStateOf<com.squartor.reader.ui.glass.HeroBackdropCoverPatch?>(null)
     /** Zero-recomposition live cover rect resolver for visible online comic feed cards (grid/list/search). */
     internal var liveComicCoverRectResolver: ((String) -> androidx.compose.ui.geometry.Rect?)? = null
     /** Zero-recomposition check for whether the underlying online comic feed is currently scrolling. */
@@ -241,6 +254,11 @@ class HomeSearchFlipHost(
     val detailPageBackEnabledState = mutableStateOf(true)
     /** Live 0..1 Hero backdrop depth driven by OnlineComicDetailPage so underlying screens blur & sink-scale 1:1 with local books. */
     val detailHeroBackdropDepthState = mutableFloatStateOf(0f)
+    /** Synchronous draw-phase Hero progress reader (0-frame lag vs snapshotFlow) for physical Bottom Dock glide. */
+    internal var activeDetailHeroProgressProvider: (() -> Float)? = null
+    /** Latest full-res Back face GPU layer (`flipCache.back.layer`) so external T1 transit top bar runs live AGSL Liquid Glass with 0 cycle. */
+    internal var backFaceSnapshotLayer: androidx.compose.ui.graphics.layer.GraphicsLayer? = null
+    internal var backFaceSnapshotRevision: Int = 0
     /** Live aura accent color of the active Online Detail cover so Reader close flights match ComicDetailCover shadow tint 1:1. */
     val activeDetailAuraPrimaryState = mutableStateOf<androidx.compose.ui.graphics.Color?>(null)
     /** Always-live library books directly from AppViewModel (never frozen by Tab 0 snapshot when Detail launches from Tab 1/2). */
@@ -289,6 +307,7 @@ class HomeSearchFlipHost(
             slotGlowColor = snapshot.slotGlowColor,
             slotGlowPeakAlpha = snapshot.slotGlowPeakAlpha,
             isDark = snapshot.isDark,
+            restingSlotAlpha = snapshot.restingSlotAlpha,
             progress = Animatable(snapshot.progress.coerceIn(0f, 1f)),
             coverAlpha = Animatable(maxOf(snapshot.coverAlpha, 0.85f).coerceIn(0f, 1f)),
         )

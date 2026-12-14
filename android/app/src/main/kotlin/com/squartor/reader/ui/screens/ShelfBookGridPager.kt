@@ -316,7 +316,7 @@ internal fun ShelfBookGridPager(
                         isSelectionMode = isSelectionMode,
                         selectedBookIds = selectedBookIds,
                         trackCoords = isActiveRenderTarget &&
-                            pageIdx == handle.settledPage &&
+                            pageIdx in handle.settledPage..(handle.settledPage + 1) &&
                             handle.transitioningFromPage == null,
                         activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
                         seriesSlotAlpha = seriesSlotAlpha,
@@ -448,7 +448,7 @@ internal fun ShelfListVerticalPager(
                     isSelectionMode = isSelectionMode,
                     selectedBookIds = selectedBookIds,
                     trackCoords = isActiveRenderTarget &&
-                        pageIdx == handle.settledPage &&
+                        pageIdx in handle.settledPage..(handle.settledPage + 1) &&
                         handle.transitioningFromPage == null,
                     activeSeriesOverlayKeyState = activeSeriesOverlayKeyState,
                     seriesSlotAlpha = seriesSlotAlpha,
