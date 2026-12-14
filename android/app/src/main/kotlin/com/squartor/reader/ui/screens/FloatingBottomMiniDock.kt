@@ -5,6 +5,7 @@ import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -366,6 +367,79 @@ internal fun UnifiedFloatingBottomMiniDock(
     val externalHandoffState = remember {
         object {
             var wasExternallyDriven: Boolean = false
+            var frozenTransActive: Boolean = false
+            var frozenTransFromTab: Int = -1
+            var frozenTransToTab: Int = -1
+            var frozenTransFromMode: UnifiedMiniDockMode = UnifiedMiniDockMode.None
+            var frozenTransToMode: UnifiedMiniDockMode = UnifiedMiniDockMode.None
+        }
+    }
+    // Smooth emergence guards when a horizontal tab switch overlaps a vertical Tab 0 Discover flip OR
+    // when Discover's `tab0MiniDockVisible` flips `false -> true` partway through a cold flip,
+    // guaranteeing the Discovery Mini-Dock NEVER teleports/flashes in over 1 frame!
+    val tab0OverlapRevealAnim = remember { Animatable(1f) }
+    val tab0DiscoveryReadyAnim = remember { Animatable(if (Snapshot.withoutReadObservation { latestDiscoveryVisible }) 1f else 0f) }
+
+    fun resolveFrozenTabTransModes(fromTab: Int, toTab: Int): Pair<UnifiedMiniDockMode, UnifiedMiniDockMode> {
+        if (!externalHandoffState.frozenTransActive ||
+            externalHandoffState.frozenTransFromTab != fromTab ||
+            externalHandoffState.frozenTransToTab != toTab
+        ) {
+            externalHandoffState.frozenTransActive = true
+            externalHandoffState.frozenTransFromTab = fromTab
+            externalHandoffState.frozenTransToTab = toTab
+            externalHandoffState.frozenTransFromMode = resolveModeForTab(fromTab)
+            externalHandoffState.frozenTransToMode = resolveModeForTab(toTab)
+        }
+        return externalHandoffState.frozenTransFromMode to externalHandoffState.frozenTransToMode
+    }
+
+    LaunchedEffect(powerSave, homeSearchFlipHost) {
+        var wasTrans = false
+        snapshotFlow {
+            val isTrans = isTabPagerTransitioningState.value
+            val tab = selectedTabState.value
+            val fp = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
+            val isOpenTarget = homeSearchFlipHost?.isSearchFaceState?.value == true
+            Triple(isTrans, tab == 0 && (isOpenTarget || fp > com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW), fp)
+        }.collectLatest { (isTrans, discoverActive, fp) ->
+            if (isTrans) {
+                wasTrans = true
+                return@collectLatest
+            }
+            externalHandoffState.frozenTransActive = false
+            if (wasTrans) {
+                wasTrans = false
+                if (!powerSave && discoverActive && fp > 0.06f) {
+                    // Horizontal tab switch just finished while Discover sheet is already partially up:
+                    // rise smoothly from 0 -> 1 over 220ms instead of snapping straight to current `fp`!
+                    tab0OverlapRevealAnim.snapTo(0f)
+                    tab0OverlapRevealAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    )
+                    return@collectLatest
+                }
+            }
+            if (tab0OverlapRevealAnim.value < 0.999f) {
+                tab0OverlapRevealAnim.snapTo(1f)
+            }
+        }
+    }
+    LaunchedEffect(powerSave, homeSearchFlipHost) {
+        snapshotFlow {
+            latestDiscoveryVisible to (homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f)
+        }.collectLatest { (vis, fp) ->
+            if (!vis) {
+                tab0DiscoveryReadyAnim.snapTo(0f)
+            } else if (!powerSave && selectedTabState.value == 0 && fp > 0.08f && tab0DiscoveryReadyAnim.value < 0.99f) {
+                tab0DiscoveryReadyAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                )
+            } else {
+                tab0DiscoveryReadyAnim.snapTo(1f)
+            }
         }
     }
 
@@ -484,8 +558,7 @@ internal fun UnifiedFloatingBottomMiniDock(
             externalHandoffState.wasExternallyDriven = true
             val t = transitionProgressState.value.coerceIn(0f, 1f)
             val s = smoothStep(t)
-            val fromMode = resolveModeForTab(fromTab)
-            val toMode = resolveModeForTab(toTab)
+            val (fromMode, toMode) = resolveFrozenTabTransModes(fromTab, toTab)
             return when {
                 fromMode != UnifiedMiniDockMode.None && toMode != UnifiedMiniDockMode.None -> 1f
                 fromMode == UnifiedMiniDockMode.None && toMode != UnifiedMiniDockMode.None -> s
@@ -505,15 +578,26 @@ internal fun UnifiedFloatingBottomMiniDock(
             }
             if (pendingCloseFrame0) {
                 externalHandoffState.wasExternallyDriven = true
-                return if (latestDiscoveryVisible) 1f else 0f
+                return if (latestDiscoveryVisible) {
+                    (tab0OverlapRevealAnim.value * tab0DiscoveryReadyAnim.value).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
             }
             if (fp in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
                 externalHandoffState.wasExternallyDriven = true
-                // Smoothly emerge Discovery Mini-Dock inside the rising vertical sheet.
-                return if (latestDiscoveryVisible && fp >= 0.12f) {
-                    smoothStep((fp - 0.12f) / 0.76f)
+                // Smooth full-stroke rise out from behind Main Dock (avoids late tail pop-in and mid-transition jump).
+                val baseRise = if (fp >= 0.04f) {
+                    smoothStep(((fp - 0.04f) / 0.88f).coerceIn(0f, 1f))
                 } else {
                     0f
+                }
+                return (baseRise * tab0OverlapRevealAnim.value * tab0DiscoveryReadyAnim.value).coerceIn(0f, 1f)
+            }
+            if (fp >= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH && latestDiscoveryVisible) {
+                val smoothMod = (tab0OverlapRevealAnim.value * tab0DiscoveryReadyAnim.value).coerceIn(0f, 1f)
+                if (smoothMod < 0.999f) {
+                    return smoothMod
                 }
             }
         }
@@ -551,8 +635,7 @@ internal fun UnifiedFloatingBottomMiniDock(
             val toTab = transitionToTabState.value
             if (isTrans && fromTab in 0..3 && toTab in 0..3 && fromTab != toTab) {
                 val s = smoothStep(transitionProgressState.value.coerceIn(0f, 1f))
-                val fromMode = resolveModeForTab(fromTab)
-                val toMode = resolveModeForTab(toTab)
+                val (fromMode, toMode) = resolveFrozenTabTransModes(fromTab, toTab)
                 return when {
                     fromMode != UnifiedMiniDockMode.None && toMode != UnifiedMiniDockMode.None ->
                         lerp(widthDpForMode(fromMode), widthDpForMode(toMode), s)
@@ -615,8 +698,7 @@ internal fun UnifiedFloatingBottomMiniDock(
             if (isTrans && fromTab in 0..3 && toTab in 0..3 && fromTab != toTab) {
                 val t = transitionProgressState.value.coerceIn(0f, 1f)
                 val dir = if (toTab > fromTab) 1f else -1f
-                val fromMode = resolveModeForTab(fromTab)
-                val toMode = resolveModeForTab(toTab)
+                val (fromMode, toMode) = resolveFrozenTabTransModes(fromTab, toTab)
                 return when {
                     fromMode == mode && toMode == mode -> 1f to 0f
                     fromMode != UnifiedMiniDockMode.None && toMode != UnifiedMiniDockMode.None -> when (mode) {
@@ -658,8 +740,7 @@ internal fun UnifiedFloatingBottomMiniDock(
         derivedStateOf {
             val active = HashSet<UnifiedMiniDockMode>(2)
             if (isTabPagerTransitioningState.value) {
-                val fm = resolveModeForTab(transitionFromTabState.value)
-                val tm = resolveModeForTab(transitionToTabState.value)
+                val (fm, tm) = resolveFrozenTabTransModes(transitionFromTabState.value, transitionToTabState.value)
                 if (fm != UnifiedMiniDockMode.None) active.add(fm)
                 if (tm != UnifiedMiniDockMode.None) active.add(tm)
             } else {
@@ -687,11 +768,12 @@ internal fun UnifiedFloatingBottomMiniDock(
         }
     }
 
-    val isActiveNowState = remember(settledModeState, isTabPagerTransitioningState, internalRevealAnim) {
+    val isActiveNowState = remember(settledModeState, isTabPagerTransitioningState, internalRevealAnim, homeSearchFlipHost) {
         derivedStateOf {
             settledModeState.value != UnifiedMiniDockMode.None ||
                 isTabPagerTransitioningState.value ||
                 internalRevealAnim.value > 0.005f ||
+                (selectedTabState.value == 0 && (homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f) > com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW) ||
                 evalLiveRise() > 0.005f
         }
     }

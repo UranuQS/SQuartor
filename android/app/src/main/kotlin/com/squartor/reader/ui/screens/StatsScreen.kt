@@ -1494,12 +1494,15 @@ fun StatsScreen(
                                             drawDualFaceFlipTopSkylight(flipVisuals)
                                             drawDualFaceFlipBottomGlow(flipVisuals)
                                         }
-                                        val wasDirtyOrUnrecorded = !flipCache.back.recorded || flipCache.back.dirty
+                                        val backThemeSig = (if (!palette.isLight) 1 else 0) * 31 + palette.primary.toArgb()
+                                        val wasDirtyOrUnrecorded = !flipCache.back.recorded ||
+                                            flipCache.back.dirty ||
+                                            flipCache.back.signature != backThemeSig
                                         drawDualFaceFlipCachedFace(
                                             progress = wallFlipProgressState.value,
                                             isFrontFace = false,
                                             slot = flipCache.back,
-                                            expectedSignature = 0,
+                                            expectedSignature = backThemeSig,
                                             densityVal = density,
                                             visuals = flipVisuals,
                                         ) {

@@ -56,31 +56,43 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlin.math.ceil
 import com.squartor.reader.comic.VeneraSourceRepository
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.novel.LegadoSourceRepository
 import com.squartor.reader.novel.OnlineNovelSummary
+import com.squartor.reader.ui.glass.GlassPressTier
 import com.squartor.reader.ui.glass.HeroLandingSlotKind
 import com.squartor.reader.ui.glass.Ios27GlassVariant
 import com.squartor.reader.ui.glass.LocalBookLaunchTracker
@@ -88,12 +100,15 @@ import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroPopoverHost
+import com.squartor.reader.ui.glass.PopoverAnchorPortal
 import com.squartor.reader.ui.glass.StatusBarEdgeVeil
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
 import com.squartor.reader.ui.glass.VitroPopoverOverlayHost
 import com.squartor.reader.ui.glass.VitroPopoverPlacement
 import com.squartor.reader.ui.glass.displayAppZh
+import com.squartor.reader.ui.glass.glassPressable
+import com.squartor.reader.ui.glass.ios27GlassSurface
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
@@ -101,7 +116,6 @@ import com.squartor.reader.ui.glass.vitroInteractiveCard
 import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -291,7 +305,9 @@ internal fun OnlineComicUpdatesFullScreenPage(
     val effectiveBackdrop = if (useRealtimeBackdrop) pageBackdrop else null
     val isolatedHeaderBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
     val isolatedBottomBackdrop = rememberIsolatedVitroBackdrop(effectiveBackdrop)
-    val updatesPopoverHost = rememberVitroPopoverHostState()
+    val existingPopoverHost = LocalVitroPopoverHost.current
+    val fallbackPopoverHost = rememberVitroPopoverHostState()
+    val effectivePopoverHost = existingPopoverHost ?: fallbackPopoverHost
 
     val topSkylightBrush = remember(palette.primary, isLight) {
         val peakAlpha = if (isLight) 0.085f else 0.10f
@@ -305,52 +321,76 @@ internal fun OnlineComicUpdatesFullScreenPage(
     val activeTabIdx = selectedMediaTab.ordinal
     val updatesMiniDockLabels = remember { listOf("全部", "漫画", "轻小说") }
 
-    // Source dropdown anchor state + §6.2 C¹-continuous kinetic landing rebound + §11 chevron rotation
+    // 1:1 StatsScreen / MainTopLeftCapsule zero-flicker Glasmio PopoverAnchorPortal + 1-frame atomic handoff
     var sourceAnchorBounds by remember { mutableStateOf<Rect?>(null) }
-    var sourceAnchorVisibility by remember { mutableFloatStateOf(1f) }
-    var sourceAnchorWasHidden by remember { mutableStateOf(false) }
-    val sourceAnchorLanded = sourceAnchorVisibility >= 0.15f
-    val sourceLandScale = remember { Animatable(1f) }
-    val sourceLandOffsetX = remember { Animatable(0f) }
-    val sourceLandOffsetY = remember { Animatable(0f) }
+    val sourceRawPresentingState = remember { mutableStateOf(false) }
+    val sourceRawOrbVisState = remember { mutableFloatStateOf(1f) }
+    var sourceCommittedPresenting by remember { mutableStateOf(false) }
+    val sourceCommittedOrbVisState = remember { mutableFloatStateOf(1f) }
+    val sourcePillSizeRef = remember { floatArrayOf(0f, 0f) }
+    val sourceFgLayer = rememberGraphicsLayer()
+    val sourceFgPortal = remember(sourceFgLayer) {
+        PopoverAnchorPortal(
+            layer = sourceFgLayer,
+            cropRectProvider = {
+                val w = sourcePillSizeRef[0]
+                val h = sourcePillSizeRef[1]
+                if (w > 1f && h > 1f) Rect(Offset.Zero, Size(w, h)) else Rect.Zero
+            },
+        )
+    }
 
-    LaunchedEffect(sourceAnchorLanded, powerSave) {
-        if (sourceAnchorLanded) {
-            if (sourceAnchorWasHidden && !powerSave) {
-                coroutineScope {
-                    launch {
-                        sourceLandScale.snapTo(1f)
-                        sourceLandScale.animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(dampingRatio = 0.56f, stiffness = 460f),
-                            initialVelocity = -1.35f,
-                        )
-                    }
-                    launch {
-                        sourceLandOffsetX.snapTo(0f)
-                        sourceLandOffsetX.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
-                            initialVelocity = 76f,
-                        )
-                    }
-                    launch {
-                        sourceLandOffsetY.snapTo(0f)
-                        sourceLandOffsetY.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
-                            initialVelocity = 72f,
-                        )
-                    }
+    LaunchedEffect(Unit) {
+        snapshotFlow { sourceRawPresentingState.value to sourceRawOrbVisState.floatValue }
+            .collect { (rawPres, rawVis) ->
+                if (rawPres && !sourceCommittedPresenting) {
+                    // Defer hiding trigger pill by 1 frame so VitroPopoverOverlayHost paints its first glass frame atomically!
+                    withFrameNanos { }
                 }
-            } else {
-                sourceLandScale.snapTo(1f)
-                sourceLandOffsetX.snapTo(0f)
-                sourceLandOffsetY.snapTo(0f)
+                sourceCommittedPresenting = rawPres
+                sourceCommittedOrbVisState.floatValue = rawVis
             }
-            sourceAnchorWasHidden = false
-        } else {
-            sourceAnchorWasHidden = true
+    }
+
+    val publishSourcePresenting: (Boolean) -> Unit = { presenting ->
+        sourceRawPresentingState.value = presenting
+        if (!presenting) {
+            sourceCommittedPresenting = false
+            sourceCommittedOrbVisState.floatValue = 1f
+        }
+    }
+    val publishSourceOrbVis: (Float) -> Unit = { vis ->
+        sourceRawOrbVisState.floatValue = vis
+        if (vis >= 0.99f) {
+            sourceCommittedOrbVisState.floatValue = 1f
+            sourceCommittedPresenting = false
+        } else if (sourceCommittedPresenting) {
+            sourceCommittedOrbVisState.floatValue = vis
+        }
+    }
+    fun resolveSourcePillVis(): Float =
+        if (!sourceCommittedPresenting && !showSourceMenu) 1f else sourceCommittedOrbVisState.floatValue.coerceIn(0f, 1f)
+
+    // UI_DESIGN_SPEC §4 close-landing elastic scale rebound (centered, zero XY drift)
+    val sourceLandScale = remember { Animatable(1f) }
+    LaunchedEffect(powerSave) {
+        var armed = false
+        snapshotFlow { resolveSourcePillVis() >= 0.15f }.collect { landed ->
+            if (!landed) {
+                armed = true
+            } else {
+                if (armed && !powerSave) {
+                    sourceLandScale.snapTo(0.86f)
+                    sourceLandScale.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(dampingRatio = 0.36f, stiffness = 460f),
+                        initialVelocity = 1.6f,
+                    )
+                } else {
+                    sourceLandScale.snapTo(1f)
+                }
+                armed = false
+            }
         }
     }
 
@@ -931,6 +971,9 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     )
                 }
                 if (availableSourcesForTab.isNotEmpty()) {
+                    // Sibling Glass Shell (`isInteractive = false` -> 1:1 SinglePassAgslLiquidGlass / Vitro parity
+                    // with VitroGlassPopoverMenu) + Live GPU PopoverAnchorPortal (1:1 MainTopLeftCapsule pattern):
+                    // `suspendVitroBlur` NEVER toggles on visibility -> zero GlassNode teardown flash on close!
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -938,36 +981,70 @@ internal fun OnlineComicUpdatesFullScreenPage(
                             .onGloballyPositioned { coords ->
                                 if (coords.isAttached) sourceAnchorBounds = coords.boundsInRoot()
                             }
+                            .onSizeChanged { sz ->
+                                sourcePillSizeRef[0] = sz.width.toFloat()
+                                sourcePillSizeRef[1] = sz.height.toFloat()
+                            }
+                            .glassPressable(
+                                shape = CircleShape,
+                                tier = GlassPressTier.CapsuleItem,
+                                isDarkSurface = isDark,
+                                onClick = { showSourceMenu = true },
+                            )
                             .graphicsLayer {
-                                alpha = sourceAnchorVisibility
                                 val s = sourceLandScale.value
                                 scaleX = s
                                 scaleY = s
-                                translationX = sourceLandOffsetX.value * density
-                                translationY = sourceLandOffsetY.value * density
-                            }
-                            .drawBehind {
-                                syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
-                            }
-                            .vitroInteractiveCard(
-                                shape = CircleShape,
-                                variant = Ios27GlassVariant.Chrome,
-                                palette = palette,
-                                style = readingStyle,
-                                backdrop = isolatedBottomBackdrop,
-                                disableVitroBackdrop = isolatedBottomBackdrop == null || sourceAnchorVisibility <= 0.02f,
-                                verticalOnly = false,
-                                maxPullDp = 16.dp,
-                                useLayoutOffset = true,
-                                pressScaleTarget = 1.05f,
-                                showFingerHighlight = true,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showSourceMenu = true
-                                },
-                            ),
+                            },
                     ) {
-                        sourceAnchorInlineContent()
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .drawBehind {
+                                    syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedBottomBackdrop)
+                                }
+                                .graphicsLayer {
+                                    alpha = resolveSourcePillVis()
+                                }
+                                .drawWithContent {
+                                    if (resolveSourcePillVis() > 0.005f) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                }
+                                .ios27GlassSurface(
+                                    shape = CircleShape,
+                                    palette = palette,
+                                    style = readingStyle,
+                                    variant = Ios27GlassVariant.Chrome,
+                                    backdrop = isolatedBottomBackdrop,
+                                    isInteractive = false,
+                                    showContrastBorder = false,
+                                    shadowScale = 1f,
+                                    suspendVitroBlur = isolatedBottomBackdrop == null,
+                                    showFingerHighlight = false,
+                                ),
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .zIndex(1f)
+                                .graphicsLayer()
+                                .drawWithContent {
+                                    val recW = ceil(size.width).toInt().coerceAtLeast(1)
+                                    val recH = ceil(size.height).toInt().coerceAtLeast(1)
+                                    sourceFgLayer.record(size = IntSize(recW, recH)) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    sourceFgPortal.markUpdated()
+                                    val vis = resolveSourcePillVis()
+                                    if (vis > 0.01f) {
+                                        drawLayer(sourceFgLayer)
+                                    }
+                                },
+                        ) {
+                            sourceAnchorInlineContent()
+                        }
                     }
                 }
             }
@@ -1011,32 +1088,28 @@ internal fun OnlineComicUpdatesFullScreenPage(
                 }
             }
         }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    syncVitroBackdropCoordinates(from = effectiveBackdrop, to = isolatedHeaderBackdrop)
-                },
-        ) {
-            CompositionLocalProvider(LocalVitroPopoverHost provides updatesPopoverHost) {
-                VitroGlassPopoverMenu(
-                    visible = showSourceMenu && sourceMenuItems.isNotEmpty(),
-                    anchorBoundsInRoot = sourceAnchorBounds,
-                    items = sourceMenuItems,
-                    palette = palette,
-                    onDismiss = { showSourceMenu = false },
-                    backdrop = isolatedHeaderBackdrop,
-                    width = 218.dp,
-                    anchorCornerDp = 22.dp,
-                    anchorContent = sourceAnchorInlineContent,
-                    placement = VitroPopoverPlacement.CoverAnchor,
-                    bottomClearanceDp = navBottom + 20.dp,
-                    onOrbVisibilityChanged = { sourceAnchorVisibility = it },
-                )
-            }
+        CompositionLocalProvider(LocalVitroPopoverHost provides effectivePopoverHost) {
+            VitroGlassPopoverMenu(
+                visible = showSourceMenu && sourceMenuItems.isNotEmpty(),
+                anchorBoundsInRoot = sourceAnchorBounds,
+                items = sourceMenuItems,
+                palette = palette,
+                onDismiss = { showSourceMenu = false },
+                backdrop = effectiveBackdrop,
+                width = 218.dp,
+                anchorCornerDp = 22.dp,
+                anchorContent = null,
+                anchorPortal = sourceFgPortal,
+                placement = VitroPopoverPlacement.CoverAnchor,
+                bottomClearanceDp = navBottom + 20.dp,
+                onPresentingChanged = publishSourcePresenting,
+                onOrbVisibilityChanged = publishSourceOrbVis,
+            )
+        }
+        if (existingPopoverHost == null) {
             VitroPopoverOverlayHost(
-                hostState = updatesPopoverHost,
-                fallbackBackdrop = isolatedHeaderBackdrop,
+                hostState = fallbackPopoverHost,
+                fallbackBackdrop = effectiveBackdrop,
             )
         }
     }

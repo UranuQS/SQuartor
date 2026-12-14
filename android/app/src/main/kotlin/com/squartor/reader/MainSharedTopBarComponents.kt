@@ -64,9 +64,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
@@ -717,23 +719,101 @@ internal fun DualFaceBackSheetTransitTopBar(
             )
         }
     }
-    val titleSlotDp = remember(textMeasurer, density, titleStyle, title) {
+    val windowWidthPx = LocalWindowInfo.current.containerSize.width.toFloat()
+        .takeIf { it > 0f } ?: with(density) { 390.dp.toPx() }
+    val pillHeightPx = with(density) { 44.dp.toPx() }
+    val horizontalPadPx = with(density) { 16.dp.toPx() }
+    val topBarRestYPx = with(density) { (topInset + 10.dp).toPx() }
+
+    // 1:1 exact width formula shared with MainTopLeftCapsule so Discover (`漫画/轻小说 | 源`) &
+    // Annotations (`标注 | 全部`) have 0.00px capsule length delta on landing/takeoff!
+    val measuredTransitLeft = remember(
+        textMeasurer,
+        density,
+        titleStyle,
+        badgeStyle,
+        title,
+        subtitle,
+        isStatsBack,
+        windowWidthPx,
+        pillHeightPx,
+    ) {
+        val startPadPx = with(density) { 15.5.dp.toPx() }
+        val dotClusterPx = with(density) { (7.dp + 7.5.dp).toPx() }
+        val dividerClusterPx = with(density) { (8.dp + 1.dp + 8.dp).toPx() }
+        val endPadChevronPx = with(density) { 11.dp.toPx() }
+        val endPadPlainPx = with(density) { 15.5.dp.toPx() }
+
         val w0 = textMeasurer.measure("在读", style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
         val w1 = textMeasurer.measure("书架", style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
         val w2 = textMeasurer.measure("统计", style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
         val w3 = textMeasurer.measure("设置", style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        val baseTitleSlotW = maxOf(w0, w1, w2, w3)
         val wt = textMeasurer.measure(title, style = titleStyle, maxLines = 1, softWrap = false).size.width.toFloat()
-        with(density) { maxOf(w0, w1, w2, w3, wt).toDp() }
+        val resolvedTitleSlotW = maxOf(baseTitleSlotW, wt)
+        val maxBadgePxCap = with(density) { 112.dp.roundToPx() }
+
+        if (isStatsBack) {
+            val maxTab2LeftW = (windowWidthPx - with(density) { (40.dp + 8.dp + 122.dp).toPx() })
+                .coerceAtLeast(with(density) { 160.dp.toPx() })
+            val statsChevronClusterPx = with(density) { (2.dp + 16.dp).toPx() }
+            val hasSub = !subtitle.isNullOrBlank()
+            val subW = if (hasSub) {
+                textMeasurer.measure(subtitle, style = badgeStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+            } else {
+                0f
+            }
+            val exactW = (startPadPx + dotClusterPx + baseTitleSlotW +
+                (if (hasSub) dividerClusterPx + subW + statsChevronClusterPx else 0f) +
+                endPadChevronPx + 2f).coerceIn(pillHeightPx, maxTab2LeftW)
+            val maxSubW = (maxTab2LeftW - (startPadPx + dotClusterPx + baseTitleSlotW + dividerClusterPx + statsChevronClusterPx + endPadChevronPx))
+                .coerceAtLeast(with(density) { 48.dp.toPx() })
+            Triple(baseTitleSlotW, exactW, maxSubW)
+        } else {
+            val maxTab0SearchLeftW = (windowWidthPx - with(density) { (40.dp + 12.dp + 132.dp).toPx() })
+                .coerceAtLeast(with(density) { 156.dp.toPx() })
+            val chevronClusterPx = with(density) { (3.dp + 16.dp).toPx() }
+            val tab0TrailPx = chevronClusterPx + endPadChevronPx
+            val hasSub = !subtitle.isNullOrBlank()
+            val fixedPx = startPadPx + dotClusterPx + resolvedTitleSlotW +
+                (if (hasSub) dividerClusterPx + tab0TrailPx else endPadPlainPx) + 2f
+            val maxSearchBadgePx = (maxTab0SearchLeftW - fixedPx)
+                .roundToInt()
+                .coerceIn(with(density) { 44.dp.roundToPx() }, maxBadgePxCap)
+            val subW = if (hasSub) {
+                textMeasurer.measure(
+                    text = subtitle,
+                    style = badgeStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    constraints = Constraints(maxWidth = maxSearchBadgePx),
+                ).size.width.toFloat()
+            } else {
+                0f
+            }
+            val exactW = (fixedPx + subW).coerceIn(pillHeightPx, maxTab0SearchLeftW)
+            Triple(resolvedTitleSlotW, exactW, maxSearchBadgePx.toFloat())
+        }
+    }
+    val titleSlotDp = with(density) { measuredTransitLeft.first.toDp() }
+    val exactLeftPillWidthPx = measuredTransitLeft.second
+    val exactLeftPillWidthDp = with(density) { exactLeftPillWidthPx.toDp() }
+    val maxBadgeWidthDp = with(density) { measuredTransitLeft.third.toDp() }
+    val exactRightPillWidthPx = with(density) {
+        if (rightIcons.isEmpty()) {
+            0f
+        } else {
+            (rightIcons.size * 40.dp.toPx() + (rightIcons.size - 1).coerceAtLeast(0) * 2.dp.toPx() + 8.dp.toPx())
+                .coerceAtLeast(pillHeightPx)
+        }
     }
 
     val transitClipPath = remember { androidx.compose.ui.graphics.Path() }
     val hostCoordsRef = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
-    val hostWidthPxRef = remember { floatArrayOf(0f) }
-    val leftPillSizePxRef = remember { floatArrayOf(0f, 0f) }
-    val rightPillSizePxRef = remember { floatArrayOf(0f, 0f) }
-    val topBarRestYPx = with(density) { (topInset + 10.dp).toPx() }
-    val horizontalPadPx = with(density) { 16.dp.toPx() }
-    val pillHeightPx = with(density) { 44.dp.toPx() }
+    val hostWidthPxRef = remember { floatArrayOf(windowWidthPx) }
+    val leftPillSizePxRef = remember { floatArrayOf(exactLeftPillWidthPx, pillHeightPx) }
+    val rightPillSizePxRef = remember { floatArrayOf(exactRightPillWidthPx, pillHeightPx) }
     val activeTransitBackdrop = if (useRealtimeBackGlass) backTopPreBlur.backdrop else null
 
     CompositionLocalProvider(
@@ -765,7 +845,7 @@ internal fun DualFaceBackSheetTransitTopBar(
                                 sourceLayer = backLayer,
                                 fullResBlurPx = blurFullResDp.dp.toPx(),
                                 downsampleScale = blurDownsampleScale,
-                                topBandPx = 224.dp.toPx(),
+                                topBandPx = if (isStatsBack) 156.dp.toPx() else 224.dp.toPx(),
                                 sourceCoords = hostCoordsRef[0],
                                 contentSignature = sig,
                             )
@@ -809,11 +889,11 @@ internal fun DualFaceBackSheetTransitTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                // Left title + subtitle live AGSL Liquid Glass capsule
+                // Left title + subtitle live AGSL Liquid Glass capsule (1:1 exact width parity with settled MainTopLeftCapsule)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .weight(1f, fill = false)
+                        .width(exactLeftPillWidthDp)
                         .height(44.dp)
                         .onSizeChanged { sz ->
                             leftPillSizePxRef[0] = sz.width.toFloat()
@@ -831,8 +911,8 @@ internal fun DualFaceBackSheetTransitTopBar(
                             suspendVitroBlur = activeTransitBackdrop == null,
                             showFingerHighlight = false,
                             backdropSampleRectProvider = { _ ->
-                                val w = leftPillSizePxRef[0].coerceAtLeast(pillHeightPx)
-                                val h = leftPillSizePxRef[1].coerceAtLeast(pillHeightPx)
+                                val w = exactLeftPillWidthPx.coerceAtLeast(pillHeightPx)
+                                val h = leftPillSizePxRef[1].takeIf { it > 1f } ?: pillHeightPx
                                 Rect(
                                     left = horizontalPadPx,
                                     top = topBarRestYPx,
@@ -880,7 +960,7 @@ internal fun DualFaceBackSheetTransitTopBar(
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .weight(1f, fill = false)
-                                .widthIn(max = 112.dp),
+                                .widthIn(max = maxBadgeWidthDp),
                         )
                         Spacer(modifier = Modifier.width(if (isStatsBack) 2.dp else 3.dp))
                         androidx.compose.material3.Icon(
@@ -915,9 +995,9 @@ internal fun DualFaceBackSheetTransitTopBar(
                                 suspendVitroBlur = activeTransitBackdrop == null,
                                 showFingerHighlight = false,
                                 backdropSampleRectProvider = { _ ->
-                                    val w = rightPillSizePxRef[0].coerceAtLeast(pillHeightPx)
-                                    val h = rightPillSizePxRef[1].coerceAtLeast(pillHeightPx)
-                                    val hostW = hostWidthPxRef[0].coerceAtLeast(w + horizontalPadPx * 2f)
+                                    val w = exactRightPillWidthPx.coerceAtLeast(pillHeightPx)
+                                    val h = rightPillSizePxRef[1].takeIf { it > 1f } ?: pillHeightPx
+                                    val hostW = hostWidthPxRef[0].takeIf { it > 1f } ?: windowWidthPx
                                     val left = (hostW - horizontalPadPx - w).coerceAtLeast(0f)
                                     Rect(
                                         left = left,

@@ -1278,22 +1278,21 @@ internal fun SharedTopLeftTitlePill(
                             (isAnnotTargetNow && !wallBackActiveNow) ||
                             (!isAnnotTargetNow && wallBackActiveNow)
                         )
-                    val effectiveAnnotFrac = if (isStatsFlipPendingOrActive) {
-                        if (wallBackActiveNow || !hasPosterWallContent) 1f else 0f
-                    } else {
-                        annotationsWallFracAnim.value
+                    val effectiveAnnotFrac = when {
+                        wallBackActiveNow || !hasPosterWallContent -> 1f
+                        wallFlipTNow != null -> 0f
+                        else -> annotationsWallFracAnim.value
                     }
-                    val lf = if (!usesGlassSurface) {
-                        if (isLight) 1f else 0f
-                    } else if (isStatsFlipPendingOrActive) {
-                        val isCleanNow = wallBackActiveNow || !hasPosterWallContent
-                        if (if (isCleanNow) isLight else host.tab2TopIsLightState.value) 1f else 0f
-                    } else {
-                        tab2LightFracAnim.value.coerceIn(0f, 1f)
+                    val lf = when {
+                        !usesGlassSurface -> if (isLight) 1f else 0f
+                        wallBackActiveNow || !hasPosterWallContent -> if (isLight) 1f else 0f
+                        isStatsFlipPendingOrActive -> if (host.tab2TopIsLightState.value) 1f else 0f
+                        else -> tab2LightFracAnim.value.coerceIn(0f, 1f)
                     }
                     val photoWallOverlayWeight = resolveTab2PhotoWallOverlayWeight(
                         tab2Weight = w2,
                         annotationsWallFraction = effectiveAnnotFrac,
+                        hasPosterWallContent = hasPosterWallContent,
                     )
                     val topLum = host.tab2TopLumState.floatValue
                     if (usesGlassSurface && photoWallOverlayWeight > 0.008f && size.height > 2f) {
