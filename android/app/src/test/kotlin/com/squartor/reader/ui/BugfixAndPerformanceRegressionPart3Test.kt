@@ -1036,12 +1036,21 @@ class BugfixAndPerformanceRegressionPart3Test {
     }
 
     @Test
-    fun bottomBandHeroCardAlpha_zeroAtRestAndSolidBeforeLeavingSlot() {
-        assertEquals(0f, com.squartor.reader.ui.screens.computeBottomBandHeroCardAlpha(0f), 0.001f)
-        assertEquals(0f, com.squartor.reader.ui.screens.computeBottomBandHeroCardAlpha(0.002f), 0.001f)
-        val mid = com.squartor.reader.ui.screens.computeBottomBandHeroCardAlpha(0.025f)
-        assertTrue(mid in 0.45f..0.55f)
-        assertEquals(1f, com.squartor.reader.ui.screens.computeBottomBandHeroCardAlpha(0.048f), 0.001f)
-        assertEquals(1f, com.squartor.reader.ui.screens.computeBottomBandHeroCardAlpha(0.5f), 0.001f)
+    fun dualFaceBackChromeGlide_locksTopBarToRisingSheetAcrossFlight() {
+        assertFalse(com.squartor.reader.ui.glass.isDualFaceBackChromeActive(0f))
+        assertFalse(com.squartor.reader.ui.glass.isDualFaceBackChromeActive(0.0004f))
+        assertTrue(com.squartor.reader.ui.glass.isDualFaceBackChromeActive(0.001f))
+        assertTrue(com.squartor.reader.ui.glass.isDualFaceBackChromeActive(0.5f))
+        assertTrue(com.squartor.reader.ui.glass.isDualFaceBackChromeActive(1f))
+
+        assertEquals(0f, com.squartor.reader.ui.glass.computeDualFaceBackSheetTranslationYPx(0f, 2400f), 0.01f)
+        assertEquals(1800f, com.squartor.reader.ui.glass.computeDualFaceBackSheetTranslationYPx(0.25f, 2400f), 0.01f)
+        assertEquals(1200f, com.squartor.reader.ui.glass.computeDualFaceBackSheetTranslationYPx(0.5f, 2400f), 0.01f)
+        assertEquals(0f, com.squartor.reader.ui.glass.computeDualFaceBackSheetTranslationYPx(1f, 2400f), 0.01f)
+
+        assertEquals(1f, com.squartor.reader.ui.glass.computeDualFaceBackSheetChromeAlpha(0f), 0.001f)
+        assertEquals(0f, com.squartor.reader.ui.glass.computeDualFaceBackSheetChromeAlpha(0.15f), 0.001f)
+        assertEquals(1f, com.squartor.reader.ui.glass.computeDualFaceBackSheetChromeAlpha(0.24f), 0.001f)
+        assertEquals(1f, com.squartor.reader.ui.glass.computeDualFaceBackSheetChromeAlpha(1f), 0.001f)
     }
 }

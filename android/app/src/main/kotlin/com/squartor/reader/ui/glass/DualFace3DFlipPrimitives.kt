@@ -45,6 +45,50 @@ import kotlin.math.roundToInt
 internal const val DUAL_FACE_FLIP_REST_LOW = 0.0004f
 internal const val DUAL_FACE_FLIP_REST_HIGH = 0.9996f
 
+/**
+ * Under the T1 vertical Sheet Deck, the Back face sheet (`Discovery` / `AnnotationsWall`) sits
+ * physically above the Front face across the entire flight (`t > DUAL_FACE_FLIP_REST_LOW`).
+ * SharedTopChromeBar switches to Back capsules for `t > DUAL_FACE_FLIP_REST_LOW` and rides
+ * vertically inside the rising/descending sheet, while Front keeps its own top-bar snapshot.
+ */
+internal fun isDualFaceBackChromeActive(progress: Float): Boolean =
+    progress.coerceIn(0f, 1f) > DUAL_FACE_FLIP_REST_LOW
+
+internal fun computeDualFaceBackSheetTranslationYPx(
+    progress: Float,
+    rootHeightPx: Float,
+): Float {
+    val t = progress.coerceIn(0f, 1f)
+    if (t <= DUAL_FACE_FLIP_REST_LOW || t >= DUAL_FACE_FLIP_REST_HIGH || rootHeightPx <= 1f) {
+        return 0f
+    }
+    return (1f - t) * rootHeightPx
+}
+
+/**
+ * Tucks the rising/descending Back-sheet top capsules smoothly as they enter behind the top edge
+ * of the floating Bottom Dock (`t in 0.16..0.22`) so no icon ever peeks through the Dock-orb gap
+ * or below the Dock inside the system gesture bar strip.
+ */
+internal fun computeDualFaceBackSheetChromeAlpha(progress: Float): Float {
+    val t = progress.coerceIn(0f, 1f)
+    if (t <= DUAL_FACE_FLIP_REST_LOW || t >= DUAL_FACE_FLIP_REST_HIGH) return 1f
+    return dualFaceSmoothstep(0.16f, 0.22f, t)
+}
+
+internal fun computeDualFaceTopBarThemeKey(
+    isLight: Boolean,
+    primaryArgb: Int,
+    surfaceMaterialOrdinal: Int,
+    glassBlurLevel: Float,
+): Int {
+    var h = if (isLight) 1 else 0
+    h = 31 * h + primaryArgb
+    h = 31 * h + surfaceMaterialOrdinal
+    h = 31 * h + (glassBlurLevel * 100f).roundToInt()
+    return h
+}
+
 private const val DUAL_FACE_FLIP_OFFSCREEN_PARK_PX = -10000
 private const val DUAL_FACE_DECK_RECEDE_SCALE_DROP = 0.05f
 private const val DUAL_FACE_DECK_RECEDE_LIFT_DP = 12f
@@ -73,7 +117,6 @@ internal class DualFaceFlipVisuals(
     val stageShadowBrush: Brush,
     val bottomGlowBrush: Brush?,
     val topSkylightBrush: Brush,
-    val topChromeCanvasVeilBrush: Brush,
     val rimStroke: Stroke,
     val rimBrush: Brush,
     val rightThickEdgeBrush: Brush,
@@ -150,17 +193,6 @@ internal fun rememberDualFaceFlipVisuals(
             endY = safeTopPx,
         )
     }
-    val topChromeCanvasVeilBrush = remember(palette.unifiedCanvasBackground, safeTopPx) {
-        val bg = palette.unifiedCanvasBackground
-        Brush.verticalGradient(
-            0.00f to bg,
-            0.64f to bg.copy(alpha = 0.97f),
-            0.86f to bg.copy(alpha = 0.55f),
-            1.00f to Color.Transparent,
-            startY = 0f,
-            endY = safeTopPx,
-        )
-    }
     val rimStroke = remember(densityVal) { Stroke(width = 1.0f * densityVal) }
     val rimBrush = remember(isDark) {
         Brush.linearGradient(
@@ -190,7 +222,6 @@ internal fun rememberDualFaceFlipVisuals(
         stageShadowBrush,
         bottomGlowBrush,
         topSkylightBrush,
-        topChromeCanvasVeilBrush,
         rimStroke,
         rimBrush,
         rightThickEdgeBrush,
@@ -203,7 +234,6 @@ internal fun rememberDualFaceFlipVisuals(
             stageShadowBrush = stageShadowBrush,
             bottomGlowBrush = bottomGlowBrush,
             topSkylightBrush = topSkylightBrush,
-            topChromeCanvasVeilBrush = topChromeCanvasVeilBrush,
             rimStroke = rimStroke,
             rimBrush = rimBrush,
             rightThickEdgeBrush = rightThickEdgeBrush,
@@ -470,6 +500,7 @@ internal class DualFaceFlipCoordContext(
     private val isRotatedProvider: () -> Boolean,
     private val faceKeyProvider: (() -> Int)? = null,
     val hasDualFaces: Boolean = false,
+    val liveOffsetInvalidationProvider: (() -> Float)? = null,
 ) {
     var faceCoords: LayoutCoordinates? = null
     var flatTargetCoords: LayoutCoordinates? = null
@@ -632,17 +663,6 @@ internal fun DrawScope.drawDualFaceFlipThickSpecularLighting(
     val t = progress.coerceIn(0f, 1f)
     if (t <= DUAL_FACE_FLIP_REST_LOW || t >= DUAL_FACE_FLIP_REST_HIGH) return
     if (isFrontFace) {
-        // Rapidly melt ReadingNow's top cover waterfall into canvasBg behind the floating
-        // shared top bar as it switches to Discovery, preventing blue cover bleed-through.
-        val veilAlpha = dualFaceSmoothstep(0.01f, 0.28f, t)
-        if (veilAlpha > 0.003f && visuals.topSkylightHeightPx > 1f) {
-            drawRect(
-                brush = visuals.topChromeCanvasVeilBrush,
-                topLeft = Offset.Zero,
-                size = Size(size.width, visuals.topSkylightHeightPx),
-                alpha = veilAlpha,
-            )
-        }
         val peakDim = if (isDark) 0.22f else 0.12f
         val dimAlpha = (peakDim * t).coerceIn(0f, 0.30f)
         if (dimAlpha > 0.002f) {

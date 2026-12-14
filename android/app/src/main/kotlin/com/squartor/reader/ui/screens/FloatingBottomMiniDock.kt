@@ -471,9 +471,9 @@ internal fun UnifiedFloatingBottomMiniDock(
         val tab = selectedTabState.value
         if (tab == 0 && homeSearchFlipHost != null) {
             val fp = homeSearchFlipHost.flipProgressState.floatValue.coerceIn(0f, 1f)
-            if (fp in 0.002f..0.998f) {
+            if (fp in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
                 externalHandoffState.wasExternallyDriven = true
-                // Smooth Parallax Dissolve handoff across fp in [0.12, 0.88] with zero 90° delay pop-in.
+                // Smoothly emerge Discovery Mini-Dock inside the rising vertical sheet.
                 return if (latestDiscoveryVisible && fp >= 0.12f) {
                     smoothStep((fp - 0.12f) / 0.76f)
                 } else {
@@ -483,7 +483,7 @@ internal fun UnifiedFloatingBottomMiniDock(
         }
         if (tab == 2 && statsAdaptiveChrome != null) {
             val fp = statsAdaptiveChrome.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
-            if (fp in 0.002f..0.998f) {
+            if (fp in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
                 externalHandoffState.wasExternallyDriven = true
                 val pAvail = !latestPosterCameraFocused
                 val aAvail = latestAnnotVisible

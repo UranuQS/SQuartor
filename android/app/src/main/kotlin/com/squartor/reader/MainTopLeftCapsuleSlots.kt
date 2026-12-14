@@ -238,7 +238,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
                                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                     val t = homeSearchFlipHost?.flipProgressState?.floatValue
                                         ?: if (isHomeSearchFace) 1f else 0f
-                                    alpha = if (t < 0.5f) 1f else 0f
+                                    alpha = if (!com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)) 1f else 0f
                                     scaleX = 1f
                                     scaleY = 1f
                                 },
@@ -268,7 +268,7 @@ internal fun SharedTopLeftTab01BadgeSlot(
                                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                     val t = homeSearchFlipHost?.flipProgressState?.floatValue
                                         ?: if (isHomeSearchFace) 1f else 0f
-                                    alpha = if (t >= 0.5f) 1f else 0f
+                                    alpha = if (com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)) 1f else 0f
                                     scaleX = 1f
                                     scaleY = 1f
                                 },
@@ -483,7 +483,7 @@ internal fun SharedTopLeftTab23BadgeSlots(
                 .graphicsLayer {
                     val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
                         ?: if (isStatsAnnotationsWall) 1f else 0f
-                    alpha = if (t >= 0.5f && !hasAnnotBadge) 0f else 1f
+                    alpha = if (com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t) && !hasAnnotBadge) 0f else 1f
                 }
                 .background(tab2DividerColor),
         )
@@ -500,7 +500,7 @@ internal fun SharedTopLeftTab23BadgeSlots(
                         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                         val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
                             ?: if (isStatsAnnotationsWall) 1f else 0f
-                        alpha = if (t < 0.5f) 1f else 0f
+                        alpha = if (!com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)) 1f else 0f
                         scaleX = 1f
                         scaleY = 1f
                     },
@@ -543,7 +543,7 @@ internal fun SharedTopLeftTab23BadgeSlots(
                             compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                             val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
                                 ?: if (isStatsAnnotationsWall) 1f else 0f
-                            alpha = if (t >= 0.5f) 1f else 0f
+                            alpha = if (com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)) 1f else 0f
                             scaleX = 1f
                             scaleY = 1f
                         },

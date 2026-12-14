@@ -164,6 +164,8 @@ internal fun Modifier.nativePreBlurredFrostedSurface(
             coordsVersion
             @Suppress("UNUSED_EXPRESSION")
             latestHolder.readyTickState.intValue
+            @Suppress("UNUSED_EXPRESSION")
+            flipCoordCtx?.liveOffsetInvalidationProvider?.invoke()
             if (latestHidden || size.width <= 1f || size.height <= 1f) return@drawBehind
             val cornerProbe = if (shape is CornerBasedShape) shape.topStart.toPx(size, this) else -1f
             if (outlineCache.outline == null ||

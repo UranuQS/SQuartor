@@ -584,6 +584,8 @@ internal fun Modifier.trueRefractionAgslLiquidGlass(
             coordsVersion
             @Suppress("UNUSED_EXPRESSION")
             latestHolder?.readyTickState?.intValue
+            @Suppress("UNUSED_EXPRESSION")
+            flipCoordCtx?.liveOffsetInvalidationProvider?.invoke()
             if (latestHidden || size.width <= 1f || size.height <= 1f) return@drawBehind
             val visW = latestVisibleWidthProvider?.invoke()?.coerceIn(2f, size.width) ?: size.width
             val visH = size.height

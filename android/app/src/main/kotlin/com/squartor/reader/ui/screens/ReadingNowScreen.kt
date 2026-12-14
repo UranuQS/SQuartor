@@ -73,6 +73,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
@@ -1768,11 +1769,34 @@ fun ReadingNowScreen(
                 }
                         } // close LocalDualFaceFlipCoordContext (front)
                     } // close front drawWithContent Box
-                    // Scheme 1A: Rounded thick-card 3D lighting (bevel shading + sweeping specular sheen + 4.5dp rotating glass edge)
+                    // Receding Front face (`在读`) carries its own settled top-bar snapshot while live
+                    // SharedTopChromeBar glides up/down inside the rising/descending Discovery sheet.
+                    val sharedTopChromeHostForFrontSnap = com.squartor.reader.LocalSharedTopChromeHost.current
+                    val readingStyleForFrontSnap = LocalReadingStyle.current
+                    val frontTopBarThemeKey = remember(
+                        isLightTheme,
+                        palette.primary.toArgb(),
+                        readingStyleForFrontSnap.surfaceMaterialMode.ordinal,
+                        readingStyleForFrontSnap.glassBlurLevel,
+                    ) {
+                        com.squartor.reader.ui.glass.computeDualFaceTopBarThemeKey(
+                            isLight = isLightTheme,
+                            primaryArgb = palette.primary.toArgb(),
+                            surfaceMaterialOrdinal = readingStyleForFrontSnap.surfaceMaterialMode.ordinal,
+                            glassBlurLevel = readingStyleForFrontSnap.glassBlurLevel,
+                        )
+                    }
                     Spacer(
                         modifier = Modifier
                             .fillMaxSize()
                             .drawBehind {
+                                val tNow = homeFlipProgressState.value.coerceIn(0f, 1f)
+                                if (tNow in DUAL_FACE_FLIP_REST_LOW..DUAL_FACE_FLIP_REST_HIGH) {
+                                    sharedTopChromeHostForFrontSnap?.tab0FrontTopBarSnap?.drawIfValid(
+                                        drawScope = this,
+                                        expectedThemeKey = frontTopBarThemeKey,
+                                    )
+                                }
                                 drawDualFaceFlipThickSpecularLighting(
                                     progress = homeFlipProgressState.value,
                                     isFrontFace = true,

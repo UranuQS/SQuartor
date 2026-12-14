@@ -144,8 +144,9 @@ internal fun SharedTopRightActionCapsule(
         com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
     val isStatsBackVisualActive by remember(statsAdaptiveChrome, isStatsAnnotationsWall) {
         derivedStateOf {
-            (statsAdaptiveChrome?.wallFlipProgressState?.floatValue
-                ?: if (isStatsAnnotationsWall) 1f else 0f) >= 0.50f
+            val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                ?: if (isStatsAnnotationsWall) 1f else 0f
+            com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)
         }
     }
 
@@ -410,22 +411,24 @@ internal fun SharedTopRightActionCapsule(
         if (!powerSave && curTab == 0) {
             val isSearchFaceNow = homeSearchFlipHost?.isSearchFaceState?.value == true
             val t = homeSearchFlipHost?.flipProgressState?.floatValue ?: if (isSearchFaceNow) 1f else 0f
-            val isFlipPendingOrActive = t in 0.0015f..0.9985f ||
-                (isSearchFaceNow && t < 0.5f) ||
-                (!isSearchFaceNow && t >= 0.5f)
+            val backActive = com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)
+            val isFlipPendingOrActive = t in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
+                (isSearchFaceNow && !backActive) ||
+                (!isSearchFaceNow && backActive)
             if (isFlipPendingOrActive) {
-                return if (t < 0.5f) latestTab0FrontWidthPx.value else latestTab0SearchWidthPx.value
+                return if (!backActive) latestTab0FrontWidthPx.value else latestTab0SearchWidthPx.value
             }
         }
         if (!powerSave && curTab == 2) {
             val isAnnotFaceNow = statsAdaptiveChrome?.wallFaceState?.value ==
                 com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
             val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: if (isAnnotFaceNow) 1f else 0f
-            val isFlipPendingOrActive = t in 0.0015f..0.9985f ||
-                (isAnnotFaceNow && t < 0.5f) ||
-                (!isAnnotFaceNow && t >= 0.5f)
+            val backActive = com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)
+            val isFlipPendingOrActive = t in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
+                (isAnnotFaceNow && !backActive) ||
+                (!isAnnotFaceNow && backActive)
             if (isFlipPendingOrActive) {
-                return if (t < 0.5f) latestTab2PosterWidthPx.value else latestTab2AnnotWidthPx.value
+                return if (!backActive) latestTab2PosterWidthPx.value else latestTab2AnnotWidthPx.value
             }
         }
         return springDriver.rightWidthPx.value
@@ -472,8 +475,8 @@ internal fun SharedTopRightActionCapsule(
             lastHomeSearchFace = isHomeSearchNow
             lastStatsAnnotFace = isStatsAnnotNow
             val isDualFaceFlipActive = !powerSave && !isTabPagerTransitioningState.value && (
-                (curTabNow == 0 && (homeFaceChanged || homeFlipT in 0.0015f..0.9985f || (isHomeSearchNow && homeFlipT < 0.5f) || (!isHomeSearchNow && homeFlipT >= 0.5f))) ||
-                    (curTabNow == 2 && (statsFaceChanged || wallFlipT in 0.0015f..0.9985f || (isStatsAnnotNow && wallFlipT < 0.5f) || (!isStatsAnnotNow && wallFlipT >= 0.5f)))
+                (curTabNow == 0 && (homeFaceChanged || homeFlipT in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH || (isHomeSearchNow && !com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) || (!isHomeSearchNow && com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)))) ||
+                    (curTabNow == 2 && (statsFaceChanged || wallFlipT in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH || (isStatsAnnotNow && !com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipT)) || (!isStatsAnnotNow && com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipT))))
                 )
             if (powerSave || isDualFaceFlipActive || isRightPagerChromeMorph() || isEnteringChromeFromSettings() || abs(springDriver.rightWidthPx.value - targetW) <= 1.0f) {
                 springDriver.rightWidthPx.snapTo(targetW)
@@ -850,7 +853,7 @@ internal fun SharedTopRightActionCapsule(
                     val w2 = resolveRightTabWeight(2)
                     val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
                         ?: if (isHomeSearchFace) 1f else 0f
-                    val homeFrontWashFactor = if (homeFlipT < 0.5f) 1f else 0f
+                    val homeFrontWashFactor = if (!com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) 1f else 0f
                     if (useTab0WashInk && w0 > 0.01f && homeFrontWashFactor > 0.005f && size.height > 2f) {
                         val r = size.height * 0.5f
                         val washTint = tab0Wash.glassTintForBlur(statsBlurLevel, readingStyle.activeWaterfallFilter(isLight))
@@ -867,13 +870,14 @@ internal fun SharedTopRightActionCapsule(
                     val wallFlipTNow = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
                     val isAnnotTargetNow = statsAdaptiveChrome?.wallFaceState?.value ==
                         com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+                    val wallBackActiveNow = wallFlipTNow != null && com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipTNow)
                     val isStatsFlipPendingOrActive = !powerSave && wallFlipTNow != null && (
                         wallFlipTNow in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
-                            (isAnnotTargetNow && wallFlipTNow < 0.50f) ||
-                            (!isAnnotTargetNow && wallFlipTNow >= 0.50f)
+                            (isAnnotTargetNow && !wallBackActiveNow) ||
+                            (!isAnnotTargetNow && wallBackActiveNow)
                         )
                     val effectiveAnnotFrac = if (isStatsFlipPendingOrActive) {
-                        if (wallFlipTNow >= 0.50f || !hasPosterWallContent) 1f else 0f
+                        if (wallBackActiveNow || !hasPosterWallContent) 1f else 0f
                     } else {
                         annotationsWallFracAnim.value
                     }
@@ -884,7 +888,7 @@ internal fun SharedTopRightActionCapsule(
                     val lf = if (!usesGlassSurface) {
                         if (isLight) 1f else 0f
                     } else if (isStatsFlipPendingOrActive) {
-                        val isCleanNow = wallFlipTNow >= 0.50f || !hasPosterWallContent
+                        val isCleanNow = wallBackActiveNow || !hasPosterWallContent
                         if (if (isCleanNow) isLight else host.tab2TopIsLightState.value) 1f else 0f
                     } else {
                         tab2LightFracAnim.value.coerceIn(0f, 1f)
@@ -1073,7 +1077,7 @@ internal fun SharedTopRightActionCapsule(
                         val w0 = resolveRightTabWeight(0)
                         val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
                             ?: if (isHomeSearchFace) 1f else 0f
-                        val flipOut = if (homeFlipT < 0.5f) 1f else 0f
+                        val flipOut = if (!com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) 1f else 0f
                         val tabIn = ((w0 - 0.50f) / 0.50f).coerceIn(0f, 1f)
                         val raw = (flipOut * tabIn).coerceIn(0f, 1f)
                         val smooth = raw * raw * (3f - 2f * raw)
@@ -1361,7 +1365,7 @@ internal fun SharedTopRightActionCapsule(
                         val w0 = resolveRightTabWeight(0)
                         val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
                             ?: if (isHomeSearchFace) 1f else 0f
-                        val flipIn = if (homeFlipT >= 0.5f) 1f else 0f
+                        val flipIn = if (com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)) 1f else 0f
                         val tabIn = ((w0 - 0.50f) / 0.50f).coerceIn(0f, 1f)
                         val a = (flipIn * tabIn).coerceIn(0f, 1f)
                         alpha = a

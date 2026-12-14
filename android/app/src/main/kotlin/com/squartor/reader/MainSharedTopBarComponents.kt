@@ -222,6 +222,111 @@ internal fun BoxScope.SharedTopChromeBar(
     val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
     val topBarTopPxState = remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
     val topBarRootHeightPxState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val densityForTopBar = androidx.compose.ui.platform.LocalDensity.current
+    val windowHeightPxForTopBar = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toFloat()
+    val frontSnapThemeKey = remember(
+        isLight,
+        palette.primary.toArgb(),
+        readingStyle.surfaceMaterialMode.ordinal,
+        readingStyle.glassBlurLevel,
+    ) {
+        com.squartor.reader.ui.glass.computeDualFaceTopBarThemeKey(
+            isLight = isLight,
+            primaryArgb = palette.primary.toArgb(),
+            surfaceMaterialOrdinal = readingStyle.surfaceMaterialMode.ordinal,
+            glassBlurLevel = readingStyle.glassBlurLevel,
+        )
+    }
+    val tab0FrontTopBarLayer = rememberGraphicsLayer()
+    val tab2FrontTopBarLayer = rememberGraphicsLayer()
+    DisposableEffect(host, tab0FrontTopBarLayer, tab2FrontTopBarLayer) {
+        host.tab0FrontTopBarSnap.layer = tab0FrontTopBarLayer
+        host.tab2FrontTopBarSnap.layer = tab2FrontTopBarLayer
+        onDispose {
+            if (host.tab0FrontTopBarSnap.layer === tab0FrontTopBarLayer) {
+                host.tab0FrontTopBarSnap.clear()
+                host.tab0FrontTopBarSnap.layer = null
+            }
+            if (host.tab2FrontTopBarSnap.layer === tab2FrontTopBarLayer) {
+                host.tab2FrontTopBarSnap.clear()
+                host.tab2FrontTopBarSnap.layer = null
+            }
+            tab0FrontTopBarLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
+            tab2FrontTopBarLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
+        }
+    }
+    // Strictly idle-only async GPU->Bitmap bake at rest (NEVER during flip flight): converts the
+    // 1080x180px Offscreen front top bar recording into an immutable flat ImageBitmap so receding
+    // Front faces blit a cycle-free quad with zero live RenderNode reference back to `rootVitro`.
+    LaunchedEffect(host, tab0FrontTopBarLayer, isRobolectricTopBar, powerSave) {
+        if (isRobolectricTopBar || powerSave) return@LaunchedEffect
+        snapshotFlow { host.tab0FrontTopBarSnap.recordSeqState.intValue }.collectLatest { seq ->
+            if (seq <= 0) return@collectLatest
+            kotlinx.coroutines.delay(60L)
+            val curTab = activeChromeTabState.value
+            val flipT = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
+            val isBack = homeSearchFlipHost?.isSearchFaceState?.value == true
+            if (curTab != 0 || isBack || com.squartor.reader.ui.glass.isDualFaceBackChromeActive(flipT) || isTabPagerTransitioningState.value) {
+                return@collectLatest
+            }
+            val snap = host.tab0FrontTopBarSnap
+            val baked = runCatching { tab0FrontTopBarLayer.toImageBitmap() }.getOrNull()
+            tab0FrontTopBarLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
+            if (baked != null) {
+                snap.frozenBitmap = baked
+                snap.recordedThemeKey = snap.pendingBakeThemeKey
+                snap.recordedContentKey = snap.pendingBakeContentKey
+                snap.recordedPadPx = snap.pendingBakePadPx
+                snap.recordedTopPx = snap.pendingBakeTopPx
+            }
+        }
+    }
+    LaunchedEffect(host, tab2FrontTopBarLayer, isRobolectricTopBar, powerSave) {
+        if (isRobolectricTopBar || powerSave) return@LaunchedEffect
+        snapshotFlow { host.tab2FrontTopBarSnap.recordSeqState.intValue }.collectLatest { seq ->
+            if (seq <= 0) return@collectLatest
+            kotlinx.coroutines.delay(60L)
+            val curTab = activeChromeTabState.value
+            val flipT = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
+            val isBack = statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
+            if (curTab != 2 || isBack || com.squartor.reader.ui.glass.isDualFaceBackChromeActive(flipT) || isTabPagerTransitioningState.value) {
+                return@collectLatest
+            }
+            val snap = host.tab2FrontTopBarSnap
+            val baked = runCatching { tab2FrontTopBarLayer.toImageBitmap() }.getOrNull()
+            tab2FrontTopBarLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
+            if (baked != null) {
+                snap.frozenBitmap = baked
+                snap.recordedThemeKey = snap.pendingBakeThemeKey
+                snap.recordedContentKey = snap.pendingBakeContentKey
+                snap.recordedPadPx = snap.pendingBakePadPx
+                snap.recordedTopPx = snap.pendingBakeTopPx
+            }
+        }
+    }
+
+    fun resolveActiveDualFaceSheetTranslationYPx(): Float {
+        if (powerSave || isTabPagerTransitioningState.value) return 0f
+        val rootH = topBarRootHeightPxState.floatValue.takeIf { it > 1f } ?: windowHeightPxForTopBar
+        if (rootH <= 1f) return 0f
+        val t = when (activeChromeTabState.value) {
+            0 -> homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
+            2 -> statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
+            else -> 0f
+        }
+        return com.squartor.reader.ui.glass.computeDualFaceBackSheetTranslationYPx(t, rootH)
+    }
+
+    fun resolveActiveDualFaceSheetChromeAlpha(): Float {
+        if (powerSave || isTabPagerTransitioningState.value) return 1f
+        val t = when (activeChromeTabState.value) {
+            0 -> homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
+            2 -> statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
+            else -> 0f
+        }
+        return com.squartor.reader.ui.glass.computeDualFaceBackSheetChromeAlpha(t)
+    }
+
     val isTopBar3DFlipState = remember(
         powerSave,
         isTabPagerTransitioningState,
@@ -242,9 +347,12 @@ internal fun BoxScope.SharedTopChromeBar(
             }
         }
     }
-    val topBarFlipCoordCtx = remember(isTopBar3DFlipState, activeChromeTabState, homeSearchFlipHost, statsAdaptiveChrome) {
+    // Under flat 2D T1 vertical Sheet Deck, SharedTopChromeBar glides vertically with the Back
+    // sheet (`rotationY == 0f`) so `isRotatedProvider = { false }` lets AGSL/Vitro capsules sample
+    // the live rising Back sheet directly behind them at 144Hz via `liveOffsetInvalidationProvider`.
+    val topBarFlipCoordCtx = remember(activeChromeTabState, homeSearchFlipHost, statsAdaptiveChrome, powerSave, isTabPagerTransitioningState) {
         com.squartor.reader.ui.glass.DualFaceFlipCoordContext(
-            isRotatedProvider = { isTopBar3DFlipState.value },
+            isRotatedProvider = { false },
             faceKeyProvider = {
                 val tab = activeChromeTabState.value
                 val t = when (tab) {
@@ -254,9 +362,10 @@ internal fun BoxScope.SharedTopChromeBar(
                         ?: if (statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall) 1f else 0f
                     else -> 0f
                 }
-                (tab shl 1) or (if (t >= 0.5f) 1 else 0)
+                (tab shl 1) or (if (com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)) 1 else 0)
             },
             hasDualFaces = true,
+            liveOffsetInvalidationProvider = { resolveActiveDualFaceSheetTranslationYPx() },
         )
     }
 
@@ -285,12 +394,13 @@ internal fun BoxScope.SharedTopChromeBar(
             }
             .padding(top = topInset + 10.dp)
             .graphicsLayer {
-                val a = barAlphaState.value
+                val a = barAlphaState.value * resolveActiveDualFaceSheetChromeAlpha()
                 val s = barScaleState.value
+                val sheetTy = resolveActiveDualFaceSheetTranslationYPx()
                 alpha = a
                 scaleX = s
                 scaleY = s
-                translationY = -22.dp.toPx() * barPureShowcaseLiftState.value
+                translationY = -22.dp.toPx() * barPureShowcaseLiftState.value + sheetTy
                 compositingStrategy = if (isTopBarFadeFrozenState.value) {
                     androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                 } else {
@@ -339,6 +449,69 @@ internal fun BoxScope.SharedTopChromeBar(
                     topBarFadeFreezeLayer.compositingStrategy =
                         androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
                 }
+                // Record settled Front-face top capsules (Tab 0 `在读` / Tab 2 `统计海报`) strictly at rest
+                // so the idle LaunchedEffect bakes a cycle-free flat ImageBitmap for receding Front faces.
+                if (!isRobolectricTopBar && !powerSave && !isTabPagerTransitioningState.value && barAlphaState.value >= 0.995f) {
+                    val curTabNow = activeChromeTabState.value
+                    val wPx = size.width.roundToInt()
+                    val hPx = size.height.roundToInt()
+                    if (wPx > 0 && hPx > 0) {
+                        val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
+                            ?: if (homeSearchFlipHost?.isSearchFaceState?.value == true) 1f else 0f
+                        val wallFlipT = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+                            ?: if (statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall) 1f else 0f
+                        val tab0SettledFront = curTabNow == 0 &&
+                            homeSearchFlipHost?.isSearchFaceState?.value != true &&
+                            !com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)
+                        val tab2SettledFront = curTabNow == 2 &&
+                            statsAdaptiveChrome?.wallFaceState?.value != com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall &&
+                            !com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipT)
+                        if (tab0SettledFront || tab2SettledFront) {
+                            val snap = if (tab0SettledFront) host.tab0FrontTopBarSnap else host.tab2FrontTopBarSnap
+                            val snapLayer = if (tab0SettledFront) tab0FrontTopBarLayer else tab2FrontTopBarLayer
+                            var contentKey = frontSnapThemeKey
+                            contentKey = 31 * contentKey + wPx
+                            contentKey = 31 * contentKey + hPx
+                            contentKey = 31 * contentKey + topBarTopPxState.floatValue.roundToInt()
+                            if (tab0SettledFront) {
+                                contentKey = 31 * contentKey + (host.tab0BadgeText?.hashCode() ?: 0)
+                                contentKey = 31 * contentKey + (homeSearchFlipHost?.comicUpdatesCountState?.intValue ?: 0)
+                                contentKey = 31 * contentKey + if (homeSearchFlipHost?.isSyncingState?.value == true) 1 else 0
+                            } else {
+                                contentKey = 31 * contentKey + host.tab2PeriodLabel.hashCode()
+                                contentKey = 31 * contentKey + host.tab2DurationShort.hashCode()
+                                contentKey = 31 * contentKey + if (host.tab2GroupBySeries) 1 else 0
+                                contentKey = 31 * contentKey + if (host.tab2TopIsLightState.value) 1 else 0
+                            }
+                            if (snap.pendingBakeContentKey != contentKey ||
+                                snap.pendingBakeThemeKey != frontSnapThemeKey ||
+                                (snap.frozenBitmap == null && snap.recordSeqState.intValue == 0)
+                            ) {
+                                val padPx = 16.dp.roundToPx()
+                                val padF = padPx.toFloat()
+                                val paddedSize = androidx.compose.ui.unit.IntSize(wPx + padPx * 2, hPx + padPx * 2)
+                                snapLayer.compositingStrategy =
+                                    androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                                snapLayer.record(size = paddedSize) {
+                                    translate(left = padF, top = padF) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                }
+                                snap.layer = snapLayer
+                                snap.pendingBakeThemeKey = frontSnapThemeKey
+                                snap.pendingBakeContentKey = contentKey
+                                snap.pendingBakePadPx = padPx
+                                snap.pendingBakeTopPx = topBarTopPxState.floatValue.takeIf { it >= 0f }
+                                    ?: with(densityForTopBar) { (topInset + 10.dp).toPx() }
+                                snap.recordSeqState.intValue += 1
+                                translate(left = -padF, top = -padF) {
+                                    drawLayer(snapLayer)
+                                }
+                                return@drawWithContent
+                            }
+                        }
+                    }
+                }
                 this@drawWithContent.drawContent()
             },
     ) {
@@ -352,9 +525,11 @@ internal fun BoxScope.SharedTopChromeBar(
             .height(topPillHeight)
             .onGloballyPositioned { coords ->
                 topBarFlipCoordCtx.flatTargetCoords = coords
-                val y = coords.positionInRoot().y
-                if (kotlin.math.abs(topBarTopPxState.floatValue - y) > 0.5f) {
-                    topBarTopPxState.floatValue = y
+                if (resolveActiveDualFaceSheetTranslationYPx() == 0f) {
+                    val y = coords.positionInRoot().y
+                    if (kotlin.math.abs(topBarTopPxState.floatValue - y) > 0.5f) {
+                        topBarTopPxState.floatValue = y
+                    }
                 }
                 val rootH = coords.findRootCoordinates().size.height.toFloat()
                 if (rootH > 1f && kotlin.math.abs(topBarRootHeightPxState.floatValue - rootH) > 0.5f) {
@@ -525,11 +700,15 @@ internal fun rememberTab2AdaptiveGlassFractions(
             val isAnnotTarget = statsAdaptiveChrome?.wallFaceState?.value ==
                 com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
             val flipP = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
-            val isAnnot = if (flipP != null) flipP >= 0.50f else isAnnotTarget
+            val isAnnot = if (flipP != null) {
+                com.squartor.reader.ui.glass.isDualFaceBackChromeActive(flipP)
+            } else {
+                isAnnotTarget
+            }
             val isMidFlip = flipP != null && (
                 flipP in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
-                    (isAnnotTarget && flipP < 0.50f) ||
-                    (!isAnnotTarget && flipP >= 0.50f)
+                    (isAnnotTarget && !com.squartor.reader.ui.glass.isDualFaceBackChromeActive(flipP)) ||
+                    (!isAnnotTarget && com.squartor.reader.ui.glass.isDualFaceBackChromeActive(flipP))
                 )
             val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: false
             val isCleanCanvas = isAnnot || !hasPoster

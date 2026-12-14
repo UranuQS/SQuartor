@@ -179,7 +179,7 @@ internal fun SharedTopRightStatsSlot(
                         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                         val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
                             ?: if (isStatsAnnotationsWall) 1f else 0f
-                        alpha = if (t >= 0.5f) 1f else 0f
+                        alpha = if (com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)) 1f else 0f
                     }
                     .padding(horizontal = annotHorizPadDp),
             ) {
@@ -233,7 +233,7 @@ internal fun SharedTopRightStatsSlot(
                         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                         val t = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
                             ?: if (isStatsAnnotationsWall) 1f else 0f
-                        alpha = if (t < 0.5f) 1f else 0f
+                        alpha = if (!com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)) 1f else 0f
                         scaleX = 1f
                         scaleY = 1f
                     },
