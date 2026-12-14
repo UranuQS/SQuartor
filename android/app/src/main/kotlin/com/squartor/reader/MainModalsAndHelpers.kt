@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.TextStyle
@@ -128,6 +129,22 @@ import kotlinx.coroutines.withContext
 
 /** Process-level one-shot guard so cold app launch runs at most one silent background update check. */
 private val hasAutoCheckedUpdatesThisProcess = AtomicBoolean(false)
+
+internal fun computeHeroBottomDockRetreatSlide(depth: Float): Float {
+    val d = depth.coerceIn(0f, 1f)
+    if (d <= 0.002f) return 0f
+    if (d >= 0.28f) return 1f
+    val x = ((d - 0.002f) / 0.278f).coerceIn(0f, 1f)
+    return x * x * (3f - 2f * x)
+}
+
+internal fun computeHeroBottomDockRetreatAlpha(depth: Float): Float {
+    val d = depth.coerceIn(0f, 1f)
+    if (d <= 0.14f) return 1f
+    if (d >= 0.28f) return 0f
+    val x = ((d - 0.14f) / 0.14f).coerceIn(0f, 1f)
+    return 1f - x * x * (3f - 2f * x)
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -188,18 +205,11 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
     onPickBookFolder: () -> Unit,
     folderScanPreview: FolderScanPreviewState? = null,
     onConfirmFolderImport: (List<FolderScanCandidate>) -> Unit = {},
+    renderTopChromeAndSubpages: Boolean = true,
+    renderBottomDocksAndPopovers: Boolean = true,
+    heroDockRetreatDepthProvider: (() -> Float)? = null,
 ) {
-    val createShelfDockVisibleState = remember { MutableTransitionState(false) }
-    createShelfDockVisibleState.targetState = showCreateShelfFromDockState.value
-    val createShelfDockRendered = createShelfDockVisibleState.currentState || createShelfDockVisibleState.targetState
-    val folderImportOrbVisibilityState = remember { mutableFloatStateOf(1f) }
-    // 将 VitroGlassPopoverMenu 的原始回调与 Dock 实际隐藏状态解耦：
-    // VSync N 的 SideEffect 仅写入 raw 状态并向 popoverHostState 注册条目；
-    // LaunchedEffect(addMenuTargetVisible) 在 VSync N 绘制完成后、VSync N+1 重组前原子提交给 Dock，
-    // 确保 LiquidNavigationDock 卸载 Glass.Identity 与 VitroPopoverOverlayHost 挂载 `+` 图标发生在同一帧，
-    // 彻底消除点击 `+` 球第 1 帧出现 1 帧空黑圆闪烁！
-    val addPopoverRawPresentingState = remember { mutableStateOf(false) }
-    val addPopoverRawOrbVisState = remember { mutableFloatStateOf(1f) }
+    if (renderTopChromeAndSubpages) {
     val lastStorageRefreshMsState = remember { mutableLongStateOf(0L) }
 
     // 1. 隔离顶栏与切页过渡订阅：高频切页时仅重绘极薄顶栏槽位，严禁整块 MainSubpagesAndDockLayer / Dock 重组；
@@ -565,6 +575,21 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                 onBack = { showImportPageState.value = false },
             )
         }
+    }
+
+    if (!renderBottomDocksAndPopovers) return
+
+    val createShelfDockVisibleState = remember { MutableTransitionState(false) }
+    createShelfDockVisibleState.targetState = showCreateShelfFromDockState.value
+    val createShelfDockRendered = createShelfDockVisibleState.currentState || createShelfDockVisibleState.targetState
+    val folderImportOrbVisibilityState = remember { mutableFloatStateOf(1f) }
+    // 将 VitroGlassPopoverMenu 的原始回调与 Dock 实际隐藏状态解耦：
+    // VSync N 的 SideEffect 仅写入 raw 状态并向 popoverHostState 注册条目；
+    // LaunchedEffect(addMenuTargetVisible) 在 VSync N 绘制完成后、VSync N+1 重组前原子提交给 Dock，
+    // 确保 LiquidNavigationDock 卸载 Glass.Identity 与 VitroPopoverOverlayHost 挂载 `+` 图标发生在同一帧，
+    // 彻底消除点击 `+` 球第 1 帧出现 1 帧空黑圆闪烁！
+    val addPopoverRawPresentingState = remember { mutableStateOf(false) }
+    val addPopoverRawOrbVisState = remember { mutableFloatStateOf(1f) }
 
     // 底部 Vitro 0.1.0 液态玻璃 Dock + 全页面统一的「添加书籍」悬浮弹出菜单
     val navBarBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
@@ -668,43 +693,6 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
             ),
         )
     }
-    val sharedChevronHost = com.squartor.reader.ui.screens.LocalSharedPagerChevronHost.current
-    if (sharedChevronHost != null) {
-        SharedPagerChevronOverlay(
-            sharedChevronHost = sharedChevronHost,
-            selectedTabState = selectedTabState,
-            hideDockState = hideDockState,
-            isShelfBatchDockActive = isShelfBatchDockActive,
-            showAddBookMenuState = showAddBookMenuState,
-            shelfSeriesSheetOpenState = shelfSeriesSheetOpenState,
-            shelfSeriesSheetRenderedState = shelfSeriesSheetRenderedState,
-            dockCenterIconCenterXPxState = dockCenterIconCenterXPxState,
-            palette = palette,
-            dockBottom = dockBottom,
-        )
-    }
-
-    // 全站统一底部悬浮小 Dock（发现页 / 书架 / 统计海报墙 / 标注墙）：严格置于 LiquidNavigationDock 正后方 Z 轴，
-    // 单一常驻 AGSL 液态玻璃壳（与主 Dock 材质/冷灰字色 1:1 统一），跨 Tab 与 3D 翻转连续形变，无小 Dock 页平滑沉入主 Dock 背后。
-    MainStatsMiniDockSlot(
-        sharedTopChromeHost = sharedTopChromeHost,
-        selectedTabState = settledTabState,
-        isTabPagerTransitioningState = isTabPagerTransitioningState,
-        activeTransitionPreparingState = activeTransitionPreparingState,
-        activeTransitionFromTabState = activeTransitionFromTabState,
-        activeTransitionToTabState = activeTransitionToTabState,
-        activeTransitionProgress = activeTransitionProgress,
-        isShelfBatchDockActive = isShelfBatchDockActive,
-        hideDockState = hideDockState,
-        showStatsDetailState = showStatsDetailState,
-        showImportPageState = showImportPageState,
-        readerFullyOpaque = readerFullyOpaque,
-        style = style,
-        fallbackPalette = palette,
-        backdrop = activeDockBackdrop,
-        dockBottom = dockBottom,
-    )
-
     // Capture the bottom Dock into a lightweight GraphicsLayer ONLY on legacy API < 33 / fallback Vitro paths
     // where SinglePassAgslPopoverGlass is unavailable; on API 33+ AGSL, Dock `+` shares activeDockBackdrop
     // directly for 1:1 circular orb optical parity and zero extra offscreen compositing overhead.
@@ -748,6 +736,72 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         }
     }
 
+    val docksRetreatedOffscreenState = remember(heroDockRetreatDepthProvider) {
+        derivedStateOf { (heroDockRetreatDepthProvider?.invoke() ?: 0f) >= 0.30f }
+    }
+    // 物理前置底部 Dock 浮层（zIndex = 66f）：严格高于在线详情页 (65f)、低于 Popover (69f) 与阅读器 (70f)，
+    // 详情页 / 阅读器展开时顺势向下滑出屏外让位、关闭时顺势滑回盖在落位书卡上，彻底根除一切假遮罩与层级突跳！
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(66f)
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                if (docksRetreatedOffscreenState.value) {
+                    layout(0, 0) {
+                        placeable.place(-10000, -10000)
+                    }
+                } else {
+                    layout(placeable.width, placeable.height) {
+                        placeable.place(0, 0)
+                    }
+                }
+            }
+            .graphicsLayer {
+                val depth = heroDockRetreatDepthProvider?.invoke() ?: 0f
+                val slideT = computeHeroBottomDockRetreatSlide(depth)
+                val fadeA = computeHeroBottomDockRetreatAlpha(depth)
+                translationY = 150.dp.toPx() * slideT
+                alpha = fadeA
+            },
+    ) {
+    val sharedChevronHost = com.squartor.reader.ui.screens.LocalSharedPagerChevronHost.current
+    if (sharedChevronHost != null) {
+        SharedPagerChevronOverlay(
+            sharedChevronHost = sharedChevronHost,
+            selectedTabState = selectedTabState,
+            hideDockState = hideDockState,
+            isShelfBatchDockActive = isShelfBatchDockActive,
+            showAddBookMenuState = showAddBookMenuState,
+            shelfSeriesSheetOpenState = shelfSeriesSheetOpenState,
+            shelfSeriesSheetRenderedState = shelfSeriesSheetRenderedState,
+            dockCenterIconCenterXPxState = dockCenterIconCenterXPxState,
+            palette = palette,
+            dockBottom = dockBottom,
+        )
+    }
+
+    // 全站统一底部悬浮小 Dock（发现页 / 书架 / 统计海报墙 / 标注墙）：严格置于 LiquidNavigationDock 正后方 Z 轴，
+    // 单一常驻 AGSL 液态玻璃壳（与主 Dock 材质/冷灰字色 1:1 统一），跨 Tab 与 3D 翻转连续形变，无小 Dock 页平滑沉入主 Dock 背后。
+    MainStatsMiniDockSlot(
+        sharedTopChromeHost = sharedTopChromeHost,
+        selectedTabState = settledTabState,
+        isTabPagerTransitioningState = isTabPagerTransitioningState,
+        activeTransitionPreparingState = activeTransitionPreparingState,
+        activeTransitionFromTabState = activeTransitionFromTabState,
+        activeTransitionToTabState = activeTransitionToTabState,
+        activeTransitionProgress = activeTransitionProgress,
+        isShelfBatchDockActive = isShelfBatchDockActive,
+        hideDockState = hideDockState,
+        showStatsDetailState = showStatsDetailState,
+        showImportPageState = showImportPageState,
+        readerFullyOpaque = readerFullyOpaque,
+        style = style,
+        fallbackPalette = palette,
+        backdrop = activeDockBackdrop,
+        dockBottom = dockBottom,
+    )
+
     // 隔离底部 Dock 自适应色温订阅：避免 selectedTabState 每次切页导致 600 行 MainSubpagesAndDockLayer 根部全量重组！
     MainBottomNavigationDockSlot(
         selectedTabState = selectedTabState,
@@ -774,13 +828,13 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         dockOriginInRootRef = dockOriginInRootRef,
         dockCaptureValidRef = dockCaptureValidRef,
     )
+    }
 
-    // 根级 Vitro Popover 叠加宿主：位于 .glassBackdrop(rootBackdrop) 容器之外，杜绝自引用模糊与文字被 pane 遮盖
+    // 根级 Vitro Popover 叠加宿主：位于 .glassBackdrop(rootBackdrop) 容器之外，严格高于 Detail (65f) 与 Dock (66f)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            // 最近阅读全屏页使用 zIndex(28f)；悬浮宿主必须高于它，否则其原位形变菜单会被整页内容盖住。
-            .zIndex(29f)
+            .zIndex(69f)
             .onGloballyPositioned { coords ->
                 hostOriginInRootRef[0] = coords.positionInRoot()
             }
@@ -923,7 +977,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(40f)
+                .zIndex(69.5f)
                 .background(
                     Color.Black.copy(alpha = (if (isLight) 0.24f else 0.44f) * modalAlpha.coerceIn(0f, 1f)),
                 )
@@ -1090,7 +1144,7 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(45f)
+                .zIndex(69.8f)
                 .background(
                     Color.Black.copy(alpha = (if (isLight) 0.24f else 0.46f) * promptAlpha.coerceIn(0f, 1f)),
                 )

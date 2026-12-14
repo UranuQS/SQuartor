@@ -7,8 +7,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FormatPaint
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -254,6 +258,30 @@ internal fun ReadingNowSearchBackFaceLayer(
                     )
                 }
             }
+            // 1:1 transit top capsules riding strictly inside the rising/descending Discovery sheet
+            val transitFlipHost = LocalHomeSearchFlipHost.current
+            val transitBrowseMode = transitFlipHost?.browseModeState?.value ?: OnlineBrowseMode.Comic
+            val transitIsNovel = transitBrowseMode == OnlineBrowseMode.LightNovel
+            val transitTitle = if (transitIsNovel) "轻小说" else "漫画"
+            val transitSubtitle = transitFlipHost?.selectedSourceLabelState?.value?.ifBlank { "全部书源" } ?: "全部书源"
+            val transitBothExt = transitFlipHost?.onlineComicEnabledState?.value == true &&
+                transitFlipHost.onlineNovelEnabledState.value == true
+            val transitRightIcons = remember(transitIsNovel, transitBothExt) {
+                buildList {
+                    add(Icons.Rounded.Search)
+                    if (transitBothExt) {
+                        add(if (transitIsNovel) Icons.AutoMirrored.Rounded.MenuBook else Icons.Rounded.Extension)
+                    }
+                    add(Icons.Rounded.MoreHoriz)
+                }
+            }
+            com.squartor.reader.DualFaceBackSheetTransitTopBar(
+                progressState = homeFlipProgressState,
+                palette = palette,
+                title = transitTitle,
+                subtitle = transitSubtitle,
+                rightIcons = transitRightIcons,
+            )
             Spacer(
                 modifier = Modifier
                     .fillMaxSize()

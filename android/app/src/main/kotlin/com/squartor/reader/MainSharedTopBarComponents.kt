@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import kotlin.math.abs
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -64,11 +65,15 @@ import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.squartor.reader.model.AppPalette
 import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
+import com.squartor.reader.ui.glass.ios27GlassSurface
 import io.github.itshedimisawi.vitro.GlassBackdrop
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -222,109 +227,14 @@ internal fun BoxScope.SharedTopChromeBar(
     val homeSearchFlipHost = com.squartor.reader.ui.screens.LocalHomeSearchFlipHost.current
     val topBarTopPxState = remember { androidx.compose.runtime.mutableFloatStateOf(-1f) }
     val topBarRootHeightPxState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    val densityForTopBar = androidx.compose.ui.platform.LocalDensity.current
-    val windowHeightPxForTopBar = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toFloat()
-    val frontSnapThemeKey = remember(
-        isLight,
-        palette.primary.toArgb(),
-        readingStyle.surfaceMaterialMode.ordinal,
-        readingStyle.glassBlurLevel,
-    ) {
-        com.squartor.reader.ui.glass.computeDualFaceTopBarThemeKey(
-            isLight = isLight,
-            primaryArgb = palette.primary.toArgb(),
-            surfaceMaterialOrdinal = readingStyle.surfaceMaterialMode.ordinal,
-            glassBlurLevel = readingStyle.glassBlurLevel,
-        )
-    }
-    val tab0FrontTopBarLayer = rememberGraphicsLayer()
-    val tab2FrontTopBarLayer = rememberGraphicsLayer()
-    DisposableEffect(host, tab0FrontTopBarLayer, tab2FrontTopBarLayer) {
-        host.tab0FrontTopBarSnap.layer = tab0FrontTopBarLayer
-        host.tab2FrontTopBarSnap.layer = tab2FrontTopBarLayer
-        onDispose {
-            if (host.tab0FrontTopBarSnap.layer === tab0FrontTopBarLayer) {
-                host.tab0FrontTopBarSnap.clear()
-                host.tab0FrontTopBarSnap.layer = null
-            }
-            if (host.tab2FrontTopBarSnap.layer === tab2FrontTopBarLayer) {
-                host.tab2FrontTopBarSnap.clear()
-                host.tab2FrontTopBarSnap.layer = null
-            }
-            tab0FrontTopBarLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
-            tab2FrontTopBarLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
-        }
-    }
-    // Strictly idle-only async GPU->Bitmap bake at rest (NEVER during flip flight): converts the
-    // 1080x180px Offscreen front top bar recording into an immutable flat ImageBitmap so receding
-    // Front faces blit a cycle-free quad with zero live RenderNode reference back to `rootVitro`.
-    LaunchedEffect(host, tab0FrontTopBarLayer, isRobolectricTopBar, powerSave) {
-        if (isRobolectricTopBar || powerSave) return@LaunchedEffect
-        snapshotFlow { host.tab0FrontTopBarSnap.recordSeqState.intValue }.collectLatest { seq ->
-            if (seq <= 0) return@collectLatest
-            kotlinx.coroutines.delay(60L)
-            val curTab = activeChromeTabState.value
-            val flipT = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
-            val isBack = homeSearchFlipHost?.isSearchFaceState?.value == true
-            if (curTab != 0 || isBack || com.squartor.reader.ui.glass.isDualFaceBackChromeActive(flipT) || isTabPagerTransitioningState.value) {
-                return@collectLatest
-            }
-            val snap = host.tab0FrontTopBarSnap
-            val baked = runCatching { tab0FrontTopBarLayer.toImageBitmap() }.getOrNull()
-            tab0FrontTopBarLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
-            if (baked != null) {
-                snap.frozenBitmap = baked
-                snap.recordedThemeKey = snap.pendingBakeThemeKey
-                snap.recordedContentKey = snap.pendingBakeContentKey
-                snap.recordedPadPx = snap.pendingBakePadPx
-                snap.recordedTopPx = snap.pendingBakeTopPx
-            }
-        }
-    }
-    LaunchedEffect(host, tab2FrontTopBarLayer, isRobolectricTopBar, powerSave) {
-        if (isRobolectricTopBar || powerSave) return@LaunchedEffect
-        snapshotFlow { host.tab2FrontTopBarSnap.recordSeqState.intValue }.collectLatest { seq ->
-            if (seq <= 0) return@collectLatest
-            kotlinx.coroutines.delay(60L)
-            val curTab = activeChromeTabState.value
-            val flipT = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
-            val isBack = statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
-            if (curTab != 2 || isBack || com.squartor.reader.ui.glass.isDualFaceBackChromeActive(flipT) || isTabPagerTransitioningState.value) {
-                return@collectLatest
-            }
-            val snap = host.tab2FrontTopBarSnap
-            val baked = runCatching { tab2FrontTopBarLayer.toImageBitmap() }.getOrNull()
-            tab2FrontTopBarLayer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
-            if (baked != null) {
-                snap.frozenBitmap = baked
-                snap.recordedThemeKey = snap.pendingBakeThemeKey
-                snap.recordedContentKey = snap.pendingBakeContentKey
-                snap.recordedPadPx = snap.pendingBakePadPx
-                snap.recordedTopPx = snap.pendingBakeTopPx
-            }
-        }
-    }
 
-    fun resolveActiveDualFaceSheetTranslationYPx(): Float {
+    fun resolveActiveDualFaceFlipProgress(): Float {
         if (powerSave || isTabPagerTransitioningState.value) return 0f
-        val rootH = topBarRootHeightPxState.floatValue.takeIf { it > 1f } ?: windowHeightPxForTopBar
-        if (rootH <= 1f) return 0f
-        val t = when (activeChromeTabState.value) {
-            0 -> homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
-            2 -> statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
+        return when (activeChromeTabState.value) {
+            0 -> (homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f).coerceIn(0f, 1f)
+            2 -> (statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f).coerceIn(0f, 1f)
             else -> 0f
         }
-        return com.squartor.reader.ui.glass.computeDualFaceBackSheetTranslationYPx(t, rootH)
-    }
-
-    fun resolveActiveDualFaceSheetChromeAlpha(): Float {
-        if (powerSave || isTabPagerTransitioningState.value) return 1f
-        val t = when (activeChromeTabState.value) {
-            0 -> homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
-            2 -> statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
-            else -> 0f
-        }
-        return com.squartor.reader.ui.glass.computeDualFaceBackSheetChromeAlpha(t)
     }
 
     val isTopBar3DFlipState = remember(
@@ -335,21 +245,14 @@ internal fun BoxScope.SharedTopChromeBar(
         statsAdaptiveChrome,
     ) {
         derivedStateOf {
-            if (powerSave || isTabPagerTransitioningState.value) {
-                false
-            } else {
-                val t = when (activeChromeTabState.value) {
-                    0 -> homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
-                    2 -> statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
-                    else -> 0f
-                }
-                t in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
-            }
+            val t = resolveActiveDualFaceFlipProgress()
+            t in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
         }
     }
-    // Under flat 2D T1 vertical Sheet Deck, SharedTopChromeBar glides vertically with the Back
-    // sheet (`rotationY == 0f`) so `isRotatedProvider = { false }` lets AGSL/Vitro capsules sample
-    // the live rising Back sheet directly behind them at 144Hz via `liveOffsetInvalidationProvider`.
+    // Under flat 2D T1 vertical Sheet Deck, live SharedTopChromeBar stays on the receding Front
+    // face (`scale 1.0 -> 0.95`, `translationY = -12dp * t`) with zero bitmap snapshot swap and
+    // zero 3D rotationY; `liveOffsetInvalidationProvider` keeps AGSL/Vitro glass sampling locked
+    // 1:1 to the receding Front face waterfall on every 144Hz frame!
     val topBarFlipCoordCtx = remember(activeChromeTabState, homeSearchFlipHost, statsAdaptiveChrome, powerSave, isTabPagerTransitioningState) {
         com.squartor.reader.ui.glass.DualFaceFlipCoordContext(
             isRotatedProvider = { false },
@@ -365,7 +268,7 @@ internal fun BoxScope.SharedTopChromeBar(
                 (tab shl 1) or (if (com.squartor.reader.ui.glass.isDualFaceBackChromeActive(t)) 1 else 0)
             },
             hasDualFaces = true,
-            liveOffsetInvalidationProvider = { resolveActiveDualFaceSheetTranslationYPx() },
+            liveOffsetInvalidationProvider = { resolveActiveDualFaceFlipProgress() },
         )
     }
 
@@ -376,6 +279,58 @@ internal fun BoxScope.SharedTopChromeBar(
         }
     }
 
+    val risingSheetClipPath = remember { androidx.compose.ui.graphics.Path() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithContent {
+                val t = resolveActiveDualFaceFlipProgress()
+                if (t in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
+                    val sheetTopY = com.squartor.reader.ui.glass.computeDualFaceRisingSheetClipTopPx(t, size.height)
+                    val cornerR = com.squartor.reader.ui.glass.computeDualFaceRisingSheetCornerRadiusPx(t, density)
+                    risingSheetClipPath.rewind()
+                    risingSheetClipPath.addRoundRect(
+                        RoundRect(
+                            left = 0f,
+                            top = sheetTopY,
+                            right = size.width,
+                            bottom = size.height + cornerR + 4f,
+                            topLeftCornerRadius = CornerRadius(cornerR, cornerR),
+                            topRightCornerRadius = CornerRadius(cornerR, cornerR),
+                            bottomRightCornerRadius = CornerRadius.Zero,
+                            bottomLeftCornerRadius = CornerRadius.Zero,
+                        ),
+                    )
+                    clipPath(
+                        path = risingSheetClipPath,
+                        clipOp = androidx.compose.ui.graphics.ClipOp.Difference,
+                    ) {
+                        this@drawWithContent.drawContent()
+                    }
+                } else {
+                    this@drawWithContent.drawContent()
+                }
+            },
+    ) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val t = resolveActiveDualFaceFlipProgress()
+                if (t in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
+                    val s = 1f - 0.05f * t
+                    scaleX = s
+                    scaleY = s
+                    translationY = -12.dp.toPx() * t
+                    transformOrigin = TransformOrigin.Center
+                } else {
+                    scaleX = 1f
+                    scaleY = 1f
+                    translationY = 0f
+                    transformOrigin = TransformOrigin.Center
+                }
+            },
+    ) {
     Column(
         modifier = Modifier
             .align(Alignment.TopCenter)
@@ -394,13 +349,12 @@ internal fun BoxScope.SharedTopChromeBar(
             }
             .padding(top = topInset + 10.dp)
             .graphicsLayer {
-                val a = barAlphaState.value * resolveActiveDualFaceSheetChromeAlpha()
+                val a = barAlphaState.value
                 val s = barScaleState.value
-                val sheetTy = resolveActiveDualFaceSheetTranslationYPx()
                 alpha = a
                 scaleX = s
                 scaleY = s
-                translationY = -22.dp.toPx() * barPureShowcaseLiftState.value + sheetTy
+                translationY = -22.dp.toPx() * barPureShowcaseLiftState.value
                 compositingStrategy = if (isTopBarFadeFrozenState.value) {
                     androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                 } else {
@@ -449,69 +403,6 @@ internal fun BoxScope.SharedTopChromeBar(
                     topBarFadeFreezeLayer.compositingStrategy =
                         androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
                 }
-                // Record settled Front-face top capsules (Tab 0 `在读` / Tab 2 `统计海报`) strictly at rest
-                // so the idle LaunchedEffect bakes a cycle-free flat ImageBitmap for receding Front faces.
-                if (!isRobolectricTopBar && !powerSave && !isTabPagerTransitioningState.value && barAlphaState.value >= 0.995f) {
-                    val curTabNow = activeChromeTabState.value
-                    val wPx = size.width.roundToInt()
-                    val hPx = size.height.roundToInt()
-                    if (wPx > 0 && hPx > 0) {
-                        val homeFlipT = homeSearchFlipHost?.flipProgressState?.floatValue
-                            ?: if (homeSearchFlipHost?.isSearchFaceState?.value == true) 1f else 0f
-                        val wallFlipT = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
-                            ?: if (statsAdaptiveChrome?.wallFaceState?.value == com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall) 1f else 0f
-                        val tab0SettledFront = curTabNow == 0 &&
-                            homeSearchFlipHost?.isSearchFaceState?.value != true &&
-                            !com.squartor.reader.ui.glass.isDualFaceBackChromeActive(homeFlipT)
-                        val tab2SettledFront = curTabNow == 2 &&
-                            statsAdaptiveChrome?.wallFaceState?.value != com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall &&
-                            !com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipT)
-                        if (tab0SettledFront || tab2SettledFront) {
-                            val snap = if (tab0SettledFront) host.tab0FrontTopBarSnap else host.tab2FrontTopBarSnap
-                            val snapLayer = if (tab0SettledFront) tab0FrontTopBarLayer else tab2FrontTopBarLayer
-                            var contentKey = frontSnapThemeKey
-                            contentKey = 31 * contentKey + wPx
-                            contentKey = 31 * contentKey + hPx
-                            contentKey = 31 * contentKey + topBarTopPxState.floatValue.roundToInt()
-                            if (tab0SettledFront) {
-                                contentKey = 31 * contentKey + (host.tab0BadgeText?.hashCode() ?: 0)
-                                contentKey = 31 * contentKey + (homeSearchFlipHost?.comicUpdatesCountState?.intValue ?: 0)
-                                contentKey = 31 * contentKey + if (homeSearchFlipHost?.isSyncingState?.value == true) 1 else 0
-                            } else {
-                                contentKey = 31 * contentKey + host.tab2PeriodLabel.hashCode()
-                                contentKey = 31 * contentKey + host.tab2DurationShort.hashCode()
-                                contentKey = 31 * contentKey + if (host.tab2GroupBySeries) 1 else 0
-                                contentKey = 31 * contentKey + if (host.tab2TopIsLightState.value) 1 else 0
-                            }
-                            if (snap.pendingBakeContentKey != contentKey ||
-                                snap.pendingBakeThemeKey != frontSnapThemeKey ||
-                                (snap.frozenBitmap == null && snap.recordSeqState.intValue == 0)
-                            ) {
-                                val padPx = 16.dp.roundToPx()
-                                val padF = padPx.toFloat()
-                                val paddedSize = androidx.compose.ui.unit.IntSize(wPx + padPx * 2, hPx + padPx * 2)
-                                snapLayer.compositingStrategy =
-                                    androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-                                snapLayer.record(size = paddedSize) {
-                                    translate(left = padF, top = padF) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                }
-                                snap.layer = snapLayer
-                                snap.pendingBakeThemeKey = frontSnapThemeKey
-                                snap.pendingBakeContentKey = contentKey
-                                snap.pendingBakePadPx = padPx
-                                snap.pendingBakeTopPx = topBarTopPxState.floatValue.takeIf { it >= 0f }
-                                    ?: with(densityForTopBar) { (topInset + 10.dp).toPx() }
-                                snap.recordSeqState.intValue += 1
-                                translate(left = -padF, top = -padF) {
-                                    drawLayer(snapLayer)
-                                }
-                                return@drawWithContent
-                            }
-                        }
-                    }
-                }
                 this@drawWithContent.drawContent()
             },
     ) {
@@ -525,7 +416,10 @@ internal fun BoxScope.SharedTopChromeBar(
             .height(topPillHeight)
             .onGloballyPositioned { coords ->
                 topBarFlipCoordCtx.flatTargetCoords = coords
-                if (resolveActiveDualFaceSheetTranslationYPx() == 0f) {
+                val t = resolveActiveDualFaceFlipProgress()
+                if (t <= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW ||
+                    t >= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
+                ) {
                     val y = coords.positionInRoot().y
                     if (kotlin.math.abs(topBarTopPxState.floatValue - y) > 0.5f) {
                         topBarTopPxState.floatValue = y
@@ -636,6 +530,177 @@ internal fun BoxScope.SharedTopChromeBar(
     }
 
     // 分类栏与发现页翻页栏统一沉降至底部悬浮小 Dock（MainStatsMiniDockSlot），全站顶部保持极简单排双胶囊。
+    }
+    }
+    }
+}
+
+/**
+ * 1:1 visual twin of settled Back-face top capsules (`发现` or `批注墙`), rendered strictly inside
+ * the rising/descending Back sheet during T1 vertical Sheet Deck flight (`t in REST_LOW..REST_HIGH`).
+ * Because it lives inside the Back sheet itself:
+ * 1) It glides 1:1 with the new page and automatically tucks behind the floating Bottom Dock;
+ * 2) Live `SharedTopChromeBar` never swaps to a bitmap snapshot at `t = 0`, eliminating all Front
+ *    capsule pop/flashing while receding;
+ * 3) Hands off seamlessly to live `SharedTopChromeBar` once the sheet lands (`t >= REST_HIGH`).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DualFaceBackSheetTransitTopBar(
+    progressState: State<Float>,
+    palette: AppPalette,
+    title: String,
+    subtitle: String?,
+    rightIcons: List<androidx.compose.ui.graphics.vector.ImageVector>,
+    modifier: Modifier = Modifier,
+) {
+    val readingStyle = LocalReadingStyle.current
+    val isLight = palette.isLight
+    val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val cutoutTop = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val topInset = maxOf(statusTop, cutoutTop)
+    val baseTextStyle = androidx.compose.material3.LocalTextStyle.current
+    val dotColor = com.squartor.reader.ui.glass.ios27TopBarIndicatorDotColor(palette)
+    val subInk = palette.text.copy(alpha = if (isLight) 0.84f else 0.82f)
+    val dividerColor = palette.text.copy(alpha = if (isLight) 0.20f else 0.22f)
+    val chevronInk = palette.text.copy(alpha = if (isLight) 0.68f else 0.72f)
+    val textHalo = remember(isLight) {
+        com.squartor.reader.ui.glass.glassLegibleTextShadow(isLight = isLight, subtle = true)
+    }
+    val titleStyle = remember(baseTextStyle, textHalo) {
+        baseTextStyle.merge(
+            androidx.compose.ui.text.TextStyle(
+                fontSize = 19.5.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                letterSpacing = (-0.4).sp,
+                shadow = textHalo,
+                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+    }
+    val badgeStyle = remember(baseTextStyle, textHalo) {
+        baseTextStyle.merge(
+            androidx.compose.ui.text.TextStyle(
+                fontSize = 12.5.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                shadow = textHalo,
+                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+    }
+    val isShownState = remember(progressState) {
+        derivedStateOf {
+            val t = progressState.value.coerceIn(0f, 1f)
+            t in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
+        }
+    }
+    if (!isShownState.value) return
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = topInset + 10.dp, start = 16.dp, end = 16.dp)
+            .height(44.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        // Left title + subtitle pill
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .height(44.dp)
+                .ios27GlassSurface(
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    palette = palette,
+                    style = readingStyle,
+                    variant = com.squartor.reader.ui.glass.Ios27GlassVariant.Chrome,
+                    backdrop = null,
+                    isInteractive = false,
+                    showContrastBorder = false,
+                    shadowScale = 1f,
+                    suspendVitroBlur = true,
+                    showFingerHighlight = false,
+                )
+                .padding(start = 15.5.dp, end = 11.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .drawWithContent { drawCircle(color = dotColor) },
+            )
+            Spacer(modifier = Modifier.width(7.5.dp))
+            androidx.compose.material3.Text(
+                text = title,
+                color = palette.text,
+                style = titleStyle,
+                maxLines = 1,
+                softWrap = false,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(13.dp)
+                        .drawWithContent { drawRect(color = dividerColor) },
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                androidx.compose.material3.Text(
+                    text = subtitle,
+                    color = subInk,
+                    style = badgeStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                androidx.compose.material3.Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = chevronInk,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        // Right action capsule
+        if (rightIcons.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+                modifier = Modifier
+                    .height(44.dp)
+                    .ios27GlassSurface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        palette = palette,
+                        style = readingStyle,
+                        variant = com.squartor.reader.ui.glass.Ios27GlassVariant.Chrome,
+                        backdrop = null,
+                        isInteractive = false,
+                        showContrastBorder = false,
+                        shadowScale = 1f,
+                        suspendVitroBlur = true,
+                        showFingerHighlight = false,
+                    )
+                    .padding(horizontal = 4.dp),
+            ) {
+                rightIcons.forEach { vec ->
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        androidx.compose.material3.Icon(
+                            imageVector = vec,
+                            contentDescription = null,
+                            tint = palette.text,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

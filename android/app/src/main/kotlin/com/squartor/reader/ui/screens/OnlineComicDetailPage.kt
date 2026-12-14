@@ -282,6 +282,21 @@ internal fun OnlineComicDetailFullScreenContent(
         explicitOriginContainer != null &&
         (launch.isCoverlessRowLaunch || (launch.initialCoverBitmap == null && summary.cover.isBlank()))
 
+    // Because the real Bottom Docks (`z=66f`) now live physically ABOVE Detail (`z=65f`) and glide
+    // smoothly off-screen as Detail opens (`0..0.28`), keeping the resting bottom-band cover visible
+    // inside `rootBackdrop` guarantees 0.00 RGB Liquid Glass refraction parity on Frame 0 & Unmount
+    // while our 100% solid opaque Hero card completely covers `originRect` across `p in [0, 1]`!
+    val keepBottomBandRestingSlotVisible = launch.landingBottomFadeActive &&
+        !launch.launchedOverReader &&
+        !isOrbContainerMorph &&
+        !isCoverlessRowContainerMorph &&
+        (launch.sourceSlotKind == HeroLandingSlotKind.ShelfGrid3 ||
+            launch.sourceSlotKind == HeroLandingSlotKind.ShelfList) &&
+        launch.originRect != Rect.Zero &&
+        launch.originRect.bottom > (
+            windowHeightPx - with(density) { (navBottom + if (!isDark) 146.dp else 188.dp).toPx() } + 2f
+            )
+
     // Keep the resting slot hidden stably across Open -> Settled -> Close (1:1 LocalHeroBookSlotAlpha
     // for local books) and release ONCE when fully closed (`closing && prog <= 0.002f`) or disposed.
     // Avoiding mid-flight `heroSlotGlowAlpha` mutations and `null <-> summaryKey` flips keeps
@@ -299,13 +314,13 @@ internal fun OnlineComicDetailFullScreenContent(
         }
     }
     val localFlipHostForOrb = LocalHomeSearchFlipHost.current
-    LaunchedEffect(summaryKey, flipHost, localFlipHostForOrb) {
+    LaunchedEffect(summaryKey, flipHost, localFlipHostForOrb, keepBottomBandRestingSlotVisible) {
         var lastPublishedKey: String? = "__unset__"
         snapshotFlow { Triple(heroProgress.value, isClosing, suppressCloseHeroFlight) }.collect { (prog, closing, cleanFade) ->
             flipHost?.detailHeroBackdropDepthState?.floatValue = if (cleanFade) 0f else prog.coerceIn(0f, 1f)
             // Keep the resting slot hidden throughout closing until onDismissFinished() atomically
             // clears BOTH detailHeroBookIdState and detailPageOverlayContentState in the same frame!
-            val nextKey: String? = if (cleanFade || launch.originRect == Rect.Zero) {
+            val nextKey: String? = if (cleanFade || launch.originRect == Rect.Zero || keepBottomBandRestingSlotVisible) {
                 null
             } else {
                 summaryKey
@@ -333,19 +348,21 @@ internal fun OnlineComicDetailFullScreenContent(
             mountDetailContent = true
             heroProgress.snapTo(1f)
             detailRevealAnim.snapTo(1f)
-            if (launch.originRect == Rect.Zero) {
+            if (launch.originRect == Rect.Zero || keepBottomBandRestingSlotVisible) {
                 onHeroSlotStateChanged(null, 1f)
             }
             return@LaunchedEffect
         }
-        if (launch.originRect != Rect.Zero) {
+        if (launch.originRect != Rect.Zero && !keepBottomBandRestingSlotVisible) {
             onHeroSlotStateChanged(summaryKey, 0f)
+        } else if (keepBottomBandRestingSlotVisible) {
+            onHeroSlotStateChanged(null, 1f)
         }
         if (powerSave || launch.originRect == Rect.Zero) {
             mountDetailContent = true
             heroProgress.snapTo(1f)
             detailRevealAnim.snapTo(1f)
-            if (launch.originRect == Rect.Zero) {
+            if (launch.originRect == Rect.Zero || keepBottomBandRestingSlotVisible) {
                 onHeroSlotStateChanged(null, 1f)
             }
         } else {
@@ -377,7 +394,7 @@ internal fun OnlineComicDetailFullScreenContent(
     // after Detail's Frame-1 composition commits and BEFORE Frame-1 draw) so the Browse Face row
     // stays visible on Frame 0 and swaps 1:1 with OnlineNovelTextOnlyRowPreview on Frame 1 draw!
     SideEffect {
-        if (!suppressCloseHeroFlight && launch.originRect != Rect.Zero) {
+        if (!suppressCloseHeroFlight && launch.originRect != Rect.Zero && !keepBottomBandRestingSlotVisible) {
             onHeroSlotStateChanged(summaryKey, 0f)
         }
     }
@@ -438,7 +455,9 @@ internal fun OnlineComicDetailFullScreenContent(
                     detailRevealAnim.snapTo(0f)
                 }
             } else {
-                onHeroSlotStateChanged(summaryKey, 0f)
+                if (!keepBottomBandRestingSlotVisible) {
+                    onHeroSlotStateChanged(summaryKey, 0f)
+                }
                 if (powerSave) {
                     heroProgress.snapTo(0f)
                     detailRevealAnim.snapTo(0f)
@@ -1527,6 +1546,8 @@ internal fun OnlineComicDetailFullScreenContent(
                         heroFlightSmoothstep01(((pNow - 0.06f) / 0.18f).coerceIn(0f, 1f))
                     } else if (isClosing && launch.sourceBookId != null && flipHost?.detailHeroBookIdState?.value != launch.sourceBookId) {
                         0f
+                    } else if (keepBottomBandRestingSlotVisible && pNow < 0.22f) {
+                        heroFlightSmoothstep01(((pNow - 0.015f) / 0.185f).coerceIn(0f, 1f))
                     } else if (
                         landingFadeVisuals.landingBottomFadeHeightPx > 1f &&
                         pNow < 0.22f &&
@@ -1568,6 +1589,7 @@ internal fun OnlineComicDetailFullScreenContent(
         }
         // [0.9] Exact OnlineBrowseCards resting slot ambient glow handoff for ShelfList / ShelfGrid3 launches
         if (!powerSave &&
+            !keepBottomBandRestingSlotVisible &&
             originContainer != null &&
             !suppressCloseHeroFlight &&
             !isCoverlessRowContainerMorph &&

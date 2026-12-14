@@ -1419,30 +1419,10 @@ fun StatsScreen(
                             }
                         }
                         // Crisp whisper-subtle bevel shading + hairline rim (zero muddy fade-out / milky wash!)
-                        val statsFrontTopBarThemeKey = remember(
-                            isDark,
-                            palette.primary.toArgb(),
-                            style.surfaceMaterialMode.ordinal,
-                            style.glassBlurLevel,
-                        ) {
-                            com.squartor.reader.ui.glass.computeDualFaceTopBarThemeKey(
-                                isLight = !isDark,
-                                primaryArgb = palette.primary.toArgb(),
-                                surfaceMaterialOrdinal = style.surfaceMaterialMode.ordinal,
-                                glassBlurLevel = style.glassBlurLevel,
-                            )
-                        }
                         Spacer(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .drawBehind {
-                                    val tNow = wallFlipProgressState.value.coerceIn(0f, 1f)
-                                    if (tNow in DUAL_FACE_FLIP_REST_LOW..DUAL_FACE_FLIP_REST_HIGH) {
-                                        sharedTopChromeHost?.tab2FrontTopBarSnap?.drawIfValid(
-                                            drawScope = this,
-                                            expectedThemeKey = statsFrontTopBarThemeKey,
-                                        )
-                                    }
                                     drawDualFaceFlipSubtleBevelLighting(
                                         progress = wallFlipProgressState.value,
                                         isFrontFace = true,
@@ -1558,6 +1538,18 @@ fun StatsScreen(
                                     isAnnotationsWallActive = isAnnotationsWall,
                                 )
                             }
+                            val annotTransitBadge = adaptiveChromeHost?.annotationsSummaryBadgeState?.value
+                                ?.takeIf { it.isNotBlank() }
+                            val annotTransitIcons = remember(sharedTopChromeHost?.tab2AnnotationsActionItems) {
+                                sharedTopChromeHost?.tab2AnnotationsActionItems?.map { it.icon }.orEmpty()
+                            }
+                            com.squartor.reader.DualFaceBackSheetTransitTopBar(
+                                progressState = wallFlipProgressState,
+                                palette = palette,
+                                title = "批注",
+                                subtitle = annotTransitBadge,
+                                rightIcons = annotTransitIcons,
+                            )
                             Spacer(
                                 modifier = Modifier
                                     .fillMaxSize()

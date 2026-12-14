@@ -497,6 +497,7 @@ internal fun SQuartorRootApp(
             chromeState.showStatsDetailState.value ||
                 chromeState.showImportPageState.value ||
                 chromeState.homeSearchFlipHost.showRecentReadingPageState.value ||
+                chromeState.homeSearchFlipHost.showComicUpdatesPageState.value ||
                 (selectedTabState.intValue == 0 &&
                     chromeState.homeSearchFlipHost.isSearchFaceState.value &&
                     chromeState.homeSearchFlipHost.searchExpandedState.value) ||
@@ -1743,19 +1744,78 @@ internal fun SQuartorRootApp(
                                         onPickBookFolder = onPickBookFolder,
                                         folderScanPreview = folderScanPreview,
                                         onConfirmFolderImport = onConfirmFolderImport,
+                                        renderTopChromeAndSubpages = true,
+                                        renderBottomDocksAndPopovers = false,
                                     )
                                 },
                             )
                         }
 
-                        // 在线漫画详情页槽位：位于统一模糊景深容器之上、阅读器 Hero 之上层之下，
-                        // 使开合在线漫画时底层首页/书架/搜索页同步模糊退后，且详情封面 <-> 阅读器仍保持一镜到底。
+                        // 在线漫画详情页槽位（zIndex = 65f）：位于统一模糊景深容器之上、底部真实物理浮层 Dock (66f) 之下，
+                        // 使底排书卡 100% 实心完整从主 Dock / Mini-Dock 背后自然滑出，同时 Dock 顺势下滑让位，零透洞、零裁切、零突变！
                         MainOnlineComicDetailSlot(
                             homeSearchFlipHost = chromeState.homeSearchFlipHost,
                             palette = palette,
                             libraryBooks = displayTabBooks,
                             availableShelves = shelves,
                             selectedTabState = chromeState.selectedTabState,
+                        )
+
+                        // 真实物理前置底部 Dock (z=66f) + Popover 叠加宿主 (z=69f)：严格高于 Detail (65f)、低于阅读器 Hero (70f)
+                        val heroDockRetreatDepthProvider = remember(chromeState.homeSearchFlipHost, heroState) {
+                            {
+                                val detailHost = chromeState.homeSearchFlipHost
+                                val hasOpenDetail = detailHost.detailPageOverlayContentState.value != null ||
+                                    detailHost.standaloneDetailLaunchState.value != null
+                                val primaryDetailDepth = if (hasOpenDetail) {
+                                    detailHost.detailHeroBackdropDepthState.floatValue.coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                }
+                                var retiringDetailDepth = 0f
+                                val retiringDetails = detailHost.retiringDetailFlights
+                                for (i in retiringDetails.indices) {
+                                    val d = retiringDetails[i].progress.value.coerceIn(0f, 1f)
+                                    if (d > retiringDetailDepth) retiringDetailDepth = d
+                                }
+                                val readerDepth = if (heroState.retainedReaderBookIdState.value != null) {
+                                    ((heroState.heroExpandX.value + heroState.heroExpandY.value) * 0.5f).coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                }
+                                maxOf(primaryDetailDepth, retiringDetailDepth, readerDepth).coerceIn(0f, 1f)
+                            }
+                        }
+                        MainChromeAndSubpagesHost(
+                            viewModel = viewModel,
+                            chromeState = chromeState,
+                            heroState = heroState,
+                            style = style,
+                            palette = palette,
+                            isLight = isLight,
+                            isPowerSave = isPowerSave,
+                            needRootBackdrop = needRootBackdrop,
+                            rootBackdrop = rootBackdrop,
+                            activeDockBackdrop = activeDockBackdrop,
+                            shelves = shelves,
+                            displayTabBooks = displayTabBooks,
+                            displayTabDailyTotals = displayTabDailyTotals,
+                            displayTabStats = displayTabStats,
+                            importActivity = importActivity,
+                            importInProgress = importInProgress,
+                            importProgress = importProgress,
+                            importJustCompleted = importJustCompleted,
+                            errorMessage = errorMessage,
+                            hideDockState = hideDockState,
+                            dockOffscreenSettledState = dockOffscreenSettledState,
+                            stableOpenBook = heroState.stableOpenBook,
+                            onPickBookFiles = onPickBookFiles,
+                            onPickBookFolder = onPickBookFolder,
+                            folderScanPreview = folderScanPreview,
+                            onConfirmFolderImport = onConfirmFolderImport,
+                            renderTopChromeAndSubpages = false,
+                            renderBottomDocksAndPopovers = true,
+                            heroDockRetreatDepthProvider = heroDockRetreatDepthProvider,
                         )
 
                         MainReaderHeroOverlayHost(

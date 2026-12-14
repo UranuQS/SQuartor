@@ -631,18 +631,23 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
     onPickBookFolder: () -> Unit,
     folderScanPreview: FolderScanPreviewState?,
     onConfirmFolderImport: (List<FolderScanCandidate>) -> Unit,
+    renderTopChromeAndSubpages: Boolean = true,
+    renderBottomDocksAndPopovers: Boolean = true,
+    heroDockRetreatDepthProvider: (() -> Float)? = null,
 ) {
     // Dismiss `+` popover menu cleanly whenever Stats Tab 2 enters pure `All` showcase mode
     // or Discovery/Shelf continuous scroll hides the Main Dock.
-    LaunchedEffect(chromeState.statsAdaptiveChromeHost, chromeState.sharedTopChromeHost) {
-        snapshotFlow {
-            (chromeState.selectedTabState.intValue == 2 &&
-                chromeState.statsAdaptiveChromeHost.pureAllShowcaseModeState.value) ||
-                ((chromeState.selectedTabState.intValue == 0 || chromeState.selectedTabState.intValue == 1) &&
-                    chromeState.sharedTopChromeHost.mainDockScrollHidden)
-        }.distinctUntilChanged().collect { shouldDismissAddMenu ->
-            if (shouldDismissAddMenu) {
-                chromeState.showAddBookMenuState.value = false
+    if (renderBottomDocksAndPopovers) {
+        LaunchedEffect(chromeState.statsAdaptiveChromeHost, chromeState.sharedTopChromeHost) {
+            snapshotFlow {
+                (chromeState.selectedTabState.intValue == 2 &&
+                    chromeState.statsAdaptiveChromeHost.pureAllShowcaseModeState.value) ||
+                    ((chromeState.selectedTabState.intValue == 0 || chromeState.selectedTabState.intValue == 1) &&
+                        chromeState.sharedTopChromeHost.mainDockScrollHidden)
+            }.distinctUntilChanged().collect { shouldDismissAddMenu ->
+                if (shouldDismissAddMenu) {
+                    chromeState.showAddBookMenuState.value = false
+                }
             }
         }
     }
@@ -722,6 +727,9 @@ internal fun BoxScope.MainChromeAndSubpagesHost(
         onPickBookFolder = onPickBookFolder,
         folderScanPreview = folderScanPreview,
         onConfirmFolderImport = onConfirmFolderImport,
+        renderTopChromeAndSubpages = renderTopChromeAndSubpages,
+        renderBottomDocksAndPopovers = renderBottomDocksAndPopovers,
+        heroDockRetreatDepthProvider = heroDockRetreatDepthProvider,
     )
 }
 

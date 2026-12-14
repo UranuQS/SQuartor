@@ -1036,21 +1036,31 @@ class BugfixAndPerformanceRegressionPart3Test {
     }
 
     @Test
-    fun dualFaceBackChromeGlide_locksTopBarToRisingSheetAcrossFlight() {
+    fun dualFaceBackChromeGlide_keepsFrontLiveUntilSettledAndClipsByRisingSheet() {
         assertFalse(com.squartor.reader.ui.glass.isDualFaceBackChromeActive(0f))
-        assertFalse(com.squartor.reader.ui.glass.isDualFaceBackChromeActive(0.0004f))
-        assertTrue(com.squartor.reader.ui.glass.isDualFaceBackChromeActive(0.001f))
-        assertTrue(com.squartor.reader.ui.glass.isDualFaceBackChromeActive(0.5f))
+        assertFalse(com.squartor.reader.ui.glass.isDualFaceBackChromeActive(0.5f))
+        assertFalse(com.squartor.reader.ui.glass.isDualFaceBackChromeActive(0.99f))
+        assertTrue(com.squartor.reader.ui.glass.isDualFaceBackChromeActive(0.9996f))
         assertTrue(com.squartor.reader.ui.glass.isDualFaceBackChromeActive(1f))
 
-        assertEquals(0f, com.squartor.reader.ui.glass.computeDualFaceBackSheetTranslationYPx(0f, 2400f), 0.01f)
-        assertEquals(1800f, com.squartor.reader.ui.glass.computeDualFaceBackSheetTranslationYPx(0.25f, 2400f), 0.01f)
-        assertEquals(1200f, com.squartor.reader.ui.glass.computeDualFaceBackSheetTranslationYPx(0.5f, 2400f), 0.01f)
-        assertEquals(0f, com.squartor.reader.ui.glass.computeDualFaceBackSheetTranslationYPx(1f, 2400f), 0.01f)
+        assertEquals(2400f, com.squartor.reader.ui.glass.computeDualFaceRisingSheetClipTopPx(0f, 2400f), 0.01f)
+        assertEquals(1800f, com.squartor.reader.ui.glass.computeDualFaceRisingSheetClipTopPx(0.25f, 2400f), 0.01f)
+        assertEquals(1200f, com.squartor.reader.ui.glass.computeDualFaceRisingSheetClipTopPx(0.5f, 2400f), 0.01f)
+        assertEquals(0f, com.squartor.reader.ui.glass.computeDualFaceRisingSheetClipTopPx(1f, 2400f), 0.01f)
 
-        assertEquals(1f, com.squartor.reader.ui.glass.computeDualFaceBackSheetChromeAlpha(0f), 0.001f)
-        assertEquals(0f, com.squartor.reader.ui.glass.computeDualFaceBackSheetChromeAlpha(0.15f), 0.001f)
-        assertEquals(1f, com.squartor.reader.ui.glass.computeDualFaceBackSheetChromeAlpha(0.24f), 0.001f)
-        assertEquals(1f, com.squartor.reader.ui.glass.computeDualFaceBackSheetChromeAlpha(1f), 0.001f)
+        assertEquals(0f, com.squartor.reader.ui.glass.computeDualFaceRisingSheetCornerRadiusPx(0f, 3f), 0.01f)
+        assertTrue(com.squartor.reader.ui.glass.computeDualFaceRisingSheetCornerRadiusPx(0.5f, 3f) > 90f)
+        assertEquals(0f, com.squartor.reader.ui.glass.computeDualFaceRisingSheetCornerRadiusPx(1f, 3f), 0.01f)
+    }
+
+    @Test
+    fun heroBottomDockRetreat_glidesOffscreenPhysicallyAboveDetailCard() {
+        assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatSlide(0f), 0.001f)
+        assertEquals(1f, com.squartor.reader.computeHeroBottomDockRetreatAlpha(0f), 0.001f)
+        assertTrue(com.squartor.reader.computeHeroBottomDockRetreatSlide(0.14f) in 0.4f..0.6f)
+        assertEquals(1f, com.squartor.reader.computeHeroBottomDockRetreatAlpha(0.14f), 0.001f)
+        assertEquals(1f, com.squartor.reader.computeHeroBottomDockRetreatSlide(0.28f), 0.001f)
+        assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatAlpha(0.28f), 0.001f)
+        assertEquals(0f, com.squartor.reader.computeHeroBottomDockRetreatAlpha(1f), 0.001f)
     }
 }

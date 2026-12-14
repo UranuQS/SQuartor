@@ -30,11 +30,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -63,48 +59,6 @@ import com.squartor.reader.model.AppPalette
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import com.squartor.reader.ui.screens.ShelfActionPillItem
 import com.squartor.reader.ui.screens.StatsGranularity
-
-/**
- * Flat idle-captured bitmap snapshot of a settled Front-face top bar (`在读` or `统计海报`), drawn
- * directly inside the receding Front face card during T1 vertical Sheet Deck transitions so the
- * old top capsules recede naturally with the Front face while live Back capsules ride up inside
- * the rising Back sheet.
- *
- * Uses a flat `ImageBitmap` (baked asynchronously strictly at rest via `toImageBitmap()`) rather
- * than replaying a live `GraphicsLayer` inside `rootVitro`, which eliminates both:
- * 1) HWUI `RenderNode::prepareTreeImpl` infinite recursion (`rootVitro -> ReadingNow -> topBar -> rootVitro`),
- * 2) mid-flight `leftFgLayer`/`rightFgLayer` mutation leakage when live SharedTopChromeBar switches to Back.
- */
-internal class DualFaceFrontTopBarSnapshot {
-    var layer: GraphicsLayer? = null
-    var frozenBitmap: ImageBitmap? = null
-    var recordedThemeKey: Int = 0
-    var recordedContentKey: Int = 0
-    var recordedPadPx: Int = 0
-    var recordedTopPx: Float = 0f
-    var pendingBakeThemeKey: Int = 0
-    var pendingBakeContentKey: Int = 0
-    var pendingBakePadPx: Int = 0
-    var pendingBakeTopPx: Float = 0f
-    val recordSeqState = mutableIntStateOf(0)
-
-    fun clear() {
-        frozenBitmap = null
-        recordedContentKey = 0
-        pendingBakeContentKey = 0
-    }
-
-    fun drawIfValid(drawScope: DrawScope, expectedThemeKey: Int) {
-        val bmp = frozenBitmap ?: return
-        if (recordedThemeKey != expectedThemeKey) return
-        val pad = recordedPadPx
-        drawScope.drawImage(
-            image = bmp,
-            dstOffset = IntOffset(-pad, (recordedTopPx - pad).roundToInt()),
-            filterQuality = FilterQuality.Low,
-        )
-    }
-}
 
 /**
  * 「在读」(Tab 0)、「书架」(Tab 1) 与「统计」(Tab 2) 共用的常驻顶部悬浮液态玻璃控制栏宿主：
@@ -151,8 +105,6 @@ internal class SharedTopChromeHost {
     var tab0MiniDockOnPrevPage by mutableStateOf<(() -> Unit)?>(null)
     var tab0MiniDockOnNextPage by mutableStateOf<(() -> Unit)?>(null)
     var tab0MiniDockOnPageJumpClick by mutableStateOf<(() -> Unit)?>(null)
-    val tab0FrontTopBarSnap = DualFaceFrontTopBarSnapshot()
-    val tab2FrontTopBarSnap = DualFaceFrontTopBarSnapshot()
 
     // Tab 1 (书架)
     var tab1AccentColor by mutableStateOf(Color.Unspecified)

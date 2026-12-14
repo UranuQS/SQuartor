@@ -46,47 +46,35 @@ internal const val DUAL_FACE_FLIP_REST_LOW = 0.0004f
 internal const val DUAL_FACE_FLIP_REST_HIGH = 0.9996f
 
 /**
- * Under the T1 vertical Sheet Deck, the Back face sheet (`Discovery` / `AnnotationsWall`) sits
- * physically above the Front face across the entire flight (`t > DUAL_FACE_FLIP_REST_LOW`).
- * SharedTopChromeBar switches to Back capsules for `t > DUAL_FACE_FLIP_REST_LOW` and rides
- * vertically inside the rising/descending sheet, while Front keeps its own top-bar snapshot.
+ * Under the T1 vertical Sheet Deck:
+ * - While settled on Front (`t <= REST_LOW`) AND throughout the entire vertical glide
+ *   (`t in REST_LOW..REST_HIGH`), live `SharedTopChromeBar` STAYS on the Front face (`在读` /
+ *   `统计海报`) with zero snapshot swap, receding 1:1 with the Front card and clipped cleanly by
+ *   the rising Back sheet's rounded top arch.
+ * - Meanwhile, the Back sheet carries its own 1:1 transit top capsules inside the rising sheet
+ *   itself, handing off seamlessly to live `SharedTopChromeBar` once `t >= DUAL_FACE_FLIP_REST_HIGH`.
  */
 internal fun isDualFaceBackChromeActive(progress: Float): Boolean =
-    progress.coerceIn(0f, 1f) > DUAL_FACE_FLIP_REST_LOW
+    progress.coerceIn(0f, 1f) >= DUAL_FACE_FLIP_REST_HIGH
 
-internal fun computeDualFaceBackSheetTranslationYPx(
+internal fun computeDualFaceRisingSheetClipTopPx(
     progress: Float,
-    rootHeightPx: Float,
+    heightPx: Float,
 ): Float {
     val t = progress.coerceIn(0f, 1f)
-    if (t <= DUAL_FACE_FLIP_REST_LOW || t >= DUAL_FACE_FLIP_REST_HIGH || rootHeightPx <= 1f) {
-        return 0f
-    }
-    return (1f - t) * rootHeightPx
+    if (t <= DUAL_FACE_FLIP_REST_LOW || heightPx <= 1f) return heightPx
+    if (t >= DUAL_FACE_FLIP_REST_HIGH) return 0f
+    return (1f - t) * heightPx
 }
 
-/**
- * Tucks the rising/descending Back-sheet top capsules smoothly as they enter behind the top edge
- * of the floating Bottom Dock (`t in 0.16..0.22`) so no icon ever peeks through the Dock-orb gap
- * or below the Dock inside the system gesture bar strip.
- */
-internal fun computeDualFaceBackSheetChromeAlpha(progress: Float): Float {
+internal fun computeDualFaceRisingSheetCornerRadiusPx(
+    progress: Float,
+    densityVal: Float,
+): Float {
     val t = progress.coerceIn(0f, 1f)
-    if (t <= DUAL_FACE_FLIP_REST_LOW || t >= DUAL_FACE_FLIP_REST_HIGH) return 1f
-    return dualFaceSmoothstep(0.16f, 0.22f, t)
-}
-
-internal fun computeDualFaceTopBarThemeKey(
-    isLight: Boolean,
-    primaryArgb: Int,
-    surfaceMaterialOrdinal: Int,
-    glassBlurLevel: Float,
-): Int {
-    var h = if (isLight) 1 else 0
-    h = 31 * h + primaryArgb
-    h = 31 * h + surfaceMaterialOrdinal
-    h = 31 * h + (glassBlurLevel * 100f).roundToInt()
-    return h
+    if (t <= DUAL_FACE_FLIP_REST_LOW || t >= DUAL_FACE_FLIP_REST_HIGH) return 0f
+    val rimFade = (1f - dualFaceSmoothstep(0.84f, 0.995f, t)).coerceIn(0f, 1f)
+    return (DUAL_FACE_DECK_SHEET_CORNER_DP * densityVal * rimFade).coerceAtLeast(0f)
 }
 
 private const val DUAL_FACE_FLIP_OFFSCREEN_PARK_PX = -10000
