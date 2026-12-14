@@ -6,14 +6,12 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Transition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -571,26 +569,10 @@ internal fun ShelfBooksContentStage(
                     if (!resolvedIsVisibleState.value) {
                         EnterTransition.None togetherWith ExitTransition.None
                     } else {
-                        val tabDir = targetState.tabIndex.compareTo(initialState.tabIndex)
-                        if (tabDir != 0) {
-                            val slideSpec = spring<IntOffset>(
-                                dampingRatio = 0.82f,
-                                stiffness = 460f,
-                                visibilityThreshold = IntOffset(1, 1),
-                            )
-                            // 采用 100% 不透明度纯水平位移切换分类页，避免 fadeIn/fadeOut 半透明交叉时底层瀑布流透过书籍封面闪现
-                            if (tabDir > 0) {
-                                slideInHorizontally(slideSpec) { w -> w } togetherWith
-                                    slideOutHorizontally(slideSpec) { w -> -w }
-                            } else {
-                                slideInHorizontally(slideSpec) { w -> -w } togetherWith
-                                    slideOutHorizontally(slideSpec) { w -> w }
-                            }
-                        } else {
-                            (fadeIn(animationSpec = tween(210)) +
-                                scaleIn(initialScale = 0.98f, animationSpec = tween(210))) togetherWith
-                                fadeOut(animationSpec = tween(140))
-                        }
+                        // Unified clean fade + micro-scale refresh across Shelf Mini-Dock tabs & view switches (aligned with RecentReading).
+                        (fadeIn(animationSpec = tween(190, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.985f, animationSpec = tween(210, easing = FastOutSlowInEasing))) togetherWith
+                            fadeOut(animationSpec = tween(130, easing = FastOutSlowInEasing))
                     }
                 },
                 modifier = Modifier

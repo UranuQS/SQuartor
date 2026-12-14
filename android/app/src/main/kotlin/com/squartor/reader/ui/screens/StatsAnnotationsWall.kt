@@ -7,20 +7,16 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -69,8 +65,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -103,7 +97,6 @@ import com.squartor.reader.ui.glass.scrollEdgeVeil
 import io.github.itshedimisawi.vitro.GlassBackdrop
 import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
-import kotlin.math.abs
 
 /**
  * Full-Library Bookmarks & Annotations Statistics Wall (`全书书签与标注统计墙`):
@@ -141,6 +134,8 @@ internal fun StatsAnnotationsWallContent(
     onFilteredItemsChanged: ((List<StatsAnnotationWallItem>) -> Unit)? = null,
     onSwitchToAllGranularity: (() -> Unit)? = null,
     isAnnotationsWallActive: Boolean = true,
+    externalFilterKind: StatsAnnotationFilterKind? = null,
+    onExternalFilterKindChange: ((StatsAnnotationFilterKind) -> Unit)? = null,
 ) {
     val isDark = !palette.isLight
     val powerSave = LocalPowerSaveMode.current
@@ -157,11 +152,13 @@ internal fun StatsAnnotationsWallContent(
     val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val softwareKeyboardController = LocalSoftwareKeyboardController.current
+    val allGridState = rememberLazyStaggeredGridState()
     val bookmarkGridState = rememberLazyStaggeredGridState()
     val highlightGridState = rememberLazyStaggeredGridState()
     val noteGridState = rememberLazyStaggeredGridState()
 
-    var filterKind by remember { mutableStateOf(StatsAnnotationFilterKind.Highlight) }
+    var localFilterKind by remember { mutableStateOf(StatsAnnotationFilterKind.Highlight) }
+    val filterKind = externalFilterKind ?: localFilterKind
     var selectedColorIndex by remember { mutableStateOf<Int?>(null) }
     var selectedBookId by remember { mutableStateOf<String?>(null) }
     var sortOrder by remember { mutableStateOf(StatsAnnotationSortOrder.NewestFirst) }
@@ -261,67 +258,21 @@ internal fun StatsAnnotationsWallContent(
 
     val onSelectFilterKind: (StatsAnnotationFilterKind) -> Unit = { next ->
         if (next != filterKind) {
-            filterKind = next
+            if (onExternalFilterKindChange != null) {
+                onExternalFilterKindChange(next)
+            } else {
+                localFilterKind = next
+            }
             actionTargetItem = null
             if (next == StatsAnnotationFilterKind.Bookmark) {
                 selectedColorIndex = null
             }
         }
     }
-
-    val latestFilterKind by rememberUpdatedState(filterKind)
-    val latestPowerSave by rememberUpdatedState(powerSave)
-    val tabSwipeModifier = Modifier.pointerInput(Unit) {
-        val touchSlop = viewConfiguration.touchSlop
-        val edgeGuardPx = 22.dp.toPx()
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            if (down.position.x < edgeGuardPx || down.position.x > size.width - edgeGuardPx) {
-                return@awaitEachGesture
-            }
-            val pointerId = down.id
-            var totalDx = 0f
-            var totalDy = 0f
-            var lockedHorizontal = false
-            while (true) {
-                val event = awaitPointerEvent()
-                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                if (!change.pressed) break
-                if (!lockedHorizontal && change.isConsumed) break
-                val d = change.positionChange()
-                totalDx += d.x
-                totalDy += d.y
-                if (!lockedHorizontal) {
-                    val ax = abs(totalDx)
-                    val ay = abs(totalDy)
-                    if (ay > touchSlop && ay >= ax) break
-                    if (ax > touchSlop && ax > ay * 1.15f) {
-                        lockedHorizontal = true
-                        change.consume()
-                    }
-                } else {
-                    change.consume()
-                }
-            }
-            if (lockedHorizontal) {
-                val threshold = if (latestPowerSave) 64f else 72f
-                val entries = STATS_ANNOTATION_VISIBLE_TABS
-                val curIdx = entries.indexOf(latestFilterKind).coerceAtLeast(0)
-                val nextIdx = when {
-                    totalDx < -threshold -> (curIdx + 1).coerceAtMost(entries.lastIndex)
-                    totalDx > threshold -> (curIdx - 1).coerceAtLeast(0)
-                    else -> curIdx
-                }
-                if (nextIdx != curIdx) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    val next = entries[nextIdx]
-                    filterKind = next
-                    actionTargetItem = null
-                    if (next == StatsAnnotationFilterKind.Bookmark) {
-                        selectedColorIndex = null
-                    }
-                }
-            }
+    LaunchedEffect(filterKind) {
+        actionTargetItem = null
+        if (filterKind == StatsAnnotationFilterKind.Bookmark) {
+            selectedColorIndex = null
         }
     }
 
@@ -508,7 +459,7 @@ internal fun StatsAnnotationsWallContent(
                 sharedTopChromeHost.tab2OnAnnotationsActionAnchorBounds = null
                 sharedTopChromeHost.tab2AnnotSecondaryBarContent = null
                 sharedTopChromeHost.tab2AnnotSecondaryBarVisible = false
-                sharedTopChromeHost.tab2AnnotMiniDockVisible = false
+                sharedTopChromeHost.tab2AnnotMiniDockVisible = true
                 sharedTopChromeHost.tab2AnnotOnSelectIndex = null
             }
         }
@@ -517,13 +468,11 @@ internal fun StatsAnnotationsWallContent(
     val recordLocalBackdrop = useLivePopoverBackdrop &&
         backdrop == null &&
         (sortMenuExpanded || sortPopoverPresenting || bookMenuExpanded || bookPopoverPresenting || actionTargetItem != null || cardPopoverPresenting)
-    val showColorDotsNow = filterKind != StatsAnnotationFilterKind.Bookmark && (
-        if (filterKind == StatsAnnotationFilterKind.Note) {
-            aggregation.summary.noteCount > 0
-        } else {
-            aggregation.summary.highlightCount > 0
-        }
-    )
+    val showColorDotsNow = filterKind != StatsAnnotationFilterKind.Bookmark && when (filterKind) {
+        StatsAnnotationFilterKind.Note -> aggregation.summary.noteCount > 0
+        StatsAnnotationFilterKind.All -> aggregation.summary.highlightCount > 0 || aggregation.summary.noteCount > 0
+        else -> aggregation.summary.highlightCount > 0
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -617,33 +566,23 @@ internal fun StatsAnnotationsWallContent(
                 }
             }
 
-            // Directional horizontal slide across `书签 / 划线 / 想法` carrying the 2-column Bento masonry wall.
+            // Unified clean fade + micro-scale refresh across `全部 / 书签 / 划线 / 想法` (aligned with RecentReading).
             AnimatedContent(
                 targetState = filterKind,
                 contentKey = { it.ordinal },
                 transitionSpec = {
-                    val dir = resolveStatsAnnotationTabSlideDirection(initialState, targetState).let {
-                        if (it == 0) 1 else it
+                    if (powerSave) {
+                        fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+                    } else {
+                        (fadeIn(tween(190, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.985f, animationSpec = tween(210, easing = FastOutSlowInEasing))) togetherWith
+                            fadeOut(tween(130, easing = FastOutSlowInEasing))
                     }
-                    val enterDur = if (powerSave) 90 else 220
-                    val exitDur = if (powerSave) 70 else 150
-                    (slideInHorizontally(
-                        animationSpec = tween(durationMillis = enterDur, easing = FastOutSlowInEasing),
-                    ) { fullWidth -> dir * (fullWidth / 4) } +
-                        fadeIn(tween(durationMillis = enterDur, easing = FastOutSlowInEasing)))
-                        .togetherWith(
-                            slideOutHorizontally(
-                                animationSpec = tween(durationMillis = exitDur, easing = FastOutSlowInEasing),
-                            ) { fullWidth -> -dir * (fullWidth / 4) } +
-                                fadeOut(tween(durationMillis = exitDur, easing = FastOutSlowInEasing)),
-                        )
-                        .using(SizeTransform(clip = false))
                 },
-                label = "statsAnnotationsFilterKindSlide",
+                label = "statsAnnotationsFilterKindFade",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .then(tabSwipeModifier),
+                    .weight(1f),
             ) { tabKind ->
                 val tabColorIdx = if (tabKind == StatsAnnotationFilterKind.Bookmark) null else selectedColorIndex
                 val tabAggregation = remember(
@@ -672,9 +611,9 @@ internal fun StatsAnnotationsWallContent(
                     )
                 }
                 val tabGridState = when (tabKind) {
+                    StatsAnnotationFilterKind.All -> allGridState
                     StatsAnnotationFilterKind.Bookmark -> bookmarkGridState
-                    StatsAnnotationFilterKind.Highlight,
-                    StatsAnnotationFilterKind.All -> highlightGridState
+                    StatsAnnotationFilterKind.Highlight -> highlightGridState
                     StatsAnnotationFilterKind.Note -> noteGridState
                 }
 
@@ -729,12 +668,13 @@ internal fun StatsAnnotationsWallContent(
                                             annotationsByBook = annotationsByBook,
                                         )
                                         if (allAgg.items.isEmpty()) {
-                                            filterKind = when {
+                                            val fallbackKind = when {
                                                 allAgg.summary.highlightCount > 0 -> StatsAnnotationFilterKind.Highlight
                                                 allAgg.summary.bookmarkCount > 0 -> StatsAnnotationFilterKind.Bookmark
                                                 allAgg.summary.noteCount > 0 -> StatsAnnotationFilterKind.Note
                                                 else -> filterKind
                                             }
+                                            onSelectFilterKind(fallbackKind)
                                         }
                                     },
                                     onResetFilters = {
@@ -985,8 +925,7 @@ internal fun StatsAnnotationsWallContent(
             width = 196.dp,
             anchorCornerDp = 18.dp,
             anchorIcon = null,
-            placement = VitroPopoverPlacement.AdjacentVertical,
-            anchorGapDp = 10.dp,
+            placement = VitroPopoverPlacement.CoverAnchor,
             bottomClearanceDp = bottomDockPadding,
             onPresentingChanged = { cardPopoverPresenting = it },
         )

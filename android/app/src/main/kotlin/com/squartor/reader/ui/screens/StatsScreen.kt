@@ -181,9 +181,10 @@ fun StatsScreen(
 
     // Left morphing Liquid Glass Stats Dashboard with 1-frame atomic handoff (zero blink!)
     var showActivitySheet by remember { mutableStateOf(false) }
-    var showAnnotPeriodMenu by remember { mutableStateOf(false) }
+    var showAnnotFilterMenu by remember { mutableStateOf(false) }
+    var annotFilterKind by rememberSaveable { mutableStateOf(StatsAnnotationFilterKind.All) }
     LaunchedEffect(isAnnotationsWall) {
-        showAnnotPeriodMenu = false
+        showAnnotFilterMenu = false
     }
     var leftAnchorBounds by remember { mutableStateOf<Rect?>(null) }
     val leftSheetRawPresentingState = remember { mutableStateOf(false) }
@@ -609,18 +610,21 @@ fun StatsScreen(
         val defaultWallLum = if (style.statsEchoCoverFilter == com.squartor.reader.model.StatsEchoCoverFilter.mangaBw) 0.46f else 0.34f
         snapshotFlow {
             val vis = resolvedIsVisibleState.value
-            val backFace = adaptiveChromeHost?.wallFlipProgressState?.floatValue?.let { it >= 0.5f } ?: isAnnotationsWall
-            vis to backFace
-        }.distinctUntilChanged().collect { (vis, backFace) ->
+            val fp = adaptiveChromeHost?.wallFlipProgressState?.floatValue
+            val statusBackFace = fp?.let { it >= 0.92f } ?: isAnnotationsWall
+            val dockBackFace = fp?.let { it >= 0.15f } ?: isAnnotationsWall
+            Triple(vis, statusBackFace, dockBackFace)
+        }.distinctUntilChanged().collect { (vis, statusBackFace, dockBackFace) ->
             if (adaptiveChromeHost != null) {
-                if (vis && !backFace && activeUnits.isNotEmpty() && surfaceMaterial.usesRealtimeBackdrop) {
-                    adaptiveChromeHost.statusBarIsLightOverrideState.value = false
+                val posterWallActive = vis && activeUnits.isNotEmpty() && surfaceMaterial.usesRealtimeBackdrop
+                adaptiveChromeHost.statusBarIsLightOverrideState.value =
+                    if (posterWallActive && !statusBackFace) false else null
+                if (posterWallActive && !dockBackFace) {
                     adaptiveChromeHost.dockIsLightOverrideState.value = false
                     if (adaptiveChromeHost.dockZoneLuminanceState.floatValue < 0f) {
                         adaptiveChromeHost.dockZoneLuminanceState.floatValue = defaultWallLum
                     }
                 } else {
-                    adaptiveChromeHost.statusBarIsLightOverrideState.value = null
                     adaptiveChromeHost.dockIsLightOverrideState.value = null
                     adaptiveChromeHost.dockZoneLuminanceState.floatValue = -1f
                 }
@@ -661,7 +665,7 @@ fun StatsScreen(
     }
     val statsOverlayBackdropActive = (
         showActivitySheet ||
-            showAnnotPeriodMenu ||
+            showAnnotFilterMenu ||
             leftSheetRawPresentingState.value ||
             showExportMenu ||
             exportRawPresentingState.value
@@ -716,7 +720,7 @@ fun StatsScreen(
             isScrubbing = false
             dismissCameraFocusNonce++
             showActivitySheet = false
-            showAnnotPeriodMenu = false
+            showAnnotFilterMenu = false
             showExportMenu = false
             if (!isAnnotationsWall) {
                 transitionRequestNonce++
@@ -841,7 +845,9 @@ fun StatsScreen(
         wallFlipProgressState.floatValue = target
     }
     val isStatsBackVisualActive by remember(wallFlipProgressState) {
-        derivedStateOf { wallFlipProgressState.floatValue >= 0.50f }
+        derivedStateOf {
+            com.squartor.reader.ui.glass.isDualFaceBackChromeActive(wallFlipProgressState.floatValue)
+        }
     }
 
     val effectiveTopIsLight = if (isStatsBackVisualActive || activeUnits.isEmpty() || !surfaceMaterial.usesRealtimeBackdrop) {
@@ -849,7 +855,12 @@ fun StatsScreen(
     } else {
         false
     }
-    val effectiveMiniDockIsLight = effectiveTopIsLight
+    // Keep Mini-Dock poster polarity steady throughout the flip while `evalPhotoWallWeight()` smoothly crossfades 1 -> 0.
+    val effectiveMiniDockIsLight = if (activeUnits.isEmpty() || !surfaceMaterial.usesRealtimeBackdrop) {
+        palette.isLight
+    } else {
+        false
+    }
     val topGlassPalette = remember(palette, effectiveTopIsLight) {
         buildAdaptiveGlassPalette(palette, effectiveTopIsLight)
     }
@@ -875,7 +886,7 @@ fun StatsScreen(
 
     val toggleActivitySheetAction = {
         if (isAnnotationsWall) {
-            showAnnotPeriodMenu = !showAnnotPeriodMenu
+            showAnnotFilterMenu = !showAnnotFilterMenu
         } else {
             dismissCameraFocusNonce++
             val nextOpen = !showActivitySheet
@@ -946,11 +957,15 @@ fun StatsScreen(
         }
         val leftPillHiddenNow = leftSheetCommittedPresenting
         val exportMenuHiddenNow = exportCommittedPresenting
-        val activityExpandedNow = if (isAnnotationsWall) showAnnotPeriodMenu else showActivitySheet
+        val activityExpandedNow = if (isAnnotationsWall) showAnnotFilterMenu else showActivitySheet
+        val annotFilterLabelNow = annotFilterKind.label
         val cameraFocusedNow = isCameraFocused
         SideEffect {
             if (sharedTopChromeHost.tab2PeriodLabel != snapshot.periodLabel) {
                 sharedTopChromeHost.tab2PeriodLabel = snapshot.periodLabel
+            }
+            if (sharedTopChromeHost.tab2AnnotFilterLabel != annotFilterLabelNow) {
+                sharedTopChromeHost.tab2AnnotFilterLabel = annotFilterLabelNow
             }
             if (sharedTopChromeHost.tab2DurationShort != durationShortNow) {
                 sharedTopChromeHost.tab2DurationShort = durationShortNow
@@ -1546,6 +1561,8 @@ fun StatsScreen(
                                     onFilteredItemsChanged = stableOnFilteredItemsChanged,
                                     onSwitchToAllGranularity = stableOnSwitchToAll,
                                     isAnnotationsWallActive = isAnnotationsWall,
+                                    externalFilterKind = annotFilterKind,
+                                    onExternalFilterKindChange = { annotFilterKind = it },
                                 )
                             }
                             Spacer(
@@ -1652,8 +1669,13 @@ fun StatsScreen(
             view = view,
             requestSeriesFlip = requestSeriesFlip,
             onSelectSingleBookUnit = { pendingFocusUnitId = it },
-            showAnnotPeriodMenu = showAnnotPeriodMenu,
-            onDismissAnnotPeriodMenu = { showAnnotPeriodMenu = false },
+            showAnnotFilterMenu = showAnnotFilterMenu,
+            onDismissAnnotFilterMenu = { showAnnotFilterMenu = false },
+            annotFilterKind = annotFilterKind,
+            onSelectAnnotFilterKind = { next ->
+                annotFilterKind = next
+                showAnnotFilterMenu = false
+            },
             selectGranularity = selectGranularity,
             showMiniDockState = showMiniDockState,
             effectiveMiniDockIsLight = effectiveMiniDockIsLight,

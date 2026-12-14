@@ -171,8 +171,9 @@ internal class SharedTopChromeHost {
     var tab2OnAnnotationsActionAnchorBounds by mutableStateOf<((Rect) -> Unit)?>(null)
     var tab2AnnotSecondaryBarContent by mutableStateOf<(@Composable (AppPalette, GlassBackdrop?, Boolean) -> Unit)?>(null)
     var tab2AnnotSecondaryBarVisible by mutableStateOf(false)
-    // Tab 2 背面（标注墙）底部悬浮小 Dock（[ 书签 | 划线 | 想法 ]）
-    var tab2AnnotMiniDockVisible by mutableStateOf(false)
+    // Tab 2 背面（标注墙）筛选分类标签（用于顶栏 `[ • 标注 | 全部 ⌄ ]`）与底部小 Dock 可见性
+    var tab2AnnotFilterLabel by mutableStateOf("全部")
+    var tab2AnnotMiniDockVisible by mutableStateOf(true)
     var tab2AnnotSelectedIndex by mutableIntStateOf(1)
     var tab2AnnotOnSelectIndex by mutableStateOf<((Int) -> Unit)?>(null)
 

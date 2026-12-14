@@ -145,6 +145,17 @@ internal enum class UnifiedMiniDockMode {
     StatsAnnotations,
 }
 
+/**
+ * Resolves Tab 0's resting Mini-Dock mode strictly from live vertical flip progress (never the eager
+ * boolean target `isSearchFaceState`), preventing a 1-frame Discovery Mini-Dock flash over ReadingNow
+ * when switching from another tab into Tab 0 and immediately flipping to Discover.
+ */
+internal fun resolveTab0MiniDockMode(
+    flipProgress: Float,
+    discoveryVisible: Boolean,
+): UnifiedMiniDockMode =
+    if (flipProgress >= 0.5f && discoveryVisible) UnifiedMiniDockMode.Discovery else UnifiedMiniDockMode.None
+
 private val SHELF_MINI_LABELS = listOf("在读", "未读", "全部")
 
 private val POSTER_MINI_LABELS = listOf("周", "月", "年", "全部")
@@ -281,20 +292,28 @@ internal fun UnifiedFloatingBottomMiniDock(
         UnifiedMiniDockMode.None -> 200f
     }
 
+    fun isTab2OnPhotoWallAtRest(): Boolean {
+        val hasPoster = statsAdaptiveChrome?.hasPosterWallContentState?.value ?: true
+        if (!hasPoster) return false
+        val fp = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+            ?: if (statsAdaptiveChrome?.wallFaceState?.value == StatsWallFace.AnnotationsWall) 1f else 0f
+        return !com.squartor.reader.ui.glass.isDualFaceBackChromeActive(fp)
+    }
+
     fun resolveModeForTab(tab: Int): UnifiedMiniDockMode = when (tab) {
-        0 -> {
-            val isDiscoveryFace = homeSearchFlipHost != null && (
-                homeSearchFlipHost.isSearchFaceState.value ||
-                    homeSearchFlipHost.flipProgressState.floatValue >= 0.5f
-                )
-            if (isDiscoveryFace && latestDiscoveryVisible) UnifiedMiniDockMode.Discovery else UnifiedMiniDockMode.None
-        }
+        0 -> resolveTab0MiniDockMode(
+            flipProgress = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f,
+            discoveryVisible = latestDiscoveryVisible,
+        )
         1 -> if (!latestBatchActive && latestShelfVisible) UnifiedMiniDockMode.Shelf else UnifiedMiniDockMode.None
         2 -> {
-            val flipP = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
+            // Keep Tab 2 Mini-Dock permanently on `周 | 月 | 年 | 全部` across both PosterWall and AnnotationsWall
+            // (zero width morph / zero cross-slide during T1 flip; hides cleanly only while searching annotations or camera-focused).
+            val fp = statsAdaptiveChrome?.wallFlipProgressState?.floatValue
                 ?: if (statsAdaptiveChrome?.wallFaceState?.value == StatsWallFace.AnnotationsWall) 1f else 0f
-            if (flipP >= 0.5f) {
-                if (latestAnnotVisible) UnifiedMiniDockMode.StatsAnnotations else UnifiedMiniDockMode.None
+            val isAnnotFace = com.squartor.reader.ui.glass.isDualFaceBackChromeActive(fp)
+            if (isAnnotFace) {
+                if (latestAnnotVisible) UnifiedMiniDockMode.StatsPoster else UnifiedMiniDockMode.None
             } else if (!latestPosterCameraFocused) {
                 UnifiedMiniDockMode.StatsPoster
             } else {
@@ -354,20 +373,26 @@ internal fun UnifiedFloatingBottomMiniDock(
         var prevDrivenExternally = false
         snapshotFlow {
             val isTrans = isTabPagerTransitioningState.value
+            val homeFp = homeSearchFlipHost?.flipProgressState?.floatValue ?: 0f
+            val homeTargetOpen = homeSearchFlipHost?.isSearchFaceState?.value == true
             val isHomeFlipping = !isTrans &&
                 selectedTabState.value == 0 &&
-                homeSearchFlipHost != null &&
-                homeSearchFlipHost.flipProgressState.floatValue in 0.002f..0.998f
+                homeSearchFlipHost != null && (
+                    homeFp in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH ||
+                        (homeTargetOpen && homeFp <= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW) ||
+                        (!homeTargetOpen && homeFp >= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH)
+                    )
+            val statsFp = statsAdaptiveChrome?.wallFlipProgressState?.floatValue ?: 0f
             val isStatsFlipping = !isTrans &&
                 selectedTabState.value == 2 &&
                 statsAdaptiveChrome != null &&
-                statsAdaptiveChrome.wallFlipProgressState.floatValue in 0.002f..0.998f
+                statsFp in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
             val isDriven = isTrans || isHomeFlipping || isStatsFlipping
             val showTarget = when {
                 globallySuppressedState.value -> false
                 isTrans -> resolveModeForTab(transitionToTabState.value) != UnifiedMiniDockMode.None
-                isHomeFlipping -> homeSearchFlipHost.flipProgressState.floatValue >= 0.50f && latestDiscoveryVisible
-                isStatsFlipping -> if (statsAdaptiveChrome.wallFlipProgressState.floatValue >= 0.50f) {
+                isHomeFlipping -> homeFp >= 0.50f && latestDiscoveryVisible
+                isStatsFlipping -> if (statsFp >= 0.50f) {
                     latestAnnotVisible
                 } else {
                     !latestPosterCameraFocused
@@ -471,6 +496,17 @@ internal fun UnifiedFloatingBottomMiniDock(
         val tab = selectedTabState.value
         if (tab == 0 && homeSearchFlipHost != null) {
             val fp = homeSearchFlipHost.flipProgressState.floatValue.coerceIn(0f, 1f)
+            val targetOpen = homeSearchFlipHost.isSearchFaceState.value
+            val pendingOpenFrame0 = targetOpen && fp <= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
+            val pendingCloseFrame0 = !targetOpen && fp >= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
+            if (pendingOpenFrame0) {
+                externalHandoffState.wasExternallyDriven = true
+                return 0f
+            }
+            if (pendingCloseFrame0) {
+                externalHandoffState.wasExternallyDriven = true
+                return if (latestDiscoveryVisible) 1f else 0f
+            }
             if (fp in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
                 externalHandoffState.wasExternallyDriven = true
                 // Smoothly emerge Discovery Mini-Dock inside the rising vertical sheet.
@@ -527,19 +563,13 @@ internal fun UnifiedFloatingBottomMiniDock(
             }
             if (selectedTabState.value == 2 && statsAdaptiveChrome != null) {
                 val fp = statsAdaptiveChrome.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
-                if (fp in 0.002f..0.998f) {
-                    val pAvail = !latestPosterCameraFocused
-                    val aAvail = latestAnnotVisible
-                    return when {
-                        pAvail && aAvail -> lerp(224f, 200f, smoothStep(fp))
-                        aAvail -> 200f
-                        else -> 224f
-                    }
+                if (fp in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
+                    return 224f
                 }
             }
             if (selectedTabState.value == 0 && homeSearchFlipHost != null) {
                 val fp = homeSearchFlipHost.flipProgressState.floatValue.coerceIn(0f, 1f)
-                if (fp > 0.002f && latestDiscoveryVisible) {
+                if (fp > com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW && latestDiscoveryVisible) {
                     return discoveryWidthDp.value
                 }
             }
@@ -555,19 +585,25 @@ internal fun UnifiedFloatingBottomMiniDock(
             val toTab = transitionToTabState.value
             if (isTrans && fromTab in 0..3 && toTab in 0..3 && fromTab != toTab) {
                 val s = smoothStep(transitionProgressState.value.coerceIn(0f, 1f))
-                val fromIsPoster = resolveModeForTab(fromTab) == UnifiedMiniDockMode.StatsPoster
-                val toIsPoster = resolveModeForTab(toTab) == UnifiedMiniDockMode.StatsPoster
+                val tab2Photo = isTab2OnPhotoWallAtRest()
+                val fromIsPoster = fromTab == 2 && resolveModeForTab(2) == UnifiedMiniDockMode.StatsPoster && tab2Photo
+                val toIsPoster = toTab == 2 && resolveModeForTab(2) == UnifiedMiniDockMode.StatsPoster && tab2Photo
                 return lerp(if (fromIsPoster) 1f else 0f, if (toIsPoster) 1f else 0f, s)
             }
             if (selectedTabState.value == 2 && statsAdaptiveChrome != null) {
+                val hasPoster = statsAdaptiveChrome.hasPosterWallContentState.value
                 val fp = statsAdaptiveChrome.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
-                if (fp in 0.002f..0.998f) {
-                    return (1f - smoothStep(fp)).coerceIn(0f, 1f)
+                if (fp in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
+                    return if (hasPoster) (1f - smoothStep(fp)).coerceIn(0f, 1f) else 0f
                 }
             }
         }
         val restMode = settledModeState.value.takeIf { it != UnifiedMiniDockMode.None } ?: lastNonNoneMode
-        return if (restMode == UnifiedMiniDockMode.StatsPoster) 1f else 0f
+        return if (restMode == UnifiedMiniDockMode.StatsPoster && selectedTabState.value == 2 && isTab2OnPhotoWallAtRest()) {
+            1f
+        } else {
+            0f
+        }
     }
 
     fun evalModeVisual(mode: UnifiedMiniDockMode): Pair<Float, Float> {
@@ -595,17 +631,13 @@ internal fun UnifiedFloatingBottomMiniDock(
             }
             if (selectedTabState.value == 2 && statsAdaptiveChrome != null) {
                 val fp = statsAdaptiveChrome.wallFlipProgressState.floatValue.coerceIn(0f, 1f)
-                if (fp in 0.002f..0.998f) {
-                    return when (mode) {
-                        UnifiedMiniDockMode.StatsPoster -> (1f - (fp - 0.12f) / 0.44f).coerceIn(0f, 1f) to (-10f * fp)
-                        UnifiedMiniDockMode.StatsAnnotations -> ((fp - 0.44f) / 0.44f).coerceIn(0f, 1f) to (10f * (1f - fp))
-                        else -> 0f to 0f
-                    }
+                if (fp in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
+                    return if (mode == UnifiedMiniDockMode.StatsPoster) 1f to 0f else 0f to 0f
                 }
             }
             if (selectedTabState.value == 0 && homeSearchFlipHost != null) {
                 val fp = homeSearchFlipHost.flipProgressState.floatValue.coerceIn(0f, 1f)
-                if (fp > 0.002f && latestDiscoveryVisible) {
+                if (fp > com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW && latestDiscoveryVisible) {
                     return if (mode == UnifiedMiniDockMode.Discovery) 1f to 0f else 0f to 0f
                 }
             }
@@ -635,14 +667,15 @@ internal fun UnifiedFloatingBottomMiniDock(
                 val restMode = settledModeState.value.takeIf { it != UnifiedMiniDockMode.None } ?: lastNonNoneMode
                 if (tab == 2 && statsAdaptiveChrome != null) {
                     val fp = statsAdaptiveChrome.wallFlipProgressState.floatValue
-                    if (fp in 0.002f..0.998f) {
-                        if (!latestPosterCameraFocused) active.add(UnifiedMiniDockMode.StatsPoster)
-                        if (latestAnnotVisible) active.add(UnifiedMiniDockMode.StatsAnnotations)
+                    if (fp in com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW..com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH) {
+                        if (!latestPosterCameraFocused || latestAnnotVisible) {
+                            active.add(UnifiedMiniDockMode.StatsPoster)
+                        }
                     } else if (restMode != UnifiedMiniDockMode.None) {
                         active.add(restMode)
                     }
                 } else if (tab == 0 && homeSearchFlipHost != null &&
-                    homeSearchFlipHost.flipProgressState.floatValue > 0.002f &&
+                    homeSearchFlipHost.flipProgressState.floatValue > com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW &&
                     latestDiscoveryVisible
                 ) {
                     active.add(UnifiedMiniDockMode.Discovery)

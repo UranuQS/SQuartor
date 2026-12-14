@@ -72,6 +72,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -562,28 +563,36 @@ internal fun BoxScope.SharedTopChromeBar(
         val transitTitle = if (isTab0Transit) {
             if (transitIsNovel) "轻小说" else "漫画"
         } else {
-            "批注"
+            "标注"
         }
         val transitSubtitle = if (isTab0Transit) {
             homeSearchFlipHost?.selectedSourceLabelState?.value?.ifBlank { "全部书源" } ?: "全部书源"
         } else {
-            statsAdaptiveChrome?.annotationsSummaryBadgeState?.value?.takeIf { it.isNotBlank() }
+            host.tab2AnnotFilterLabel.ifBlank { "全部" }
         }
         val transitBothExt = homeSearchFlipHost?.onlineComicEnabledState?.value == true &&
             homeSearchFlipHost.onlineNovelEnabledState.value == true
-        val transitRightIcons = if (isTab0Transit) {
-            remember(transitIsNovel, transitBothExt) {
+        val transitRightIcons: List<Pair<androidx.compose.ui.graphics.vector.ImageVector, androidx.compose.ui.graphics.Color>> = if (isTab0Transit) {
+            remember(transitIsNovel, transitBothExt, palette.text) {
                 buildList {
-                    add(Icons.Rounded.Search)
+                    add(Icons.Rounded.Search to palette.text)
                     if (transitBothExt) {
-                        add(if (transitIsNovel) Icons.AutoMirrored.Rounded.MenuBook else Icons.Rounded.Extension)
+                        add((if (transitIsNovel) Icons.AutoMirrored.Rounded.MenuBook else Icons.Rounded.Extension) to palette.text)
                     }
-                    add(Icons.Rounded.MoreHoriz)
+                    add(Icons.Rounded.MoreHoriz to palette.text)
                 }
             }
         } else {
-            remember(host.tab2AnnotationsActionItems) {
-                host.tab2AnnotationsActionItems.map { it.icon }
+            remember(host.tab2AnnotationsActionItems, palette.text) {
+                if (host.tab2AnnotationsActionItems.isNotEmpty()) {
+                    host.tab2AnnotationsActionItems.map { it.icon to it.tint }
+                } else {
+                    listOf(
+                        Icons.Rounded.Search to palette.text,
+                        Icons.AutoMirrored.Rounded.Sort to palette.text,
+                        Icons.AutoMirrored.Rounded.MenuBook to palette.text,
+                    )
+                }
             }
         }
         val transitDotColor = if (isTab0Transit) {
@@ -633,7 +642,7 @@ internal fun DualFaceBackSheetTransitTopBar(
     title: String,
     subtitle: String?,
     isStatsBack: Boolean,
-    rightIcons: List<androidx.compose.ui.graphics.vector.ImageVector>,
+    rightIcons: List<Pair<androidx.compose.ui.graphics.vector.ImageVector, androidx.compose.ui.graphics.Color>>,
     modifier: Modifier = Modifier,
 ) {
     val isLight = palette.isLight
@@ -670,11 +679,11 @@ internal fun DualFaceBackSheetTransitTopBar(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
     val baseTextStyle = androidx.compose.material3.LocalTextStyle.current
-    val subInk = palette.text.copy(alpha = if (isLight) 0.84f else 0.82f)
+    val subInk = if (isStatsBack) palette.text else palette.text.copy(alpha = if (isLight) 0.84f else 0.82f)
     val dividerColor = palette.text.copy(alpha = if (isLight) 0.20f else 0.22f)
     val chevronInk = palette.text.copy(alpha = if (isLight) 0.68f else 0.72f)
-    val textHalo = remember(isLight) {
-        com.squartor.reader.ui.glass.glassLegibleTextShadow(isLight = isLight, subtle = true)
+    val textHalo = remember(useRealtimeBackGlass, isLight) {
+        if (!useRealtimeBackGlass && isLight) null else com.squartor.reader.ui.glass.glassLegibleTextShadow(isLight = isLight, subtle = true)
     }
     val titleStyle = remember(baseTextStyle, textHalo) {
         baseTextStyle.merge(
@@ -858,7 +867,7 @@ internal fun DualFaceBackSheetTransitTopBar(
                         Box(
                             modifier = Modifier
                                 .width(1.dp)
-                                .height(11.dp)
+                                .height(if (isStatsBack) 13.dp else 11.dp)
                                 .drawWithContent { drawRect(color = dividerColor) },
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -920,7 +929,7 @@ internal fun DualFaceBackSheetTransitTopBar(
                             )
                             .padding(horizontal = 4.dp),
                     ) {
-                        rightIcons.forEach { vec ->
+                        rightIcons.forEach { (vec, iconTint) ->
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier.size(40.dp),
@@ -928,7 +937,7 @@ internal fun DualFaceBackSheetTransitTopBar(
                                 androidx.compose.material3.Icon(
                                     imageVector = vec,
                                     contentDescription = null,
-                                    tint = palette.text,
+                                    tint = iconTint,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
@@ -997,6 +1006,7 @@ internal fun rememberTab2AdaptiveGlassFractions(
         Animatable(if (initClean) 1f else 0f)
     }
     LaunchedEffect(host, statsAdaptiveChrome, isLight, powerSave) {
+        var wasMidFlip = false
         snapshotFlow {
             val isAnnotTarget = statsAdaptiveChrome?.wallFaceState?.value ==
                 com.squartor.reader.ui.screens.StatsWallFace.AnnotationsWall
@@ -1018,7 +1028,9 @@ internal fun rememberTab2AdaptiveGlassFractions(
         }.collectLatest { (isLightNow, isCleanCanvasNow, isMidFlip) ->
             val targetLight = if (isLightNow) 1f else 0f
             val targetAnnot = if (isCleanCanvasNow) 1f else 0f
-            if (powerSave || isMidFlip) {
+            val shouldSnap = powerSave || isMidFlip || wasMidFlip
+            wasMidFlip = isMidFlip
+            if (shouldSnap) {
                 tab2LightFracAnim.snapTo(targetLight)
                 annotationsWallFracAnim.snapTo(targetAnnot)
             } else {

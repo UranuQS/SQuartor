@@ -1152,4 +1152,38 @@ class BugfixAndPerformanceRegressionPart3Test {
         )
         assertTrue(sigRectChanged != sig1)
     }
+
+    @Test
+    fun tab0MiniDockMode_staysHiddenAtFrame0BeforeFlipStarts() {
+        // Video 4 regression: tapping Discover right after switching to ReadingNow leaves
+        // `flipProgress == 0f` on Frame 0; mode MUST stay `None` until the rising sheet reaches 0.5f.
+        assertEquals(
+            com.squartor.reader.ui.screens.UnifiedMiniDockMode.None,
+            com.squartor.reader.ui.screens.resolveTab0MiniDockMode(
+                flipProgress = 0f,
+                discoveryVisible = true,
+            ),
+        )
+        assertEquals(
+            com.squartor.reader.ui.screens.UnifiedMiniDockMode.None,
+            com.squartor.reader.ui.screens.resolveTab0MiniDockMode(
+                flipProgress = 0.25f,
+                discoveryVisible = true,
+            ),
+        )
+        assertEquals(
+            com.squartor.reader.ui.screens.UnifiedMiniDockMode.Discovery,
+            com.squartor.reader.ui.screens.resolveTab0MiniDockMode(
+                flipProgress = 1f,
+                discoveryVisible = true,
+            ),
+        )
+        assertEquals(
+            com.squartor.reader.ui.screens.UnifiedMiniDockMode.None,
+            com.squartor.reader.ui.screens.resolveTab0MiniDockMode(
+                flipProgress = 1f,
+                discoveryVisible = false,
+            ),
+        )
+    }
 }

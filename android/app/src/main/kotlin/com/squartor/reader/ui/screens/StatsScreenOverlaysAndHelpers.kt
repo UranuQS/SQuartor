@@ -130,8 +130,10 @@ internal fun BoxScope.StatsScreenOverlays(
     view: View,
     requestSeriesFlip: (String?, Offset) -> Unit,
     onSelectSingleBookUnit: (String) -> Unit,
-    showAnnotPeriodMenu: Boolean,
-    onDismissAnnotPeriodMenu: () -> Unit,
+    showAnnotFilterMenu: Boolean,
+    onDismissAnnotFilterMenu: () -> Unit,
+    annotFilterKind: StatsAnnotationFilterKind,
+    onSelectAnnotFilterKind: (StatsAnnotationFilterKind) -> Unit,
     selectGranularity: (StatsGranularity) -> Unit,
     showMiniDockState: State<Boolean>,
     effectiveMiniDockIsLight: Boolean,
@@ -256,33 +258,26 @@ internal fun BoxScope.StatsScreenOverlays(
         }
     }
 
-    // Layer 2c: Annotations Wall top-left `标注 | 本周 ⌄` period selector popover
-    val annotPeriodItems = remember(granularity, palette) {
+    // Layer 2c: Annotations Wall top-left `标注 | 全部 ⌄` category filter popover (`全部 / 书签 / 划线 / 想法`)
+    val annotFilterItems = remember(annotFilterKind, palette) {
         val accent = if (palette.isLight) palette.accentText else palette.primarySoft
-        StatsGranularity.entries.map { g ->
-            val lbl = when (g) {
-                StatsGranularity.Week -> "本周"
-                StatsGranularity.Month -> "本月"
-                StatsGranularity.Year -> "今年"
-                StatsGranularity.All -> "全部时间"
-            }
+        StatsAnnotationFilterKind.entries.map { kind ->
             VitroGlassPopoverItem(
-                label = lbl,
-                selected = g == granularity,
-                tint = if (g == granularity) accent else Color.Unspecified,
+                label = kind.label,
+                selected = kind == annotFilterKind,
+                tint = if (kind == annotFilterKind) accent else Color.Unspecified,
                 onClick = {
-                    onDismissAnnotPeriodMenu()
-                    selectGranularity(g)
+                    onSelectAnnotFilterKind(kind)
                 },
             )
         }
     }
     VitroGlassPopoverMenu(
-        visible = isAnnotationsWall && showAnnotPeriodMenu,
+        visible = isAnnotationsWall && showAnnotFilterMenu,
         anchorBoundsInRoot = leftAnchorBounds,
-        items = annotPeriodItems,
+        items = annotFilterItems,
         palette = palette,
-        onDismiss = onDismissAnnotPeriodMenu,
+        onDismiss = onDismissAnnotFilterMenu,
         backdrop = effectiveBackdrop,
         width = 166.dp,
         anchorCornerDp = 22.dp,

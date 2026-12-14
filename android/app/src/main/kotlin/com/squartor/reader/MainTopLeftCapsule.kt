@@ -123,11 +123,12 @@ internal fun resolveTab2TopLeftLabelState(
     periodLabel: String,
     durationShort: String,
     annotationsBadge: String,
+    annotFilterLabel: String = "",
 ): Tab2TopLeftLabelState = if (isAnnotationsWall) {
     Tab2TopLeftLabelState(
         isAnnotationsWall = true,
         title = "标注",
-        primaryBadge = periodLabel.ifBlank { "本周" },
+        primaryBadge = annotFilterLabel.ifBlank { "全部" },
         secondaryBadge = "",
     )
 } else {
@@ -332,6 +333,7 @@ internal fun SharedTopLeftTitlePill(
         periodLabel = host.tab2PeriodLabel,
         durationShort = host.tab2DurationShort,
         annotationsBadge = statsAdaptiveChrome?.annotationsSummaryBadgeState?.value.orEmpty(),
+        annotFilterLabel = host.tab2AnnotFilterLabel,
     )
     val tab2SeriesVolText = "${displayTab2SeriesVolCount}卷"
 

@@ -446,8 +446,8 @@ internal fun SharedTopLeftTab23BadgeSlots(
 ) {
     val density = LocalDensity.current
     val hasAnnotBadge = tab2AnnotLabelState.primaryBadge.isNotEmpty()
-    // Tab 2 (`统计` / `标注`) badge slot: `| 本周 · 48分钟 ⌄`（仅统计海报墙保留小三角；标注页空态干净隐藏 `|`）
-    val tab2TrailDp = if (isStatsAnnotationsWall) 15.5.dp else 11.dp
+    // Tab 2 (`统计` / `标注`) badge slot: PosterWall `| 本周 · 48分钟 ⌄`, AnnotationsWall `| 全部 ⌄`（双面均带下拉小三角）
+    val tab2TrailDp = 11.dp
     val maxStatsBadgeDp = with(density) {
         (maxTab2LeftWidthPx - (15.5.dp + 7.dp + 7.5.dp + titleSlotDp + 8.dp + 1.dp + 8.dp + tab2TrailDp).toPx())
             .coerceAtLeast(48.dp.toPx())
@@ -570,7 +570,7 @@ internal fun SharedTopLeftTab23BadgeSlots(
                     Spacer(modifier = Modifier.width(2.dp))
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "切换标注时间范围",
+                        contentDescription = "切换标注分类",
                         tint = tab2ChevronInk,
                         modifier = Modifier
                             .size(16.dp)

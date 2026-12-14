@@ -993,9 +993,10 @@ class GlassDockComposePart2Test {
             periodLabel = "本周",
             durationShort = "48分钟",
             annotationsBadge = "12 条标注",
+            annotFilterLabel = "划线",
         )
         assertEquals("标注", annotLabels.title)
-        assertEquals("本周", annotLabels.primaryBadge)
+        assertEquals("划线", annotLabels.primaryBadge)
         assertEquals("", annotLabels.secondaryBadge)
 
         val annotFallbackLabels = com.squartor.reader.resolveTab2TopLeftLabelState(
@@ -1005,7 +1006,7 @@ class GlassDockComposePart2Test {
             annotationsBadge = "",
         )
         assertEquals("标注", annotFallbackLabels.title)
-        assertEquals("本周", annotFallbackLabels.primaryBadge)
+        assertEquals("全部", annotFallbackLabels.primaryBadge)
         assertEquals("", annotFallbackLabels.secondaryBadge)
 
         // 3. Compose UI verification across both PosterWall <-> AnnotationsWall flip directions
@@ -1090,17 +1091,17 @@ class GlassDockComposePart2Test {
             composeRule.mainClock.advanceTimeBy(120L)
             composeRule.waitForIdle()
             composeRule.onNodeWithText("标注").assertIsDisplayed()
-            composeRule.onNodeWithText("本周").assertIsDisplayed()
+            composeRule.onNodeWithText("全部").assertIsDisplayed()
             composeRule.onAllNodesWithText("12 条 · 2 本书").assertCountEquals(0)
         } finally {
             composeRule.mainClock.autoAdvance = true
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("标注").assertIsDisplayed()
-        composeRule.onNodeWithText("本周").assertIsDisplayed()
-        // AnnotationsWall top-left capsule shows its own period selector chevron instead of PosterWall dashboard chevron
+        composeRule.onNodeWithText("全部").assertIsDisplayed()
+        // AnnotationsWall top-left capsule shows its own category filter chevron (`全部 / 书签 / 划线 / 想法`)
         composeRule.onAllNodesWithContentDescription("展开阅读活跃与时间段").assertCountEquals(0)
-        composeRule.onNodeWithContentDescription("切换标注时间范围").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("切换标注分类").assertIsDisplayed()
         // Top-right capsule is unified 3-icon Shelf-style pill (no legacy '导出 MD' text pill)
         composeRule.onAllNodesWithText("导出 MD").assertCountEquals(0)
         composeRule.onNodeWithContentDescription("排序方式").assertIsDisplayed()

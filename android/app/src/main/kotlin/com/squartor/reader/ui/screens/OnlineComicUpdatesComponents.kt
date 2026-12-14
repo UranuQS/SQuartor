@@ -9,8 +9,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
@@ -89,7 +88,6 @@ import com.squartor.reader.ui.glass.LocalPowerSaveMode
 import com.squartor.reader.ui.glass.LocalReadingStyle
 import com.squartor.reader.ui.glass.LocalSurfaceMaterialMode
 import com.squartor.reader.ui.glass.LocalVitroPopoverHost
-import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.StatusBarEdgeVeil
 import com.squartor.reader.ui.glass.VitroGlassPopoverItem
 import com.squartor.reader.ui.glass.VitroGlassPopoverMenu
@@ -99,7 +97,6 @@ import com.squartor.reader.ui.glass.displayAppZh
 import com.squartor.reader.ui.glass.rememberIsolatedVitroBackdrop
 import com.squartor.reader.ui.glass.rememberVitroPopoverHostState
 import com.squartor.reader.ui.glass.syncVitroBackdropCoordinates
-import com.squartor.reader.ui.glass.unifiedScrollEdgeBlurFade
 import com.squartor.reader.ui.glass.vitroInteractiveCard
 import io.github.itshedimisawi.vitro.glassBackdrop
 import io.github.itshedimisawi.vitro.rememberGlassBackdrop
@@ -342,7 +339,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         sourceLandOffsetY.animateTo(
                             targetValue = 0f,
                             animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
-                            initialVelocity = -80f,
+                            initialVelocity = 72f,
                         )
                     }
                 }
@@ -469,37 +466,22 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     )
                 }
             } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = topInset + 10.dp + 44.dp + 4.dp),
-                ) {
-                    // ── Directional AnimatedContent List (media tabs + source filter live in Bottom Floating Mini-Dock) ──
-                    AnimatedContent(
-                        targetState = activeTabIdx to activeSourceOption?.sourceKey,
-                        transitionSpec = {
-                            if (powerSave) {
-                                fadeIn(tween(1)) togetherWith fadeOut(tween(1))
-                            } else if (targetState.first != initialState.first) {
-                                val dir = if (targetState.first > initialState.first) 1 else -1
-                                (slideInHorizontally(
-                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                                    initialOffsetX = { w -> dir * (w / 7) },
-                                ) + fadeIn(tween(200, easing = FastOutSlowInEasing)))
-                                    .togetherWith(
-                                        slideOutHorizontally(
-                                            animationSpec = tween(160, easing = FastOutSlowInEasing),
-                                            targetOffsetX = { w -> -dir * (w / 7) },
-                                        ) + fadeOut(tween(140)),
-                                    )
-                            } else {
-                                fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
-                                    fadeOut(tween(130, easing = FastOutSlowInEasing))
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                        label = "comicUpdatesSourceTabContent",
-                    ) { (tabIndex, sourceKeyFilter) ->
+                // Full-bleed viewport list matching RecentReadingFullScreenPage so scrolled rows pass cleanly
+                // behind the floating Liquid Glass top bar (`← 追更更新` / `↻ 检查`), with unified fade+scale tab switch.
+                AnimatedContent(
+                    targetState = activeTabIdx to activeSourceOption?.sourceKey,
+                    transitionSpec = {
+                        if (powerSave) {
+                            fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+                        } else {
+                            (fadeIn(tween(190, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.985f, animationSpec = tween(210, easing = FastOutSlowInEasing))) togetherWith
+                                fadeOut(tween(130, easing = FastOutSlowInEasing))
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    label = "comicUpdatesSourceTabContent",
+                ) { (tabIndex, sourceKeyFilter) ->
                         val tabBooks = remember(collectedBooks, comicBooks, novelBooks, tabIndex) {
                             when (UpdatesMediaTab.entries.getOrElse(tabIndex) { UpdatesMediaTab.All }) {
                                 UpdatesMediaTab.All -> collectedBooks
@@ -535,11 +517,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
                         val showSourceInMeta = sourceKeyFilter == null
                         val listState = rememberLazyListState()
                         val overscrollMod = Modifier.shelfTanhVerticalOverscroll(powerSave = powerSave)
-                        val topEdgeStrength by animateFloatAsState(
-                            targetValue = if (listState.canScrollBackward && !powerSave) 1f else 0f,
-                            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                            label = "updatesListTopEdgeStrength",
-                        )
 
                         fun openUpdateRow(book: BookEntry, rect: Rect, bmp: Bitmap?, clearPendingDelta: Boolean) {
                             if (clearPendingDelta) {
@@ -637,26 +614,13 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                 LazyColumn(
                                     state = listState,
                                     contentPadding = PaddingValues(
-                                        top = 14.dp,
+                                        top = topInset + 10.dp + 44.dp + 16.dp,
                                         bottom = com.squartor.reader.ui.glass.computeMainDockBottomDp(navBottom) + 44.dp + 24.dp,
                                         start = 20.dp,
                                         end = 20.dp,
                                     ),
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .unifiedScrollEdgeBlurFade(
-                                            enableTop = true,
-                                            topFadeStart = 2.dp,
-                                            topFadeEnd = 22.dp,
-                                            enableBottom = false,
-                                            bottomFadeSpan = ScrollEdgeTokens.SheetTop.bottomFadeSpan,
-                                            bottomFadeInset = ScrollEdgeTokens.SheetTop.bottomFadeInset,
-                                            maxBlur = ScrollEdgeTokens.SheetTop.maxBlur,
-                                            enabled = !powerSave,
-                                            topStrengthProvider = { topEdgeStrength },
-                                            bottomStrengthProvider = { 0f },
-                                            keepEffectMounted = !powerSave,
-                                        )
                                         .then(overscrollMod),
                                 ) {
                                     if (updatedItems.isNotEmpty()) {
@@ -786,7 +750,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
                             }
                         }
                     }
-                }
             }
         }
 
@@ -1066,8 +1029,7 @@ internal fun OnlineComicUpdatesFullScreenPage(
                     width = 218.dp,
                     anchorCornerDp = 22.dp,
                     anchorContent = sourceAnchorInlineContent,
-                    placement = VitroPopoverPlacement.AdjacentVertical,
-                    anchorGapDp = 8.dp,
+                    placement = VitroPopoverPlacement.CoverAnchor,
                     bottomClearanceDp = navBottom + 20.dp,
                     onOrbVisibilityChanged = { sourceAnchorVisibility = it },
                 )
